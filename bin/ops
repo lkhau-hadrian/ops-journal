@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# thin launcher so `ops` works from any directory
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+exec node --no-warnings "$DIR/src/cli/ops.ts" "$@"

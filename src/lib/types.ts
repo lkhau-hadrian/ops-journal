@@ -1,0 +1,130 @@
+// Ops Journal — data model. Everything is a plain JSON file under OPS_HOME
+// (default ~/.ops). No database: the inputs (Claude transcripts, git, gh,
+// screenshots) already live on disk; this store is the index over them.
+
+export type Project = {
+  id: string;
+  name: string;
+  color: string; // hex, drives the timeline bar color
+  repo?: string; // absolute path, optional
+  created_at: string;
+  // Working agreements: the rules the outside reader checks the builder against
+  // ("never commit without review", "two terminals", "CI green before merge").
+  agreements: string[];
+  // Glossary: how someone who did not live the project reads the journal.
+  glossary: { term: string; def: string; added_by?: "user" | "model" }[];
+};
+
+export type Usage = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens: number;
+  cache_read_input_tokens: number;
+  turns: number; // assistant messages
+  tool_calls: Record<string, number>; // tool name → count
+  by_model: Record<string, { input: number; output: number; cache_write: number; cache_read: number; turns: number }>;
+};
+
+export type Segment = {
+  id: string;
+  started_at: string;
+  ended_at: string | null;
+  session_id: string | null;
+  session_ref: string | null; // absolute path to the transcript .jsonl
+  cwd: string | null;
+  git_branch: string | null;
+  git_start_sha: string | null;
+  git_end_sha: string | null;
+  commits: { sha: string; subject: string; at: string }[];
+  usage: Usage | null; // filled at stop (and refreshed by heartbeat while running)
+  stop_reason: "command" | "app" | "close" | null;
+};
+
+export type JournalEntry = {
+  id: string;
+  ts: string;
+  segment_id: string | null;
+  headline: string;
+  body: string; // what happened, concretely
+  loop_step: string | null; // ticket → branch → work → commit → PR → review → merge
+  lessons: string[];
+  watch_for: string | null;
+  waiting_on: string | null;
+  resolved: string | null; // points back to an earlier flag
+  provenance: "model" | "git" | "transcript" | "user";
+  usage_delta: Partial<Usage> | null; // tokens spent since the previous entry
+};
+
+export type Artifact = {
+  id: string;
+  kind: "screenshot" | "file" | "link" | "note";
+  path?: string; // relative to OPS_HOME/artifacts/<ticket>/
+  url?: string;
+  text?: string;
+  added_at: string;
+  label?: string;
+};
+
+export type PR = {
+  number: number;
+  title: string;
+  state: "open" | "merged" | "closed";
+  url: string;
+  branch: string;
+  ci: "success" | "failure" | "pending" | null;
+  created_at: string;
+  merged_at: string | null;
+  last_change: string;
+};
+
+// The changelog is the raw ledger under the narrative: only facts from git,
+// gh, and the lifecycle commands. Never written by the model.
+export type ChangeEvent = {
+  id: string;
+  ts: string;
+  kind: "start" | "stop" | "close" | "reopen" | "commit" | "pr.open" | "pr.merged" | "pr.closed" | "ci.pass" | "ci.fail" | "entry" | "docs";
+  text: string;
+  ref?: string; // sha, PR number, entry id, file path
+  url?: string;
+  segment_id?: string | null;
+};
+
+// A "watch for" raised by an entry stays open until a later entry resolves it.
+export type Flag = { id: string; ts: string; text: string; entry_id: string; resolved_by: string | null; resolved_at: string | null };
+
+export type LoopStep = "ticket" | "branch" | "work" | "commit" | "PR" | "review" | "merge" | "done";
+
+export type Ticket = {
+  id: string; // app-assigned, zero-padded ("049")
+  title: string;
+  aliases: string[]; // e.g. ["PROJ-123", "gh#42"] — ingestion fills these
+  source: "self" | "jira" | "github";
+  project_id: string | null;
+  status: "open" | "closed";
+  priority: "P0" | "P1" | "P2" | "P3" | null;
+  urgency: "now" | "today" | "week" | "later" | null;
+  context: {
+    situation: string; // what's going on, who asked, where it came from, when due
+    notes: string[];
+    resources: string[]; // urls or paths
+  };
+  artifacts: Artifact[];
+  segments: Segment[];
+  journal: JournalEntry[];
+  prs: PR[];
+  changelog: ChangeEvent[];
+  flags: Flag[];
+  where_we_are: string | null; // rolling one-paragraph state, rewritten by heartbeat
+  waiting_on: string[]; // open items only Lannon can do
+  created_at: string;
+  closed_at: string | null;
+  last_heartbeat_at: string | null;
+};
+
+export type OpsEvent = {
+  ts: string;
+  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "journal.append" | "artifact.add";
+  ticket_id?: string;
+  project_id?: string;
+  data?: Record<string, unknown>;
+};

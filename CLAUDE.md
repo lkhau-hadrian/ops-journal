@@ -1,1 +1,47 @@
-@AGENTS.md
+# Ops Journal — read this first
+
+You are in the Ops Journal repo. It is a local, no-database app plus four Claude Code skills that track terminal work per ticket, harvest the Claude transcript and git, and write a field journal while the user works. Everything lives in `~/.ops/` (JSON) and in this repo. See `README.md` for the full model.
+
+## Two-terminal setup (the way it is meant to run)
+
+- **Terminal A: the app + heartbeat.** From this repo: `npm run up`. That starts the Next.js app on http://localhost:3002 and the heartbeat loop (every 10 minutes it reads the transcript and repo of every running ticket and asks `claude -p` for one journal entry). Leave it running.
+- **Terminal B: the work.** Any Claude Code session in any repo. The user says "create ticket …", "start ticket 049", "stop ticket", "close ticket 049". Those are the skills `ticket-create`, `ticket-start`, `ticket-stop`, `ticket-close`, installed into `~/.claude/skills/` by `./install.sh`. They call the `ops` CLI, which `install.sh` links into `~/.local/bin`.
+
+The user watches the app while working. Journal entries, the changelog, tokens, and the timeline fill in by themselves.
+
+## First run on a new machine
+
+1. `npm install`
+2. `./install.sh` (links `ops` and the four skills, creates `~/.ops`, runs `ops doctor`)
+3. `npm run up` in Terminal A
+4. In Terminal B: `ops project create <name> --repo <absolute path>` for each repo you work in, then "create ticket …".
+
+If `ops doctor` reports a missing tool, fix that first: Node ≥ 22.6, git, `gh auth login`, and the `claude` CLI on PATH. `~/.local/bin` must be on PATH for `ops` to resolve from a skill.
+
+## When the user asks you to "start working on this project"
+
+1. Run `ops doctor` and `ops list`. Report what is running and what is open.
+2. Confirm Terminal A is up (`curl -s localhost:3002/api/state`). If not, tell the user to run `npm run up` in a second terminal. Do not start it from this session.
+3. Ask which ticket, or create one from what they describe. Then `ops start <id>` and read the context it prints back.
+
+## Rules that hold in this repo
+
+- Never `git commit` unless the user says so. The user reviews every diff in GitHub Desktop first.
+- Facts come from git, gh, and transcripts. The model writes narrative only (journal entries, where-we-are, glossary proposals).
+- Client components must not import `src/lib/store.ts`, `harvest.ts`, or `repo.ts` (they use `node:fs`); pure helpers live in `src/lib/loop.ts` and `format.ts`.
+- `node:sqlite` and other node modules only in route handlers and server files.
+- Storage stays local. No cloud database, no personal data in the repo. `~/.ops/` is gitignored and machine-local.
+- Design is "Console": persistent graphite sidebar, white workspace, 1px rules, system fonts, no radii. Keep it.
+
+## Layout
+
+```
+src/lib/types.ts      data model            src/cli/ops.ts         the `ops` command
+src/lib/store.ts      JSON store (~/.ops)   src/cli/heartbeat.ts   the outside reader
+src/lib/harvest.ts    transcript + git      src/app, src/components  Next.js UI
+src/lib/repo.ts       commits/PRs/CI → changelog, flags
+src/lib/loop.ts       derived loop step (client-safe)
+skills/               ticket-create, ticket-start, ticket-stop, ticket-close
+install.sh            links CLI + skills, runs doctor
+scripts/up.sh         app + heartbeat together
+```
