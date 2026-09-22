@@ -11,7 +11,7 @@ import { Timeline } from "./timeline";
 import { loopStep, openFlags } from "@/lib/loop";
 import { sourceLink } from "@/lib/source";
 import type { Flag, Star, Ticket } from "@/lib/types";
-import { fmtDate, fmtDur, fmtInt, fmtK, fmtTime, isRunning, segDuration, sumUsage, ticketDuration, weighted } from "@/lib/format";
+import { fmtDate, fmtDur, fmtK, fmtTime, isRunning, segDuration, sumUsage, ticketDuration, weighted } from "@/lib/format";
 
 export function Fold({ title, count, children, open: init = false }: { title: string; count?: number | string; children: React.ReactNode; open?: boolean }) {
   const [open, setOpen] = useState(init);
@@ -109,25 +109,10 @@ export function TicketView({ id }: { id: string }) {
           <Fold title="Segments" count={t.segments.length}>
             <table className="mono w-full text-[11.5px]"><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="num text-right">{fmtDur(segDuration(s, now))}</td><td className="num pl-2 text-right text-mut">{fmtK(weighted(s.usage ?? {}))}</td></tr>)}</tbody></table>
           </Fold>
-          <Fold title="Tokens">
-            <table className="mono w-full text-[11.5px]"><tbody>{[["input", u.input_tokens], ["output", u.output_tokens], ["cache write", u.cache_creation_input_tokens], ["cache read", u.cache_read_input_tokens], ["weighted", weighted(u)]].map(([k, v]) => <tr key={String(k)}><td className="text-mut">{k}</td><td className="num text-right">{fmtInt(Number(v))}</td></tr>)}</tbody></table>
-            {Object.keys(u.tool_calls).length > 0 && <div className="mt-1.5 text-[11px] text-mut">{Object.entries(u.tool_calls).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(" · ")}</div>}
-            <div className="mt-1.5 text-[10.5px] text-faint">weighted = in + 5·out + 1.25·cache write + 0.1·cache read</div>
-          </Fold>
           {t.prs.length > 0 && <Fold title="Pull requests" count={t.prs.length} open>
             {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" className="flex items-center gap-2 py-0.5 text-[12px]"><span className="mono">#{pr.number}</span><span className="truncate">{pr.title}</span><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill>{pr.ci && <span className={`mono text-[10.5px] ${pr.ci === "failure" ? "text-red" : pr.ci === "success" ? "text-green" : "text-mut"}`}>ci {pr.ci}</span>}</a>)}
           </Fold>}
           <Fold title="Changelog" count={t.changelog.length}><Changelog events={t.changelog} limit={20} /></Fold>
-          <Fold title="Context" count={t.context.notes.length + t.context.resources.length + t.artifacts.length}>
-            {t.context.notes.length === 0 && t.context.resources.length === 0 && t.artifacts.length === 0 && <p className="m-0 text-[12px] text-mut">Add with <code>ops note {t.id} …</code> or <code>ops artifact {t.id} --file|--link|--note</code>.</p>}
-            {t.context.notes.length > 0 && <ul className="m-0 pl-4 text-[12.5px]">{t.context.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
-            {t.context.resources.map((r) => <a key={r} href={r} target="_blank" className="mono block truncate py-0.5 text-[11.5px] underline">{r}</a>)}
-            {t.artifacts.length > 0 && <div className="mt-2 grid grid-cols-2 gap-2">{t.artifacts.map((a) => a.kind === "screenshot" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <a key={a.id} href={`/api/artifact/${t.id}/${a.path}`} target="_blank" title={a.label}><img src={`/api/artifact/${t.id}/${a.path}`} alt={a.label ?? ""} className="border border-line" /></a>
-            ) : a.kind === "link" ? <a key={a.id} href={a.url} target="_blank" className="truncate underline">{a.label ?? a.url}</a> : <p key={a.id} className="m-0">{a.label ?? a.text ?? a.path}</p>)}</div>}
-            {t.aliases.length > 0 && <div className="mono mt-2 text-[11px] text-mut">aliases · {t.aliases.join(", ")}</div>}
-          </Fold>
           <div className="mt-auto flex items-center justify-between px-[18px] py-2.5 text-[10.5px] text-faint"><span>{t.segments.length} segment{t.segments.length === 1 ? "" : "s"} · {t.journal.length} entries</span><button onClick={() => act(t.id, "sync")} className="hover:text-ink" title="re-harvest git + gh">sync</button></div>
         </aside>
       </div>
