@@ -19,7 +19,7 @@ export function Journal({ entries, limit, showTicket }: { entries: (JournalEntry
               {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
               {e.waiting_on && <li className="text-amber"><span className="tag text-amber">Waiting on you</span>{e.waiting_on}</li>}
             </ul>
-            {e.code_notes && e.code_notes.length > 0 && <div className="mt-2 border-t border-line-soft pt-2"><span className="tag">Code changes</span><ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-[12px]">{e.code_notes.map((n) => <li key={n.path} className="flex flex-col"><span className="mono text-[11px]"><span className="text-ink">{n.path}</span> <span className="text-green">+{n.added}</span> <span className="text-red">-{n.removed}</span></span><span className="text-text">{n.why}</span></li>)}</ul></div>}
+            {e.code_notes && e.code_notes.length > 0 && <div className="mt-2 border-t border-line-soft pt-2"><span className="tag">Code changes</span><ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-[13.5px]">{e.code_notes.map((n) => <li key={n.path} className="flex flex-col"><span className="mono text-[13px]"><span className="text-ink">{n.path}</span> <span className="text-green">+{n.added}</span> <span className="text-red">-{n.removed}</span></span><span className="text-text">{n.why}</span></li>)}</ul></div>}
           </div>
         </li>
       ))}

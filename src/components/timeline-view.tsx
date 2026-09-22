@@ -16,12 +16,12 @@ export function TimelineView() {
       <div className="desk-head">
         <div className="desk-head-row">
           <span className="desk-title">Gantt</span>
-          <span className="mono text-[12px] text-side-mut">{open.length} open · {running.length} live · {state.projects.length} projects</span>
+          <span className="mono text-[13.5px] text-side-mut">{open.length} open · {running.length} live · {state.projects.length} projects</span>
           <span className="ml-auto"><div className="seg desk-seg-ctl">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div></span>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <p className="mb-3 text-[12px] text-side-mut">One lane per open ticket, grouped by project. A bar is a session; the red line is now. Click a bar or a name to open the ticket.</p>
+        <p className="mb-3 text-[13.5px] text-side-mut">One lane per open ticket, grouped by project. A bar is a session; the red line is now. Click a bar or a name to open the ticket.</p>
         <Timeline tickets={state.tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={(id) => act(id, "stop")} grouped showAll />
       </div>
     </div>

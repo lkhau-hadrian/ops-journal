@@ -15,8 +15,8 @@ export function Changelog({ events, limit }: { events: ChangeEvent[]; limit?: nu
         return (
           <li key={c.id} className="border-t border-line-soft py-2 first:border-0">
             {newDay && <div className="lbl mb-1.5">{fmtDate(c.ts)}</div>}
-            <div className="text-[12.5px] leading-[1.45] text-text">{c.url ? <a href={c.url} target="_blank" className="hover:underline">{c.text}</a> : c.text}</div>
-            <div className="mono mt-0.5 flex gap-2 text-[10.5px] text-mut"><span className={`font-sans font-semibold uppercase tracking-[0.06em] ${TONE[c.kind] ?? "text-mut"}`}>{LABEL[c.kind]}</span><span>{fmtTime(c.ts)}</span>{c.kind === "commit" && c.ref && <span>{c.ref.slice(0, 7)}</span>}</div>
+            <div className="text-[14px] leading-[1.45] text-text">{c.url ? <a href={c.url} target="_blank" className="hover:underline">{c.text}</a> : c.text}</div>
+            <div className="mono mt-0.5 flex gap-2 text-[12px] text-mut"><span className={`font-sans font-semibold uppercase tracking-[0.06em] ${TONE[c.kind] ?? "text-mut"}`}>{LABEL[c.kind]}</span><span>{fmtTime(c.ts)}</span>{c.kind === "commit" && c.ref && <span>{c.ref.slice(0, 7)}</span>}</div>
           </li>
         );
       })}

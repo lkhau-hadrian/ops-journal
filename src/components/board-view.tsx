@@ -29,39 +29,39 @@ export function BoardView() {
   const today = new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Topbar left={<><span className="text-[15px] font-semibold">Today</span><span className="text-mut">{today}</span></>}
-        right={<span className="mono text-[11.5px] text-mut">{fmtDur(timeToday)} · {fmtK(tokensToday)} wt · {worked.length} ticket{worked.length === 1 ? "" : "s"}</span>} />
+      <Topbar left={<><span className="text-[17px] font-semibold">Today</span><span className="text-mut">{today}</span></>}
+        right={<span className="mono text-[13px] text-mut">{fmtDur(timeToday)} · {fmtK(tokensToday)} wt · {worked.length} ticket{worked.length === 1 ? "" : "s"}</span>} />
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-h-0 flex-col overflow-y-auto border-r border-line px-6 pb-8 pt-4">
           {/* Running now */}
           <div className="lbl mb-2">{running.length ? "Running now" : "Nothing running"}</div>
-          {running.length === 0 && <p className="m-0 mb-6 text-[13px] text-mut">Say <code>start ticket &lt;id&gt;</code> in any Claude terminal to open a segment.</p>}
+          {running.length === 0 && <p className="m-0 mb-6 text-[14.5px] text-mut">Say <code>start ticket &lt;id&gt;</code> in any Claude terminal to open a segment.</p>}
           {running.map((t) => { const seg = t.segments.find((s) => !s.ended_at)!; const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
             <div key={t.id} className="mb-6 border-l-2 pl-4" style={{ borderColor: p?.color ?? "var(--line)" }}>
               <div className="flex items-center gap-3">
-                <Link href={`/ticket/${t.id}`} className="text-[16px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[12px] font-normal text-mut">{t.id}</span>{t.title}</Link>
+                <Link href={`/ticket/${t.id}`} className="text-[18px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[13.5px] font-normal text-mut">{t.id}</span>{t.title}</Link>
                 <span className="live">LIVE</span>
-                <span className="mono ml-auto text-[11px] text-mut">{seg.git_branch ?? "—"} · {fmtDur(segDuration(seg, now))} · {fmtK(weighted(seg.usage ?? {}))} wt</span>
+                <span className="mono ml-auto text-[13px] text-mut">{seg.git_branch ?? "—"} · {fmtDur(segDuration(seg, now))} · {fmtK(weighted(seg.usage ?? {}))} wt</span>
                 <button onClick={() => act(t.id, "stop")} className="btn xs ink">■ Stop</button>
               </div>
-              <div className="mono mt-1 flex gap-3 text-[11px] text-mut">{p && <span>{p.name}</span>}{src && <a href={src.url} target="_blank" rel="noreferrer" className="hover:text-ink">{src.label} ↗</a>}<StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} /></div>
+              <div className="mono mt-1 flex gap-3 text-[13px] text-mut">{p && <span>{p.name}</span>}{src && <a href={src.url} target="_blank" rel="noreferrer" className="hover:text-ink">{src.label} ↗</a>}<StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} /></div>
               {t.star?.status === "final" && t.star.result
-                ? <p className="m-0 mt-2 max-w-[70ch] text-[13.5px] leading-[1.55] text-text">{firstTwo(t.star.result)}</p>
-                : t.where_we_are && <p className="m-0 mt-2 max-w-[70ch] text-[13.5px] leading-[1.55] text-text">{firstTwo(t.where_we_are)}</p>}
+                ? <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text">{firstTwo(t.star.result)}</p>
+                : t.where_we_are && <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text">{firstTwo(t.where_we_are)}</p>}
             </div>); })}
 
           {/* Today's entries, all tickets */}
           <div className="lbl mb-1 mt-2">Today&rsquo;s journal · {entries.length}</div>
-          {entries.length === 0 && <p className="m-0 text-[13px] text-mut">No entries yet today. The heartbeat writes one every ten minutes while a ticket runs.</p>}
+          {entries.length === 0 && <p className="m-0 text-[14.5px] text-mut">No entries yet today. The heartbeat writes one every ten minutes while a ticket runs.</p>}
           <div className="grid grid-cols-[60px_minmax(0,1fr)] gap-x-4">
             {entries.map((e) => { const p = projectOf[e.t.project_id ?? ""]; return (
               <div key={e.id} className="contents">
-                <div className="mono pt-[14px] text-right text-[11px] text-faint">{fmtTime(e.ts)}</div>
+                <div className="mono pt-[14px] text-right text-[13px] text-faint">{fmtTime(e.ts)}</div>
                 <div className="border-t border-line-soft py-3">
-                  <Link href={`/ticket/${e.t.id}`} className="mono mb-1 flex items-center gap-2 text-[10.5px] uppercase tracking-[0.07em] text-mut hover:text-ink"><span className="inline-block h-2 w-2" style={{ background: p?.color ?? "var(--line)" }} />{e.t.id} · {e.t.title}</Link>
-                  <Link href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[15px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline">{e.headline}</Link>
-                  <p className="m-0 mt-1 max-w-[68ch] text-[13px] leading-[1.55] text-text">{firstSentence(e.body)}</p>
-                  {(e.code_notes?.length ?? 0) > 0 && <div className="mono mt-1.5 text-[11px] text-mut">✎ {e.code_notes!.length} file{e.code_notes!.length === 1 ? "" : "s"} changed</div>}
+                  <Link href={`/ticket/${e.t.id}`} className="mono mb-1 flex items-center gap-2 text-[12px] uppercase tracking-[0.07em] text-mut hover:text-ink"><span className="inline-block h-2 w-2" style={{ background: p?.color ?? "var(--line)" }} />{e.t.id} · {e.t.title}</Link>
+                  <Link href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[17px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline">{e.headline}</Link>
+                  <p className="m-0 mt-1 max-w-[68ch] text-[14.5px] leading-[1.55] text-text">{firstSentence(e.body)}</p>
+                  {(e.code_notes?.length ?? 0) > 0 && <div className="mono mt-1.5 text-[13px] text-mut">✎ {e.code_notes!.length} file{e.code_notes!.length === 1 ? "" : "s"} changed</div>}
                 </div>
               </div>); })}
           </div>
@@ -71,21 +71,21 @@ export function BoardView() {
           <div className="border-b border-line px-[18px] py-3.5">
             <span className="lbl text-amber">Your moves</span>
             <div className="mt-2 flex flex-col gap-2.5">
-              {moves.length === 0 && <span className="text-[13px] text-mut">Nothing on you right now.</span>}
-              {moves.map((m) => <div key={m.t.id + m.text} className="flex gap-2.5"><button onClick={m.done} className="chk mt-[3px]" aria-label="done">✓</button><div className="min-w-0 text-[13px] leading-[1.45]"><Link href={`/ticket/${m.t.id}`} className="mono mr-1.5 text-[10.5px] text-mut hover:text-ink">{m.t.id}</Link>{firstSentence(m.text)}</div></div>)}
+              {moves.length === 0 && <span className="text-[14.5px] text-mut">Nothing on you right now.</span>}
+              {moves.map((m) => <div key={m.t.id + m.text} className="flex gap-2.5"><button onClick={m.done} className="chk mt-[3px]" aria-label="done">✓</button><div className="min-w-0 text-[14.5px] leading-[1.45]"><Link href={`/ticket/${m.t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{m.t.id}</Link>{firstSentence(m.text)}</div></div>)}
             </div>
-            {flagsN > 0 && <div className="mono mt-2.5 text-[11px] text-mut">{flagsN} thing{flagsN === 1 ? "" : "s"} to watch, on their tickets</div>}
+            {flagsN > 0 && <div className="mono mt-2.5 text-[13px] text-mut">{flagsN} thing{flagsN === 1 ? "" : "s"} to watch, on their tickets</div>}
           </div>
           <div className="border-b border-line px-[18px] py-3.5">
             <span className="lbl">Open tickets · {open.length}</span>
             <div className="mt-2 flex flex-col">
               {[...open].sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0) || (segsToday(b).length ? 1 : 0) - (segsToday(a).length ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => { const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
-                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[12.5px] first:border-t-0 hover:text-ink">
+                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[14px] first:border-t-0 hover:text-ink">
                   <span className={`h-2 w-2 shrink-0 ${isRunning(t) ? "bg-red pulse" : ""}`} style={isRunning(t) ? {} : { background: p?.color ?? "var(--line)" }} />
-                  <span className="mono text-[11px] text-mut">{t.id}</span>
+                  <span className="mono text-[13px] text-mut">{t.id}</span>
                   <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                  {src && <span className="mono shrink-0 text-[10.5px] text-faint">{src.label}</span>}
-                  <span className="mono shrink-0 text-[10px] uppercase tracking-wider text-faint">{loopStep(t)}</span>
+                  {src && <span className="mono shrink-0 text-[12px] text-faint">{src.label}</span>}
+                  <span className="mono shrink-0 text-[12px] uppercase tracking-wider text-faint">{loopStep(t)}</span>
                 </Link>); })}
             </div>
           </div>
@@ -93,16 +93,16 @@ export function BoardView() {
             <span className="lbl">Closed today · {closed.length}</span>
             <div className="mt-2 flex flex-col">
               {closed.map((t) => { const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
-                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[12.5px] text-mut first:border-t-0 hover:text-ink">
+                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[14px] text-mut first:border-t-0 hover:text-ink">
                   <span className="h-2 w-2 shrink-0 opacity-60" style={{ background: p?.color ?? "var(--line)" }} />
-                  <span className="mono text-[11px]">{t.id}</span>
+                  <span className="mono text-[13px]">{t.id}</span>
                   <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                  {src && <span className="mono shrink-0 text-[10.5px]">{src.label}</span>}
-                  <span className="mono shrink-0 text-[10.5px]">{t.closed_at ? fmtTime(t.closed_at) : ""}</span>
+                  {src && <span className="mono shrink-0 text-[12px]">{src.label}</span>}
+                  <span className="mono shrink-0 text-[12px]">{t.closed_at ? fmtTime(t.closed_at) : ""}</span>
                 </Link>); })}
             </div>
           </div>}
-          <div className="mt-auto px-[18px] py-2.5 text-[10.5px] text-faint"><Link href="/timeline" className="hover:text-ink">Timeline ›</Link> · <Link href="/project" className="hover:text-ink">Projects ›</Link></div>
+          <div className="mt-auto px-[18px] py-2.5 text-[12px] text-faint"><Link href="/timeline" className="hover:text-ink">Timeline ›</Link> · <Link href="/project" className="hover:text-ink">Projects ›</Link></div>
         </aside>
       </div>
     </div>

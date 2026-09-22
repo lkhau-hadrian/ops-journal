@@ -38,19 +38,19 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
       const buf: string[] = []; i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      blocks.push(<pre key={k++} className="mono m-0 overflow-x-auto border border-line-soft bg-soft px-3 py-2 text-[11.5px] leading-relaxed"><code className="bg-transparent p-0">{buf.join("\n")}</code></pre>);
+      blocks.push(<pre key={k++} className="mono m-0 overflow-x-auto border border-line-soft bg-soft px-3 py-2 text-[13px] leading-relaxed"><code className="bg-transparent p-0">{buf.join("\n")}</code></pre>);
       continue;
     }
     // heading
     const h = l.match(/^\s*(#{1,6})\s+(.*)$/);
-    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`${lvl <= 2 ? "text-[13.5px]" : "text-[12.5px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
+    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`${lvl <= 2 ? "text-[15px]" : "text-[14px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
     // table
     if (isTableRow(l) && i + 1 < lines.length && isSep(lines[i + 1])) {
       const cells = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const head = cells(l); i += 2;
       const rows: string[][] = [];
       while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
-      blocks.push(<table key={k++} className="t text-[12px]"><thead><tr>{head.map((c, j) => <th key={j}>{inline(c, k)}</th>)}</tr></thead><tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, k * 100 + ri)}</td>)}</tr>)}</tbody></table>);
+      blocks.push(<table key={k++} className="t text-[13.5px]"><thead><tr>{head.map((c, j) => <th key={j}>{inline(c, k)}</th>)}</tr></thead><tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, k * 100 + ri)}</td>)}</tr>)}</tbody></table>);
       continue;
     }
     // lists
@@ -70,5 +70,5 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
     blocks.push(<p key={k++} className="m-0">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j)}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
   }
-  return <div className={`flex flex-col gap-2.5 text-[13px] leading-relaxed text-text ${className}`}>{blocks}</div>;
+  return <div className={`flex flex-col gap-2.5 text-[14.5px] leading-relaxed text-text ${className}`}>{blocks}</div>;
 }
