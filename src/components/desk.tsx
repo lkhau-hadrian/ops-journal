@@ -5,43 +5,48 @@
 // cells and the last few lines said. A Gantt tab at the end shows every
 // ticket's segments on one axis. Graphite, like the sidebar, because this is
 // the part of the page that behaves like a console.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
-const nextAction = (t: Ticket) => t.waiting_on[0] ?? (t.where_we_are ? firstSentence(t.where_we_are) : "No next action recorded yet.");
 const DAY = 24 * 3600e3;
 
-export function DeskTabs({ tickets, current, projectOf, now, gantt, onGantt }: { tickets: Ticket[]; current: Ticket; projectOf: Record<string, Project>; now: number; gantt: boolean; onGantt: (v: boolean) => void }) {
-  const router = useRouter();
-  // Running tickets, plus the one being viewed if it is stopped, in id order.
-  const tabs = useMemo(() => { const set = new Map<string, Ticket>(); for (const t of tickets) if (isRunning(t)) set.set(t.id, t); set.set(current.id, current); return [...set.values()].sort((a, b) => a.id.localeCompare(b.id)); }, [tickets, current]);
+// This ticket alone on a clock axis. Sessions are bars, commits and PRs are
+// ticks, now is the red line. The range is the tightest that still shows every
+// session. The Gantt tab at the right edge opens every ticket's sessions.
+const RANGE_MS = { day: 24 * 3600e3, week: 7 * 24 * 3600e3, month: 30 * 24 * 3600e3 } as const;
+const laneRange = (t: Ticket, now: number): keyof typeof RANGE_MS => { const oldest = Math.min(...t.segments.map((s) => +new Date(s.started_at)), now); const age = now - oldest; return age <= DAY ? "day" : age <= 7 * DAY ? "week" : "month"; };
+
+export function DeskLane({ t, tickets, color, now, gantt, onGantt, onStop }: { t: Ticket; tickets: Ticket[]; color: string; now: number; gantt: boolean; onGantt: (v: boolean) => void; onStop: (id: string) => void }) {
+  const range = laneRange(t, now); const span = RANGE_MS[range]; const end = now + span * 0.04, start = end - span;
+  const pct = (x: number) => Math.max(0, Math.min(100, ((x - start) / span) * 100));
+  const step = range === "day" ? 3 * 3600e3 : range === "week" ? DAY : 5 * DAY;
+  const ticks: number[] = []; for (let x = Math.ceil(start / step) * step; x < end; x += step) ticks.push(x);
+  const label = (x: number) => range === "day" ? new Date(x).toLocaleTimeString("en-US", { hour: "numeric" }) : new Date(x).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const live = t.segments.find((s) => !s.ended_at);
+  const total = t.segments.reduce((a, s) => a + segDuration(s, now), 0);
   return (
-    <div className="desk-tabs">
-      {tabs.map((t) => {
-        const p = projectOf[t.project_id ?? ""]; const color = p?.color ?? "#6b7280";
-        const live = t.segments.find((s) => !s.ended_at); const last = live ?? [...t.segments].sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-        const today = t.segments.filter((s) => +new Date(s.ended_at ?? now) >= now - DAY).reduce((a, s) => a + segDuration(s, now), 0);
-        const pct = Math.max(4, Math.min(100, (today / (8 * 3600e3)) * 100)); // an 8h workday fills the bar
-        const on = !gantt && t.id === current.id;
-        return (
-          <button key={t.id} onClick={() => { onGantt(false); if (t.id !== current.id) router.push(`/ticket/${t.id}`); }} className={`desk-tab ${on ? "on" : ""}`} style={{ "--tab-color": color } as React.CSSProperties}>
-            <div className="desk-tab-title"><span className="desk-dot" style={{ background: color }} /><span className="mono desk-id">{t.id}</span><span className="truncate">{t.title}</span>{live && <span className="desk-live" title="a terminal is on this ticket" />}</div>
-            <div className="desk-tab-next">{nextAction(t)}</div>
-            <div className="desk-tab-time">
-              <span className="desk-bar"><span style={{ width: `${pct}%`, background: color }} /></span>
-              <span className="mono">{today > 0 ? fmtDur(today) : "—"}{live ? "" : last ? ` · stopped ${fmtTime(last.ended_at ?? last.started_at)}` : ""}</span>
-            </div>
-          </button>
-        );
-      })}
-      <button onClick={() => onGantt(true)} className={`desk-tab desk-tab-gantt ${gantt ? "on" : ""}`} style={{ "--tab-color": "var(--side-ink)" } as React.CSSProperties}>
-        <div className="desk-tab-title"><span className="mono desk-id">▤</span><span>Gantt</span></div>
-        <div className="desk-tab-next">Every ticket&apos;s sessions on one axis.</div>
-        <div className="desk-tab-time"><span className="mono">{tickets.filter(isRunning).length} live · {tickets.filter((t) => t.status === "open").length} open</span></div>
+    <div className="desk-lane-wrap">
+      <button onClick={() => onGantt(false)} className={`desk-lane ${gantt ? "" : "on"}`}>
+        <div className="desk-lane-axis">{ticks.map((x) => <span key={x} className="mono" style={{ left: `${pct(x)}%` }}>{label(x)}</span>)}</div>
+        <div className="desk-lane-track">
+          {ticks.map((x) => <i key={x} className="desk-grid" style={{ left: `${pct(x)}%` }} />)}
+          <i className="desk-now" style={{ left: `${pct(now)}%` }} />
+          {t.segments.map((s) => { const a = +new Date(s.started_at), b = s.ended_at ? +new Date(s.ended_at) : now; if (b < start) return null; return (
+            <span key={s.id} className={`desk-seg ${s.ended_at ? "" : "live"}`} title={`${fmtTime(s.started_at)} → ${s.ended_at ? fmtTime(s.ended_at) : "now"} · ${fmtDur(segDuration(s, now))}${s.commits.length ? ` · ${s.commits.length} commit${s.commits.length === 1 ? "" : "s"}` : ""}`} style={{ left: `${pct(a)}%`, width: `${Math.max(pct(b) - pct(a), 0.6)}%`, background: color }}>
+              {!s.ended_at && <b onClick={(e) => { e.stopPropagation(); onStop(t.id); }} title="stop this ticket">■</b>}
+            </span>); })}
+          {t.changelog.filter((c) => +new Date(c.ts) >= start && (c.kind === "commit" || c.kind.startsWith("pr"))).map((c) => <i key={c.id} className={`desk-tick ${c.kind.startsWith("pr") ? "pr" : ""}`} title={`${c.kind}: ${c.text}`} style={{ left: `${pct(+new Date(c.ts))}%` }} />)}
+        </div>
+        <div className="desk-lane-meta mono"><span>{t.segments.length} session{t.segments.length === 1 ? "" : "s"}</span><span>{fmtDur(total)}</span>{live ? <span className="desk-live-word">live</span> : t.segments.length ? <span>stopped {fmtTime(t.segments.map((s) => s.ended_at!).filter(Boolean).sort().at(-1) ?? t.segments[0].started_at)}</span> : <span>not started</span>}</div>
+      </button>
+      <button onClick={() => onGantt(true)} className={`desk-gantt-tab ${gantt ? "on" : ""}`}>
+        <span className="desk-gantt-name">▤ Gantt</span>
+        <span className="desk-gantt-sub">every ticket</span>
+        <span className="mono desk-gantt-n">{tickets.filter(isRunning).length} live · {tickets.filter((x) => x.status === "open").length} open</span>
       </button>
     </div>
   );
@@ -104,14 +109,21 @@ function DeskFacts({ t }: { t: Ticket }) {
 
 export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onOpenThread: () => void }) {
   const [lines, setLines] = useState<{ ts: string; role: "you" | "claude"; text: string }[] | null>(null);
-  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=12`, { cache: "no-store" }); if (r.ok && on) setLines((await r.json()).lines); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  const feed = useRef<HTMLDivElement>(null);
+  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=14`, { cache: "no-store" }); if (r.ok && on) setLines((await r.json()).lines); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  // Newest at the bottom, like any messages app: open scrolled to the end.
+  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines]);
   return (
     <div className="desk-said">
       <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[11px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
-      <div className="mt-2 flex flex-col">
+      <div ref={feed} className="desk-said-feed">
         {lines === null && <span className="text-[12.5px] text-side-mut">reading…</span>}
         {lines && lines.length === 0 && <span className="text-[12.5px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
-        {lines?.map((l, i) => <div key={`${l.ts}-${i}`} className={`desk-msg ${l.role}`}><span className="mono desk-who">{l.role}{l.role === "you" ? ` ${fmtTime(l.ts)}` : ""}</span>{l.text}</div>)}
+        {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
+          <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
+            {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
+            <span className={`desk-bub ${l.role}`}>{l.text}</span>
+          </div>); })}
       </div>
     </div>
   );

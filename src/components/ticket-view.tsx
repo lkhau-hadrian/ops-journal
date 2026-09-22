@@ -4,9 +4,9 @@
 // is folded shut with a count. Detail is one click away, never on screen uninvited.
 import { useState } from "react";
 import { useOps } from "./ops-provider";
-import { Topbar, StagePill, Pill } from "./bits";
+import { StagePill } from "./bits";
 import { Stream } from "./stream";
-import { DeskGantt, DeskLastSaid, DeskStory, DeskTabs } from "./desk";
+import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
 import { loopStep } from "@/lib/loop";
 import { sourceLink } from "@/lib/source";
 
@@ -36,23 +36,31 @@ export function TicketView({ id }: { id: string }) {
   const live = t.segments.find((s) => !s.ended_at);
   const src = sourceLink(t);
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <Topbar
-        left={<><span className="mono text-[12px] text-mut">{t.id}</span><span className="truncate text-[15px] font-semibold">{t.title}</span><StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />{running && <span className="live">LIVE</span>}</>}
-        right={<>{running && <button onClick={() => act(t.id, "stop")} className="btn ink">■ Stop</button>}{t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn">Reopen</button>}</>} />
-      <div className="flex shrink-0 items-center gap-x-4 border-b border-line px-6 py-2 text-[12.5px] text-mut">
-        {p ? <a href={`/project/${p.id}`} className="flex shrink-0 items-center gap-1.5 font-semibold text-ink hover:underline"><span className="inline-block h-[9px] w-[9px]" style={{ background: p.color }} />{p.name}</a> : <span className="shrink-0">no project</span>}
-        {src
-          ? <a href={src.url} target="_blank" rel="noreferrer" className="mono flex shrink-0 items-center gap-1.5 border border-line px-2 py-px text-[11.5px] hover:border-ink" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="font-medium text-ink">{src.label}</span><span className="text-faint">↗</span></a>
-          : <span className="mono shrink-0 text-[11.5px]">{t.source === "self" ? "created here" : t.source}</span>}
-        {t.priority && <Pill>{t.priority}</Pill>}
-        <span className="mono shrink-0 text-[11.5px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
-        {live && <span className="mono shrink-0 text-[11.5px]">running {fmtDur(segDuration(live, now))}</span>}
-        <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
+    <div className="desk-page flex h-full min-h-0 flex-col">
+      <div className="desk-head">
+        <div className="desk-head-row">
+          <span className="mono desk-id">{t.id}</span>
+          <span className="desk-title truncate">{t.title}</span>
+          <StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />
+          {running && <span className="live">LIVE</span>}
+          <span className="ml-auto flex items-center gap-2">
+            {running && <button onClick={() => act(t.id, "stop")} className="btn desk-btn strong">■ Stop</button>}
+            {t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn desk-btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn desk-btn">Reopen</button>}
+          </span>
+        </div>
+        <div className="desk-head-row meta">
+          {p ? <a href={`/project/${p.id}`} className="flex shrink-0 items-center gap-1.5 font-semibold text-side-ink hover:underline"><span className="inline-block h-[9px] w-[9px]" style={{ background: p.color }} />{p.name}</a> : <span className="shrink-0">no project</span>}
+          {src
+            ? <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>
+            : <span className="mono shrink-0 text-[11.5px]">{t.source === "self" ? "created here" : t.source}</span>}
+          {t.priority && <span className="pill desk-pill">{t.priority}</span>}
+          <span className="mono shrink-0 text-[11.5px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
+          {live && <span className="mono shrink-0 text-[11.5px]">running {fmtDur(segDuration(live, now))}</span>}
+          <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
+        </div>
       </div>
-
-      {/* The desk strip: one tab per running ticket with its next action and today's time; a Gantt tab at the end. */}
-      <DeskTabs tickets={state.tickets} current={t} projectOf={projectOf} now={now} gantt={gantt} onGantt={setGantt} />
+      {/* This ticket's sessions on a clock axis; the Gantt tab at the right edge opens every ticket. */}
+      <DeskLane t={t} tickets={state.tickets} color={p?.color ?? "#6b7280"} now={now} gantt={gantt} onGantt={setGantt} onStop={(id) => act(id, "stop")} />
 
       {gantt ? <DeskGantt tickets={state.tickets} projectOf={projectOf} now={now} onStop={(id) => act(id, "stop")} /> :
       <div className="grid min-h-0 flex-1 grid-cols-1">
