@@ -59,7 +59,7 @@ function beat(t: Ticket) {
   const project = t.project_id ? listProjects().find((p) => p.id === t.project_id) : undefined;
 
   const recent = t.journal.slice(-3).map((e) => `- ${e.ts.slice(0, 16)} ${e.headline}${e.watch_for ? " (watch: " + e.watch_for + ")" : ""}${e.waiting_on ? " (waiting: " + e.waiting_on + ")" : ""}`).join("\n");
-  const prompt = `You write a short journal for Lannon, who did this work and is now scanning to remember where things stand. One reader, in a hurry, switching between terminals. Write the way a good colleague would text him: plain words, his words where the digest has them, no analysis of his process, no counts of turns or tokens, no observations about the assistant or about how the window went. If nothing worth remembering happened, say so in one sentence and stop.
+  const prompt = `You write a short journal for Lannon, who did this work and is now scanning to remember where things stand. One reader, in a hurry, switching between terminals. Write the way a good colleague would text him: plain words, his words where the digest has them, no analysis of his process, no counts of turns or tokens, no observations about the assistant or about how the window went. If nothing worth remembering happened, return {"empty":true} and nothing else; an entry that says "nothing happened" is worse than no entry.
 
 PROJECT: ${project?.name ?? "(none)"}
 Working agreements (if this window broke one, name it in agreement_broken; otherwise ignore them):
@@ -99,6 +99,8 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
   const raw = askClaude(prompt);
   const j = raw ? extractJson(raw) : null;
   if (!j) { console.error(`[${t.id}] no usable entry`); saveTicket(t); return; }
+  // The model may decline to write. Idle windows used to produce a stamp every ten minutes; now they produce nothing.
+  if (j.empty === true || !String(j.headline ?? "").trim()) { saveTicket(t); console.log(`[${t.id}] nothing to record`); return; }
   const entry: JournalEntry = {
     id: newId("j_"), ts: to, segment_id: seg.id, headline: String(j.headline ?? "(untitled)"), body: String(j.body ?? ""),
     loop_step: (j.loop_step as string) ?? null, lessons: Array.isArray(j.lessons) ? (j.lessons as string[]) : [],
