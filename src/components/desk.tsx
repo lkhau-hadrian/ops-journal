@@ -5,9 +5,10 @@
 // cells and the last few lines said. A Gantt tab at the end shows every
 // ticket's segments on one axis. Graphite, like the sidebar, because this is
 // the part of the page that behaves like a console.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Project, Ticket } from "@/lib/types";
+import type { LoopStep, Project, Ticket } from "@/lib/types";
+import { loopStep } from "@/lib/loop";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
@@ -70,30 +71,74 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
   );
 }
 
+// The story as a page, not a grid. Two ways in: a two-second skim (the violet
+// phrases per field) and a one-minute read (the prose). One reading column,
+// labels in the margin, each field the height of its own text. Task leads in
+// headline weight because it is the sentence you would say in a meeting; Result
+// follows; Situation and Action are the story so far. The amber band on top
+// holds what is on you, the loop-step rail, and the facts, so the story ends
+// on Result, not on numbers.
+const STEPS: LoopStep[] = ["ticket", "branch", "work", "commit", "PR", "review", "merge"];
+const marks = (s: string) => Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]);
+
 export function DeskStory({ t }: { t: Ticket }) {
   const s = t.star; const where = t.where_we_are ?? "";
   const onYou = t.waiting_on[0] ?? null;
-  const cells: [string, string | null][] = [["Situation", s?.situation ?? null], ["Task", s?.task ?? null], ["Action", s?.action ?? null], ["Result", s?.result ?? (where ? firstSentence(where) : null)]];
+  const [skim, setSkim] = useState(false);
+  useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
+  const toggle = (v: boolean) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} };
+  const fields: { k: string; v: string | null; lead?: boolean; empty: string }[] = [
+    { k: "Task", v: s?.task ?? null, lead: true, empty: `No story yet. Write it with ops star ${t.id}.` },
+    { k: "Result", v: s?.result ?? (where ? firstSentence(where) : null), empty: "Not yet." },
+    { k: "Situation", v: s?.situation ?? null, empty: "—" },
+    { k: "Action", v: s?.action ?? null, empty: "—" },
+  ];
   return (
     <div className="desk-story">
-      <div className="desk-cell wide">
-        <span className="lbl">{onYou ? "On you" : "Where we are"}</span>
-        <p><Scannable text={onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.")} /></p>
-      </div>
-      {cells.map(([k, v]) => (
-        <div key={k} className={`desk-cell ${k === "Result" ? "result" : ""}`}>
-          <span className="lbl">{k}</span>
-          <p className={v ? "" : "empty"}>{v ? <Scannable text={v} /> : (k === "Result" ? "Not yet." : `No story yet. Write it with ops star ${t.id}.`)}</p>
+      <div className="desk-band">
+        <div className="desk-band-main">
+          <span className="lbl">{onYou ? "On you" : "Where we are"}</span>
+          <p><Scannable text={onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.")} /></p>
         </div>
-      ))}
-      <DeskFacts t={t} />
+        <div className="desk-band-side">
+          <LoopRail t={t} />
+          <DeskFacts t={t} />
+        </div>
+      </div>
+      <div className="desk-page-head">
+        <span className="lbl">The story</span>
+        <div className="seg desk-seg-ctl"><button onClick={() => toggle(true)} className={skim ? "on" : ""}>Skim</button><button onClick={() => toggle(false)} className={skim ? "" : "on"}>Read</button></div>
+      </div>
+      <dl className="desk-fields">
+        {fields.map(({ k, v, lead, empty }) => { const ms = v ? marks(v) : []; return (
+          <Fragment key={k}>
+            <dt className="lbl">{k}</dt>
+            <dd className={`${lead ? "lead" : ""} ${v ? "" : "empty"}`}>
+              {!v && <p>{empty}</p>}
+              {v && skim && (ms.length ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className="desk-skim-none"><Scannable text={firstSentence(v)} /></p>)}
+              {v && !skim && <p><Scannable text={v} /></p>}
+            </dd>
+          </Fragment>); })}
+      </dl>
     </div>
   );
 }
 
-// The few facts worth keeping from the old rail, as one quiet line: sessions,
-// time, commits, PRs with their state. Everything else is in the store and
-// the Gantt.
+// ticket → branch → work → commit → PR → review → merge, current step lit.
+// Derived from git and gh state through loopStep; never stored.
+function LoopRail({ t }: { t: Ticket }) {
+  // A closed ticket lights the whole rail green; "done" (closed without a merge) too, since the loop ended by decision.
+  const step = loopStep(t); const closed = t.status === "closed";
+  const at = STEPS.indexOf(step);
+  return (
+    <ol className={`desk-rail ${closed ? "done" : ""}`} aria-label={`loop step: ${step}`} title={closed ? `closed · ${step}` : `loop step: ${step}`}>
+      {STEPS.map((x, i) => <li key={x} className={closed ? "past" : i < at ? "past" : i === at ? "now" : ""}><i /><span>{x}</span></li>)}
+    </ol>
+  );
+}
+
+// The few facts worth keeping, as one quiet line beside the rail: sessions,
+// time, commits, PRs with their state, the source link.
 function DeskFacts({ t }: { t: Ticket }) {
   const commits = t.segments.reduce((a, s) => a + s.commits.length, 0);
   const time = t.segments.reduce((a, s) => a + segDuration(s), 0);
