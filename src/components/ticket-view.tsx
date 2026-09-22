@@ -38,8 +38,10 @@ export function TicketView({ id }: { id: string }) {
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
   const src = sourceLink(t);
+  // The desk wears its project's colour: every emphasised phrase and accent derives from --proj (see globals.css). No project → the default violet.
+  const hue = p?.color ? ({ "--proj": p.color } as React.CSSProperties) : undefined;
   return (
-    <div className="desk-page flex h-full min-h-0 flex-col">
+    <div className="desk-page flex h-full min-h-0 flex-col" style={hue}>
       <div className="desk-head">
         <div className="desk-head-row">
           <span className="mono desk-id">{t.id}</span>

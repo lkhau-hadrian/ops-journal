@@ -65,7 +65,7 @@ export function Sidebar() {
         {groups.map((g) => {
           const key = g.project?.id ?? "__none";
           return (
-            <div key={key} onDragOver={(e) => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)} onDrop={drop(g.project?.id ?? null)} className={`sb-group ${over === key ? "over" : ""}`}>
+            <div key={key} onDragOver={(e) => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)} onDrop={drop(g.project?.id ?? null)} className={`sb-group ${over === key ? "over" : ""}`} style={g.project?.color ? ({ "--proj": g.project.color } as React.CSSProperties) : undefined}>
               <div className="sb-group-head">
                 <span className="sb-sq" style={{ background: g.project?.color ?? "transparent", borderColor: g.project ? g.project.color : "var(--side-mut)" }} />
                 {g.project ? <Link href={`/project/${g.project.id}`} className="sb-group-name">{g.project.name}</Link> : <span className="sb-group-name">unassigned</span>}

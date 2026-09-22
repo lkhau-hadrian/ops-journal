@@ -177,7 +177,16 @@
 @media (max-width: 900px) { .gantt-axis, .gantt-axis.grouped { margin-left: 200px; margin-right: 0; } .gantt-label, .gantt-label.grouped { width: 200px; } .gantt-meta { display: none; } }
 @media (prefers-reduced-motion: reduce) { .gantt-seg.live { animation: none; } }
 
-.desk-page { background: var(--side); color: var(--side-ink); }
+/* The desk wears its project's colour. The ticket view sets --proj from the
+   project record; everything emphasised on the desk derives from it in two
+   intensities: key (titles, marks, labels) lifted so it reads on graphite, and
+   term (bold inside a sentence) quieter, so the two stay one family. A ticket
+   with no project keeps the violet the rest of the app uses. */
+.desk-page { background: var(--side); color: var(--side-ink);
+  --proj: #7c3aed;
+  --proj-key: color-mix(in oklab, var(--proj) 62%, white);
+  --proj-term: color-mix(in oklab, var(--proj) 45%, #d7dbe0);
+  --proj-line: color-mix(in oklab, var(--proj) 55%, var(--side-card)); }
 .desk-head { background: var(--side); border-bottom: 1px solid var(--side-line); padding: 0 20px; }
 .desk-head-row { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .desk-head-row.meta { min-height: 38px; gap: 16px; border-top: 1px solid var(--side-line); font-size: 14px; color: var(--side-mut); }
@@ -206,7 +215,7 @@
 .desk-seg b { position: absolute; right: -1px; top: -6px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; background: var(--side-ink); color: var(--side); border: 1px solid var(--side); cursor: pointer; }
 .desk-seg b:hover { background: var(--red); color: #fff; }
 .desk-tick { position: absolute; top: 0; height: 7px; width: 1px; background: var(--side-ink); transform: translateX(-50%); }
-.desk-tick.pr { width: 2px; background: var(--violet); }
+.desk-tick.pr { width: 2px; background: var(--proj-key); }
 .desk-lane-meta { margin-top: 6px; display: flex; gap: 14px; font-size: 12px; color: var(--side-mut); }
 .desk-live-word { color: var(--red); font-weight: 600; }
 .desk-gantt-tab { flex: 0 0 auto; min-width: 140px; display: flex; flex-direction: column; justify-content: center; gap: 3px; text-align: left; background: none; border: 0; border-left: 1px solid var(--side-line); padding: 10px 18px; color: var(--side-mut); cursor: pointer; position: relative; }
@@ -220,16 +229,16 @@
    the height of its own text. The amber band on top: what is on you, the
    loop rail, the facts. */
 .desk-story { display: flex; flex-direction: column; padding: 18px 24px 22px; background: var(--side); color: var(--side-ink); border-bottom: 1px solid var(--side-line); }
-.desk-band { display: flex; flex-direction: column; gap: 12px; padding: 13px 16px 12px; border: 1px solid var(--amber); background: var(--side-card); }
+.desk-band { display: flex; flex-direction: column; gap: 12px; padding: 13px 16px 12px; border: 1px solid var(--proj-line); background: var(--side-card); }
 .desk-band-main { min-width: 0; }
-.desk-band-main .lbl { color: var(--amber); }
+.desk-band-main .lbl { color: var(--proj-key); }
 .desk-band-main p { margin: 5px 0 0; font-size: 17px; line-height: 1.5; color: var(--side-ink); }
 .desk-band-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-top: 10px; border-top: 1px solid var(--side-card-line); }
 .desk-rail { display: flex; margin: 0; padding: 0; list-style: none; }
 .desk-rail li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-card-line); }
 .desk-rail li i { display: block; width: 100%; height: 3px; background: var(--side-card-line); }
 .desk-rail li.past { color: var(--side-mut); } .desk-rail li.past i { background: var(--side-mut); }
-.desk-rail li.now { color: var(--side-ink); font-weight: 700; } .desk-rail li.now i { background: var(--amber); height: 4px; margin-top: -1px; }
+.desk-rail li.now { color: var(--side-ink); font-weight: 700; } .desk-rail li.now i { background: var(--proj-key); height: 4px; margin-top: -1px; }
 .desk-rail.done li { color: var(--side-mut); } .desk-rail.done li i { background: var(--green); }
 .desk-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--side-mut); }
 .desk-facts b { color: var(--side-ink); font-weight: 600; }
@@ -246,7 +255,7 @@
 .desk-fields dd.lead .sc-key { font-weight: 600; }
 .desk-fields dd.empty p { color: var(--side-mut); font-style: italic; font-weight: 400; font-size: 15px; }
 .desk-skim { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px 10px; }
-.desk-skim li { font-size: 15px; line-height: 1.4; color: #d8b4fe; font-weight: 500; }
+.desk-skim li { font-size: 15px; line-height: 1.4; color: var(--proj-key); font-weight: 500; }
 .desk-skim li:not(:last-child)::after { content: "·"; margin-left: 10px; color: var(--side-card-line); }
 .desk-fields dd.lead .desk-skim li { font-size: 17px; font-weight: 600; }
 .desk-skim-none { color: var(--side-mut) !important; }
@@ -274,7 +283,11 @@
 .sc-key { background: none; color: var(--violet); font-weight: 600; }
 .sc-anchor { font-family: var(--font-mono); font-size: 0.92em; color: var(--ink); background: var(--soft); padding: 0 4px; border-radius: 3px; }
 /* On graphite (sidebar, desk, thread, gantt) the same two layers in the console palette. */
-.sb .sc-key, .desk-page .sc-key, .gantt .sc-key { color: #d8b4fe; font-weight: 500; }
+.gantt .sc-key { color: #d8b4fe; font-weight: 500; }
+/* Sidebar groups know their project, so their title marks wear its colour too; the unassigned group keeps violet. */
+.sb-group { --proj: #7c3aed; --proj-key: color-mix(in oklab, var(--proj) 62%, white); }
+.sb .sc-key { color: var(--proj-key); font-weight: 500; }
+.desk-page .sc-key { color: var(--proj-key); font-weight: 500; }
 .sb .sc-anchor, .desk-page .sc-anchor, .gantt .sc-anchor { color: var(--side-ink); background: rgba(255,255,255,.05); }
 .desk-bub.you .sc-anchor { color: #fff; background: rgba(255,255,255,.10); }
 .desk-bub { text-align: left; cursor: pointer; font: inherit; }
@@ -302,7 +315,7 @@
 /* The excerpt grid: section titles in the margin, body beside. */
 .desk-x-doc { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 22px; row-gap: 0; }
 .desk-x-lead { grid-column: 1 / -1; padding-bottom: 10px; }
-.desk-x-lbl { padding: 11px 0 10px; border-top: 1px solid var(--side-line); font-size: 14.5px; line-height: 1.5; font-weight: 600; color: #d8b4fe; }
+.desk-x-lbl { padding: 11px 0 10px; border-top: 1px solid var(--side-line); font-size: 14.5px; line-height: 1.5; font-weight: 600; color: var(--proj-key); }
 .desk-x-sec { padding: 11px 0 10px; border-top: 1px solid var(--side-line); min-width: 0; }
 .desk-x-sec:empty { padding: 0; }
 .desk-x-earlier { font-size: 13px; color: var(--side-mut); border-left: 2px solid var(--side-card-line); padding-left: 8px; }
@@ -323,10 +336,10 @@
 /* Two tiers of bold in a rendered reply, on graphite. A bold run that opens a
    paragraph is a title for what follows and reads violet, like the digest above
    it. Bold inside a sentence or a bullet is a term and reads green. */
-.desk-x .md-key, .desk-thread .md-key { color: #d8b4fe; font-weight: 600; }
-.desk-x .md-term, .desk-thread .md-term { color: #6ee7b7; font-weight: 600; }
+.desk-x .md-key, .desk-thread .md-key { color: var(--proj-key); font-weight: 600; }
+.desk-x .md-term, .desk-thread .md-term { color: var(--proj-term); font-weight: 600; }
 /* A real heading in a reply is a title too: same violet as a bold lead-in. Sits after the text-ink remap so it wins. */
-.desk-x .md-h, .desk-thread .md-h { color: #d8b4fe; }
+.desk-x .md-h, .desk-thread .md-h { color: var(--proj-key); }
 .desk-x .t th { color: var(--side-mut); } .desk-x .t td { border-color: var(--side-line); }
 @media (max-width: 900px) { .desk-fields { grid-template-columns: 1fr; } .desk-fields dt { padding-bottom: 4px; } .desk-fields dd { border-top: 0; padding-top: 0; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
 
