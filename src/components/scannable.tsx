@@ -10,7 +10,9 @@ const ANCHOR = /(\b(?:[a-z-]+#|#)\d{2,6}\b|\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b|\b0\d{
 // Writers mark the two or three phrases that carry a paragraph's meaning with
 // **bold**. Those become the brightest thing in the block; anchors and names
 // are the quieter second layer. The eye lands on the bold first, then the ids.
-export function Scannable({ text }: { text: string }) {
+export function Scannable({ text, plain = false }: { text: string; plain?: boolean }) {
+  // Your own words carry no marks: you wrote them, you do not need to be told where to look.
+  if (plain) return <ScannablePlain text={text.replace(/\*\*/g, "")} />;
   if (text.includes("**")) {
     const segs = text.split(/\*\*([^*]+)\*\*/g);
     return <>{segs.map((seg, i) => i % 2 === 1 ? <mark key={i} className="sc-key">{seg}</mark> : <ScannablePlain key={i} text={seg} />)}</>;

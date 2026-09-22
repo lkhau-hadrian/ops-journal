@@ -22,7 +22,7 @@ Rules:
 - Write in first person as the sender. For "you" messages, speak as the person who typed them ("Asked for the nexus issues in my sidebar"). For "claude" messages, speak as Claude ("Pulled your four nexus issues in as tickets; typecheck is clean").
 - Keep the ticket ids, numbers, file names, and decisions that matter. Drop the rest.
 - Say what happened or what was asked, not how it felt.
-- EVERY preview has exactly one phrase wrapped in **double asterisks**: the verb and outcome ("**Pulled your four nexus issues** in as tickets", "typecheck **is clean**", "**Lint passed**", "**Blocked on Sean** for the scope"). Short lines are not exempt: "**Typecheck passed.**", "**Diff is now clean.**". Never the whole line when the line is longer than the phrase.
+- EVERY "claude" preview has exactly one phrase wrapped in **double asterisks**; "you" previews get NO marks, ever: the verb and outcome ("**Pulled your four nexus issues** in as tickets", "typecheck **is clean**", "**Lint passed**", "**Blocked on Sean** for the scope"). Short lines are not exempt: "**Typecheck passed.**", "**Diff is now clean.**". Never the whole line when the line is longer than the phrase.
 - Return strict JSON only: {"<id>": "<preview>", ...} with exactly one key per message id given. Nothing else.`;
 
 function previewsFor(turns: Turn[]): Record<string, string> {
