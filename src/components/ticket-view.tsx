@@ -7,6 +7,7 @@ import { useOps } from "./ops-provider";
 import { StagePill } from "./bits";
 import { Stream } from "./stream";
 import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
+import { TurnPanel } from "./turn-panel";
 import { loopStep } from "@/lib/loop";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
@@ -32,6 +33,7 @@ export function TicketView({ id }: { id: string }) {
   const t = state.tickets.find((x) => x.id === id);
   const [gantt, setGantt] = useState(false);
   const [thread, setThread] = useState(false);
+  const [sel, setSel] = useState<string | null>(null); // turn open in full under the story
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
@@ -69,8 +71,12 @@ export function TicketView({ id }: { id: string }) {
           {thread
             ? <div className="desk-thread flex min-h-0 flex-1 flex-col"><div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[13px] text-side-mut hover:text-side-ink">◂ back to the desk</button><span className="lbl text-side-mut">Full thread</span></div><Stream ticket={t} /></div>
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
-                <div className="min-h-0 overflow-y-auto bg-side"><DeskStory t={t} /></div>
-                <DeskLastSaid ticketId={t.id} onOpenThread={() => setThread(true)} />
+                {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
+                <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
+                  <div className={sel ? "shrink-0" : ""}><DeskStory t={t} /></div>
+                  {sel && <TurnPanel ticketId={t.id} sel={sel} onSelect={setSel} onClose={() => setSel(null)} />}
+                </div>
+                <DeskLastSaid ticketId={t.id} sel={sel} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
         </div>
       </div>}

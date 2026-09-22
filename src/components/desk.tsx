@@ -109,8 +109,10 @@ function DeskFacts({ t }: { t: Ticket }) {
   );
 }
 
-export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onOpenThread: () => void }) {
-  const [lines, setLines] = useState<{ ts: string; role: "you" | "claude"; text: string }[] | null>(null);
+// Tap a bubble and that one turn opens in full under the story cells; the bubble
+// stays outlined while it is open. `sel` is the turn id, shared with the panel.
+export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticketId: string; sel: string | null; onSelect: (id: string) => void; onOpenThread: () => void }) {
+  const [lines, setLines] = useState<{ id: string; ts: string; role: "you" | "claude"; text: string }[] | null>(null);
   const feed = useRef<HTMLDivElement>(null);
   useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=14`, { cache: "no-store" }); if (r.ok && on) setLines((await r.json()).lines); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
   // Newest at the bottom, like any messages app: open scrolled to the end.
@@ -124,7 +126,7 @@ export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onO
         {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
           <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
             {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
-            <span className={`desk-bub ${l.role}`}><Scannable text={l.text} plain={l.role === "you"} /></span>
+            <button onClick={() => onSelect(l.id)} className={`desk-bub ${l.role} ${sel === l.id ? "on" : ""}`} aria-label="open in full"><Scannable text={l.text} plain={l.role === "you"} /></button>
           </div>); })}
       </div>
     </div>

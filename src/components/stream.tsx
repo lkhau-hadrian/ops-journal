@@ -23,8 +23,8 @@ type Filter = "All" | "Journal" | "Code" | "Talk";
 
 const wt = (u: Turn["usage"]) => (u ? u.input + u.output * 5 + u.cache_write * 1.25 + u.cache_read * 0.1 : 0);
 const plain = (s: string) => s.replace(/```[\s\S]*?```/g, " [code] ").replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1").replace(/^\s*[-*•]\s+/gm, "").replace(/^\s*\d+[.)]\s+/gm, "").replace(/^\s*\|.*\|\s*$/gm, "").replace(/\s+/g, " ").trim();
-const oneLine = (s: string, n = 170) => { const t = plain(s); const m = t.match(/^[^.!?]*[.!?]/); const x = m ? m[0] : t; return x.length > n ? x.slice(0, n - 1) + "…" : x; };
-const stripImg = (s: string) => s.replace(/\[Image #\d+\]\s*-?\s*/g, "").trim();
+export const oneLine = (s: string, n = 170) => { const t = plain(s); const m = t.match(/^[^.!?]*[.!?]/); const x = m ? m[0] : t; return x.length > n ? x.slice(0, n - 1) + "…" : x; };
+export const stripImg = (s: string) => s.replace(/\[Image #\d+\]\s*-?\s*/g, "").trim();
 
 export function Stream({ ticket: t }: { ticket: Ticket }) {
   const [segs, setSegs] = useState<Seg[] | null>(null);
@@ -200,7 +200,7 @@ function Clip({ k, v, tone = "", italic = false }: { k: string; v: string; tone?
 }
 
 // Files a turn (or a run of work) touched, each expandable to its diff since segment start.
-function Files({ ticketId, segId, files }: { ticketId: string; segId: string; files: string[] }) {
+export function Files({ ticketId, segId, files }: { ticketId: string; segId: string; files: string[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<Record<string, { status: string; added: number; removed: number; patch: string }>>({});
   const toggle = async (p: string) => {

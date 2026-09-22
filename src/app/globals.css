@@ -230,7 +230,7 @@
 .desk-facts a:hover { color: var(--side-ink); }
 .desk-said { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; background: var(--side); color: var(--side-ink); border-left: 1px solid var(--side-line); }
 .desk-said .lbl { color: var(--side-mut); }
-.desk-said-feed { margin-top: 10px; min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
+.desk-said-feed { margin-top: 10px; min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 3px 3px 3px 3px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
 .desk-said-feed::-webkit-scrollbar { width: 6px; } .desk-said-feed::-webkit-scrollbar-thumb { background: var(--side-card-line); }
 .desk-row { display: flex; flex-direction: column; }
 .desk-row.you { align-items: flex-end; margin-top: 8px; }   /* a new exchange starts with you */
@@ -255,6 +255,57 @@
 .sb .sc-key, .desk-page .sc-key, .gantt .sc-key { color: #d8b4fe; font-weight: 500; }
 .sb .sc-anchor, .desk-page .sc-anchor, .gantt .sc-anchor { color: var(--side-ink); background: rgba(255,255,255,.05); }
 .desk-bub.you .sc-anchor { color: #fff; background: rgba(255,255,255,.10); }
+.desk-bub { text-align: left; cursor: pointer; font: inherit; }
+.desk-bub:hover { filter: brightness(1.12); }
+.desk-bub.on { border-color: var(--side-ink); box-shadow: 0 0 0 1px var(--side-ink); }
+
+/* One bubble in full, opened under the story cells. Same graphite, same 1px
+   rules. Markdown inside remaps the light-page tokens. */
+.desk-x { display: flex; flex-direction: column; min-height: 200px; flex: 1 1 0; border-top: 1px solid var(--side-line); background: var(--side); color: var(--side-ink); }
+.desk-x-bar { flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 6px 24px; background: var(--side); border-bottom: 1px solid var(--side-line); }
+.desk-x-bar .lbl { color: var(--side-mut); }
+.desk-x-when { font-size: 12.5px; color: var(--side-mut); }
+.desk-x-nav { margin-left: auto; display: flex; gap: 4px; }
+.desk-x-nav button { width: 28px; height: 26px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 14px; cursor: pointer; }
+.desk-x-nav button:hover:not(:disabled) { border-color: var(--side-mut); }
+.desk-x-nav button:disabled { color: var(--side-card-line); cursor: default; }
+.desk-x-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 10px 24px 24px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
+.desk-x-body > * { width: 100%; max-width: 104ch; margin-left: auto; margin-right: auto; }
+.desk-x-bar { padding-left: 24px; padding-right: 24px; }
+.desk-x-turn { display: flex; flex-direction: column; gap: 8px; }
+.desk-x-turn.you { padding-left: 12px; border-left: 2px solid #364763; }
+.desk-x-turn .lbl { color: var(--side-mut); }
+.desk-x-turn.you .lbl { color: #9fb3d4; }
+.desk-x-digest { margin: 0; font-size: 16px; line-height: 1.5; color: var(--side-ink); padding-bottom: 6px; border-bottom: 1px solid var(--side-card-line); }
+/* The excerpt grid: section titles in the margin, body beside. */
+.desk-x-doc { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 22px; row-gap: 0; }
+.desk-x-lead { grid-column: 1 / -1; padding-bottom: 10px; }
+.desk-x-lbl { padding: 11px 0 10px; border-top: 1px solid var(--side-line); font-size: 14.5px; line-height: 1.5; font-weight: 600; color: #d8b4fe; }
+.desk-x-sec { padding: 11px 0 10px; border-top: 1px solid var(--side-line); min-width: 0; }
+.desk-x-sec:empty { padding: 0; }
+.desk-x-earlier { font-size: 13px; color: var(--side-mut); border-left: 2px solid var(--side-card-line); padding-left: 8px; }
+.desk-x-shots { display: flex; flex-direction: column; gap: 8px; }
+.desk-x-shots img { width: 100%; border: 1px solid var(--side-card-line); display: block; }
+.desk-x-fold { align-self: flex-start; border: 0; background: none; padding: 0; font-family: var(--font-mono); font-size: 13px; color: var(--side-mut); cursor: pointer; }
+.desk-x-fold:hover { color: var(--side-ink); }
+.desk-x-fold b { color: var(--side-mut); font-weight: 500; }
+.desk-x-tools { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; border-top: 1px solid var(--side-card-line); }
+.desk-x-tools ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--side-mut); }
+.desk-x-tools ol li { border-left: 2px solid var(--side-card-line); padding-left: 8px; }
+.desk-x-tools ol b { font-family: var(--font-sans); color: var(--side-ink); font-weight: 600; }
+.desk-x .text-text, .desk-x .text-ink, .desk-x .hover\:text-ink:hover { color: var(--side-ink); }
+.desk-x .text-mut, .desk-x .text-faint { color: var(--side-mut); }
+.desk-x .bg-soft { background: rgba(255,255,255,.04); }
+.desk-x .border-line-soft, .desk-x .border-line { border-color: var(--side-line); }
+.desk-x code { background: rgba(255,255,255,.07); color: var(--side-ink); }
+/* Two tiers of bold in a rendered reply, on graphite. A bold run that opens a
+   paragraph is a title for what follows and reads violet, like the digest above
+   it. Bold inside a sentence or a bullet is a term and reads green. */
+.desk-x .md-key, .desk-thread .md-key { color: #d8b4fe; font-weight: 600; }
+.desk-x .md-term, .desk-thread .md-term { color: #6ee7b7; font-weight: 600; }
+/* A real heading in a reply is a title too: same violet as a bold lead-in. Sits after the text-ink remap so it wins. */
+.desk-x .md-h, .desk-thread .md-h { color: #d8b4fe; }
+.desk-x .t th { color: var(--side-mut); } .desk-x .t td { border-color: var(--side-line); }
 @media (max-width: 900px) { .desk-story { grid-template-columns: 1fr; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
 
 .clip2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
