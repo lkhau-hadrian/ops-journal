@@ -124,7 +124,7 @@ export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onO
         {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
           <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
             {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
-            <span className={`desk-bub ${l.role}`}><Scannable text={l.text} /></span>
+            <span className={`desk-bub ${l.role}`}><Scannable text={l.text} plain={l.role === "you"} /></span>
           </div>); })}
       </div>
     </div>
