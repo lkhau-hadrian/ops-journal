@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JournalEntry, Ticket } from "@/lib/types";
 import type { Turn } from "@/lib/harvest";
-import { fmtDate, fmtK, fmtTime } from "@/lib/format";
+import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
 import { DiffView } from "./diff";
 
@@ -92,7 +92,7 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
                   {it.kind === "seg" && <button onClick={() => setSel(it)} className={`msg-stamp ${on}`} title={`segment on ${it.seg.git_branch ?? "—"}`}><span>session</span><span>·</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></button>}
                   {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
                   {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button></div>}
-                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`msg-note ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>} · {fmtK(it.wt)} wt</button>}
+                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`msg-note ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>}</button>}
                   {it.kind === "entry" && <EntryStamp e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
                 </div>
               );
@@ -147,17 +147,14 @@ function TurnDetail({ turn, segId, ticketId }: { turn: Turn; segId: string; tick
       </a>))}</div>}
     {turn.files && turn.files.length > 0 && <Files ticketId={ticketId} segId={segId} files={turn.files.map((f) => f.path)} />}
     {turn.tools.length > 0 && <div><div className="lbl mb-1">Tools · {turn.tools.length}</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{turn.tools.map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>}
-    {turn.usage && <Tokens u={turn.usage} />}
   </>);
 }
 
 function WorkDetail({ w, ticketId }: { w: Work; ticketId: string }) {
-  const u = w.turns.reduce((a, x) => ({ input: a.input + (x.usage?.input ?? 0), output: a.output + (x.usage?.output ?? 0), cache_write: a.cache_write + (x.usage?.cache_write ?? 0), cache_read: a.cache_read + (x.usage?.cache_read ?? 0) }), { input: 0, output: 0, cache_write: 0, cache_read: 0 });
   return (<>
     <p className="m-0 text-text">Between two messages Claude ran {w.n} command{w.n === 1 ? "" : "s"} across {w.turns.length} turn{w.turns.length === 1 ? "" : "s"}{w.files.length ? ` and wrote to ${w.files.length} file${w.files.length === 1 ? "" : "s"}` : ""}.</p>
     {w.files.length > 0 && <Files ticketId={ticketId} segId={w.seg.id} files={w.files} />}
     <div><div className="lbl mb-1">What ran</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{w.turns.flatMap((x) => x.tools).slice(0, 40).map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>
-    <Tokens u={u} />
   </>);
 }
 
@@ -174,10 +171,6 @@ function EntryDetail({ e }: { e: JournalEntry }) {
     </ul>
     {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
   </>);
-}
-
-function Tokens({ u }: { u: { input: number; output: number; cache_write: number; cache_read: number } }) {
-  return <div><div className="lbl mb-1">Tokens</div><table className="t mono text-[11.5px]"><tbody>{[["input", u.input], ["output", u.output], ["cache write", u.cache_write], ["cache read", u.cache_read], ["weighted", Math.round(wt(u))]].map(([k, v]) => <tr key={String(k)}><td className="text-mut">{k}</td><td className="num text-right">{Number(v).toLocaleString()}</td></tr>)}</tbody></table></div>;
 }
 
 // Files a turn (or a run of work) touched, each expandable to its diff since segment start.
