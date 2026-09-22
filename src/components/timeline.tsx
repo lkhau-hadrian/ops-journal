@@ -4,7 +4,7 @@ import { fmtDur, fmtK, fmtTime, isRunning, segDuration, sumUsage, weighted } fro
 import { loopStep } from "@/lib/loop";
 import { StagePill } from "./bits";
 const RANGE_MS = { day: 24 * 3600e3, week: 7 * 24 * 3600e3, month: 30 * 24 * 3600e3 };
-export function Timeline({ tickets, projectOf, range, now, onSelect, onStop, grouped = false, showAll = false }: { tickets: Ticket[]; projectOf: Record<string, Project>; range: "day" | "week" | "month"; now: number; onSelect: (id: string) => void; onStop: (id: string) => void; grouped?: boolean; showAll?: boolean }) {
+export function Timeline({ tickets, projectOf, range, now, onSelect, onStop, grouped = false, showAll = false, entryTicks = true }: { tickets: Ticket[]; projectOf: Record<string, Project>; range: "day" | "week" | "month"; now: number; onSelect: (id: string) => void; onStop: (id: string) => void; grouped?: boolean; showAll?: boolean; entryTicks?: boolean }) {
   const span = RANGE_MS[range]; const end = now + span * 0.04, start = end - span;
   const pct = (t: number) => Math.max(0, Math.min(100, ((t - start) / span) * 100));
   const inWindow = (t: Ticket) => t.segments.some((s) => (s.ended_at ? +new Date(s.ended_at) : now) >= start);
@@ -36,7 +36,7 @@ export function Timeline({ tickets, projectOf, range, now, onSelect, onStop, gro
                       {live && <button onClick={(e) => { e.stopPropagation(); onStop(t.id); }} title="stop this ticket" className="absolute -right-px -top-[4px] flex h-6 w-6 items-center justify-center border border-ink bg-bg text-[9px] text-ink hover:bg-red hover:text-white">■</button>}
                     </div>); })}
                   {t.changelog.filter((c) => +new Date(c.ts) >= start && !["entry", "start", "stop"].includes(c.kind)).map((c) => <span key={c.id} title={`${c.kind}: ${c.text}`} className="absolute top-0 h-2 -translate-x-1/2" style={{ left: `${pct(+new Date(c.ts))}%`, width: c.kind === "commit" ? 1 : 2, background: c.kind === "ci.fail" || c.kind === "pr.closed" ? "var(--red)" : c.kind.startsWith("pr") ? "var(--violet)" : "var(--ink)" }} />)}
-                  {t.journal.filter((e) => +new Date(e.ts) >= start).map((e) => <span key={e.id} title={e.headline} className="absolute bottom-0.5 h-2 w-2 -translate-x-1/2 border border-ink bg-bg" style={{ left: `${pct(+new Date(e.ts))}%` }} />)}
+                  {entryTicks && t.journal.filter((e) => +new Date(e.ts) >= start).map((e) => <span key={e.id} title={e.headline} className="absolute bottom-0.5 h-2 w-2 -translate-x-1/2 border border-ink bg-bg" style={{ left: `${pct(+new Date(e.ts))}%` }} />)}
                 </div>
                 <div className="mono hidden w-[150px] shrink-0 items-center justify-end gap-2.5 border-l border-line px-2.5 text-[11px] text-mut md:flex"><span className="num">{fmtDur(t.segments.reduce((x, s) => x + segDuration(s, now), 0))}</span><span className="num">{fmtK(weighted(sumUsage(t.segments)))}</span>{running && <span className="live">LIVE</span>}</div>
               </div>);

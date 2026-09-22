@@ -90,9 +90,9 @@ export function TicketView({ id }: { id: string }) {
         <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
       </div>
 
-      {/* The strip: this ticket alone on a time axis, so a glance says when the work happened and whether it is live. */}
+      {/* The strip: this ticket alone on a time axis. Sessions as bars, commits and PRs as ticks, now as the red line. No journal-entry boxes: on one ticket they only restate the heartbeat cadence. */}
       <div className="shrink-0 border-b border-line px-6 py-2.5">
-        <Timeline tickets={[t]} projectOf={projectOf} range={stripRange(t, now)} now={now} onSelect={() => {}} onStop={(id) => act(id, "stop")} showAll />
+        <Timeline tickets={[t]} projectOf={projectOf} range={stripRange(t, now)} now={now} onSelect={() => {}} onStop={(id) => act(id, "stop")} showAll entryTicks={false} />
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
