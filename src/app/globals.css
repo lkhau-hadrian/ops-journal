@@ -102,6 +102,46 @@
 /* The desk: graphite console strip and story for the ticket page. Same tokens
    as the sidebar so it reads as one instrument; the white workspace below it
    is untouched. */
+/* Sidebar: thin rows grouped by project. One question: which ticket? */
+.sb { display: flex; flex-direction: column; width: 250px; flex-shrink: 0; background: var(--side); color: var(--side-ink); border-right: 1px solid var(--side-line); }
+.sb-collapsed { width: 44px; align-items: center; gap: 10px; padding-top: 10px; }
+.sb-head { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--side-line); }
+.sb-brand { font-size: 13.5px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
+.sb-toggle { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-mut); font-size: 11px; cursor: pointer; }
+.sb-toggle:hover { color: var(--side-ink); }
+.sb-navs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--side-line); }
+.sb-nav { flex: 1; text-align: center; font-size: 11.5px; padding: 4px 0; border: 1px solid var(--side-card-line); color: var(--side-mut); text-decoration: none; }
+.sb-nav:hover { color: var(--side-ink); }
+.sb-nav.on { background: var(--side-ink); color: var(--side); border-color: var(--side-ink); font-weight: 600; }
+.sb-filter { margin: 10px 12px 2px; height: 26px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 12px; padding: 0 8px; font-family: inherit; }
+.sb-filter::placeholder { color: var(--side-mut); opacity: .8; }
+.sb-filter:focus { outline: none; border-color: var(--side-mut); }
+.sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
+.sb-list::-webkit-scrollbar { width: 6px; }
+.sb-list::-webkit-scrollbar-thumb { background: var(--side-card-line); }
+.sb-list::-webkit-scrollbar-track { background: transparent; }
+.sb-group { padding-bottom: 2px; border-left: 2px solid transparent; }
+.sb-group.over { background: var(--side-card); border-left-color: var(--side-ink); }
+.sb-group-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 4px; }
+.sb-group:first-child .sb-group-head { padding-top: 8px; }
+.sb-sq { width: 9px; height: 9px; flex-shrink: 0; border: 1px solid; }
+.sb-group-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
+.sb-group-name:hover { text-decoration: underline; }
+.sb-group-n { font-size: 10.5px; color: var(--side-mut); }
+.sb-row { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 12px 0 29px; font-size: 13px; color: var(--side-ink); text-decoration: none; }
+.sb-row:hover { background: var(--side-card); }
+.sb-row.on { background: var(--side-card); box-shadow: inset 2px 0 0 var(--side-ink); }
+.sb-id { font-size: 10.5px; color: var(--side-mut); width: 26px; flex-shrink: 0; }
+.sb-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-key { font-size: 10px; color: var(--side-mut); flex-shrink: 0; }
+.sb-live { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; animation: pulse 1.6s ease-in-out infinite; display: block; }
+.sb-empty { padding: 4px 12px 4px 29px; font-size: 11.5px; color: var(--side-mut); font-style: italic; }
+.sb-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--side-line); padding: 0 12px 0 52px; height: 36px; font-size: 10.5px; color: var(--side-mut); white-space: nowrap; }
+.sb-foot a { color: var(--side-mut); text-decoration: none; }
+.sb-foot a:hover { color: var(--side-ink); }
+.sb-vert { font-size: 10px; color: var(--side-mut); writing-mode: vertical-rl; margin-top: auto; margin-bottom: 10px; }
+@media (prefers-reduced-motion: reduce) { .sb-live, .desk-live, .desk-seg.live { animation: none; } }
+
 .desk-page { background: var(--side); color: var(--side-ink); }
 .desk-head { background: var(--side); border-bottom: 1px solid var(--side-line); padding: 0 20px; }
 .desk-head-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }

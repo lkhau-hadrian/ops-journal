@@ -16,6 +16,7 @@ const firstTwo = (s: string) => { const m = s.match(/^(?:[^.!?]*[.!?]\s*){1,2}/)
 export function BoardView() {
   const { state, now, act, projectOf } = useOps();
   const open = state.tickets.filter((t) => t.status === "open");
+  const closed = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? ""));
   const running = open.filter(isRunning);
   const dayAgo = now - 864e5;
   const segsToday = (t: Ticket) => t.segments.filter((s) => (s.ended_at ? +new Date(s.ended_at) : now) > dayAgo);
@@ -88,6 +89,19 @@ export function BoardView() {
                 </Link>); })}
             </div>
           </div>
+          {closed.length > 0 && <div className="border-b border-line px-[18px] py-3.5">
+            <span className="lbl">Closed today · {closed.length}</span>
+            <div className="mt-2 flex flex-col">
+              {closed.map((t) => { const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
+                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[12.5px] text-mut first:border-t-0 hover:text-ink">
+                  <span className="h-2 w-2 shrink-0 opacity-60" style={{ background: p?.color ?? "var(--line)" }} />
+                  <span className="mono text-[11px]">{t.id}</span>
+                  <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                  {src && <span className="mono shrink-0 text-[10.5px]">{src.label}</span>}
+                  <span className="mono shrink-0 text-[10.5px]">{t.closed_at ? fmtTime(t.closed_at) : ""}</span>
+                </Link>); })}
+            </div>
+          </div>}
           <div className="mt-auto px-[18px] py-2.5 text-[10.5px] text-faint"><Link href="/timeline" className="hover:text-ink">Timeline ›</Link> · <Link href="/project" className="hover:text-ink">Projects ›</Link></div>
         </aside>
       </div>
