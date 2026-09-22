@@ -144,6 +144,37 @@
 .sb-vert { font-size: 10px; color: var(--side-mut); writing-mode: vertical-rl; margin-top: auto; margin-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { .sb-live, .desk-live, .desk-seg.live { animation: none; } }
 
+/* Gantt: every ticket on one clock, graphite. Sessions and now only. */
+.gantt { border: 1px solid var(--side-line); background: var(--side); color: var(--side-ink); }
+.gantt-axis { position: relative; height: 22px; border-bottom: 1px solid var(--side-line); margin-left: 280px; margin-right: 110px; }
+.gantt-axis.grouped { margin-left: 340px; }
+.gantt-axis span { position: absolute; top: 5px; transform: translateX(-50%); font-size: 10px; color: var(--side-mut); white-space: nowrap; }
+.gantt-empty { padding: 16px; color: var(--side-mut); }
+.gantt-group { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--side-line); background: var(--side-card); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--side-mut); }
+.gantt-group a { color: var(--side-ink); text-decoration: none; } .gantt-group a:hover { text-decoration: underline; }
+.gantt-n { font-weight: 400; }
+.gantt-sq { display: inline-block; width: 9px; height: 9px; flex-shrink: 0; border: 1px solid var(--side-card-line); }
+.gantt-row { display: flex; align-items: stretch; border-top: 1px solid var(--side-line); }
+.gantt-label { display: flex; width: 280px; flex-shrink: 0; align-items: center; gap: 8px; padding: 8px 10px; text-align: left; font-size: 12.5px; color: var(--side-ink); background: none; border: 0; border-right: 1px solid var(--side-line); cursor: pointer; }
+.gantt-label.grouped { width: 340px; }
+.gantt-label:hover { background: var(--side-card); }
+.gantt-id { font-size: 11px; color: var(--side-mut); }
+.gantt-title { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gantt-label .pill { border-color: var(--side-card-line); color: var(--side-mut); } .gantt-label .pill.amber { color: var(--amber); border-color: var(--amber); }
+.gantt-track { position: relative; flex: 1; height: 34px; }
+.gantt-grid { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--side-line); }
+.gantt-now { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--red); z-index: 2; }
+.gantt-seg { position: absolute; top: 9px; height: 16px; border: 1px solid var(--side); cursor: pointer; }
+.gantt-seg.live { animation: pulse 1.6s ease-in-out infinite; }
+.gantt-stop { position: absolute; right: -1px; top: -6px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 9px; background: var(--side-ink); color: var(--side); border: 1px solid var(--side); cursor: pointer; }
+.gantt-stop:hover { background: var(--red); color: #fff; }
+.gantt-meta { display: flex; width: 110px; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 10px; border-left: 1px solid var(--side-line); font-size: 11px; color: var(--side-mut); }
+.desk-seg-ctl { border-color: var(--side-card-line); }
+.desk-seg-ctl button { background: var(--side-card); color: var(--side-mut); }
+.desk-seg-ctl button.on { background: var(--side-ink); color: var(--side); }
+@media (max-width: 900px) { .gantt-axis, .gantt-axis.grouped { margin-left: 200px; margin-right: 0; } .gantt-label, .gantt-label.grouped { width: 200px; } .gantt-meta { display: none; } }
+@media (prefers-reduced-motion: reduce) { .gantt-seg.live { animation: none; } }
+
 .desk-page { background: var(--side); color: var(--side-ink); }
 .desk-head { background: var(--side); border-bottom: 1px solid var(--side-line); padding: 0 20px; }
 .desk-head-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }

@@ -56,14 +56,14 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
   const router = useRouter();
   const [range, setRange] = useState<"day" | "week" | "month">("day");
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-bg">
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-6 py-2.5">
-        <span className="lbl">Sessions</span>
-        <div className="seg">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div>
-        <span className="mono ml-auto text-[11px] text-mut">bar = a session · | commit · | PR · red line = now</span>
+    <div className="flex min-h-0 flex-1 flex-col bg-side text-side-ink">
+      <div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2.5">
+        <span className="lbl text-side-mut">Every ticket</span>
+        <div className="seg desk-seg-ctl">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div>
+        <span className="mono ml-auto text-[11px] text-side-mut">a bar is a session · the red line is now</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <Timeline tickets={tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={onStop} grouped showAll entryTicks={false} />
+        <Timeline tickets={tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={onStop} grouped showAll />
       </div>
     </div>
   );
