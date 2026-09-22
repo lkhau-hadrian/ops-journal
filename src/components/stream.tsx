@@ -1,12 +1,12 @@
 "use client";
-// The stream: one reading column, in time order, that reads the day back to you.
-// Your prompts, Claude's replies (one line each), the work between them folded
-// to a quiet line, journal entries with their code ledger, all interleaved.
-// Click any line: the full thing opens in a drawer on the right. Chips filter.
+// The conversation, as messages. Your prompts on the right, Claude's replies on
+// the left as the friendly one-liner the summarizer wrote, the work between them
+// folded to a quiet centred line, journal entries folded to a small stamp so the
+// talk reads through. Tap any bubble: the full thing opens in a drawer. Chips filter.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JournalEntry, Ticket } from "@/lib/types";
 import type { Turn } from "@/lib/harvest";
-import { fmtDate, fmtK, fmtTime } from "@/lib/format";
+import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
 import { DiffView } from "./diff";
 
@@ -78,7 +78,7 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
           <span className="mono ml-auto text-[11px] text-faint">{segs ? `${entries} entries · ${items.filter((i) => i.kind === "you").length} prompts` : "reading transcript…"}</span>
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
-          <div className="grid grid-cols-[60px_minmax(0,1fr)] gap-x-4">
+          <div className="grid grid-cols-[52px_minmax(0,1fr)] gap-x-3">
             {shown.map((it, i) => {
               const prev = shown[i - 1];
               const newDay = !prev || fmtDate(prev.ts) !== fmtDate(it.ts);
@@ -89,11 +89,11 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
                 <div key={key} className="contents">
                   {newDay && <div className="day col-span-2">{fmtDate(it.ts)}</div>}
                   <div className="mono pt-[7px] text-right text-[11px] text-faint">{showTime && it.kind !== "seg" ? fmtTime(it.ts) : ""}</div>
-                  {it.kind === "seg" && <div className="mono flex items-center gap-2 py-1.5 text-[10.5px] uppercase tracking-[0.06em] text-faint"><span>segment</span><span>{it.seg.git_branch ?? "—"}</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></div>}
-                  {it.kind === "you" && <button onClick={() => setSel(it)} className={`sline you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="work ml-2">▣ screenshot</span>}</button>}
-                  {it.kind === "claude" && <button onClick={() => setSel(it)} className={`sline cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button>}
-                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`sline work ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>} · {fmtK(it.wt)} wt</button>}
-                  {it.kind === "entry" && <EntryCard e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
+                  {it.kind === "seg" && <button onClick={() => setSel(it)} className={`msg-stamp ${on}`} title={`segment on ${it.seg.git_branch ?? "—"}`}><span>session</span><span>·</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></button>}
+                  {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
+                  {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button></div>}
+                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`msg-note ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>}</button>}
+                  {it.kind === "entry" && <EntryStamp e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
                 </div>
               );
             })}
@@ -106,15 +106,14 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
   );
 }
 
-function EntryCard({ e, on, onOpen }: { e: JournalEntry; on: boolean; onOpen: () => void }) {
-  // In the stream an entry is one headline. Body, lessons, flags and the code
-  // ledger wait in the drawer. Two small facts ride along: files changed, cost.
+function EntryStamp({ e, on, onOpen }: { e: JournalEntry; on: boolean; onOpen: () => void }) {
+  // In the conversation a journal entry is a stamp, not a card: the heartbeat
+  // keeps its record, the talk keeps its rhythm. Headline on hover, everything
+  // in the drawer on tap.
   const notes = e.code_notes?.length ?? 0;
-  const cost = e.usage_delta ? wt({ input: e.usage_delta.input_tokens ?? 0, output: e.usage_delta.output_tokens ?? 0, cache_write: e.usage_delta.cache_creation_input_tokens ?? 0, cache_read: e.usage_delta.cache_read_input_tokens ?? 0 }) : 0;
   return (
-    <button onClick={onOpen} className={`entry-card block w-full text-left ${on ? "on" : ""}`}>
-      <div className="mono mb-1 flex gap-3 text-[10.5px] uppercase tracking-[0.07em]"><span className="text-violet">Journal</span>{notes > 0 && <span className="text-mut">✎ {notes} file{notes === 1 ? "" : "s"}</span>}{e.waiting_on && <span className="text-amber">on you</span>}{cost > 0 && <span className="text-faint">{fmtK(cost)} wt</span>}</div>
-      <h4 className="m-0 max-w-[62ch] text-[15px] font-semibold leading-[1.4] text-ink [text-wrap:balance]">{e.headline}</h4>
+    <button onClick={onOpen} title={e.headline} className={`msg-stamp ${on ? "on" : ""}`}>
+      <span className="text-violet">journal</span><span>·</span><span>{fmtTime(e.ts)}</span>{notes > 0 && <><span>·</span><span>✎ {notes}</span></>}{e.waiting_on && <><span>·</span><span className="text-amber">on you</span></>}
     </button>
   );
 }
@@ -148,37 +147,55 @@ function TurnDetail({ turn, segId, ticketId }: { turn: Turn; segId: string; tick
       </a>))}</div>}
     {turn.files && turn.files.length > 0 && <Files ticketId={ticketId} segId={segId} files={turn.files.map((f) => f.path)} />}
     {turn.tools.length > 0 && <div><div className="lbl mb-1">Tools · {turn.tools.length}</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{turn.tools.map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>}
-    {turn.usage && <Tokens u={turn.usage} />}
   </>);
 }
 
 function WorkDetail({ w, ticketId }: { w: Work; ticketId: string }) {
-  const u = w.turns.reduce((a, x) => ({ input: a.input + (x.usage?.input ?? 0), output: a.output + (x.usage?.output ?? 0), cache_write: a.cache_write + (x.usage?.cache_write ?? 0), cache_read: a.cache_read + (x.usage?.cache_read ?? 0) }), { input: 0, output: 0, cache_write: 0, cache_read: 0 });
   return (<>
     <p className="m-0 text-text">Between two messages Claude ran {w.n} command{w.n === 1 ? "" : "s"} across {w.turns.length} turn{w.turns.length === 1 ? "" : "s"}{w.files.length ? ` and wrote to ${w.files.length} file${w.files.length === 1 ? "" : "s"}` : ""}.</p>
     {w.files.length > 0 && <Files ticketId={ticketId} segId={w.seg.id} files={w.files} />}
     <div><div className="lbl mb-1">What ran</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{w.turns.flatMap((x) => x.tools).slice(0, 40).map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>
-    <Tokens u={u} />
   </>);
 }
 
 function EntryDetail({ e }: { e: JournalEntry }) {
+  // Three glances: what happened, what is on you, one lesson. Each as a label
+  // in the margin and one clipped line beside it, so the eye can scan the
+  // labels and stop only where it needs to. The heartbeat's working, its
+  // resolved-flag bookkeeping and the code ledger wait behind "details".
+  const [details, setDetails] = useState(false);
+  const lesson = e.lessons[0];
   return (<>
-    <h3 className="m-0 text-[15px] leading-snug [text-wrap:balance]">{e.headline}</h3>
-    <Markdown text={e.body} />
-    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px]">
-      {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
-      {e.lessons.map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
-      {e.resolved && <li className="text-green"><span className="tag text-green">Resolved</span>{e.resolved}</li>}
-      {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
-      {e.waiting_on && <li className="text-amber"><span className="tag text-amber">On you</span>{e.waiting_on}</li>}
-    </ul>
-    {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
+    <p className="m-0 text-[15px] font-semibold leading-snug text-ink [text-wrap:balance]">{e.headline}</p>
+    {(e.waiting_on || lesson) && <dl className="m-0 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t border-line-soft pt-3">
+      {e.waiting_on && <Clip k="On you" v={e.waiting_on} tone="text-amber" />}
+      {lesson && <Clip k="Lesson" v={lesson} italic />}
+    </dl>}
+    <button onClick={() => setDetails(!details)} className="mono self-start text-[11px] text-faint hover:text-ink">{details ? "details ▴" : "details ▸"}</button>
+    {details && <div className="flex flex-col gap-3 border-t border-line-soft pt-3">
+      <Markdown text={e.body} />
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px]">
+        {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
+        {e.lessons.slice(1).map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
+        {e.resolved && <li className="text-green"><span className="tag text-green">Resolved</span>{e.resolved}</li>}
+        {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
+      </ul>
+      {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
+    </div>}
   </>);
 }
 
-function Tokens({ u }: { u: { input: number; output: number; cache_write: number; cache_read: number } }) {
-  return <div><div className="lbl mb-1">Tokens</div><table className="t mono text-[11.5px]"><tbody>{[["input", u.input], ["output", u.output], ["cache write", u.cache_write], ["cache read", u.cache_read], ["weighted", Math.round(wt(u))]].map(([k, v]) => <tr key={String(k)}><td className="text-mut">{k}</td><td className="num text-right">{Number(v).toLocaleString()}</td></tr>)}</tbody></table></div>;
+// One labelled line that clips to two lines until you ask for the rest.
+function Clip({ k, v, tone = "", italic = false }: { k: string; v: string; tone?: string; italic?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const long = v.length > 140;
+  return (<>
+    <dt className={`lbl pt-[3px] text-right ${tone}`}>{k}</dt>
+    <dd className={`m-0 text-[13.5px] leading-[1.5] text-text ${italic ? "italic text-mut" : ""}`}>
+      <span className={open ? "" : "clip2"}>{v}</span>
+      {long && <button onClick={() => setOpen(!open)} className="mono ml-1.5 text-[10.5px] text-faint hover:text-ink">{open ? "less" : "more"}</button>}
+    </dd>
+  </>);
 }
 
 // Files a turn (or a run of work) touched, each expandable to its diff since segment start.
