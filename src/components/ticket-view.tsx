@@ -7,6 +7,7 @@ import { useOps } from "./ops-provider";
 import { Topbar, StagePill, Pill } from "./bits";
 import { Changelog } from "./changelog";
 import { Stream } from "./stream";
+import { Timeline } from "./timeline";
 import { loopStep, openFlags } from "@/lib/loop";
 import { sourceLink } from "@/lib/source";
 import type { Flag, Star, Ticket } from "@/lib/types";
@@ -24,6 +25,13 @@ export function Fold({ title, count, children, open: init = false }: { title: st
     </div>
   );
 }
+
+// Day if all of this ticket's segments fall in the last 24h, else week, else month.
+const stripRange = (t: Ticket, now: number): "day" | "week" | "month" => {
+  const oldest = Math.min(...t.segments.map((s) => +new Date(s.started_at)), now);
+  const age = now - oldest;
+  return age <= 24 * 3600e3 ? "day" : age <= 7 * 24 * 3600e3 ? "week" : "month";
+};
 
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
 
@@ -82,12 +90,19 @@ export function TicketView({ id }: { id: string }) {
         <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
       </div>
 
+      {/* The strip: this ticket alone on a time axis, so a glance says when the work happened and whether it is live. */}
+      <div className="shrink-0 border-b border-line px-6 py-2.5">
+        <Timeline tickets={[t]} projectOf={projectOf} range={stripRange(t, now)} now={now} onSelect={() => {}} onStop={(id) => act(id, "stop")} showAll />
+      </div>
+
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex min-h-0 flex-col border-r border-line"><Stream ticket={t} /></div>
+        <div className="flex min-h-0 flex-col border-r border-line">
+          {/* The story card is where the eye lands: what this is, in plain words, then where we are. The conversation follows. */}
+          <StoryCard star={t.star} ticketId={t.id} where={where} whereLead={whereLead} />
+          <Stream ticket={t} />
+        </div>
         <aside className="flex min-h-0 flex-col overflow-y-auto">
           <Moves t={t} flags={flags} act={act} />
-          <StarBlock star={t.star} ticketId={t.id} />
-          <WhereBlock text={where} lead={whereLead} />
           <div className="grid grid-cols-4 border-b border-line">
             {[["Time", fmtDur(ticketDuration(t))], ["Tokens", fmtK(weighted(u))], ["Turns", String(u.turns)], ["Commits", String(commits)]].map(([k, v]) => <div key={k} className="min-w-0 border-r border-line-soft py-3 pl-3.5 last:border-0"><div className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</div><div className="mono num mt-0.5 text-[15px] text-ink">{v}</div></div>)}
           </div>
@@ -120,44 +135,33 @@ export function TicketView({ id }: { id: string }) {
   );
 }
 
-// The story of the ticket for a human: what was going on, what we set out to
-// do, what we did, how it ended. Reads top to bottom in under a minute and is
-// the text you would paste into a Teams reply. Draft until close finalises it.
-function StarBlock({ star, ticketId }: { star: Star | null; ticketId: string }) {
+// The story card. Four short paragraphs a human can read in under a minute,
+// then one line on where we are. Centred, in body type, because this is the
+// thing you look at when you switch terminals and ask "what is this again?".
+function StoryCard({ star, ticketId, where, whereLead }: { star: Star | null; ticketId: string; where: string; whereLead: string }) {
   const [copied, setCopied] = useState(false);
+  const [more, setMore] = useState(false);
   const rows: [string, string][] = star ? [["Situation", star.situation], ["Task", star.task], ["Action", star.action], ["Result", star.result]] : [];
   const asText = rows.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n\n");
   const copy = async () => { try { await navigator.clipboard.writeText(asText); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* clipboard blocked; nothing to do */ } };
+  const hasMore = where.length > whereLead.length + 10;
   return (
-    <div className="border-b border-line px-[18px] py-3.5">
-      <div className="flex items-center gap-2">
-        <span className="lbl">The story</span>
-        {star && <Pill kind={star.status === "final" ? "green" : "amber"}>{star.status}</Pill>}
-        {star && <button onClick={copy} className="mono ml-auto text-[10.5px] text-mut hover:text-ink" title="copy as plain text">{copied ? "copied" : "copy"}</button>}
+    <div className="flex max-h-[46vh] shrink-0 justify-center overflow-y-auto border-b border-line bg-soft px-6 py-4">
+      <div className="story mx-auto w-full max-w-[72ch]">
+        <div className="flex items-center gap-2">
+          <span className="lbl">The story</span>
+          {star && <Pill kind={star.status === "final" ? "green" : "amber"}>{star.status}</Pill>}
+          {star && <button onClick={copy} className="mono ml-auto text-[10.5px] text-mut hover:text-ink" title="copy as plain text">{copied ? "copied" : "copy"}</button>}
+        </div>
+        {!star && <p className="m-0 mt-2 text-[14px] leading-relaxed text-mut">No story yet. It is written in plain language when the ticket starts and finished when it closes. Or now: <code>ops star {ticketId} --json &#39;{"{"}…{"}"}&#39;</code>.</p>}
+        {star && <dl className="m-0 mt-2.5 grid grid-cols-[92px_minmax(0,1fr)] gap-x-4 gap-y-2">
+          {rows.map(([k, v]) => v && <div key={k} className="contents"><dt className="lbl pt-[3px]">{k}</dt><dd className="m-0 text-[14.5px] leading-[1.55] text-ink">{v}</dd></div>)}
+        </dl>}
+        <div className="mt-3 border-t border-line pt-2.5">
+          <span className="lbl text-amber">Where we are</span>
+          <p className="m-0 mt-1 text-[14px] leading-[1.6] text-text">{where ? (more ? where : whereLead) : <span className="text-mut">The heartbeat writes this after the first window of work.</span>}{hasMore && <button onClick={() => setMore(!more)} className="mono ml-2 text-[11px] text-mut hover:text-ink">{more ? "less ▴" : "read the rest ▸"}</button>}</p>
+        </div>
       </div>
-      {!star && <p className="m-0 mt-1.5 text-[12.5px] leading-relaxed text-mut">Written in plain language when the ticket starts and finished when it closes. Or now: <code>ops star {ticketId} --json &#39;{"{"}…{"}"}&#39;</code>.</p>}
-      {star && <dl className="m-0 mt-2 flex flex-col gap-2.5">
-        {rows.map(([k, v]) => v && <StarRow key={k} k={k} v={v} />)}
-      </dl>}
-    </div>
-  );
-}
-
-function StarRow({ k, v }: { k: string; v: string }) {
-  return (<div>
-    <dt className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</dt>
-    <dd className="m-0 mt-0.5 text-[13px] leading-[1.55] text-text">{v}</dd>
-  </div>);
-}
-
-function WhereBlock({ text, lead }: { text: string; lead: string }) {
-  const [open, setOpen] = useState(false);
-  const more = text.length > lead.length + 10;
-  return (
-    <div className="border-b border-line px-[18px] py-3.5">
-      <span className="lbl">Where we are</span>
-      <p className="m-0 mt-1.5 text-[13px] leading-[1.55] text-text">{text ? (open ? text : lead) : <span className="text-mut">The heartbeat writes this after the first window of work.</span>}</p>
-      {more && <button onClick={() => setOpen(!open)} className="mono mt-1.5 text-[11px] text-mut hover:text-ink">{open ? "less ▴" : "read the rest ▸"}</button>}
     </div>
   );
 }

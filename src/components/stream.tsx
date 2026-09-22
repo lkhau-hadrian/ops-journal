@@ -1,8 +1,8 @@
 "use client";
-// The stream: one reading column, in time order, that reads the day back to you.
-// Your prompts, Claude's replies (one line each), the work between them folded
-// to a quiet line, journal entries with their code ledger, all interleaved.
-// Click any line: the full thing opens in a drawer on the right. Chips filter.
+// The conversation, as messages. Your prompts on the right, Claude's replies on
+// the left as the friendly one-liner the summarizer wrote, the work between them
+// folded to a quiet centred line, journal entries folded to a small stamp so the
+// talk reads through. Tap any bubble: the full thing opens in a drawer. Chips filter.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JournalEntry, Ticket } from "@/lib/types";
 import type { Turn } from "@/lib/harvest";
@@ -78,7 +78,7 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
           <span className="mono ml-auto text-[11px] text-faint">{segs ? `${entries} entries · ${items.filter((i) => i.kind === "you").length} prompts` : "reading transcript…"}</span>
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
-          <div className="grid grid-cols-[60px_minmax(0,1fr)] gap-x-4">
+          <div className="grid grid-cols-[52px_minmax(0,1fr)] gap-x-3">
             {shown.map((it, i) => {
               const prev = shown[i - 1];
               const newDay = !prev || fmtDate(prev.ts) !== fmtDate(it.ts);
@@ -89,11 +89,11 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
                 <div key={key} className="contents">
                   {newDay && <div className="day col-span-2">{fmtDate(it.ts)}</div>}
                   <div className="mono pt-[7px] text-right text-[11px] text-faint">{showTime && it.kind !== "seg" ? fmtTime(it.ts) : ""}</div>
-                  {it.kind === "seg" && <div className="mono flex items-center gap-2 py-1.5 text-[10.5px] uppercase tracking-[0.06em] text-faint"><span>segment</span><span>{it.seg.git_branch ?? "—"}</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></div>}
-                  {it.kind === "you" && <button onClick={() => setSel(it)} className={`sline you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="work ml-2">▣ screenshot</span>}</button>}
-                  {it.kind === "claude" && <button onClick={() => setSel(it)} className={`sline cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button>}
-                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`sline work ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>} · {fmtK(it.wt)} wt</button>}
-                  {it.kind === "entry" && <EntryCard e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
+                  {it.kind === "seg" && <button onClick={() => setSel(it)} className={`msg-stamp ${on}`} title={`segment on ${it.seg.git_branch ?? "—"}`}><span>session</span><span>·</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></button>}
+                  {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
+                  {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button></div>}
+                  {it.kind === "work" && <button onClick={() => setSel(it)} className={`msg-note ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>} · {fmtK(it.wt)} wt</button>}
+                  {it.kind === "entry" && <EntryStamp e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
                 </div>
               );
             })}
@@ -106,15 +106,14 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
   );
 }
 
-function EntryCard({ e, on, onOpen }: { e: JournalEntry; on: boolean; onOpen: () => void }) {
-  // In the stream an entry is one headline. Body, lessons, flags and the code
-  // ledger wait in the drawer. Two small facts ride along: files changed, cost.
+function EntryStamp({ e, on, onOpen }: { e: JournalEntry; on: boolean; onOpen: () => void }) {
+  // In the conversation a journal entry is a stamp, not a card: the heartbeat
+  // keeps its record, the talk keeps its rhythm. Headline on hover, everything
+  // in the drawer on tap.
   const notes = e.code_notes?.length ?? 0;
-  const cost = e.usage_delta ? wt({ input: e.usage_delta.input_tokens ?? 0, output: e.usage_delta.output_tokens ?? 0, cache_write: e.usage_delta.cache_creation_input_tokens ?? 0, cache_read: e.usage_delta.cache_read_input_tokens ?? 0 }) : 0;
   return (
-    <button onClick={onOpen} className={`entry-card block w-full text-left ${on ? "on" : ""}`}>
-      <div className="mono mb-1 flex gap-3 text-[10.5px] uppercase tracking-[0.07em]"><span className="text-violet">Journal</span>{notes > 0 && <span className="text-mut">✎ {notes} file{notes === 1 ? "" : "s"}</span>}{e.waiting_on && <span className="text-amber">on you</span>}{cost > 0 && <span className="text-faint">{fmtK(cost)} wt</span>}</div>
-      <h4 className="m-0 max-w-[62ch] text-[15px] font-semibold leading-[1.4] text-ink [text-wrap:balance]">{e.headline}</h4>
+    <button onClick={onOpen} title={e.headline} className={`msg-stamp ${on ? "on" : ""}`}>
+      <span className="text-violet">journal</span><span>·</span><span>{fmtTime(e.ts)}</span>{notes > 0 && <><span>·</span><span>✎ {notes}</span></>}{e.waiting_on && <><span>·</span><span className="text-amber">on you</span></>}
     </button>
   );
 }
