@@ -10,8 +10,8 @@ import { Stream } from "./stream";
 import { Timeline } from "./timeline";
 import { loopStep, openFlags } from "@/lib/loop";
 import { sourceLink } from "@/lib/source";
-import type { Flag, Star, Ticket } from "@/lib/types";
-import { fmtDate, fmtDur, fmtK, fmtTime, isRunning, segDuration, sumUsage, ticketDuration, weighted } from "@/lib/format";
+import type { Star, Ticket } from "@/lib/types";
+import { fmtDate, fmtDur, fmtTime, isRunning, segDuration, ticketDuration } from "@/lib/format";
 
 export function Fold({ title, count, children, open: init = false }: { title: string; count?: number | string; children: React.ReactNode; open?: boolean }) {
   const [open, setOpen] = useState(init);
@@ -49,8 +49,7 @@ function Move({ id, text, onDone }: { id?: string; text: string; onDone: () => v
   );
 }
 
-function Moves({ t, flags, act }: { t: Ticket; flags: Flag[]; act: (id: string, action: string, extra?: Record<string, unknown>) => void }) {
-  const [showFlags, setShowFlags] = useState(false);
+function Moves({ t, act }: { t: Ticket; act: (id: string, action: string, extra?: Record<string, unknown>) => void }) {
   return (
     <div className="border-b border-line px-[18px] py-3.5">
       <span className="lbl text-amber">Your move</span>
@@ -58,8 +57,6 @@ function Moves({ t, flags, act }: { t: Ticket; flags: Flag[]; act: (id: string, 
         {t.waiting_on.length === 0 && <span className="text-[13px] text-mut">Nothing on you right now.</span>}
         {t.waiting_on.map((w) => <Move key={w} text={w} onDone={() => act(t.id, "resolve", { item: w })} />)}
       </div>
-      {flags.length > 0 && <button onClick={() => setShowFlags(!showFlags)} className="mono mt-2.5 text-[11px] text-mut hover:text-ink">{flags.length} thing{flags.length === 1 ? "" : "s"} to watch {showFlags ? "▾" : "▸"}</button>}
-      {showFlags && <div className="mt-2 flex flex-col gap-2">{flags.map((f) => <Move key={f.id} id={f.id} text={f.text} onDone={() => act(t.id, "resolve_flag", { id: f.id })} />)}</div>}
     </div>
   );
 }
@@ -68,7 +65,7 @@ export function TicketView({ id }: { id: string }) {
   const { state, now, act, projectOf } = useOps();
   const t = state.tickets.find((x) => x.id === id);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
-  const p = projectOf[t.project_id ?? ""]; const u = sumUsage(t.segments); const running = isRunning(t); const flags = openFlags(t);
+  const p = projectOf[t.project_id ?? ""]; const running = isRunning(t); const flags = openFlags(t);
   const live = t.segments.find((s) => !s.ended_at);
   const src = sourceLink(t);
   const commits = t.segments.reduce((a, s) => a + s.commits.length, 0);
@@ -102,17 +99,18 @@ export function TicketView({ id }: { id: string }) {
           <Stream ticket={t} />
         </div>
         <aside className="flex min-h-0 flex-col overflow-y-auto">
-          <Moves t={t} flags={flags} act={act} />
-          <div className="grid grid-cols-4 border-b border-line">
-            {[["Time", fmtDur(ticketDuration(t))], ["Tokens", fmtK(weighted(u))], ["Turns", String(u.turns)], ["Commits", String(commits)]].map(([k, v]) => <div key={k} className="min-w-0 border-r border-line-soft py-3 pl-3.5 last:border-0"><div className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</div><div className="mono num mt-0.5 text-[15px] text-ink">{v}</div></div>)}
+          <Moves t={t} act={act} />
+          <div className="grid grid-cols-2 border-b border-line">
+            {[["Time", fmtDur(ticketDuration(t))], ["Commits", String(commits)]].map(([k, v]) => <div key={k} className="min-w-0 border-r border-line-soft py-3 pl-3.5 last:border-0"><div className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</div><div className="mono num mt-0.5 text-[15px] text-ink">{v}</div></div>)}
           </div>
           <Fold title="Segments" count={t.segments.length}>
-            <table className="mono w-full text-[11.5px]"><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="num text-right">{fmtDur(segDuration(s, now))}</td><td className="num pl-2 text-right text-mut">{fmtK(weighted(s.usage ?? {}))}</td></tr>)}</tbody></table>
+            <table className="mono w-full text-[11.5px]"><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="num text-right">{fmtDur(segDuration(s, now))}</td></tr>)}</tbody></table>
           </Fold>
           {t.prs.length > 0 && <Fold title="Pull requests" count={t.prs.length} open>
             {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" className="flex items-center gap-2 py-0.5 text-[12px]"><span className="mono">#{pr.number}</span><span className="truncate">{pr.title}</span><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill>{pr.ci && <span className={`mono text-[10.5px] ${pr.ci === "failure" ? "text-red" : pr.ci === "success" ? "text-green" : "text-mut"}`}>ci {pr.ci}</span>}</a>)}
           </Fold>}
-          <Fold title="Changelog" count={t.changelog.length}><Changelog events={t.changelog} limit={20} /></Fold>
+          <Fold title="Changelog" count={t.changelog.filter((c) => c.kind !== "entry").length}><Changelog events={t.changelog} limit={12} /></Fold>
+          {flags.length > 0 && <Fold title="Watch" count={flags.length}><div className="flex flex-col gap-2 pt-1">{flags.map((f) => <Move key={f.id} id={f.id} text={f.text} onDone={() => act(t.id, "resolve_flag", { id: f.id })} />)}</div></Fold>}
           <div className="mt-auto flex items-center justify-between px-[18px] py-2.5 text-[10.5px] text-faint"><span>{t.segments.length} segment{t.segments.length === 1 ? "" : "s"} · {t.journal.length} entries</span><button onClick={() => act(t.id, "sync")} className="hover:text-ink" title="re-harvest git + gh">sync</button></div>
         </aside>
       </div>
