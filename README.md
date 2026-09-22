@@ -138,6 +138,17 @@ src/app, src/components   Next.js UI (timeline, sidebar, ticket panel, journal)
 skills/               ticket-create, ticket-start, ticket-stop, ticket-close
 ```
 
+## How changes land
+
+The repo is built the way Nexus is built, so the history explains itself when you come back to it.
+
+1. **Issue first.** Every change starts as a GitHub issue on `lkhau-hadrian/ops-journal`. Put the Situation / Task in the body; the STAR story from the ops ticket is the right text. Retroactive issues #1 (MVP) and #2 (STAR) set the pattern.
+2. **Ticket carries the issue.** `ops create ... --alias gh#N` (or `ops pull`) links the ops ticket to the issue, the same way Nexus tickets carry `gh#704`.
+3. **Branch and PR per issue.** Work on a branch, open a PR whose body says `Closes #N`. Nothing lands on `main` except by merging a PR. This replaces the old "commit when Lannon says so" rule: now you say *merge*.
+4. **History reads as a story.** `git log` shows one merge per issue; the PR shows the diff and the reasoning; the issue shows why it was worth doing.
+
+Branch protection needs GitHub Pro or a public repo, so this is enforced by project agreement A4 and by habit.
+
 ## Roadmap
 
 Jira ingestion of issues *not* assigned to you (a watch list); priority and urgency on the create form, per-project rollups (tokens per
