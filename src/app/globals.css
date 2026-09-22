@@ -216,18 +216,40 @@
 .desk-gantt-sub { font-size: 13px; }
 .desk-gantt-n { font-size: 12px; }
 
-.desk-story { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 20px 24px; background: var(--side); color: var(--side-ink); border-bottom: 1px solid var(--side-line); }
-.desk-cell { background: var(--side-card); border: 1px solid var(--side-card-line); padding: 13px 15px; min-width: 0; }
-.desk-cell .lbl { color: var(--side-mut); }
-.desk-cell p { margin: 6px 0 0; font-size: 15.5px; line-height: 1.55; color: var(--side-ink); }
-.desk-cell p.empty { color: var(--side-mut); font-style: italic; }
-.desk-cell.wide { grid-column: 1 / -1; border-color: var(--amber); }
-.desk-cell.wide .lbl { color: var(--amber); }
-.desk-cell.wide p { font-size: 17px; }
-.desk-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 4px 2px 0; font-size: 13.5px; color: var(--side-mut); }
+/* The story as a page. One reading column, labels in the margin, each field
+   the height of its own text. The amber band on top: what is on you, the
+   loop rail, the facts. */
+.desk-story { display: flex; flex-direction: column; padding: 18px 24px 22px; background: var(--side); color: var(--side-ink); border-bottom: 1px solid var(--side-line); }
+.desk-band { display: flex; flex-direction: column; gap: 12px; padding: 13px 16px 12px; border: 1px solid var(--amber); background: var(--side-card); }
+.desk-band-main { min-width: 0; }
+.desk-band-main .lbl { color: var(--amber); }
+.desk-band-main p { margin: 5px 0 0; font-size: 17px; line-height: 1.5; color: var(--side-ink); }
+.desk-band-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-top: 10px; border-top: 1px solid var(--side-card-line); }
+.desk-rail { display: flex; margin: 0; padding: 0; list-style: none; }
+.desk-rail li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-card-line); }
+.desk-rail li i { display: block; width: 100%; height: 3px; background: var(--side-card-line); }
+.desk-rail li.past { color: var(--side-mut); } .desk-rail li.past i { background: var(--side-mut); }
+.desk-rail li.now { color: var(--side-ink); font-weight: 700; } .desk-rail li.now i { background: var(--amber); height: 4px; margin-top: -1px; }
+.desk-rail.done li { color: var(--side-mut); } .desk-rail.done li i { background: var(--green); }
+.desk-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--side-mut); }
 .desk-facts b { color: var(--side-ink); font-weight: 600; }
 .desk-facts a { color: var(--side-mut); text-decoration: none; border-bottom: 1px solid var(--side-card-line); }
 .desk-facts a:hover { color: var(--side-ink); }
+.desk-page-head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-bottom: 8px; border-bottom: 1px solid var(--side-line); }
+.desk-page-head .lbl { color: var(--side-mut); }
+.desk-fields { display: grid; grid-template-columns: 84px minmax(0, 72ch); column-gap: 18px; row-gap: 0; margin: 0; }
+.desk-fields dt { padding-top: 15px; color: var(--side-mut); border-top: 1px solid var(--side-line); }
+.desk-fields dd { margin: 0; padding: 13px 0 14px; border-top: 1px solid var(--side-line); min-width: 0; }
+.desk-fields dt:first-of-type, .desk-fields dd:first-of-type { border-top: 0; }
+.desk-fields dd p { margin: 0; font-size: 15.5px; line-height: 1.6; color: var(--side-ink); }
+.desk-fields dd.lead p { font-size: 18px; line-height: 1.45; font-weight: 600; letter-spacing: -0.005em; }
+.desk-fields dd.lead .sc-key { font-weight: 600; }
+.desk-fields dd.empty p { color: var(--side-mut); font-style: italic; font-weight: 400; font-size: 15px; }
+.desk-skim { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.desk-skim li { font-size: 15px; line-height: 1.4; color: #d8b4fe; font-weight: 500; }
+.desk-skim li:not(:last-child)::after { content: "·"; margin-left: 10px; color: var(--side-card-line); }
+.desk-fields dd.lead .desk-skim li { font-size: 17px; font-weight: 600; }
+.desk-skim-none { color: var(--side-mut) !important; }
 .desk-said { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; background: var(--side); color: var(--side-ink); border-left: 1px solid var(--side-line); }
 .desk-said .lbl { color: var(--side-mut); }
 .desk-said-feed { margin-top: 10px; min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 3px 3px 3px 3px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
@@ -306,7 +328,7 @@
 /* A real heading in a reply is a title too: same violet as a bold lead-in. Sits after the text-ink remap so it wins. */
 .desk-x .md-h, .desk-thread .md-h { color: #d8b4fe; }
 .desk-x .t th { color: var(--side-mut); } .desk-x .t td { border-color: var(--side-line); }
-@media (max-width: 900px) { .desk-story { grid-template-columns: 1fr; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
+@media (max-width: 900px) { .desk-fields { grid-template-columns: 1fr; } .desk-fields dt { padding-bottom: 4px; } .desk-fields dd { border-top: 0; padding-top: 0; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
 
 .clip2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bubble.you { color: #0f1012; } }
