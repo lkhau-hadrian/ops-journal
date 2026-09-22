@@ -22,6 +22,7 @@ Rules:
 - Write in first person as the sender. For "you" messages, speak as the person who typed them ("Asked for the nexus issues in my sidebar"). For "claude" messages, speak as Claude ("Pulled your four nexus issues in as tickets; typecheck is clean").
 - Keep the ticket ids, numbers, file names, and decisions that matter. Drop the rest.
 - Say what happened or what was asked, not how it felt.
+- Wrap the one phrase that carries the meaning in **double asterisks**: the verb and outcome ("**Pulled your four nexus issues** in as tickets", "typecheck **is clean**", "**Blocked on Sean** for the scope"). One phrase per preview, never the whole line.
 - Return strict JSON only: {"<id>": "<preview>", ...} with exactly one key per message id given. Nothing else.`;
 
 function previewsFor(turns: Turn[]): Record<string, string> {
