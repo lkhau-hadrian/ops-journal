@@ -113,7 +113,7 @@ function EntryStamp({ e, on, onOpen }: { e: JournalEntry; on: boolean; onOpen: (
   // in the drawer on tap.
   const notes = e.code_notes?.length ?? 0;
   return (
-    <button onClick={onOpen} title={e.headline} className={`msg-stamp ${on ? "on" : ""}`}>
+    <button onClick={onOpen} title={e.headline.replace(/\*\*/g, "")} className={`msg-stamp ${on ? "on" : ""}`}>
       <span className="text-violet">journal</span><span>·</span><span>{fmtTime(e.ts)}</span>{notes > 0 && <><span>·</span><span>✎ {notes}</span></>}{e.waiting_on && <><span>·</span><span className="text-amber">on you</span></>}
     </button>
   );
@@ -167,7 +167,7 @@ function EntryDetail({ e }: { e: JournalEntry }) {
   const [details, setDetails] = useState(false);
   const lesson = e.lessons[0];
   return (<>
-    <p className="m-0 text-[17px] font-semibold leading-snug text-ink [text-wrap:balance]">{e.headline}</p>
+    <p className="m-0 text-[17px] font-semibold leading-snug text-ink [text-wrap:balance]"><Scannable text={e.headline} /></p>
     {(e.waiting_on || lesson) && <dl className="m-0 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t border-line-soft pt-3">
       {e.waiting_on && <Clip k="On you" v={e.waiting_on} tone="text-amber" />}
       {lesson && <Clip k="Lesson" v={lesson} italic />}

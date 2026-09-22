@@ -119,6 +119,8 @@ Every bubble in the Conversation tab shows a one-line preview in a plain, friend
 
 `ops sync [id]` re-harvests git and gh on demand. `ops flags <id> [resolve F1 F2]` lists or resolves flags by hand.
 
+**Marks are automatic.** The desk renders `**double-asterisk**` phrases in a story field or where-we-are as the violet layer you land on first. The skills and the heartbeat are asked to mark as they write, but the store does not depend on it: `ops star` and `ops where` mark any flat field on write (one `claude -p` call, words unchanged or the marks are rejected), the heartbeat backfills the running ticket every beat, and `ops marks <id>` or `ops marks --all` backfills what is already stored. `--plain` on `star` or `where` skips it.
+
 ## Token accounting
 
 Claude Code writes every assistant turn with `model` and `usage` (input,

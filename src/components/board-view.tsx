@@ -7,6 +7,7 @@ import { useOps } from "./ops-provider";
 import { Topbar, StagePill } from "./bits";
 import { fmtDur, fmtK, fmtTime, isRunning, segDuration, sumUsage, weighted } from "@/lib/format";
 import { loopStep, openFlags } from "@/lib/loop";
+import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 import type { JournalEntry, Ticket } from "@/lib/types";
 
@@ -39,15 +40,15 @@ export function BoardView() {
           {running.map((t) => { const seg = t.segments.find((s) => !s.ended_at)!; const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
             <div key={t.id} className="mb-6 border-l-2 pl-4" style={{ borderColor: p?.color ?? "var(--line)" }}>
               <div className="flex items-center gap-3">
-                <Link href={`/ticket/${t.id}`} className="text-[18px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[13.5px] font-normal text-mut">{t.id}</span>{t.title}</Link>
+                <Link href={`/ticket/${t.id}`} className="text-[18px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[13.5px] font-normal text-mut">{t.id}</span><Scannable text={t.title} /></Link>
                 <span className="live">LIVE</span>
                 <span className="mono ml-auto text-[13px] text-mut">{seg.git_branch ?? "—"} · {fmtDur(segDuration(seg, now))} · {fmtK(weighted(seg.usage ?? {}))} wt</span>
                 <button onClick={() => act(t.id, "stop")} className="btn xs ink">■ Stop</button>
               </div>
               <div className="mono mt-1 flex gap-3 text-[13px] text-mut">{p && <span>{p.name}</span>}{src && <a href={src.url} target="_blank" rel="noreferrer" className="hover:text-ink">{src.label} ↗</a>}<StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} /></div>
               {t.star?.status === "final" && t.star.result
-                ? <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text">{firstTwo(t.star.result)}</p>
-                : t.where_we_are && <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text">{firstTwo(t.where_we_are)}</p>}
+                ? <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text"><Scannable text={firstTwo(t.star.result)} /></p>
+                : t.where_we_are && <p className="m-0 mt-2 max-w-[70ch] text-[15px] leading-[1.55] text-text"><Scannable text={firstTwo(t.where_we_are)} /></p>}
             </div>); })}
 
           {/* Today's entries, all tickets */}
@@ -58,9 +59,9 @@ export function BoardView() {
               <div key={e.id} className="contents">
                 <div className="mono pt-[14px] text-right text-[13px] text-faint">{fmtTime(e.ts)}</div>
                 <div className="border-t border-line-soft py-3">
-                  <Link href={`/ticket/${e.t.id}`} className="mono mb-1 flex items-center gap-2 text-[12px] uppercase tracking-[0.07em] text-mut hover:text-ink"><span className="inline-block h-2 w-2" style={{ background: p?.color ?? "var(--line)" }} />{e.t.id} · {e.t.title}</Link>
-                  <Link href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[17px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline">{e.headline}</Link>
-                  <p className="m-0 mt-1 max-w-[68ch] text-[14.5px] leading-[1.55] text-text">{firstSentence(e.body)}</p>
+                  <Link href={`/ticket/${e.t.id}`} className="mono mb-1 flex items-center gap-2 text-[12px] uppercase tracking-[0.07em] text-mut hover:text-ink"><span className="inline-block h-2 w-2" style={{ background: p?.color ?? "var(--line)" }} />{e.t.id} · {e.t.title.replace(/\*\*/g, "")}</Link>
+                  <Link href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[17px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline"><Scannable text={e.headline} /></Link>
+                  <p className="m-0 mt-1 max-w-[68ch] text-[14.5px] leading-[1.55] text-text"><Scannable text={firstSentence(e.body)} /></p>
                   {(e.code_notes?.length ?? 0) > 0 && <div className="mono mt-1.5 text-[13px] text-mut">✎ {e.code_notes!.length} file{e.code_notes!.length === 1 ? "" : "s"} changed</div>}
                 </div>
               </div>); })}
@@ -72,7 +73,7 @@ export function BoardView() {
             <span className="lbl text-amber">Your moves</span>
             <div className="mt-2 flex flex-col gap-2.5">
               {moves.length === 0 && <span className="text-[14.5px] text-mut">Nothing on you right now.</span>}
-              {moves.map((m) => <div key={m.t.id + m.text} className="flex gap-2.5"><button onClick={m.done} className="chk mt-[3px]" aria-label="done">✓</button><div className="min-w-0 text-[14.5px] leading-[1.45]"><Link href={`/ticket/${m.t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{m.t.id}</Link>{firstSentence(m.text)}</div></div>)}
+              {moves.map((m) => <div key={m.t.id + m.text} className="flex gap-2.5"><button onClick={m.done} className="chk mt-[3px]" aria-label="done">✓</button><div className="min-w-0 text-[14.5px] leading-[1.45]"><Link href={`/ticket/${m.t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{m.t.id}</Link><Scannable text={firstSentence(m.text)} /></div></div>)}
             </div>
             {flagsN > 0 && <div className="mono mt-2.5 text-[13px] text-mut">{flagsN} thing{flagsN === 1 ? "" : "s"} to watch, on their tickets</div>}
           </div>
@@ -83,7 +84,7 @@ export function BoardView() {
                 <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[14px] first:border-t-0 hover:text-ink">
                   <span className={`h-2 w-2 shrink-0 ${isRunning(t) ? "bg-red pulse" : ""}`} style={isRunning(t) ? {} : { background: p?.color ?? "var(--line)" }} />
                   <span className="mono text-[13px] text-mut">{t.id}</span>
-                  <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                  <span className="min-w-0 flex-1 truncate"><Scannable text={t.title} /></span>
                   {src && <span className="mono shrink-0 text-[12px] text-faint">{src.label}</span>}
                   <span className="mono shrink-0 text-[12px] uppercase tracking-wider text-faint">{loopStep(t)}</span>
                 </Link>); })}
@@ -96,7 +97,7 @@ export function BoardView() {
                 <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[14px] text-mut first:border-t-0 hover:text-ink">
                   <span className="h-2 w-2 shrink-0 opacity-60" style={{ background: p?.color ?? "var(--line)" }} />
                   <span className="mono text-[13px]">{t.id}</span>
-                  <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                  <span className="min-w-0 flex-1 truncate"><Scannable text={t.title} /></span>
                   {src && <span className="mono shrink-0 text-[12px]">{src.label}</span>}
                   <span className="mono shrink-0 text-[12px]">{t.closed_at ? fmtTime(t.closed_at) : ""}</span>
                 </Link>); })}

@@ -248,8 +248,12 @@
 .desk-thread .border-line-soft { border-color: var(--side-line); }
 .desk-thread .text-faint, .desk-thread .text-mut { color: var(--side-mut); }
 .desk-thread .day { color: var(--side-mut); } .desk-thread .day::after { background: var(--side-line); }
-.sc-key { background: none; color: #d8b4fe; font-weight: 500; }
-.sc-anchor { font-family: var(--font-mono); font-size: 0.92em; color: var(--side-ink); background: rgba(255,255,255,.05); padding: 0 4px; border-radius: 3px; }
+/* Marks and anchors on the white page: violet ink, quiet mono chip. */
+.sc-key { background: none; color: var(--violet); font-weight: 600; }
+.sc-anchor { font-family: var(--font-mono); font-size: 0.92em; color: var(--ink); background: var(--soft); padding: 0 4px; border-radius: 3px; }
+/* On graphite (sidebar, desk, thread, gantt) the same two layers in the console palette. */
+.sb .sc-key, .desk-page .sc-key, .gantt .sc-key { color: #d8b4fe; font-weight: 500; }
+.sb .sc-anchor, .desk-page .sc-anchor, .gantt .sc-anchor { color: var(--side-ink); background: rgba(255,255,255,.05); }
 .desk-bub.you .sc-anchor { color: #fff; background: rgba(255,255,255,.10); }
 @media (max-width: 900px) { .desk-story { grid-template-columns: 1fr; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
 

@@ -11,6 +11,7 @@ import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } 
 import { pullAll } from "../lib/ingest.ts";
 import { askClaude, extractJson } from "../lib/claude.ts";
 import { summarizeSegment } from "../lib/summarize.ts";
+import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
 
 const args = process.argv.slice(2);
@@ -28,11 +29,17 @@ function usageDelta(total: Usage, prev: Usage | null): Partial<Usage> {
   };
 }
 
+// Anything flat on the ticket (a story the skill forgot to mark, a where-we-are the model returned plain) gets its marks now.
+function markFlat(t: Ticket) {
+  try { const m = markTicket(t); if (m.length) console.log(`[${t.id}] marked ${m.join(", ")}`); } catch (e) { console.error(`[${t.id}] marks failed:`, e); }
+}
+
 function beat(t: Ticket) {
   const seg = t.segments.find((s) => s.ended_at === null)!;
   // 0. pasted screenshots → artifacts (idempotent), then bubble previews for any long turn that has none yet
   try { savePastedImages(t, seg); } catch (e) { console.error(`[${t.id}] images failed:`, e); }
   try { const n = summarizeSegment(seg, { max: 48 }); if (n) console.log(`[${t.id}] ${n} previews`); } catch (e) { console.error(`[${t.id}] summarize failed:`, e); }
+  markFlat(t); // a story the skill left flat gets its marks even on a quiet beat
   const from = t.last_heartbeat_at && t.last_heartbeat_at > seg.started_at ? t.last_heartbeat_at : seg.started_at;
   const to = now();
   const prevUsage = seg.usage;
@@ -131,6 +138,7 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
     if (terms.length) updateProject(project.id, (p) => { for (const x of terms) if (!p.glossary.some((g) => g.term.toLowerCase() === x.term!.toLowerCase())) p.glossary.push({ term: x.term!, def: x.def!, added_by: "model" }); });
   }
   if (typeof j.where_we_are === "string" && j.where_we_are.trim()) t.where_we_are = j.where_we_are.trim();
+  markFlat(t);
   saveTicket(t);
   logEvent({ ts: to, type: "journal.append", ticket_id: t.id, data: { headline: entry.headline, heartbeat: true } });
   console.log(`[${t.id}] ${entry.headline}`);
