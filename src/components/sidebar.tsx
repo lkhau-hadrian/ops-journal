@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { useOps } from "./ops-provider";
 import type { Project, Ticket } from "@/lib/types";
 import { isRunning } from "@/lib/format";
+import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
 function Row({ t, current }: { t: Ticket; current: boolean }) {
@@ -18,7 +19,7 @@ function Row({ t, current }: { t: Ticket; current: boolean }) {
     <Link href={`/ticket/${t.id}`} draggable onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)} className={`sb-row ${current ? "on" : ""}`}>
       <span className="mono sb-id">{t.id}</span>
       <span className="sb-body">
-        <span className="sb-title">{t.title}</span>
+        <span className="sb-title"><Scannable text={t.title} /></span>
         {src && <span className="mono sb-key">{src.label}</span>}
       </span>
       {isRunning(t) && <span className="sb-live" title="a terminal is on this ticket" />}

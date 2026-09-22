@@ -1,4 +1,5 @@
 import type { JournalEntry } from "@/lib/types";
+import { Scannable } from "./scannable";
 import { fmtK, weighted } from "@/lib/format";
 export function Journal({ entries, limit, showTicket }: { entries: (JournalEntry & { ticket_id?: string; ticket_title?: string })[]; limit?: number; showTicket?: boolean }) {
   const list = [...entries].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, limit ?? entries.length);
@@ -10,14 +11,14 @@ export function Journal({ entries, limit, showTicket }: { entries: (JournalEntry
           <time><b>{e.ts.slice(0, 10)}</b>{new Date(e.ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}{e.usage_delta && <><br />{fmtK(weighted(e.usage_delta))} wt</>}</time>
           <div>
             {showTicket && e.ticket_id && <a href={`/ticket/${e.ticket_id}`} className="lbl mb-1 block hover:text-ink">{e.ticket_id} · {e.ticket_title}</a>}
-            <h3>{e.headline}</h3>
-            <p>{e.body}</p>
+            <h3><Scannable text={e.headline} /></h3>
+            {e.body && <p><Scannable text={e.body} /></p>}
             <ul>
               {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
-              {e.lessons.map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
+              {e.lessons.map((l, i) => <li key={i}><span className="tag">Lesson</span><Scannable text={l} /></li>)}
               {e.resolved && <li className="text-green"><span className="tag text-green">Resolved</span>{e.resolved}</li>}
-              {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
-              {e.waiting_on && <li className="text-amber"><span className="tag text-amber">Waiting on you</span>{e.waiting_on}</li>}
+              {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span><Scannable text={e.watch_for} /></li>}
+              {e.waiting_on && <li className="text-amber"><span className="tag text-amber">Waiting on you</span><Scannable text={e.waiting_on} /></li>}
             </ul>
             {e.code_notes && e.code_notes.length > 0 && <div className="mt-2 border-t border-line-soft pt-2"><span className="tag">Code changes</span><ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-[13.5px]">{e.code_notes.map((n) => <li key={n.path} className="flex flex-col"><span className="mono text-[13px]"><span className="text-ink">{n.path}</span> <span className="text-green">+{n.added}</span> <span className="text-red">-{n.removed}</span></span><span className="text-text">{n.why}</span></li>)}</ul></div>}
           </div>

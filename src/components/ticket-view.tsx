@@ -8,6 +8,7 @@ import { StagePill } from "./bits";
 import { Stream } from "./stream";
 import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
 import { loopStep } from "@/lib/loop";
+import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
 import { fmtDur, isRunning, segDuration } from "@/lib/format";
@@ -40,7 +41,7 @@ export function TicketView({ id }: { id: string }) {
       <div className="desk-head">
         <div className="desk-head-row">
           <span className="mono desk-id">{t.id}</span>
-          <span className="desk-title truncate">{t.title}</span>
+          <span className="desk-title truncate"><Scannable text={t.title} /></span>
           <StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />
           {running && <span className="live">LIVE</span>}
           <span className="ml-auto flex items-center gap-2">
@@ -56,7 +57,7 @@ export function TicketView({ id }: { id: string }) {
           {t.priority && <span className="pill desk-pill">{t.priority}</span>}
           <span className="mono shrink-0 text-[13px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
           {live && <span className="mono shrink-0 text-[13px]">running {fmtDur(segDuration(live, now))}</span>}
-          <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
+          <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation.replace(/\*\*/g, "")}><Scannable text={t.context.situation} /></span>
         </div>
       </div>
       {/* This ticket's sessions on a clock axis; the Gantt tab at the right edge opens every ticket. */}

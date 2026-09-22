@@ -15,6 +15,7 @@ import { pullAll } from "../lib/ingest.ts";
 import { jiraConfig, jiraMyself } from "../lib/jira.ts";
 import { summarizeSegment, summarizeTicket } from "../lib/summarize.ts";
 import { savePastedImages } from "../lib/attachments.ts";
+import { applyMarks, hasMarks, markTexts, planMarks } from "../lib/marks.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -192,7 +193,20 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   where(a) {
     const t = must(a._[0]);
-    t.where_we_are = a._.slice(1).join(" ") || t.where_we_are; saveTicket(t); out({ ok: true });
+    const text = a._.slice(1).join(" ");
+    if (text) { t.where_we_are = (a.plain !== true && !hasMarks(text) ? markTexts({ where: text }).where : null) ?? text; }
+    saveTicket(t); out({ ok: true, where_we_are: t.where_we_are });
+  },
+  marks(a) {
+    // ops marks <id> | --all   backfill **marks** on every flat story field and where-we-are
+    const list = a.all === true ? listTickets() : [must(a._[0])];
+    const res: { id: string; marked: string[] }[] = [];
+    for (const t of list) {
+      const got = planMarks(t); // the slow part; the ticket may be saved by a heartbeat meanwhile
+      const fresh = getTicket(t.id) ?? t; const marked = applyMarks(fresh, got);
+      if (marked.length) saveTicket(fresh); res.push({ id: t.id, marked });
+    }
+    out({ ok: true, tickets: res.filter((r) => a.all !== true || r.marked.length) });
   },
   star(a) {
     // ops star <id> --json '{"situation":..,"task":..,"action":..,"result":..,"status":"draft|final"}'
@@ -213,6 +227,8 @@ const cmds: Record<string, (a: Args) => void> = {
       updated_at: now(),
     };
     if (!star.situation && !star.task && !star.action && !star.result) die("at least one of situation/task/action/result required");
+    // Marks are the store's job, not the writer's: any field that arrived flat gets its violet phrases now. --plain skips.
+    if (a.plain !== true) { const flat = Object.fromEntries((["situation", "task", "action", "result"] as const).filter((k) => star[k] && !hasMarks(star[k])).map((k) => [k, star[k]])); for (const [k, v] of Object.entries(markTexts(flat))) star[k as "situation" | "task" | "action" | "result"] = v; }
     t.star = star; saveTicket(t);
     out({ ok: true, star });
   },

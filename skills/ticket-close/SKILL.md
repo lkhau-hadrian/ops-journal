@@ -23,7 +23,7 @@ ops journal <id> --json '{"headline":"Closed: <one plain sentence, the outcome>"
 
 4. Finalise the story. Rewrite all four STAR fields from what actually happened, not from the draft: `situation` as the requester would tell it, `task` as the one change, `action` as what was done in plain words (which screens or rules changed, what was caught and fixed along the way), `result` as what works now, what still does not, and where it lives (PR number, merged or not). No file paths. Someone who never opened the repo must be able to read it in under a minute and repeat it in a meeting.
 
-   **Scannable.** In each of the four fields, wrap the two or three phrases that carry the meaning in `**double asterisks**`: the verb and the outcome (`**could not find**`, `**passing typecheck, lint and e2e**`, `**waiting on Sean**`). Never a whole sentence. The app renders these as the bright layer a reader lands on in two seconds.
+   **Scannable.** In each of the four fields, wrap the two or three phrases that carry the meaning in `**double asterisks**`: the verb and the outcome (`**could not find**`, `**passing typecheck, lint and e2e**`, `**waiting on Sean**`). Never a whole sentence. The app renders these as the bright layer a reader lands on in two seconds. Mark them yourself: a writer who knows the story marks better than a second pass. If a field arrives flat, `ops star` marks it on write and the heartbeat backfills, so nothing stays grey either way.
 
 ```bash
 ops star <id> --json '{"situation":"…","task":"…","action":"…","result":"…","status":"final"}'

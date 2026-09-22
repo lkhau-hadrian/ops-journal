@@ -3,6 +3,7 @@
 // tickets, and the rules and terms the reader holds the builder to. The margin
 // holds what is on you and what is live; changelog and README are folded.
 import { useState } from "react";
+import { Scannable } from "./scannable";
 import { useRouter } from "next/navigation";
 import { useOps } from "./ops-provider";
 import { Topbar, StagePill } from "./bits";
@@ -51,12 +52,12 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
             {tab === "Tickets" && <table className="t"><thead><tr><th>Ticket</th><th>Source</th><th>Stage</th><th className="text-right">Time</th><th className="text-right">Tokens</th><th>Last entry</th></tr></thead><tbody>
               {[...tickets].sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => { const s = sourceLink(t); return (
                 <tr key={t.id} onClick={() => router.push(`/ticket/${t.id}`)} className={`cursor-pointer hover:bg-soft ${t.status === "closed" ? "opacity-50" : ""}`}>
-                  <td><span className={`mr-2 inline-block h-2 w-2 ${isRunning(t) ? "bg-red pulse" : "border border-line"}`} /><span className="mono mr-2 text-mut">{t.id}</span>{t.title}</td>
+                  <td><span className={`mr-2 inline-block h-2 w-2 ${isRunning(t) ? "bg-red pulse" : "border border-line"}`} /><span className="mono mr-2 text-mut">{t.id}</span><Scannable text={t.title} /></td>
                   <td className="mono text-[13px]">{s ? <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="hover:underline">{s.label} ↗</a> : <span className="text-faint">here</span>}</td>
                   <td><StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} /></td>
                   <td className="num text-right">{fmtDur(ticketDuration(t))}</td>
                   <td className="num text-right">{fmtK(weighted(sumUsage(t.segments)))}</td>
-                  <td className="max-w-72 truncate text-mut">{t.journal.at(-1)?.headline ?? "—"}</td>
+                  <td className="max-w-72 truncate text-mut"><Scannable text={t.journal.at(-1)?.headline ?? "—"} /></td>
                 </tr>); })}
             </tbody></table>}
             {tab === "Journal" && <Journal entries={entries} limit={30} showTicket />}
@@ -75,10 +76,10 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
         <aside className="flex min-h-0 flex-col overflow-y-auto">
           {(blocked.length > 0 || flags.length > 0) && <div className="border-b border-line px-[18px] py-3.5">
             <span className="lbl text-amber">Your moves</span>
-            <div className="mt-2 flex flex-col gap-2 text-[14.5px] leading-[1.45]">{blocked.flatMap((t) => t.waiting_on.map((w) => <div key={t.id + w}><a href={`/ticket/${t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{t.id}</a>{firstSentence(w)}</div>))}</div>
+            <div className="mt-2 flex flex-col gap-2 text-[14.5px] leading-[1.45]">{blocked.flatMap((t) => t.waiting_on.map((w) => <div key={t.id + w}><a href={`/ticket/${t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{t.id}</a><Scannable text={firstSentence(w)} /></div>))}</div>
             {flags.length > 0 && <div className="mono mt-2 text-[13px] text-mut">{flags.length} thing{flags.length === 1 ? "" : "s"} to watch, on their tickets</div>}
           </div>}
-          {running.map((t) => <div key={t.id} className="border-b border-line px-[18px] py-3.5"><span className="lbl text-red">● Live · {t.id}</span><a href={`/ticket/${t.id}`} className="mt-1 block text-[15px] font-semibold text-ink hover:underline">{t.title}</a>{t.where_we_are && <p className="m-0 mt-1.5 text-[14px] leading-[1.5] text-text">{firstSentence(t.where_we_are)}</p>}</div>)}
+          {running.map((t) => <div key={t.id} className="border-b border-line px-[18px] py-3.5"><span className="lbl text-red">● Live · {t.id}</span><a href={`/ticket/${t.id}`} className="mt-1 block text-[15px] font-semibold text-ink hover:underline"><Scannable text={t.title} /></a>{t.where_we_are && <p className="m-0 mt-1.5 text-[14px] leading-[1.5] text-text"><Scannable text={firstSentence(t.where_we_are)} /></p>}</div>)}
           <Fold title="Changelog" count={changelog.length}><Changelog events={changelog} limit={40} /></Fold>
           <Fold title="Founding document" count={readme ? "README" : undefined}>{readme ? <pre className="m-0 max-h-[60vh] overflow-y-auto whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-text">{readme}</pre> : <p className="m-0 text-[13.5px] text-mut">No README or PRD found in the project repo.</p>}</Fold>
           <div className="mono mt-auto truncate px-[18px] py-2.5 text-[12px] text-faint" title={p.repo}>{p.repo ?? (p.jira ? `jira:${p.jira.project}${p.jira.board ? ` board ${p.jira.board}` : ""}` : "no repo path")}</div>
