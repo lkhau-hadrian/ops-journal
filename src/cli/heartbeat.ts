@@ -1,4 +1,4 @@
-// Heartbeat — the outside reader. On a cadence, for every running ticket:
+// Heartbeat — the journal writer. Writes for Lannon, scanning, not for an auditor. On a cadence, for every running ticket:
 // harvest what happened since the last beat (transcript, git, gh), refresh the
 // live token count, and if anything happened, ask Claude (headless, on the
 // user's own plan) for one field-journal entry + a refreshed where-we-are.
@@ -59,10 +59,10 @@ function beat(t: Ticket) {
   const project = t.project_id ? listProjects().find((p) => p.id === t.project_id) : undefined;
 
   const recent = t.journal.slice(-3).map((e) => `- ${e.ts.slice(0, 16)} ${e.headline}${e.watch_for ? " (watch: " + e.watch_for + ")" : ""}${e.waiting_on ? " (waiting: " + e.waiting_on + ")" : ""}`).join("\n");
-  const prompt = `You are the outside reader keeping a Field Journal for a software ticket. You did not do the work; you notice what the builder did not. Plain, specific, a little dry. No cheerleading.
+  const prompt = `You write a short journal for Lannon, who did this work and is now scanning to remember where things stand. One reader, in a hurry, switching between terminals. Write the way a good colleague would text him: plain words, his words where the digest has them, no analysis of his process, no counts of turns or tokens, no observations about the assistant or about how the window went. If nothing worth remembering happened, say so in one sentence and stop.
 
 PROJECT: ${project?.name ?? "(none)"}
-Working agreements (check the builder against these; a broken one is a "watch for"):
+Working agreements (if this window broke one, name it in agreement_broken; otherwise ignore them):
 ${project?.agreements.map((r, i) => `A${i + 1}: ${r}`).join("\n") || "(none)"}
 Glossary so far: ${project?.glossary.map((g) => g.term).join(", ") || "(none)"}
 
@@ -79,7 +79,6 @@ ${recent || "(none)"}
 WINDOW ${from} → ${to}, branch ${seg.git_branch ?? "?"}, cwd ${seg.cwd ?? "?"}
 Commits in window: ${commits.map((c) => `${c.sha} ${c.subject}`).join("; ") || "none"}
 Diff since segment start: ${stat || "none"}
-Tokens spent in window: in ${delta.input_tokens} out ${delta.output_tokens} cache-write ${delta.cache_creation_input_tokens} cache-read ${delta.cache_read_input_tokens}, turns ${delta.turns}
 PRs on this ticket's branches: ${prs}
 Repo events this window (facts): ${newChanges.map((c) => `${c.kind} ${c.text}`).join("; ") || "none"}
 
@@ -90,9 +89,11 @@ TRANSCRIPT DIGEST (user prompts, assistant text, tool names; no tool output):
 ${digest || "(no conversation in window)"}
 
 Write ONE journal entry for this window as strict JSON, no prose around it. Most windows have nothing to watch for and nothing to wait on; say null rather than restate. Never repeat an open flag or waiting-on item in different words.
-{"headline":"one line: the event and its significance","body":"what happened concretely, 1-2 short paragraphs; ids, counts, quoted decisions; only what the digest and git show","loop_step":"ticket|branch|work|commit|PR|review|merge","lessons":["1-3 things that would still be true on another project"],"watch_for":"null unless something concrete will bite later AND no open flag already says it; then ONE sentence under 160 characters, no preamble","waiting_on":"null unless a specific user action is blocking right now AND it is not already in the open waiting-on list; then ONE imperative sentence under 120 characters","resolved":"an earlier flag this window closed, in words, or null","resolves":["flag ids from the open list that this window actually closed, e.g. F1"],"agreement_broken":"A<n> if this window broke a working agreement, else null","new_terms":[{"term":"a project-specific word or id a newcomer would not know, only if it appeared this window and is not in the glossary","def":"one plain sentence"}],"code_notes":[{"path":"<one of the FILES TOUCHED, exactly as listed>","why":"one plain sentence for someone who did not write it: what this file now does differently and why it matters; name the function or section if the digest says"}],"where_we_are":"rolling one-paragraph state: done, next, blocked"}
+{"headline":"ONE plain sentence, what happened, no semicolons, no ids, no numbers unless Lannon would say them out loud","body":"2 to 4 short sentences at most: only facts he might have forgotten (who said what, what was decided, which PR or ticket). Never describe the session, the assistant, turns, tokens or effort. Empty string if the headline says it all","loop_step":"ticket|branch|work|commit|PR|review|merge","lessons":["usually empty. ONE item only if it would genuinely change how Lannon works next time, on any project. Never a restatement of what happened"],"watch_for":"usually null. ONE sentence under 120 characters only if something concrete will bite in the next day AND no open flag already says it","waiting_on":"null unless one specific person must do one specific thing before this can move; then ONE imperative sentence naming that person, under 120 characters. Replaces the previous item, so restate it if it still holds","resolved":"null. Flag bookkeeping goes in resolves, not prose","resolves":["flag ids from the open list that this window actually closed, e.g. F1"],"agreement_broken":"A<n> if this window broke a working agreement, else null","new_terms":[{"term":"a project-specific word or id a newcomer would not know, only if it appeared this window and is not in the glossary","def":"one plain sentence"}],"code_notes":[{"path":"<one of the FILES TOUCHED, exactly as listed>","why":"one plain sentence for someone who did not write it: what this file now does differently and why it matters"}],"where_we_are":"2 to 4 sentences, present tense, replacing the previous: what is done, what is next, who or what it is blocked on"}
 
-code_notes: one per touched file, every file listed, in the order listed. If a file is listed as unchanged, say what the terminal did to it and that git sees no net change.`;
+code_notes: one per touched file, every file listed, in the order listed. If a file is listed as unchanged, say what the terminal did to it and that git sees no net change.
+
+Test before you answer: read the headline and waiting_on aloud. If they would not make sense texted to Lannon with no other context, rewrite them.`;
 
   if (dry) { console.log(prompt); saveTicket(t); return; }
   const raw = askClaude(prompt);
