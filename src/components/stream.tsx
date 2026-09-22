@@ -159,17 +159,26 @@ function WorkDetail({ w, ticketId }: { w: Work; ticketId: string }) {
 }
 
 function EntryDetail({ e }: { e: JournalEntry }) {
+  // What you need in three glances: what happened, what is on you, one lesson.
+  // The heartbeat's working, its worries and the code ledger wait behind
+  // "details"; they are the record, not the read.
+  const [details, setDetails] = useState(false);
+  const lesson = e.lessons[0];
   return (<>
-    <h3 className="m-0 text-[15px] leading-snug [text-wrap:balance]">{e.headline}</h3>
-    <Markdown text={e.body} />
-    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px]">
-      {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
-      {e.lessons.map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
-      {e.resolved && <li className="text-green"><span className="tag text-green">Resolved</span>{e.resolved}</li>}
-      {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
-      {e.waiting_on && <li className="text-amber"><span className="tag text-amber">On you</span>{e.waiting_on}</li>}
-    </ul>
-    {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
+    <p className="m-0 text-[15px] font-semibold leading-snug text-ink [text-wrap:balance]">{e.headline}</p>
+    {e.waiting_on && <p className="m-0 text-[13.5px] leading-relaxed"><span className="lbl mr-2 text-amber">On you</span>{e.waiting_on}</p>}
+    {e.resolved && <p className="m-0 text-[13px] leading-relaxed text-green"><span className="lbl mr-2 text-green">Resolved</span>{e.resolved}</p>}
+    {lesson && <p className="m-0 border-l-2 border-line pl-2.5 text-[13px] italic leading-relaxed text-mut">{lesson}</p>}
+    <button onClick={() => setDetails(!details)} className="mono self-start text-[11px] text-faint hover:text-ink">{details ? "details ▴" : "details ▸"}</button>
+    {details && <div className="flex flex-col gap-3 border-t border-line-soft pt-3">
+      <Markdown text={e.body} />
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px]">
+        {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
+        {e.lessons.slice(1).map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
+        {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
+      </ul>
+      {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
+    </div>}
   </>);
 }
 
