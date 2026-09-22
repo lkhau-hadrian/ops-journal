@@ -5,7 +5,12 @@
 // inline code, links. Anything else falls through as text. Console styling.
 import { Fragment, type ReactNode } from "react";
 
-function inline(s: string, key = 0): ReactNode[] {
+// Two tiers of bold. A bold run that opens a paragraph is a title for what
+// follows ("**What I did**", "**Reproduction in the browser** on a Program…")
+// and reads violet, like the digest above it. Bold inside a sentence or a list
+// item is a term the writer wants found, and reads green. Position decides.
+type Tier = "title" | "term";
+function inline(s: string, key = 0, tier: Tier = "term"): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
   let last = 0, m: RegExpExecArray | null, i = 0;
@@ -13,7 +18,7 @@ function inline(s: string, key = 0): ReactNode[] {
     if (m.index > last) out.push(s.slice(last, m.index));
     const k = `${key}-${i++}`;
     if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
-    else if (m[2]) out.push(<b key={k} className="font-semibold text-ink">{m[2].slice(2, -2)}</b>);
+    else if (m[2]) out.push(<b key={k} className={`${tier === "title" && m.index === 0 ? "md-key" : "md-term"} font-semibold text-ink`}>{m[2].slice(2, -2)}</b>);
     else if (m[3]) out.push(<i key={k}>{m[3].slice(1, -1)}</i>);
     else if (m[4]) { const label = m[4].slice(1, m[4].indexOf("]")); out.push(<a key={k} href={m[5]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{label}</a>); }
     else if (m[6]) out.push(<a key={k} href={m[6]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{m[6]}</a>);
@@ -43,7 +48,7 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     }
     // heading
     const h = l.match(/^\s*(#{1,6})\s+(.*)$/);
-    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`${lvl <= 2 ? "text-[15px]" : "text-[14px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
+    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`md-h ${lvl <= 2 ? "text-[15px]" : "text-[14px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
     // table
     if (isTableRow(l) && i + 1 < lines.length && isSep(lines[i + 1])) {
       const cells = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
@@ -68,7 +73,7 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     // paragraph: consecutive non-blank, non-special lines
     const buf: string[] = [];
     while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
-    blocks.push(<p key={k++} className="m-0">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j)}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
+    blocks.push(<p key={k++} className="m-0">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j, j === 0 ? "title" : "term")}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
   }
   return <div className={`flex flex-col gap-2.5 text-[14.5px] leading-relaxed text-text ${className}`}>{blocks}</div>;
 }
