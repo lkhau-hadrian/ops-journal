@@ -1,0 +1,74 @@
+"use client";
+// Tiny markdown renderer for transcript text in the detail panel. Client-safe,
+// no dependency. Handles what Claude Code replies actually use: headings,
+// paragraphs, bullet and numbered lists, fenced code, tables, bold, italic,
+// inline code, links. Anything else falls through as text. Console styling.
+import { Fragment, type ReactNode } from "react";
+
+function inline(s: string, key = 0): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  let last = 0, m: RegExpExecArray | null, i = 0;
+  while ((m = re.exec(s))) {
+    if (m.index > last) out.push(s.slice(last, m.index));
+    const k = `${key}-${i++}`;
+    if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
+    else if (m[2]) out.push(<b key={k} className="font-semibold text-ink">{m[2].slice(2, -2)}</b>);
+    else if (m[3]) out.push(<i key={k}>{m[3].slice(1, -1)}</i>);
+    else if (m[4]) { const label = m[4].slice(1, m[4].indexOf("]")); out.push(<a key={k} href={m[5]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{label}</a>); }
+    else if (m[6]) out.push(<a key={k} href={m[6]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{m[6]}</a>);
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push(s.slice(last));
+  return out;
+}
+
+export function Markdown({ text, className = "" }: { text: string; className?: string }) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const blocks: ReactNode[] = [];
+  let i = 0, k = 0;
+  const isTableRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
+  const isSep = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    // fenced code
+    const fence = l.match(/^\s*```(\w*)/);
+    if (fence) {
+      const buf: string[] = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      blocks.push(<pre key={k++} className="mono m-0 overflow-x-auto border border-line-soft bg-soft px-3 py-2 text-[11.5px] leading-relaxed"><code className="bg-transparent p-0">{buf.join("\n")}</code></pre>);
+      continue;
+    }
+    // heading
+    const h = l.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`${lvl <= 2 ? "text-[13.5px]" : "text-[12.5px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
+    // table
+    if (isTableRow(l) && i + 1 < lines.length && isSep(lines[i + 1])) {
+      const cells = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(l); i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
+      blocks.push(<table key={k++} className="t text-[12px]"><thead><tr>{head.map((c, j) => <th key={j}>{inline(c, k)}</th>)}</tr></thead><tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, k * 100 + ri)}</td>)}</tr>)}</tbody></table>);
+      continue;
+    }
+    // lists
+    const bullet = /^\s*[-*•]\s+/, num = /^\s*\d+[.)]\s+/;
+    if (bullet.test(l) || num.test(l)) {
+      const ordered = num.test(l); const re = ordered ? num : bullet; const items: string[] = [];
+      while (i < lines.length && (re.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        if (re.test(lines[i])) items.push(lines[i].replace(re, "")); else items[items.length - 1] += " " + lines[i].trim();
+        i++;
+      }
+      const Tag = ordered ? "ol" : "ul";
+      blocks.push(<Tag key={k++} className={`m-0 flex flex-col gap-1 ${ordered ? "list-decimal" : "list-disc"} pl-5`}>{items.map((it, j) => <li key={j}>{inline(it, k * 100 + j)}</li>)}</Tag>);
+      continue;
+    }
+    // paragraph: consecutive non-blank, non-special lines
+    const buf: string[] = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
+    blocks.push(<p key={k++} className="m-0">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j)}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
+  }
+  return <div className={`flex flex-col gap-2.5 text-[13px] leading-relaxed text-text ${className}`}>{blocks}</div>;
+}

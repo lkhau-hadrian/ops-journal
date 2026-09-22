@@ -8,6 +8,7 @@ const TICKETS = path.join(OPS_HOME, "tickets");
 const ARTIFACTS = path.join(OPS_HOME, "artifacts");
 const PROJECTS = path.join(OPS_HOME, "projects.json");
 const EVENTS = path.join(OPS_HOME, "events.jsonl");
+const SUMMARIES = path.join(OPS_HOME, "summaries");
 
 export function ensureHome() {
   for (const d of [OPS_HOME, TICKETS, ARTIFACTS]) fs.mkdirSync(d, { recursive: true });
@@ -40,15 +41,29 @@ export function saveProjects(p: Project[]) {
   fs.writeFileSync(PROJECTS, JSON.stringify(p, null, 2) + "\n");
 }
 const PALETTE = ["#2438ff", "#ff4d00", "#00a86b", "#b400ff", "#e0a800", "#ff2d7a", "#00a3c4", "#6b4f00"];
-export function createProject(name: string, opts: { color?: string; repo?: string } = {}): Project {
+export function createProject(name: string, opts: { color?: string; repo?: string; jira?: Project["jira"] } = {}): Project {
   const all = listProjects();
   const existing = all.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  if (existing) return existing;
+  if (existing) {
+    // Re-running create with --repo repoints an existing project (e.g. after moving the store to a new machine).
+    if (opts.repo && opts.repo !== existing.repo) {
+      existing.repo = opts.repo;
+      saveProjects(all);
+      logEvent({ ts: now(), type: "project.repoint", project_id: existing.id, data: { name, repo: opts.repo } });
+    }
+    if (opts.jira && JSON.stringify(opts.jira) !== JSON.stringify(existing.jira)) {
+      existing.jira = opts.jira;
+      saveProjects(all);
+      logEvent({ ts: now(), type: "project.repoint", project_id: existing.id, data: { name, jira: opts.jira } });
+    }
+    return existing;
+  }
   const project: Project = {
     id: newId("p_"),
     name,
     color: opts.color ?? PALETTE[all.length % PALETTE.length],
     repo: opts.repo,
+    jira: opts.jira,
     created_at: now(),
     agreements: [],
     glossary: [],
@@ -76,7 +91,7 @@ export function listTickets(): Ticket[] {
 }
 // tickets written before a field existed get defaults on read
 function normalize(t: Ticket): Ticket {
-  t.prs ??= []; t.changelog ??= []; t.flags ??= []; t.waiting_on ??= []; t.artifacts ??= []; t.aliases ??= [];
+  t.prs ??= []; t.changelog ??= []; t.flags ??= []; t.waiting_on ??= []; t.artifacts ??= []; t.aliases ??= []; t.star ??= null;
   return t;
 }
 export function getTicket(ref: string): Ticket | undefined {
@@ -130,6 +145,7 @@ export function createTicket(input: {
     flags: [],
     where_we_are: null,
     waiting_on: [],
+    star: null,
     created_at: now(),
     closed_at: null,
     last_heartbeat_at: null,
@@ -162,6 +178,17 @@ export function addArtifact(t: Ticket, a: Omit<Artifact, "id" | "added_at"> & { 
   saveTicket(t);
   logEvent({ ts: art.added_at, type: "artifact.add", ticket_id: t.id, data: { kind: a.kind, label: a.label } });
   return art;
+}
+
+// ---------- bubble previews (per Claude session) ----------
+export type SummaryMap = Record<string, { text: string; at: string }>;
+export function readSummaries(sessionId: string): SummaryMap {
+  const f = path.join(SUMMARIES, sessionId + ".json");
+  try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; }
+}
+export function writeSummaries(sessionId: string, m: SummaryMap) {
+  fs.mkdirSync(SUMMARIES, { recursive: true });
+  fs.writeFileSync(path.join(SUMMARIES, sessionId + ".json"), JSON.stringify(m, null, 2) + "\n");
 }
 
 // ---------- events ----------

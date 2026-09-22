@@ -39,7 +39,20 @@ The heartbeat in A reads B's transcript and repo every 10 minutes and writes the
 4. Open Claude Code in this repo in Terminal B and say "read CLAUDE.md and start working on this project". It will run `ops doctor`, list tickets, and ask which one to start.
 5. Register each repo you work in: `ops project create <name> --repo <absolute path>` (once per project).
 
-`~/.ops/` is per machine and gitignored. To carry tickets and journal over too, run `scripts/pack.sh` after committing: it writes `ops-journal.bundle` (the repo) and `ops-store.tgz` (the store) to your Desktop. On the new machine: `git clone ops-journal.bundle ops-journal` and `tar xzf ops-store.tgz -C ~`. Transcript links inside carried-over segments point at the old machine, so their Conversation tab stays empty; everything else (journal, changelog, tokens, timeline) comes across intact.
+`~/.ops/` is per machine and gitignored. To carry tickets and journal over too, run `scripts/pack.sh` after committing: it writes `ops-journal.bundle` (the repo) and `ops-store.tgz` (the store) to your Desktop. On the new machine: `git clone ops-journal.bundle ops-journal` and `tar xzf ops-store.tgz -C ~`. Transcript links inside carried-over segments point at the old machine, so their Conversation tab stays empty; everything else (journal, changelog, tokens, timeline) comes across intact. Project records carry the old machine's repo path too; re-run `ops project create <name> --repo <new absolute path>` for each one to repoint it.
+
+## Reading the app
+
+The app is a digest, not a dashboard. Each page answers one question.
+
+| Page | Question it answers | What is on it |
+|---|---|---|
+| Today (`/`) | What happened today and what do I do next? | Running tickets with a live stop button, today's journal entries across every ticket in time order, your moves, the open ticket list |
+| Ticket (`/ticket/<id>`) | What did we do on this, and what changed in the code? | One stream: your prompts, Claude's replies one line each, the work between them folded to "Claude ran N commands · touched N files · cost", journal entries with their code ledger. Chips filter to Journal, Code, or You & Claude. Click any line for the full text, tools, diff, or tokens in a drawer. The margin holds your move, the story (STAR, plain language, copyable), where we are, four numbers, and folded tables |
+| Project (`/project/<id>`) | How is this repo going? | Tickets with source links, the project journal, working agreements and glossary; changelog and README folded |
+| Timeline (`/timeline`) | Who worked on what, when, in parallel? | One lane per open ticket, grouped by project |
+
+Every ticket pulled from GitHub or Jira carries a link back to the issue or task in its header, its sidebar row, and the project table.
 
 ## The four commands (from any Claude terminal, or plain shell)
 
@@ -50,7 +63,22 @@ The heartbeat in A reads B's transcript and repo every 10 minutes and writes the
 | stop ticket | `ops stop [049]` | closes the segment (tokens, commits measured); Claude writes one closing entry |
 | close ticket 049 | `ops close 049` | stops if running, marks closed, final entry with total cost |
 
-Also: `ops list`, `ops show 049`, `ops move 049 <project>`, `ops artifact 049 --file|--link|--note`, `ops note 049 …`, `ops where 049 "…"`, `ops journal 049 --json '{…}'`, `ops project create <name>`.
+`ops pull [project]` turns the issues assigned to you into tickets, idempotently, and the heartbeat runs it every beat:
+
+- **GitHub**: projects with `--repo` run `gh issue list --assignee @me` there; alias `gh#N`, so `ops start gh#734` works.
+- **Jira** (Data Center): projects with `--jira KEY` search `assignee = currentUser() AND statusCategory != Done`, scoped to the board's saved filter when `--board N` is given (or your own `--jql`); alias is the issue key, so `ops start ENTAPPS-19` works.
+
+```bash
+ops project create entapps --jira ENTAPPS --board 160     # a project can have --repo, --jira, or both
+echo https://jira.example.co > ~/.ops/jira.url             # or export JIRA_URL / JIRA_TOKEN
+echo <personal-access-token>  > ~/.ops/jira.token          # Jira → your avatar → Personal Access Tokens
+ops jira whoami                                            # proves the token before the first pull
+ops pull entapps
+```
+
+A ticket you created by hand with `--alias ENTAPPS-19` is the same ticket: the pull attaches the browse URL instead of creating a twin, and leaves your title alone (only tickets the pull itself created follow the source title).
+
+Also: `ops list`, `ops show 049`, `ops move 049 <project>`, `ops artifact 049 --file|--link|--note`, `ops note 049 …`, `ops where 049 "…"`, `ops star 049 --json '{"situation":..,"task":..,"action":..,"result":..,"status":"draft|final"}'` (or `ops star 049` to read, `--clear` to remove), `ops journal 049 --json '{…}'`, `ops project create <name>`.
 
 ## Heartbeat
 
@@ -65,21 +93,29 @@ Each beat refreshes the running segment's live token count, then if the
 transcript or git moved, asks `claude -p` (your own plan, no API key) for one
 entry plus a refreshed "where we are". Quiet windows write nothing.
 
+The diff the heartbeat reports counts the working tree, tracked and untracked, not just commits: under the review-first agreement most of a segment's work is uncommitted while it runs. A prompt re-sent within 30 seconds (Claude Code does this itself after a screenshot paste) collapses into one bubble marked ↻ re-sent, with the earlier wording kept in the detail panel.
+
 ## What the field journal brings, and where it lives
 
 | Field-journal element | In the app |
 |---|---|
-| Journal entries (what happened · loop step · lesson · resolved · watch for · waiting on) | ticket page, written by heartbeat and stop/close |
+| Journal entries (what happened · loop step · lesson · resolved · watch for · waiting on · code changes) | in the ticket stream and on Today, written by heartbeat and stop/close |
 | Changelog (raw ledger) | `changelog` on each ticket: commits with stats, PRs opened/merged/closed, CI green/red, start/stop/close, docs changes. Facts only, from git and gh, never the model. Rendered on ticket and project pages, ticks on the timeline |
 | PRs and CI | `prs` on each ticket, matched by the branches its segments ran on, refreshed every beat and on stop |
 | Loop step pill (ticket → branch → work → commit → PR → review → merge) | derived from git/gh state, never stored; shown on ticket, timeline lanes, program map |
 | Open flags table | every "watch for" becomes a flag with an id; stays visible until an entry (or you) resolves it; the heartbeat sees open flags and returns `resolves: [...]` |
 | Where we are · waiting on you | rolling paragraph and list on the ticket, rolled up per project |
+| The story (STAR) | `star` on each ticket: Situation, Task, Action, Result in plain language for a human reader. Drafted by the start skill from the situation, finalised by the close skill from what actually happened; the heartbeat never rewrites it. Top of the ticket margin with a copy button, and the final Result replaces "where we are" on the Today card |
 | Hero tiles · program map · founding-document digest | `/project/<id>`: tiles, every ticket with its stage, cross-ticket changelog, README or PRD digest |
 | All-tickets timeline | `/timeline`: one lane per open ticket grouped by project, running-now chips, parallel work visible |
+| Code changes (what the terminal did to the repo) | right bar of every ticket: each file the session touched, +/- since segment start, one plain sentence on what changed and why; click for the diff. Files come from the transcript's tool calls, counts and diffs from git (working tree included), the sentence from the heartbeat as `code_notes` on the entry. Also per turn in the Conversation tab (✎ chip) |
 
 | Working agreements | per project: `ops project agree <name> "<rule>"`, numbered A1…; the heartbeat checks each window against them and raises a "Broke agreement A<n>" flag; stop/close skills do the same |
 | Glossary | per project: `ops project term <name> "<term>" "<definition>"`; the heartbeat proposes new terms it meets (marked "proposed"), you can remove or overwrite them |
+
+Screenshots you paste into Claude Code are saved too: the transcript carries the image bytes, so each one is copied once into `~/.ops/artifacts/<ticket>/` as a screenshot artifact, shown as a thumbnail in its bubble, full size on click, and in the Context tab. The macOS temp file it came from is gone within minutes; the artifact is not.
+
+Every bubble in the Conversation tab shows a one-line preview in a plain, friendly voice; click it for the full text. Previews are written by `claude -p` for turns longer than 120 characters, cached under `~/.ops/summaries/<session>.json`, and filled in by the heartbeat, on stop, or on demand with `ops summarize <id>`.
 
 `ops sync [id]` re-harvests git and gh on demand. `ops flags <id> [resolve F1 F2]` lists or resolves flags by hand.
 
@@ -104,6 +140,5 @@ skills/               ticket-create, ticket-start, ticket-stop, ticket-close
 
 ## Roadmap
 
-Jira and GitHub ingestion into the same ticket shape (aliases already exist),
-priority and urgency on the create form, per-project rollups (tokens per
+Jira ingestion of issues *not* assigned to you (a watch list); priority and urgency on the create form, per-project rollups (tokens per
 commit, wall time vs active turns, cache hit ratio), screenshot capture hook.

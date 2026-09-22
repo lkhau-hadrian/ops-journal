@@ -12,7 +12,14 @@ ops start <id>
 ```
 
    If it errors with "already running", say so and continue working; the clock is on. If "closed", ask whether to `ops reopen <id>` first.
-2. Read the JSON it prints: `context.situation`, `context.notes`, `context.resources`, `where_we_are`, `waiting_on`, and `recent_journal`. This is the ticket's memory. Absorb it.
-3. Reply with a short brief, no more than five lines: what the ticket is, where it was left, what is waiting on the user, and what you propose to do first. Then do the work.
+2. Read the JSON it prints: `context.situation`, `context.notes`, `context.resources`, `star`, `where_we_are`, `waiting_on`, and `recent_journal`. This is the ticket's memory. Absorb it.
+3. If `star` is `null`, write the draft story now, before any work. Plain language for someone who was not in the room: no file paths, no ids beyond a ticket or PR number, no jargon the requester would not use. `situation` says what was going on and who asked; `task` says what we set out to change, one sentence; `action` and `result` are what you expect to do and how you expect it to end, phrased as intent ("Remove the check that…", "The request should commit once…"). Close will replace them with what actually happened.
+
+```bash
+ops star <id> --json '{"situation":"<who noticed what, where, and what they asked for>","task":"<the one change we set out to make>","action":"<what we expect to do, in plain words>","result":"<how we expect it to end>","status":"draft"}'
+```
+
+   If `star` already exists, leave it; close owns the final version.
+4. Reply with a short brief, no more than five lines: what the ticket is, where it was left, what is waiting on the user, and what you propose to do first. Then do the work.
 
 While the ticket runs, a heartbeat harvests this session's transcript and git activity on a cadence and writes journal entries. You do not need to journal as you go. Do not start another ticket in this session without stopping this one; `ops start` auto-stops it, but say so if it happens.

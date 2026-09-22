@@ -88,17 +88,52 @@ export function usageBetween(file: string, from: string | null, to: string | nul
   return u;
 }
 
+// The prompt that opens a segment always lands a few seconds before `ops start`
+// runs, so a window that begins at started_at cuts off the user's own words. Widen
+// the start back to the last real user prompt within LEAD_IN_MS before it.
+const LEAD_IN_MS = 10 * 60 * 1000;
+function userText(content: unknown): string {
+  return typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n") : "";
+}
+// A real prompt typed by the user: not a tool result or system attachment, not the
+// image-path echo that follows a pasted screenshot, not an interrupt marker, and not
+// the SKILL.md body Claude Code injects as a user turn when a skill runs.
+const NOT_PROMPT = [
+  /^<(?!pasted_content)/, // tool results, system attachments
+  /^\[Image: source:/, // path echo after a pasted screenshot
+  /^\[Image: original \d+x\d+/, // dimension note after Claude reads an image
+  /^\[Request interrupted/, // interrupt marker
+  /^Base directory for this skill:/, // SKILL.md body injected when a skill runs
+  /^Skill \/\S+ is already loaded/, // ...and its two re-invocation variants
+  /^\(Re-invocation of \//,
+];
+function isPrompt(text: string) { return !!text && !NOT_PROMPT.some((re) => re.test(text)); }
+export function leadInFrom(file: string, from: string | null, notBefore?: string | null): string | null {
+  if (!from) return from;
+  let lead: string | null = null;
+  let floor = new Date(+new Date(from) - LEAD_IN_MS).toISOString();
+  if (notBefore && notBefore > floor) floor = notBefore; // never reach into the previous segment
+  for (const j of readLines(file)) {
+    if (!j.timestamp || j.isSidechain) continue;
+    if (j.timestamp >= from) break;
+    if (j.timestamp < floor) continue;
+    if (j.type === "user" && isPrompt(userText(j.message?.content))) lead = j.timestamp;
+  }
+  return lead ?? from;
+}
+
 // A compact, readable transcript slice for the heartbeat prompt: user prompts
 // + assistant text + tool names, capped. Never tool results (too big).
-export function transcriptDigest(file: string, from: string | null, to: string | null, maxChars = 12000): string {
+export function transcriptDigest(file: string, from: string | null, to: string | null, maxChars = 12000, notBefore?: string | null): string {
   const out: string[] = [];
+  from = leadInFrom(file, from, notBefore);
   for (const j of readLines(file)) {
     if (!inWindow(j.timestamp, from, to) || j.isSidechain) continue;
     const t = j.timestamp!.slice(11, 16);
     const content = j.message?.content;
     if (j.type === "user") {
       const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join(" ") : "";
-      if (text && !text.startsWith("<")) out.push(`[${t}] USER: ${text.slice(0, 600)}`);
+      if (isPrompt(text)) out.push(`[${t}] USER: ${text.slice(0, 600)}`);
     } else if (j.type === "assistant" && Array.isArray(content)) {
       for (const p of content as { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
         if (p.type === "text" && p.text?.trim()) out.push(`[${t}] CLAUDE: ${p.text.slice(0, 500)}`);
@@ -151,9 +186,19 @@ export function commitsSince(cwd: string, sinceIso: string | null, untilIso?: st
       })
     : [];
 }
+// Diff since a sha. With no end sha this measures the working tree, tracked and
+// untracked, because under A1 most of a segment's work is uncommitted until review.
 export function diffStat(cwd: string, fromSha: string | null, toSha: string | null) {
   if (!fromSha) return "";
-  return sh(`git diff --stat ${fromSha}..${toSha ?? "HEAD"} | tail -1`, cwd);
+  if (toSha) return sh(`git diff --stat ${fromSha}..${toSha} | tail -1`, cwd);
+  const tracked = sh(`git diff --shortstat ${fromSha}`, cwd);
+  const untracked = sh("git ls-files --others --exclude-standard", cwd).split("\n").filter(Boolean);
+  let added = 0;
+  for (const f of untracked) { const n = sh(`wc -l < ${JSON.stringify(f)}`, cwd); added += Number(n) || 0; }
+  const parts: string[] = [];
+  if (tracked) parts.push(tracked.trim());
+  if (untracked.length) parts.push(`${untracked.length} untracked file${untracked.length === 1 ? "" : "s"}, ${added} lines`);
+  return parts.join("; ") + (parts.length ? " (uncommitted)" : "");
 }
 export function ghSnapshot(cwd: string) {
   const prs = sh("gh pr list --state all --limit 10 --json number,title,state,mergedAt,headRefName", cwd);
@@ -166,26 +211,47 @@ export type Turn = {
   ts: string;
   role: "user" | "assistant";
   text: string; // full text (assistant: all text blocks joined)
-  tools: { name: string; hint: string }[];
+  summary?: string | null; // one-line preview written by the summarizer, merged in by the turns route
+  attachments?: { media: string; data: string }[]; // base64 images pasted with a user prompt; server-only, stripped before the wire
+  images?: string[]; // artifact file names once saved under ~/.ops/artifacts/<ticket>/ (see attachments.ts)
+  superseded?: { ts: string; text: string }[]; // earlier submissions of this prompt collapsed into it (re-sent within 30s)
+  tools: { name: string; hint: string; input?: Record<string, unknown> }[]; // input is server-only, stripped before the wire
+  files?: { path: string; ops: ("edit" | "write" | "bash")[] }[]; // files this turn touched, from tool inputs (see changes.ts)
   usage: { input: number; output: number; cache_write: number; cache_read: number } | null;
   model: string | null;
 };
 
 // One Turn per user prompt and per assistant API call (de-duped by requestId),
 // in order, within [from, to]. Tool results are never included.
-export function transcriptTurns(file: string, from: string | null, to: string | null): Turn[] {
+export function transcriptTurns(file: string, from: string | null, to: string | null, notBefore?: string | null): Turn[] {
   const turns: Turn[] = [];
   const byReq = new Map<string, Turn>();
+  from = leadInFrom(file, from, notBefore);
   for (const j of readLines(file)) {
     if (!inWindow(j.timestamp, from, to) || j.isSidechain) continue;
     const content = j.message?.content;
     if (j.type === "user") {
       const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n") : "";
-      if (!text || /^<(?!pasted_content)/.test(text)) continue; // tool results / system attachments
+      if (!isPrompt(text)) continue; // tool results, system attachments, image-path echoes, interrupt markers
       const clean = text.replace(/<\/?pasted_content[^>]*>/g, "").trim();
-      const last = turns.at(-1);
-      if (last && last.role === "user" && last.text === clean) continue; // image attachments repeat the prompt line
-      turns.push({ id: `u_${turns.length}_${j.timestamp}`, ts: j.timestamp!, role: "user", text: clean, tools: [], usage: null, model: null });
+      const attachments = Array.isArray(content)
+        ? (content as { type?: string; source?: { type?: string; media_type?: string; data?: string } }[]).filter((p) => p.type === "image" && p.source?.type === "base64" && p.source.data).map((p) => ({ media: p.source!.media_type ?? "image/png", data: p.source!.data! }))
+        : [];
+      // Claude Code can write a prompt twice within seconds: once from the screenshot
+      // temp file, once from its image cache, sometimes with the text edited between.
+      // Same text, or same image bytes, inside 30s = one turn; the later one is the one
+      // the assistant actually answered, so it wins.
+      const li = turns.findLastIndex((x) => x.role === "user");
+      const lastUser = li >= 0 ? turns[li] : null;
+      let superseded: { ts: string; text: string }[] = [];
+      if (lastUser && +new Date(j.timestamp!) - +new Date(lastUser.ts) < 30_000) {
+        const sameImage = attachments.length > 0 && !!lastUser.attachments?.some((p) => attachments.some((q) => q.data.length === p.data.length && q.data.slice(0, 256) === p.data.slice(0, 256)));
+        if (lastUser.text === clean || sameImage) {
+          turns.splice(li, 1);
+          superseded = [...(lastUser.superseded ?? []), { ts: lastUser.ts, text: lastUser.text }];
+        }
+      }
+      turns.push({ id: `u_${j.timestamp}`, ts: j.timestamp!, role: "user", text: clean, tools: [], usage: null, model: null, ...(attachments.length ? { attachments } : {}), ...(superseded.length ? { superseded } : {}) });
     } else if (j.type === "assistant" && Array.isArray(content)) {
       const key = j.requestId ?? `${turns.length}_${j.timestamp}`;
       let t = byReq.get(key);
@@ -199,7 +265,7 @@ export function transcriptTurns(file: string, from: string | null, to: string | 
         if (p.type === "text" && p.text?.trim()) t.text += (t.text ? "\n\n" : "") + p.text.trim();
         if (p.type === "tool_use" && p.name) {
           const hint = typeof p.input?.description === "string" ? p.input.description : typeof p.input?.file_path === "string" ? p.input.file_path : typeof p.input?.command === "string" ? p.input.command.slice(0, 100) : "";
-          t.tools.push({ name: p.name, hint: String(hint).slice(0, 160) });
+          t.tools.push({ name: p.name, hint: String(hint).slice(0, 160), input: p.input });
         }
       }
     }

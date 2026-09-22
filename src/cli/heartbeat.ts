@@ -2,12 +2,16 @@
 // harvest what happened since the last beat (transcript, git, gh), refresh the
 // live token count, and if anything happened, ask Claude (headless, on the
 // user's own plan) for one field-journal entry + a refreshed where-we-are.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { getTicket, listProjects, logEvent, newId, now, runningTickets, saveTicket, updateProject } from "../lib/store.ts";
-import { commitsSince, diffStat, emptyUsage, transcriptDigest, usageBetween } from "../lib/harvest.ts";
+import { commitsSince, diffStat, emptyUsage, transcriptDigest, transcriptTurns, usageBetween } from "../lib/harvest.ts";
+import { changeSummary, collectTouched } from "../lib/changes.ts";
 import type { JournalEntry, Ticket, Usage } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
+import { pullAll } from "../lib/ingest.ts";
+import { askClaude, extractJson } from "../lib/claude.ts";
+import { summarizeSegment } from "../lib/summarize.ts";
+import { savePastedImages } from "../lib/attachments.ts";
 
 const args = process.argv.slice(2);
 const once = args.includes("--once");
@@ -24,38 +28,33 @@ function usageDelta(total: Usage, prev: Usage | null): Partial<Usage> {
   };
 }
 
-function askClaude(prompt: string): string | null {
-  const env = { ...process.env };
-  delete env.CLAUDECODE; delete env.CLAUDE_CODE_SESSION_ID; // allow running from inside a session
-  const r = spawnSync("claude", ["-p", prompt, "--output-format", "text"], { env, encoding: "utf8", timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
-  if (r.status !== 0) { console.error("heartbeat: claude failed:", (r.stderr || "").slice(0, 400)); return null; }
-  return r.stdout;
-}
-
-function extractJson(s: string): Record<string, unknown> | null {
-  const a = s.indexOf("{"), b = s.lastIndexOf("}");
-  if (a < 0 || b <= a) return null;
-  try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; }
-}
-
 function beat(t: Ticket) {
   const seg = t.segments.find((s) => s.ended_at === null)!;
+  // 0. pasted screenshots → artifacts (idempotent), then bubble previews for any long turn that has none yet
+  try { savePastedImages(t, seg); } catch (e) { console.error(`[${t.id}] images failed:`, e); }
+  try { const n = summarizeSegment(seg, { max: 48 }); if (n) console.log(`[${t.id}] ${n} previews`); } catch (e) { console.error(`[${t.id}] summarize failed:`, e); }
   const from = t.last_heartbeat_at && t.last_heartbeat_at > seg.started_at ? t.last_heartbeat_at : seg.started_at;
   const to = now();
   const prevUsage = seg.usage;
   // 1. refresh live usage on the running segment
   if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, null);
   // 2. gather the delta
-  const digest = seg.session_ref && fs.existsSync(seg.session_ref) ? transcriptDigest(seg.session_ref, from, to) : "";
+  const prevEnd = t.segments.filter((s) => s.ended_at && s.ended_at <= seg.started_at).map((s) => s.ended_at!).sort().at(-1) ?? null;
+  const digest = seg.session_ref && fs.existsSync(seg.session_ref) ? transcriptDigest(seg.session_ref, from, to, 12000, prevEnd) : "";
   const commits = seg.cwd ? commitsSince(seg.cwd, from, to) : [];
   const changesBefore = t.changelog.length;
   harvestRepo(t, seg); // commits, PRs, CI → changelog (facts only)
   const newChanges = t.changelog.slice(changesBefore).filter((c) => c.kind !== "entry");
   const stat = seg.cwd ? diffStat(seg.cwd, seg.git_start_sha, null) : "";
+  // files the terminal touched this window (transcript facts) and what git says changed in them
+  const touched = seg.session_ref && fs.existsSync(seg.session_ref)
+    ? [...new Set(transcriptTurns(seg.session_ref, from, to, prevEnd).flatMap((x) => collectTouched(x.tools, seg.cwd, { existing: true }).map((f) => f.path)))]
+    : [];
+  const changes = seg.cwd && touched.length ? changeSummary(seg.cwd, touched, seg.git_start_sha, null) : "";
   const prs = t.prs.map((p) => `#${p.number} ${p.state}${p.ci ? " ci:" + p.ci : ""} "${p.title}" (${p.branch})`).join("; ") || "none";
   const delta = usageDelta(seg.usage ?? emptyUsage(), prevUsage);
   t.last_heartbeat_at = to;
-  if (!digest.trim() && commits.length === 0 && newChanges.length === 0) { saveTicket(t); console.log(`[${t.id}] quiet`); return; }
+  if (!digest.trim() && commits.length === 0 && newChanges.length === 0 && touched.length === 0) { saveTicket(t); console.log(`[${t.id}] quiet`); return; }
   const flags = openFlags(t);
   const project = t.project_id ? listProjects().find((p) => p.id === t.project_id) : undefined;
 
@@ -84,11 +83,16 @@ Tokens spent in window: in ${delta.input_tokens} out ${delta.output_tokens} cach
 PRs on this ticket's branches: ${prs}
 Repo events this window (facts): ${newChanges.map((c) => `${c.kind} ${c.text}`).join("; ") || "none"}
 
+FILES TOUCHED THIS WINDOW (from the transcript) with git's view of each since segment start:
+${changes || "none"}
+
 TRANSCRIPT DIGEST (user prompts, assistant text, tool names; no tool output):
 ${digest || "(no conversation in window)"}
 
-Write ONE journal entry for this window as strict JSON, no prose around it:
-{"headline":"one line: the event and its significance","body":"what happened concretely, 1-2 short paragraphs; ids, counts, quoted decisions; only what the digest and git show","loop_step":"ticket|branch|work|commit|PR|review|merge","lessons":["1-3 things that would still be true on another project"],"watch_for":"something the builder did not notice, or null","waiting_on":"the one thing only the user can do, or null","resolved":"an earlier flag this window closed, in words, or null","resolves":["flag ids from the open list that this window actually closed, e.g. F1"],"agreement_broken":"A<n> if this window broke a working agreement, else null","new_terms":[{"term":"a project-specific word or id a newcomer would not know, only if it appeared this window and is not in the glossary","def":"one plain sentence"}],"where_we_are":"rolling one-paragraph state: done, next, blocked"}`;
+Write ONE journal entry for this window as strict JSON, no prose around it. Most windows have nothing to watch for and nothing to wait on; say null rather than restate. Never repeat an open flag or waiting-on item in different words.
+{"headline":"one line: the event and its significance","body":"what happened concretely, 1-2 short paragraphs; ids, counts, quoted decisions; only what the digest and git show","loop_step":"ticket|branch|work|commit|PR|review|merge","lessons":["1-3 things that would still be true on another project"],"watch_for":"null unless something concrete will bite later AND no open flag already says it; then ONE sentence under 160 characters, no preamble","waiting_on":"null unless a specific user action is blocking right now AND it is not already in the open waiting-on list; then ONE imperative sentence under 120 characters","resolved":"an earlier flag this window closed, in words, or null","resolves":["flag ids from the open list that this window actually closed, e.g. F1"],"agreement_broken":"A<n> if this window broke a working agreement, else null","new_terms":[{"term":"a project-specific word or id a newcomer would not know, only if it appeared this window and is not in the glossary","def":"one plain sentence"}],"code_notes":[{"path":"<one of the FILES TOUCHED, exactly as listed>","why":"one plain sentence for someone who did not write it: what this file now does differently and why it matters; name the function or section if the digest says"}],"where_we_are":"rolling one-paragraph state: done, next, blocked"}
+
+code_notes: one per touched file, every file listed, in the order listed. If a file is listed as unchanged, say what the terminal did to it and that git sees no net change.`;
 
   if (dry) { console.log(prompt); saveTicket(t); return; }
   const raw = askClaude(prompt);
@@ -97,11 +101,21 @@ Write ONE journal entry for this window as strict JSON, no prose around it:
   const entry: JournalEntry = {
     id: newId("j_"), ts: to, segment_id: seg.id, headline: String(j.headline ?? "(untitled)"), body: String(j.body ?? ""),
     loop_step: (j.loop_step as string) ?? null, lessons: Array.isArray(j.lessons) ? (j.lessons as string[]) : [],
-    watch_for: (j.watch_for as string) || null, waiting_on: (j.waiting_on as string) || null, resolved: (j.resolved as string) || null,
+    watch_for: typeof j.watch_for === "string" && j.watch_for.trim() ? j.watch_for.trim().slice(0, 240) : null,
+    waiting_on: typeof j.waiting_on === "string" && j.waiting_on.trim() ? j.waiting_on.trim().slice(0, 160) : null,
+    resolved: (j.resolved as string) || null,
     provenance: "model", usage_delta: delta,
+    files_touched: touched.length ? touched : undefined,
   };
+  if (Array.isArray(j.code_notes) && seg.cwd) {
+    const counts = new Map(changes.split("\n").map((l) => { const m = l.match(/^(\S+) \((\w+), \+(\d+)\/-(\d+)\)/); return m ? [m[1], { added: Number(m[3]), removed: Number(m[4]) }] as const : ["", { added: 0, removed: 0 }] as const; }));
+    entry.code_notes = (j.code_notes as { path?: string; why?: string }[])
+      .filter((n) => n.path && n.why && touched.includes(n.path))
+      .map((n) => ({ path: n.path!, why: String(n.why).slice(0, 400), ...(counts.get(n.path!) ?? { added: 0, removed: 0 }) }));
+  }
   t.journal.push(entry);
-  if (entry.waiting_on && !t.waiting_on.includes(entry.waiting_on)) t.waiting_on.push(entry.waiting_on);
+  // "waiting on" is the ONE thing only the user can do. A new one replaces the old; it never piles up.
+  if (entry.waiting_on) t.waiting_on = [entry.waiting_on.slice(0, 160)];
   if (entry.watch_for) raiseFlag(t, entry.watch_for, entry.id);
   if (Array.isArray(j.resolves)) resolveFlags(t, (j.resolves as string[]).map(String), entry.id);
   addChange(t, { ts: entry.ts, kind: "entry", text: entry.headline, ref: entry.id, segment_id: seg.id });
@@ -120,6 +134,8 @@ Write ONE journal entry for this window as strict JSON, no prose around it:
 }
 
 function tick() {
+  // Ingestion first: new GitHub issues assigned to me become tickets before the beat.
+  try { for (const r of pullAll()) if (r.created.length) console.log(`[pull] ${r.project}: +${r.created.join(", ")}`); } catch (e) { console.error("pull failed:", e); }
   const list = runningTickets().filter((t) => !only || t.id === only);
   if (list.length === 0) console.log("heartbeat: nothing running");
   for (const t of list) { try { beat(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }

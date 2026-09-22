@@ -9,8 +9,12 @@ import {
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { commitsSince, currentSessionId, findTranscript, gitInfo, newestTranscriptFor, usageBetween } from "../lib/harvest.ts";
-import type { JournalEntry, Segment, Ticket } from "../lib/types.ts";
+import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
+import { pullAll } from "../lib/ingest.ts";
+import { jiraConfig, jiraMyself } from "../lib/jira.ts";
+import { summarizeSegment, summarizeTicket } from "../lib/summarize.ts";
+import { savePastedImages } from "../lib/attachments.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -46,6 +50,8 @@ function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_reason"]
   }
   if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, seg.ended_at);
   harvestRepo(t, seg);
+  try { savePastedImages(t, seg); } catch { /* best-effort */ }
+  try { summarizeSegment(seg, { max: 48 }); } catch { /* previews are best-effort */ }
   addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${reason === "close" ? "closed" : "stopped"} · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
 }
 
@@ -82,7 +88,7 @@ const cmds: Record<string, (a: Args) => void> = {
     harvestRepo(t, null);
     saveTicket(t);
     logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid } });
-    out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: seg, context: t.context, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
+    out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: seg, context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
   },
   stop(a) {
     let t: Ticket | undefined;
@@ -122,9 +128,12 @@ const cmds: Record<string, (a: Args) => void> = {
     out({ ok: true, ticket_id: t.id, project: p });
   },
   project(a) {
-    // ops project create <name> [--repo path] | ops project agree <name> "<rule>" | ops project term <name> "<term>" "<definition>" | ops project show <name>
+    // ops project create <name> [--repo path] [--jira KEY [--board 160] [--jql ..]] | ops project agree <name> "<rule>" | ops project term <name> "<term>" "<definition>" | ops project show <name>
     const sub = a._[0];
-    if (sub === "create") return out(createProject(a._[1] ?? die("name required"), { repo: str(a.repo), color: str(a.color) }));
+    if (sub === "create") {
+      const jira = str(a.jira) ? { project: str(a.jira)!.toUpperCase(), ...(str(a.board) ? { board: Number(a.board) } : {}), ...(str(a.jql) ? { jql: str(a.jql)! } : {}) } : undefined;
+      return out(createProject(a._[1] ?? die("name required"), { repo: str(a.repo), color: str(a.color), jira }));
+    }
     if (sub === "agree" || sub === "term" || sub === "show" || sub === "unagree" || sub === "unterm") {
       const p = findProject(a._[1] ?? "") ?? die(`no project "${a._[1]}"`);
       if (sub === "agree") updateProject(p!.id, (x) => { if (!x.agreements.includes(a._[2])) x.agreements.push(a._[2] ?? die("rule text required")); });
@@ -134,6 +143,17 @@ const cmds: Record<string, (a: Args) => void> = {
       return out(findProject(p!.id));
     }
     out(listProjects());
+  },
+  summarize(a) {
+    // ops summarize <id>  — write bubble previews for every long turn on this ticket that has none yet
+    const t = must(a._[0]);
+    out({ ok: true, ticket_id: t.id, previews_written: summarizeTicket(t, { max: Number(str(a.max) ?? 200) }) });
+  },
+  pull(a) {
+    // ops pull [<project>]  — GitHub issues (alias gh#N) and Jira issues (alias KEY-N) assigned to me → tickets. Idempotent; the heartbeat runs this too.
+    const results = pullAll(a._[0]);
+    if (results.length === 0) die(a._[0] ? `no project "${a._[0]}" (or it has neither --repo nor --jira)` : "no projects with a repo path or jira binding; run ops project create <name> --repo <path> | --jira KEY --board N");
+    out(results);
   },
   artifact(a) {
     const t = must(a._[0]);
@@ -157,10 +177,12 @@ const cmds: Record<string, (a: Args) => void> = {
       id: newId("j_"), ts: e.ts ?? now(), segment_id: e.segment_id ?? runningSegment(t)?.id ?? null,
       headline: e.headline ?? "(untitled)", body: e.body ?? "", loop_step: e.loop_step ?? null, lessons: e.lessons ?? [],
       watch_for: e.watch_for ?? null, waiting_on: e.waiting_on ?? null, resolved: e.resolved ?? null,
+      code_notes: Array.isArray(e.code_notes) ? e.code_notes.filter((n) => n && n.path && n.why).map((n) => ({ path: String(n.path), added: Number(n.added) || 0, removed: Number(n.removed) || 0, why: String(n.why).slice(0, 400) })) : undefined,
+      files_touched: Array.isArray(e.files_touched) ? e.files_touched.map(String) : undefined,
       provenance: e.provenance ?? "model", usage_delta: e.usage_delta ?? null,
     };
     t.journal.push(entry);
-    if (entry.waiting_on && !t.waiting_on.includes(entry.waiting_on)) t.waiting_on.push(entry.waiting_on);
+    if (entry.waiting_on) t.waiting_on = [entry.waiting_on.slice(0, 160)]; // the one thing; replaces, never piles up
     if (entry.watch_for) raiseFlag(t, entry.watch_for, entry.id);
     if (Array.isArray((e as { resolves?: string[] }).resolves)) resolveFlags(t, (e as { resolves: string[] }).resolves, entry.id);
     addChange(t, { ts: entry.ts, kind: "entry", text: entry.headline, ref: entry.id, segment_id: entry.segment_id });
@@ -171,6 +193,28 @@ const cmds: Record<string, (a: Args) => void> = {
   where(a) {
     const t = must(a._[0]);
     t.where_we_are = a._.slice(1).join(" ") || t.where_we_are; saveTicket(t); out({ ok: true });
+  },
+  star(a) {
+    // ops star <id> --json '{"situation":..,"task":..,"action":..,"result":..,"status":"draft|final"}'
+    // ops star <id>            prints the current STAR (or null)
+    // ops star <id> --clear    removes it
+    const t = must(a._[0]);
+    if (a.clear === true) { t.star = null; saveTicket(t); return out({ ok: true, star: null }); }
+    const raw = str(a.json);
+    if (!raw) return out({ ok: true, star: t.star });
+    const j = JSON.parse(raw) as Partial<Star>;
+    const field = (k: keyof Star, max: number) => { const v = j[k]; return typeof v === "string" ? v.trim().slice(0, max) : ""; };
+    const star: Star = {
+      situation: field("situation", 600) || t.star?.situation || "",
+      task: field("task", 300) || t.star?.task || "",
+      action: field("action", 900) || t.star?.action || "",
+      result: field("result", 600) || t.star?.result || "",
+      status: j.status === "final" ? "final" : "draft",
+      updated_at: now(),
+    };
+    if (!star.situation && !star.task && !star.action && !star.result) die("at least one of situation/task/action/result required");
+    t.star = star; saveTicket(t);
+    out({ ok: true, star });
   },
   show(a) { const t = must(a._[0]); out({ ...t, loop_step: loopStep(t), open_flags: openFlags(t) }); },
   sync(a) {
@@ -190,6 +234,11 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   running() { out(runningTickets().map((t) => ({ id: t.id, title: t.title, segment: runningSegment(t) }))); },
   home() { console.log(OPS_HOME); },
+  jira(a) {
+    // ops jira whoami  — prove the PAT works before pulling
+    if (a._[0] !== "whoami") die("usage: ops jira whoami");
+    try { out({ ok: true, ...jiraMyself(), url: jiraConfig()?.url }); } catch (e) { die((e as Error).message); }
+  },
   doctor() {
     // everything a fresh machine needs, checked in one place
     const has = (cmd: string) => { try { execSync(cmd, { stdio: "ignore" }); return true; } catch { return false; } };
@@ -199,6 +248,7 @@ const cmds: Record<string, (a: Args) => void> = {
       ["git", has("git --version"), ""],
       ["gh (GitHub CLI)", has("gh --version"), ""],
       ["gh auth", has("gh auth status"), "run: gh auth login"],
+      ["jira token", !!jiraConfig(), "optional: write ~/.ops/jira.url and ~/.ops/jira.token (a Jira PAT), or export JIRA_URL/JIRA_TOKEN"],
       ["claude CLI", has("claude --version"), "needed by the heartbeat (claude -p)"],
       ["ops on PATH", has("command -v ops") || has("test -x \"$HOME/.local/bin/ops\""), "run ./install.sh; add ~/.local/bin to PATH"],
       ["skills installed", ["ticket-create", "ticket-start", "ticket-stop", "ticket-close"].every((s) => fs.existsSync(path.join(process.env.HOME ?? "", ".claude", "skills", s))), "run ./install.sh"],

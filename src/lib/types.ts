@@ -7,6 +7,9 @@ export type Project = {
   name: string;
   color: string; // hex, drives the timeline bar color
   repo?: string; // absolute path, optional
+  // Jira binding: issues in this project (optionally scoped to one board's filter)
+  // assigned to the token's user become tickets with a "KEY-123" alias.
+  jira?: { project: string; board?: number; jql?: string };
   created_at: string;
   // Working agreements: the rules the outside reader checks the builder against
   // ("never commit without review", "two terminals", "CI green before merge").
@@ -53,6 +56,10 @@ export type JournalEntry = {
   resolved: string | null; // points back to an earlier flag
   provenance: "model" | "git" | "transcript" | "user";
   usage_delta: Partial<Usage> | null; // tokens spent since the previous entry
+  // What changed in the code this window and what it means, one line per file.
+  // Paths and counts come from git; the `why` is the model's.
+  code_notes?: { path: string; added: number; removed: number; why: string }[];
+  files_touched?: string[]; // repo-relative paths seen in the transcript this window (facts)
 };
 
 export type Artifact = {
@@ -92,6 +99,15 @@ export type ChangeEvent = {
 // A "watch for" raised by an entry stays open until a later entry resolves it.
 export type Flag = { id: string; ts: string; text: string; entry_id: string; resolved_by: string | null; resolved_at: string | null };
 
+export type Star = {
+  situation: string; // what was going on and who asked, in one or two sentences
+  task: string; // what we set out to change, in one sentence
+  action: string; // what we actually did, in plain words, no file paths
+  result: string; // how it ended: what works now, what still does not, where it lives
+  status: "draft" | "final";
+  updated_at: string;
+};
+
 export type LoopStep = "ticket" | "branch" | "work" | "commit" | "PR" | "review" | "merge" | "done";
 
 export type Ticket = {
@@ -116,6 +132,10 @@ export type Ticket = {
   flags: Flag[];
   where_we_are: string | null; // rolling one-paragraph state, rewritten by heartbeat
   waiting_on: string[]; // open items only Lannon can do
+  // Plain-language story of the ticket for a human reader (a Teams reply, a
+  // review). Written by the start skill as a draft and finalised by close; the
+  // heartbeat never touches it, so it reads as a finished story, not a feed.
+  star: Star | null;
   created_at: string;
   closed_at: string | null;
   last_heartbeat_at: string | null;
@@ -123,7 +143,7 @@ export type Ticket = {
 
 export type OpsEvent = {
   ts: string;
-  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "journal.append" | "artifact.add";
+  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add";
   ticket_id?: string;
   project_id?: string;
   data?: Record<string, unknown>;

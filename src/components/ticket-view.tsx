@@ -1,72 +1,163 @@
 "use client";
+// One ticket. The stream on the left reads the day back to you; the margin on
+// the right holds state: your move, where we are, four numbers. Everything else
+// is folded shut with a count. Detail is one click away, never on screen uninvited.
 import { useState } from "react";
 import { useOps } from "./ops-provider";
 import { Topbar, StagePill, Pill } from "./bits";
-import { Journal } from "./journal";
 import { Changelog } from "./changelog";
-import { Conversation } from "./conversation";
-import { Timeline } from "./timeline";
+import { Stream } from "./stream";
 import { loopStep, openFlags } from "@/lib/loop";
+import { sourceLink } from "@/lib/source";
+import type { Flag, Star, Ticket } from "@/lib/types";
 import { fmtDate, fmtDur, fmtInt, fmtK, fmtTime, isRunning, segDuration, sumUsage, ticketDuration, weighted } from "@/lib/format";
 
-const TABS = ["Conversation", "Where we are", "Journal", "Changelog", "Segments", "PRs", "Context"] as const;
+export function Fold({ title, count, children, open: init = false }: { title: string; count?: number | string; children: React.ReactNode; open?: boolean }) {
+  const [open, setOpen] = useState(init);
+  return (
+    <div className="border-b border-line-soft">
+      <button onClick={() => setOpen(!open)} className="fold-h">
+        <span className="lbl">{title}{count !== undefined && count !== 0 && <span className="ml-1.5 font-normal text-faint">{count}</span>}</span>
+        <span className="mono text-[10px] text-faint">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="px-[18px] pb-3">{children}</div>}
+    </div>
+  );
+}
+
+const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
+
+function Move({ id, text, onDone }: { id?: string; text: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const head = firstSentence(text); const more = text.slice(head.length).trim();
+  return (
+    <div className="flex gap-2.5">
+      <button onClick={onDone} className="chk mt-[3px]" aria-label="done" title="mark done">✓</button>
+      <div className="min-w-0 flex-1">
+        <button onClick={() => more && setOpen(!open)} className={`w-full text-left text-[13.5px] leading-[1.45] text-ink ${more ? "hover:underline" : "cursor-default"}`}>{id && <span className="mono mr-1.5 text-[10.5px] text-mut">{id}</span>}{head}{more && !open && <span className="mono ml-1 text-[10px] text-faint">…</span>}</button>
+        {open && more && <p className="m-0 mt-1 text-[12px] leading-relaxed text-mut">{more}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Moves({ t, flags, act }: { t: Ticket; flags: Flag[]; act: (id: string, action: string, extra?: Record<string, unknown>) => void }) {
+  const [showFlags, setShowFlags] = useState(false);
+  return (
+    <div className="border-b border-line px-[18px] py-3.5">
+      <span className="lbl text-amber">Your move</span>
+      <div className="mt-2 flex flex-col gap-2">
+        {t.waiting_on.length === 0 && <span className="text-[13px] text-mut">Nothing on you right now.</span>}
+        {t.waiting_on.map((w) => <Move key={w} text={w} onDone={() => act(t.id, "resolve", { item: w })} />)}
+      </div>
+      {flags.length > 0 && <button onClick={() => setShowFlags(!showFlags)} className="mono mt-2.5 text-[11px] text-mut hover:text-ink">{flags.length} thing{flags.length === 1 ? "" : "s"} to watch {showFlags ? "▾" : "▸"}</button>}
+      {showFlags && <div className="mt-2 flex flex-col gap-2">{flags.map((f) => <Move key={f.id} id={f.id} text={f.text} onDone={() => act(t.id, "resolve_flag", { id: f.id })} />)}</div>}
+    </div>
+  );
+}
+
 export function TicketView({ id }: { id: string }) {
   const { state, now, act, projectOf } = useOps();
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Conversation");
-  const [range, setRange] = useState<"day" | "week" | "month">("day");
   const t = state.tickets.find((x) => x.id === id);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const u = sumUsage(t.segments); const running = isRunning(t); const flags = openFlags(t);
-  const updated = [...t.journal.map((e) => e.ts), ...t.changelog.map((c) => c.ts)].sort().at(-1);
-  const count = (k: (typeof TABS)[number]) => k === "Journal" ? t.journal.length : k === "Changelog" ? t.changelog.length : k === "Segments" ? t.segments.length : k === "PRs" ? t.prs.length : null;
+  const live = t.segments.find((s) => !s.ended_at);
+  const src = sourceLink(t);
+  const commits = t.segments.reduce((a, s) => a + s.commits.length, 0);
+  const where = t.where_we_are ?? "";
+  const whereLead = firstSentence(where);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Topbar left={<><span className="mono text-[12px] text-mut">{t.id}</span><span className="truncate text-[14px] font-bold">{t.title}</span><StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />{t.priority && <Pill>{t.priority}</Pill>}{running && <span className="live">LIVE</span>}</>}
-        right={<>{running && <button onClick={() => act(t.id, "stop")} className="btn ink">■ Stop</button>}{t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn">Reopen</button>}<button onClick={() => act(t.id, "sync")} className="btn" title="re-harvest git + gh">Sync</button></>} />
-      <div className="flex shrink-0 border-b border-line">
-        <div className="flex-1 border-r border-line px-5 py-3 text-text">{t.context.situation || <span className="text-mut">No situation captured. <code>ops note {t.id} …</code></span>}<div className="mono mt-1.5 text-[11.5px] text-mut">{p ? <a href={`/project/${p.id}`} style={{ color: p.color }}>{p.name}</a> : "unassigned"} · {t.segments.at(-1)?.git_branch ?? "—"} · {t.segments.length} segment{t.segments.length === 1 ? "" : "s"}{t.aliases.length ? " · " + t.aliases.join(", ") : ""}{updated ? ` · updated ${fmtTime(updated)}` : ""}</div></div>
-        <div className="grid shrink-0 grid-cols-5">
-          {[["Time", fmtDur(ticketDuration(t))], ["Weighted", fmtK(weighted(u))], ["Turns", String(u.turns)], ["Commits", String(t.segments.reduce((a, s) => a + s.commits.length, 0))], ["Flags", String(flags.length)]].map(([k, v]) => <div key={k} className="flex w-[104px] flex-col gap-0.5 border-r border-line-soft px-3 py-2.5 last:border-0"><span className="lbl">{k}</span><span className="num text-[17px] font-semibold leading-none">{v}</span></div>)}
-        </div>
+      <Topbar
+        left={<><span className="mono text-[12px] text-mut">{t.id}</span><span className="truncate text-[15px] font-semibold">{t.title}</span><StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />{running && <span className="live">LIVE</span>}</>}
+        right={<>{running && <button onClick={() => act(t.id, "stop")} className="btn ink">■ Stop</button>}{t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn">Reopen</button>}</>} />
+      <div className="flex shrink-0 items-center gap-x-4 border-b border-line px-6 py-2 text-[12.5px] text-mut">
+        {p ? <a href={`/project/${p.id}`} className="flex shrink-0 items-center gap-1.5 font-semibold text-ink hover:underline"><span className="inline-block h-[9px] w-[9px]" style={{ background: p.color }} />{p.name}</a> : <span className="shrink-0">no project</span>}
+        {src
+          ? <a href={src.url} target="_blank" rel="noreferrer" className="mono flex shrink-0 items-center gap-1.5 border border-line px-2 py-px text-[11.5px] hover:border-ink" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="font-medium text-ink">{src.label}</span><span className="text-faint">↗</span></a>
+          : <span className="mono shrink-0 text-[11.5px]">{t.source === "self" ? "created here" : t.source}</span>}
+        {t.priority && <Pill>{t.priority}</Pill>}
+        <span className="mono shrink-0 text-[11.5px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
+        {live && <span className="mono shrink-0 text-[11.5px]">running {fmtDur(segDuration(live, now))}</span>}
+        <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
       </div>
-      <div className="flex shrink-0 flex-col gap-1.5 border-b border-line px-5 py-2.5">
-        <div className="flex items-center justify-between"><span className="text-[11px] text-mut">| commit · | PR · □ entry · ■ stop</span><div className="seg">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div></div>
-        <Timeline tickets={[t]} projectOf={projectOf} range={range} now={now} onSelect={() => {}} onStop={(id) => act(id, "stop")} showAll />
+
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
+        <div className="flex min-h-0 flex-col border-r border-line"><Stream ticket={t} /></div>
+        <aside className="flex min-h-0 flex-col overflow-y-auto">
+          <Moves t={t} flags={flags} act={act} />
+          <StarBlock star={t.star} ticketId={t.id} />
+          <WhereBlock text={where} lead={whereLead} />
+          <div className="grid grid-cols-4 border-b border-line">
+            {[["Time", fmtDur(ticketDuration(t))], ["Tokens", fmtK(weighted(u))], ["Turns", String(u.turns)], ["Commits", String(commits)]].map(([k, v]) => <div key={k} className="min-w-0 border-r border-line-soft py-3 pl-3.5 last:border-0"><div className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</div><div className="mono num mt-0.5 text-[15px] text-ink">{v}</div></div>)}
+          </div>
+          <Fold title="Segments" count={t.segments.length}>
+            <table className="mono w-full text-[11.5px]"><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="num text-right">{fmtDur(segDuration(s, now))}</td><td className="num pl-2 text-right text-mut">{fmtK(weighted(s.usage ?? {}))}</td></tr>)}</tbody></table>
+          </Fold>
+          <Fold title="Tokens">
+            <table className="mono w-full text-[11.5px]"><tbody>{[["input", u.input_tokens], ["output", u.output_tokens], ["cache write", u.cache_creation_input_tokens], ["cache read", u.cache_read_input_tokens], ["weighted", weighted(u)]].map(([k, v]) => <tr key={String(k)}><td className="text-mut">{k}</td><td className="num text-right">{fmtInt(Number(v))}</td></tr>)}</tbody></table>
+            {Object.keys(u.tool_calls).length > 0 && <div className="mt-1.5 text-[11px] text-mut">{Object.entries(u.tool_calls).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(" · ")}</div>}
+            <div className="mt-1.5 text-[10.5px] text-faint">weighted = in + 5·out + 1.25·cache write + 0.1·cache read</div>
+          </Fold>
+          {t.prs.length > 0 && <Fold title="Pull requests" count={t.prs.length} open>
+            {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" className="flex items-center gap-2 py-0.5 text-[12px]"><span className="mono">#{pr.number}</span><span className="truncate">{pr.title}</span><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill>{pr.ci && <span className={`mono text-[10.5px] ${pr.ci === "failure" ? "text-red" : pr.ci === "success" ? "text-green" : "text-mut"}`}>ci {pr.ci}</span>}</a>)}
+          </Fold>}
+          <Fold title="Changelog" count={t.changelog.length}><Changelog events={t.changelog} limit={20} /></Fold>
+          <Fold title="Context" count={t.context.notes.length + t.context.resources.length + t.artifacts.length}>
+            {t.context.notes.length === 0 && t.context.resources.length === 0 && t.artifacts.length === 0 && <p className="m-0 text-[12px] text-mut">Add with <code>ops note {t.id} …</code> or <code>ops artifact {t.id} --file|--link|--note</code>.</p>}
+            {t.context.notes.length > 0 && <ul className="m-0 pl-4 text-[12.5px]">{t.context.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+            {t.context.resources.map((r) => <a key={r} href={r} target="_blank" className="mono block truncate py-0.5 text-[11.5px] underline">{r}</a>)}
+            {t.artifacts.length > 0 && <div className="mt-2 grid grid-cols-2 gap-2">{t.artifacts.map((a) => a.kind === "screenshot" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <a key={a.id} href={`/api/artifact/${t.id}/${a.path}`} target="_blank" title={a.label}><img src={`/api/artifact/${t.id}/${a.path}`} alt={a.label ?? ""} className="border border-line" /></a>
+            ) : a.kind === "link" ? <a key={a.id} href={a.url} target="_blank" className="truncate underline">{a.label ?? a.url}</a> : <p key={a.id} className="m-0">{a.label ?? a.text ?? a.path}</p>)}</div>}
+            {t.aliases.length > 0 && <div className="mono mt-2 text-[11px] text-mut">aliases · {t.aliases.join(", ")}</div>}
+          </Fold>
+          <div className="mt-auto flex items-center justify-between px-[18px] py-2.5 text-[10.5px] text-faint"><span>{t.segments.length} segment{t.segments.length === 1 ? "" : "s"} · {t.journal.length} entries</span><button onClick={() => act(t.id, "sync")} className="hover:text-ink" title="re-harvest git + gh">sync</button></div>
+        </aside>
       </div>
-      <div className={`grid min-h-0 flex-1 ${tab === "Conversation" ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_380px]"}`}>
-        <div className="flex min-h-0 flex-col border-r border-line">
-          <div className="tabs shrink-0">{TABS.map((k) => <button key={k} onClick={() => setTab(k)} className={tab === k ? "on" : ""}>{k}{count(k) !== null ? <span className="ml-1 text-faint">· {count(k)}</span> : null}</button>)}</div>
-          {tab === "Conversation" ? <Conversation ticket={t} /> : (
-            <div className="flex flex-col gap-3 overflow-y-auto px-5 py-3">
-              {tab === "Where we are" && (t.where_we_are ? <div className="border border-line bg-soft px-3 py-2.5 leading-relaxed"><b className="lbl mb-0.5 block">Where we are</b>{t.where_we_are}</div> : <p className="text-mut">The heartbeat writes this after the first window of work.</p>)}
-              {tab === "Journal" && <Journal entries={t.journal} />}
-              {tab === "Changelog" && <Changelog events={t.changelog} />}
-              {tab === "Segments" && <table className="t"><thead><tr><th>Segment</th><th>Branch</th><th>Duration</th><th>Weighted</th><th>Commits</th><th>Ended by</th></tr></thead><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="mono num">{fmtDate(s.started_at)} {fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="mono">{s.git_branch ?? "—"}</td><td className="num">{fmtDur(segDuration(s, now))}</td><td className="num">{fmtK(weighted(s.usage ?? {}))}</td><td className="num">{s.commits.length}</td><td className="text-mut">{s.stop_reason ?? "—"}</td></tr>)}</tbody></table>}
-              {tab === "PRs" && (t.prs.length === 0 ? <p className="text-mut">None matched yet. PRs are matched by the branches this ticket&rsquo;s segments ran on.</p> : <table className="t"><thead><tr><th>PR</th><th>Title</th><th>State</th><th>CI</th><th>Branch</th></tr></thead><tbody>{t.prs.map((pr) => <tr key={pr.number}><td className="mono"><a href={pr.url} target="_blank" className="underline">#{pr.number}</a></td><td>{pr.title}</td><td><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill></td><td className={pr.ci === "failure" ? "text-red" : pr.ci === "success" ? "text-green" : "text-mut"}>{pr.ci ?? "—"}</td><td className="mono">{pr.branch}</td></tr>)}</tbody></table>)}
-              {tab === "Context" && <>
-                {t.context.notes.length === 0 && t.context.resources.length === 0 && t.artifacts.length === 0 && <p className="text-mut">Add with <code>ops note {t.id} …</code> or <code>ops artifact {t.id} --file|--link|--note</code>.</p>}
-                {t.context.notes.length > 0 && <ul className="m-0 pl-5">{t.context.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
-                {t.context.resources.map((r) => <a key={r} href={r} target="_blank" className="block truncate underline">{r}</a>)}
-                <div className="grid gap-3 sm:grid-cols-2">{t.artifacts.map((a) => a.kind === "screenshot" ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <a key={a.id} href={`/api/artifact/${t.id}/${a.path}`} target="_blank"><img src={`/api/artifact/${t.id}/${a.path}`} alt={a.label ?? ""} className="border border-line" /></a>
-                ) : a.kind === "link" ? <a key={a.id} href={a.url} target="_blank" className="truncate underline">{a.label ?? a.url}</a> : <p key={a.id} className="m-0">{a.label ?? a.text ?? a.path}</p>)}</div>
-              </>}
-            </div>
-          )}
-        </div>
-        {tab !== "Conversation" && <aside className="flex min-h-0 flex-col overflow-y-auto">
-          {(t.waiting_on.length > 0 || flags.length > 0) && <div className="panel"><span className="lbl text-amber">Your moves</span>
-            {t.waiting_on.map((w) => <div key={w} className="flex gap-2 leading-snug"><button onClick={() => act(t.id, "resolve", { item: w })} className="chk" aria-label="done">✓</button><span>{w}</span></div>)}
-            {flags.map((f) => <div key={f.id} className="flex gap-2 leading-snug"><button onClick={() => act(t.id, "resolve_flag", { id: f.id })} className="chk" aria-label="resolved">✓</button><span className="mono text-mut">{f.id}</span><span>{f.text}</span></div>)}
-          </div>}
-          {t.where_we_are && <div className="panel"><span className="lbl">Where we are</span><p className="m-0 leading-relaxed">{t.where_we_are}</p></div>}
-          <div className="panel"><span className="lbl">Segments</span><table className="mono text-[11.5px]"><tbody>{[...t.segments].reverse().slice(0, 6).map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="pr-2">{s.git_branch ?? "—"}</td><td className="num text-right">{fmtDur(segDuration(s, now))} · {fmtK(weighted(s.usage ?? {}))}</td></tr>)}</tbody></table>{t.segments.length === 0 && <span className="text-mut">none yet</span>}</div>
-          <div className="panel"><span className="lbl">Tokens</span><table className="mono w-full text-[11.5px]"><tbody>{[["input", u.input_tokens], ["output", u.output_tokens], ["cache write", u.cache_creation_input_tokens], ["cache read", u.cache_read_input_tokens], ["weighted", weighted(u)]].map(([k, v]) => <tr key={String(k)}><td className="text-mut">{k}</td><td className="num text-right">{fmtInt(Number(v))}</td></tr>)}</tbody></table>{Object.keys(u.tool_calls).length > 0 && <div className="mt-1 text-[11px] text-mut">{Object.entries(u.tool_calls).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(" · ")}</div>}</div>
-          {t.prs.length > 0 && <div className="panel"><span className="lbl">Pull requests</span>{t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" className="flex items-center gap-2 text-[12px]"><span className="mono">#{pr.number}</span><span className="truncate">{pr.title}</span><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill></a>)}</div>}
-          <div className="panel"><span className="lbl">Changelog</span><Changelog events={t.changelog} limit={12} /></div>
-        </aside>}
+    </div>
+  );
+}
+
+// The story of the ticket for a human: what was going on, what we set out to
+// do, what we did, how it ended. Reads top to bottom in under a minute and is
+// the text you would paste into a Teams reply. Draft until close finalises it.
+function StarBlock({ star, ticketId }: { star: Star | null; ticketId: string }) {
+  const [copied, setCopied] = useState(false);
+  const rows: [string, string][] = star ? [["Situation", star.situation], ["Task", star.task], ["Action", star.action], ["Result", star.result]] : [];
+  const asText = rows.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n\n");
+  const copy = async () => { try { await navigator.clipboard.writeText(asText); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* clipboard blocked; nothing to do */ } };
+  return (
+    <div className="border-b border-line px-[18px] py-3.5">
+      <div className="flex items-center gap-2">
+        <span className="lbl">The story</span>
+        {star && <Pill kind={star.status === "final" ? "green" : "amber"}>{star.status}</Pill>}
+        {star && <button onClick={copy} className="mono ml-auto text-[10.5px] text-mut hover:text-ink" title="copy as plain text">{copied ? "copied" : "copy"}</button>}
       </div>
+      {!star && <p className="m-0 mt-1.5 text-[12.5px] leading-relaxed text-mut">Written in plain language when the ticket starts and finished when it closes. Or now: <code>ops star {ticketId} --json &#39;{"{"}…{"}"}&#39;</code>.</p>}
+      {star && <dl className="m-0 mt-2 flex flex-col gap-2.5">
+        {rows.map(([k, v]) => v && <StarRow key={k} k={k} v={v} />)}
+      </dl>}
+    </div>
+  );
+}
+
+function StarRow({ k, v }: { k: string; v: string }) {
+  return (<div>
+    <dt className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</dt>
+    <dd className="m-0 mt-0.5 text-[13px] leading-[1.55] text-text">{v}</dd>
+  </div>);
+}
+
+function WhereBlock({ text, lead }: { text: string; lead: string }) {
+  const [open, setOpen] = useState(false);
+  const more = text.length > lead.length + 10;
+  return (
+    <div className="border-b border-line px-[18px] py-3.5">
+      <span className="lbl">Where we are</span>
+      <p className="m-0 mt-1.5 text-[13px] leading-[1.55] text-text">{text ? (open ? text : lead) : <span className="text-mut">The heartbeat writes this after the first window of work.</span>}</p>
+      {more && <button onClick={() => setOpen(!open)} className="mono mt-1.5 text-[11px] text-mut hover:text-ink">{open ? "less ▴" : "read the rest ▸"}</button>}
     </div>
   );
 }

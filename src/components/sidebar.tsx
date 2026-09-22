@@ -6,10 +6,12 @@ import { useOps } from "./ops-provider";
 import type { Ticket } from "@/lib/types";
 import { fmtDur, fmtK, isRunning, segDuration, sumUsage, ticketDuration, weighted } from "@/lib/format";
 import { loopStep } from "@/lib/loop";
+import { sourceLink } from "@/lib/source";
 
 function TicketBox({ t, color, now, dim }: { t: Ticket; color: string; now: number; dim?: boolean }) {
   const running = isRunning(t);
   const seg = t.segments.find((s) => !s.ended_at);
+  const src = sourceLink(t);
   const meta = running && seg ? `${fmtDur(segDuration(seg, now))} · ${fmtK(weighted(seg.usage ?? {}))} · ${seg.git_branch ?? "—"}`
     : t.segments.length ? `${fmtDur(ticketDuration(t))} · ${fmtK(weighted(sumUsage(t.segments)))}${t.prs[0] ? ` · PR #${t.prs[0].number}` : ""}`
     : [t.priority, t.urgency].filter(Boolean).join(" · ") || "not started";
@@ -23,6 +25,7 @@ function TicketBox({ t, color, now, dim }: { t: Ticket; color: string; now: numb
       </div>
       <div className="flex items-center gap-2 text-[11px] text-side-mut">
         <span className="border border-side-card-line px-1.5 text-[10px] font-semibold uppercase tracking-wider">{loopStep(t)}</span>
+        {src && <span className="mono shrink-0 text-side-ink/80">{src.label}</span>}
         <span className="mono truncate">{meta}</span>
       </div>
     </Link>
@@ -60,7 +63,7 @@ export function Sidebar() {
         <Link href="/" className="text-[13.5px] font-bold">Ops Journal</Link>
         <button onClick={() => setCollapsed(true)} aria-label="Collapse sidebar" className="flex h-6 w-6 items-center justify-center border border-side-card-line bg-side-card text-[11px] text-side-mut hover:text-side-ink">‹</button>
       </div>
-      <nav className="flex gap-1 border-b border-side-line px-3.5 py-2 text-[12px]">{nav("/", "Board")}{nav("/timeline", "Tickets")}{nav("/project", "Projects")}</nav>
+      <nav className="flex gap-1 border-b border-side-line px-3.5 py-2 text-[12px]">{nav("/", "Today")}{nav("/timeline", "Timeline")}{nav("/project", "Projects")}</nav>
       <div className="px-3.5 pt-2.5"><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter · id, title, project" className="h-[26px] w-full border border-side-card-line bg-side-card px-2 text-[12px] text-side-ink placeholder:text-side-mut/70 focus:border-side-mut focus:outline-none" /></div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3.5 pb-3">
         {groups.map((g) => (g.items.length > 0 || g.name === "Open") && (
