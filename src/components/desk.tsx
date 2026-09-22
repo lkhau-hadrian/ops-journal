@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
+import { Scannable } from "./scannable";
 
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
@@ -122,7 +123,7 @@ export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onO
         {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
           <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
             {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
-            <span className={`desk-bub ${l.role}`}>{l.text}</span>
+            <span className={`desk-bub ${l.role}`}><Scannable text={l.text} lead={l.role === "claude"} /></span>
           </div>); })}
       </div>
     </div>
