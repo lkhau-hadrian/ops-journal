@@ -12,7 +12,7 @@ import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
 
-const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
+const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
 
 // This ticket alone on a clock axis. Sessions are bars, now is the red line.
@@ -77,12 +77,12 @@ export function DeskStory({ t }: { t: Ticket }) {
     <div className="desk-story">
       <div className="desk-cell wide">
         <span className="lbl">{onYou ? "On you" : "Where we are"}</span>
-        <p>{onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.")}</p>
+        <p><Scannable text={onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.")} /></p>
       </div>
       {cells.map(([k, v]) => (
         <div key={k} className={`desk-cell ${k === "Result" ? "result" : ""}`}>
           <span className="lbl">{k}</span>
-          <p className={v ? "" : "empty"}>{v ?? (k === "Result" ? "Not yet." : `No story yet. Write it with ops star ${t.id}.`)}</p>
+          <p className={v ? "" : "empty"}>{v ? <Scannable text={v} /> : (k === "Result" ? "Not yet." : `No story yet. Write it with ops star ${t.id}.`)}</p>
         </div>
       ))}
       <DeskFacts t={t} />
