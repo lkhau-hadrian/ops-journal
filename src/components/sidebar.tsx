@@ -15,10 +15,13 @@ import { sourceLink } from "@/lib/source";
 function Row({ t, current }: { t: Ticket; current: boolean }) {
   const src = sourceLink(t);
   return (
-    <Link href={`/ticket/${t.id}`} draggable onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)} title={`${t.id} ${t.title}`} className={`sb-row ${current ? "on" : ""}`}>
+    <Link href={`/ticket/${t.id}`} draggable onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)} className={`sb-row ${current ? "on" : ""}`}>
       <span className="mono sb-id">{t.id}</span>
-      <span className="sb-title">{t.title}</span>
-      {isRunning(t) ? <span className="sb-live" title="a terminal is on this ticket" /> : src ? <span className="mono sb-key">{src.label}</span> : null}
+      <span className="sb-body">
+        <span className="sb-title">{t.title}</span>
+        {src && <span className="mono sb-key">{src.label}</span>}
+      </span>
+      {isRunning(t) && <span className="sb-live" title="a terminal is on this ticket" />}
     </Link>
   );
 }
