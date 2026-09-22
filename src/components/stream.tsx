@@ -75,7 +75,7 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
       <div className="flex min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-1.5 border-b border-line-soft px-6 py-2.5">
           {(["All", "Journal", "Code", "Talk"] as Filter[]).map((f) => <button key={f} onClick={() => setFilter(f)} className={`chip ${filter === f ? "on" : ""}`}>{f === "Talk" ? "You & Claude" : f}</button>)}
-          <span className="mono ml-auto text-[11px] text-faint">{segs ? `${entries} entries · ${items.filter((i) => i.kind === "you").length} prompts` : "reading transcript…"}</span>
+          <span className="mono ml-auto text-[13px] text-faint">{segs ? `${entries} entries · ${items.filter((i) => i.kind === "you").length} prompts` : "reading transcript…"}</span>
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1">
           <div className="grid grid-cols-[52px_minmax(0,1fr)] gap-x-3">
@@ -88,7 +88,7 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
               return (
                 <div key={key} className="contents">
                   {newDay && <div className="day col-span-2">{fmtDate(it.ts)}</div>}
-                  <div className="mono pt-[7px] text-right text-[11px] text-faint">{showTime && it.kind !== "seg" ? fmtTime(it.ts) : ""}</div>
+                  <div className="mono pt-[7px] text-right text-[13px] text-faint">{showTime && it.kind !== "seg" ? fmtTime(it.ts) : ""}</div>
                   {it.kind === "seg" && <button onClick={() => setSel(it)} className={`msg-stamp ${on}`} title={`segment on ${it.seg.git_branch ?? "—"}`}><span>session</span><span>·</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></button>}
                   {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
                   {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button></div>}
@@ -122,14 +122,14 @@ function Drawer({ item, ticketId, onClose }: { item: Item; ticketId: string; onC
   return (
     <aside className="flex min-h-0 flex-col overflow-y-auto border-l border-line bg-bg">
       <div className="flex shrink-0 items-center justify-between border-b border-line-soft px-4 py-2">
-        <span className="mono text-[11px] text-mut">{item.kind === "you" ? "you" : item.kind === "claude" ? "claude" : item.kind === "work" ? "work" : item.kind === "entry" ? "journal entry" : "segment"} · {fmtDate(item.ts)} {fmtTime(item.ts)}</span>
-        <button onClick={onClose} className="mono text-[11px] text-mut hover:text-ink" aria-label="close">close ×</button>
+        <span className="mono text-[13px] text-mut">{item.kind === "you" ? "you" : item.kind === "claude" ? "claude" : item.kind === "work" ? "work" : item.kind === "entry" ? "journal entry" : "segment"} · {fmtDate(item.ts)} {fmtTime(item.ts)}</span>
+        <button onClick={onClose} className="mono text-[13px] text-mut hover:text-ink" aria-label="close">close ×</button>
       </div>
-      <div className="flex flex-col gap-4 p-4 text-[13px]">
+      <div className="flex flex-col gap-4 p-4 text-[14.5px]">
         {(item.kind === "you" || item.kind === "claude") && <TurnDetail turn={item.turn} segId={item.seg.id} ticketId={ticketId} />}
         {item.kind === "work" && <WorkDetail w={item} ticketId={ticketId} />}
         {item.kind === "entry" && <EntryDetail e={item.entry} />}
-        {item.kind === "seg" && <div className="mono text-[12px]">{fmtDate(item.ts)} {fmtTime(item.ts)} → {item.seg.ended_at ? fmtTime(item.seg.ended_at) : "live"} · {item.seg.git_branch ?? "—"} · {item.seg.turns.length} turns</div>}
+        {item.kind === "seg" && <div className="mono text-[13.5px]">{fmtDate(item.ts)} {fmtTime(item.ts)} → {item.seg.ended_at ? fmtTime(item.seg.ended_at) : "live"} · {item.seg.git_branch ?? "—"} · {item.seg.turns.length} turns</div>}
       </div>
     </aside>
   );
@@ -137,8 +137,8 @@ function Drawer({ item, ticketId, onClose }: { item: Item; ticketId: string; onC
 
 function TurnDetail({ turn, segId, ticketId }: { turn: Turn; segId: string; ticketId: string }) {
   return (<>
-    {turn.summary && <div className="border-l-2 border-line pl-2 text-[12.5px] italic text-mut">{turn.summary}</div>}
-    {turn.superseded && turn.superseded.length > 0 && <div><div className="lbl mb-1">Re-sent · earlier version</div>{turn.superseded.map((x) => <div key={x.ts} className="border-l-2 border-line-soft pl-2 text-[12px] text-mut"><span className="mono text-[10.5px]">{fmtTime(x.ts)}</span> {x.text}</div>)}</div>}
+    {turn.summary && <div className="border-l-2 border-line pl-2 text-[14px] italic text-mut">{turn.summary}</div>}
+    {turn.superseded && turn.superseded.length > 0 && <div><div className="lbl mb-1">Re-sent · earlier version</div>{turn.superseded.map((x) => <div key={x.ts} className="border-l-2 border-line-soft pl-2 text-[13.5px] text-mut"><span className="mono text-[12px]">{fmtTime(x.ts)}</span> {x.text}</div>)}</div>}
     {turn.text ? <Markdown text={turn.text} /> : <span className="text-mut">No text in this turn.</span>}
     {turn.images && turn.images.length > 0 && <div className="flex flex-col gap-2">{turn.images.map((f) => (
       <a key={f} href={`/api/artifact/${ticketId}/${f}`} target="_blank" rel="noreferrer" title="Open full size">
@@ -146,7 +146,7 @@ function TurnDetail({ turn, segId, ticketId }: { turn: Turn; segId: string; tick
         <img src={`/api/artifact/${ticketId}/${f}`} alt="pasted screenshot" className="w-full border border-line" />
       </a>))}</div>}
     {turn.files && turn.files.length > 0 && <Files ticketId={ticketId} segId={segId} files={turn.files.map((f) => f.path)} />}
-    {turn.tools.length > 0 && <div><div className="lbl mb-1">Tools · {turn.tools.length}</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{turn.tools.map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>}
+    {turn.tools.length > 0 && <div><div className="lbl mb-1">Tools · {turn.tools.length}</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[13px]">{turn.tools.map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>}
   </>);
 }
 
@@ -154,7 +154,7 @@ function WorkDetail({ w, ticketId }: { w: Work; ticketId: string }) {
   return (<>
     <p className="m-0 text-text">Between two messages Claude ran {w.n} command{w.n === 1 ? "" : "s"} across {w.turns.length} turn{w.turns.length === 1 ? "" : "s"}{w.files.length ? ` and wrote to ${w.files.length} file${w.files.length === 1 ? "" : "s"}` : ""}.</p>
     {w.files.length > 0 && <Files ticketId={ticketId} segId={w.seg.id} files={w.files} />}
-    <div><div className="lbl mb-1">What ran</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[11.5px]">{w.turns.flatMap((x) => x.tools).slice(0, 40).map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>
+    <div><div className="lbl mb-1">What ran</div><ol className="mono m-0 flex list-none flex-col gap-1 p-0 text-[13px]">{w.turns.flatMap((x) => x.tools).slice(0, 40).map((x, i) => <li key={i} className="border-l-2 border-line pl-2"><b className="font-sans text-ink">{x.name}</b>{x.hint && <span className="text-mut"> · {x.hint}</span>}</li>)}</ol></div>
   </>);
 }
 
@@ -166,21 +166,21 @@ function EntryDetail({ e }: { e: JournalEntry }) {
   const [details, setDetails] = useState(false);
   const lesson = e.lessons[0];
   return (<>
-    <p className="m-0 text-[15px] font-semibold leading-snug text-ink [text-wrap:balance]">{e.headline}</p>
+    <p className="m-0 text-[17px] font-semibold leading-snug text-ink [text-wrap:balance]">{e.headline}</p>
     {(e.waiting_on || lesson) && <dl className="m-0 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t border-line-soft pt-3">
       {e.waiting_on && <Clip k="On you" v={e.waiting_on} tone="text-amber" />}
       {lesson && <Clip k="Lesson" v={lesson} italic />}
     </dl>}
-    <button onClick={() => setDetails(!details)} className="mono self-start text-[11px] text-faint hover:text-ink">{details ? "details ▴" : "details ▸"}</button>
+    <button onClick={() => setDetails(!details)} className="mono self-start text-[13px] text-faint hover:text-ink">{details ? "details ▴" : "details ▸"}</button>
     {details && <div className="flex flex-col gap-3 border-t border-line-soft pt-3">
       <Markdown text={e.body} />
-      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[12.5px]">
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[14px]">
         {e.loop_step && <li><span className="tag">Loop step</span>{e.loop_step}</li>}
         {e.lessons.slice(1).map((l, i) => <li key={i}><span className="tag">Lesson</span>{l}</li>)}
         {e.resolved && <li className="text-green"><span className="tag text-green">Resolved</span>{e.resolved}</li>}
         {e.watch_for && <li className="text-amber"><span className="tag text-amber">Watch for</span>{e.watch_for}</li>}
       </ul>
-      {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[12.5px]"><div><div>{n.why}</div><div className="mono truncate text-[11px] text-mut">{n.path}</div></div><div className="mono num text-right text-[11px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
+      {e.code_notes && e.code_notes.length > 0 && <div className="border-t border-line-soft pt-2"><div className="lbl mb-1">Code changes · {e.code_notes.length}</div>{e.code_notes.map((n) => <div key={n.path} className="grid grid-cols-[minmax(0,1fr)_72px] gap-2 border-t border-line-soft py-1.5 first:border-t-0 text-[14px]"><div><div>{n.why}</div><div className="mono truncate text-[13px] text-mut">{n.path}</div></div><div className="mono num text-right text-[13px]"><span className="text-green">+{n.added}</span> <span className="text-red">−{n.removed}</span></div></div>)}</div>}
     </div>}
   </>);
 }
@@ -191,9 +191,9 @@ function Clip({ k, v, tone = "", italic = false }: { k: string; v: string; tone?
   const long = v.length > 140;
   return (<>
     <dt className={`lbl pt-[3px] text-right ${tone}`}>{k}</dt>
-    <dd className={`m-0 text-[13.5px] leading-[1.5] text-text ${italic ? "italic text-mut" : ""}`}>
+    <dd className={`m-0 text-[15px] leading-[1.5] text-text ${italic ? "italic text-mut" : ""}`}>
       <span className={open ? "" : "clip2"}>{v}</span>
-      {long && <button onClick={() => setOpen(!open)} className="mono ml-1.5 text-[10.5px] text-faint hover:text-ink">{open ? "less" : "more"}</button>}
+      {long && <button onClick={() => setOpen(!open)} className="mono ml-1.5 text-[12px] text-faint hover:text-ink">{open ? "less" : "more"}</button>}
     </dd>
   </>);
 }
@@ -212,13 +212,13 @@ function Files({ ticketId, segId, files }: { ticketId: string; segId: string; fi
       <div className="flex flex-col">{files.map((f) => { const d = diffs[f]; return (
         <div key={f} className="border-b border-line-soft py-1 last:border-b-0">
           <button onClick={() => toggle(f)} className="flex w-full items-baseline gap-2 text-left hover:text-ink">
-            <span className="mono min-w-0 flex-1 truncate text-[11.5px]" title={f}>{f}</span>
-            {d && <span className="mono num shrink-0 text-[10.5px]"><span className="text-green">+{d.added}</span> <span className="text-red">−{d.removed}</span></span>}
-            <span className="mono shrink-0 text-[10px] text-faint">{open === f ? "▾ hide" : "▸ diff"}</span>
+            <span className="mono min-w-0 flex-1 truncate text-[13px]" title={f}>{f}</span>
+            {d && <span className="mono num shrink-0 text-[12px]"><span className="text-green">+{d.added}</span> <span className="text-red">−{d.removed}</span></span>}
+            <span className="mono shrink-0 text-[12px] text-faint">{open === f ? "▾ hide" : "▸ diff"}</span>
           </button>
-          {open === f && <div className="mt-1.5">{d ? <DiffView patch={d.patch} status={d.status} /> : <span className="text-[11px] text-mut">loading diff…</span>}</div>}
+          {open === f && <div className="mt-1.5">{d ? <DiffView patch={d.patch} status={d.status} /> : <span className="text-[13px] text-mut">loading diff…</span>}</div>}
         </div>); })}</div>
-      <div className="mono mt-1 text-[10.5px] text-faint">diff is since segment start, working tree included</div>
+      <div className="mono mt-1 text-[12px] text-faint">diff is since segment start, working tree included</div>
     </div>
   );
 }

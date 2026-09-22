@@ -5,8 +5,6 @@
 // Graphite, so it sits on the desk and the Gantt page without a white frame.
 import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
-import { loopStep } from "@/lib/loop";
-import { StagePill } from "./bits";
 const RANGE_MS = { day: 24 * 3600e3, week: 7 * 24 * 3600e3, month: 30 * 24 * 3600e3 };
 export function Timeline({ tickets, projectOf, range, now, onSelect, onStop, grouped = false, showAll = false }: { tickets: Ticket[]; projectOf: Record<string, Project>; range: "day" | "week" | "month"; now: number; onSelect: (id: string) => void; onStop: (id: string) => void; grouped?: boolean; showAll?: boolean }) {
   const span = RANGE_MS[range]; const end = now + span * 0.04, start = end - span;
@@ -29,7 +27,7 @@ export function Timeline({ tickets, projectOf, range, now, onSelect, onStop, gro
             return (
               <div key={t.id} className="gantt-row">
                 <button onClick={() => onSelect(t.id)} className={`gantt-label ${grouped ? "grouped" : ""}`}>
-                  <span className="gantt-sq" style={{ background: color }} /><span className="mono gantt-id">{t.id}</span><span className="gantt-title">{t.title}</span>{grouped && <StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />}
+                  <span className="gantt-sq" style={{ background: color }} /><span className="mono gantt-id">{t.id}</span><span className="gantt-title">{t.title}</span>
                 </button>
                 <div className="gantt-track">
                   {ticks.map((x) => <i key={x} className="gantt-grid" style={{ left: `${pct(x)}%` }} />)}
