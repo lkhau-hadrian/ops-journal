@@ -11,6 +11,7 @@ import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
+import { sourceLink } from "@/lib/source";
 
 const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
@@ -96,13 +97,14 @@ export function DeskStory({ t }: { t: Ticket }) {
 function DeskFacts({ t }: { t: Ticket }) {
   const commits = t.segments.reduce((a, s) => a + s.commits.length, 0);
   const time = t.segments.reduce((a, s) => a + segDuration(s), 0);
+  const src = sourceLink(t);
   return (
     <div className="desk-facts">
       <span><b>{t.segments.length}</b> session{t.segments.length === 1 ? "" : "s"}</span>
       <span><b>{fmtDur(time)}</b></span>
       <span><b>{commits}</b> commit{commits === 1 ? "" : "s"}</span>
-      {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" rel="noreferrer"><b>#{pr.number}</b> {pr.state}{pr.ci ? ` · ci ${pr.ci}` : ""}</a>)}
-      {t.aliases.length > 0 && <span className="mono">{t.aliases.join(" · ")}</span>}
+      {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" rel="noreferrer" title={pr.title}><b>PR #{pr.number}</b> {pr.state}{pr.ci ? ` · ci ${pr.ci}` : ""}</a>)}
+      {src && <a href={src.url} target="_blank" rel="noreferrer" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><b>{src.kind === "github" ? "issue" : "Jira"} {src.label}</b> ↗</a>}
     </div>
   );
 }
