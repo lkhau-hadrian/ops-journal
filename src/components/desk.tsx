@@ -10,12 +10,13 @@ import { useRouter } from "next/navigation";
 import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
+import { Scannable } from "./scannable";
 
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
 
-// This ticket alone on a clock axis. Sessions are bars, commits and PRs are
-// ticks, now is the red line. The range is the tightest that still shows every
+// This ticket alone on a clock axis. Sessions are bars, now is the red line.
+// No commit ticks: they read as noise at this size and the facts line has the count. The range is the tightest that still shows every
 // session. The Gantt tab at the right edge opens every ticket's sessions.
 const RANGE_MS = { day: 24 * 3600e3, week: 7 * 24 * 3600e3, month: 30 * 24 * 3600e3 } as const;
 const laneRange = (t: Ticket, now: number): keyof typeof RANGE_MS => { const oldest = Math.min(...t.segments.map((s) => +new Date(s.started_at)), now); const age = now - oldest; return age <= DAY ? "day" : age <= 7 * DAY ? "week" : "month"; };
@@ -39,7 +40,6 @@ export function DeskLane({ t, tickets, color, now, gantt, onGantt, onStop }: { t
             <span key={s.id} className={`desk-seg ${s.ended_at ? "" : "live"}`} title={`${fmtTime(s.started_at)} → ${s.ended_at ? fmtTime(s.ended_at) : "now"} · ${fmtDur(segDuration(s, now))}${s.commits.length ? ` · ${s.commits.length} commit${s.commits.length === 1 ? "" : "s"}` : ""}`} style={{ left: `${pct(a)}%`, width: `${Math.max(pct(b) - pct(a), 0.6)}%`, background: color }}>
               {!s.ended_at && <b onClick={(e) => { e.stopPropagation(); onStop(t.id); }} title="stop this ticket">■</b>}
             </span>); })}
-          {t.changelog.filter((c) => +new Date(c.ts) >= start && (c.kind === "commit" || c.kind.startsWith("pr"))).map((c) => <i key={c.id} className={`desk-tick ${c.kind.startsWith("pr") ? "pr" : ""}`} title={`${c.kind}: ${c.text}`} style={{ left: `${pct(+new Date(c.ts))}%` }} />)}
         </div>
         <div className="desk-lane-meta mono"><span>{t.segments.length} session{t.segments.length === 1 ? "" : "s"}</span><span>{fmtDur(total)}</span>{live ? <span className="desk-live-word">live</span> : t.segments.length ? <span>stopped {fmtTime(t.segments.map((s) => s.ended_at!).filter(Boolean).sort().at(-1) ?? t.segments[0].started_at)}</span> : <span>not started</span>}</div>
       </button>
@@ -56,14 +56,14 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
   const router = useRouter();
   const [range, setRange] = useState<"day" | "week" | "month">("day");
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-bg">
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-6 py-2.5">
-        <span className="lbl">Sessions</span>
-        <div className="seg">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div>
-        <span className="mono ml-auto text-[11px] text-mut">bar = a session · | commit · | PR · red line = now</span>
+    <div className="flex min-h-0 flex-1 flex-col bg-side text-side-ink">
+      <div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2.5">
+        <span className="lbl text-side-mut">Every ticket</span>
+        <div className="seg desk-seg-ctl">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div>
+        <span className="mono ml-auto text-[11px] text-side-mut">a bar is a session · the red line is now</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <Timeline tickets={tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={onStop} grouped showAll entryTicks={false} />
+        <Timeline tickets={tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={onStop} grouped showAll />
       </div>
     </div>
   );
@@ -122,7 +122,7 @@ export function DeskLastSaid({ ticketId, onOpenThread }: { ticketId: string; onO
         {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
           <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
             {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
-            <span className={`desk-bub ${l.role}`}>{l.text}</span>
+            <span className={`desk-bub ${l.role}`}><Scannable text={l.text} lead={l.role === "claude"} /></span>
           </div>); })}
       </div>
     </div>
