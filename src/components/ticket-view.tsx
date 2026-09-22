@@ -66,7 +66,7 @@ export function TicketView({ id }: { id: string }) {
       <div className="grid min-h-0 flex-1 grid-cols-1">
         <div className="flex min-h-0 flex-col">
           {thread
-            ? <><div className="flex shrink-0 items-center gap-3 border-b border-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[11px] text-mut hover:text-ink">◂ back to the desk</button><span className="lbl">Full thread</span></div><Stream ticket={t} /></>
+            ? <div className="desk-thread flex min-h-0 flex-1 flex-col"><div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[11px] text-side-mut hover:text-side-ink">◂ back to the desk</button><span className="lbl text-side-mut">Full thread</span></div><Stream ticket={t} /></div>
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
                 <div className="min-h-0 overflow-y-auto bg-side"><DeskStory t={t} /></div>
                 <DeskLastSaid ticketId={t.id} onOpenThread={() => setThread(true)} />

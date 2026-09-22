@@ -9,6 +9,7 @@ import type { Turn } from "@/lib/harvest";
 import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
 import { DiffView } from "./diff";
+import { Scannable } from "./scannable";
 
 type Seg = { id: string; started_at: string; ended_at: string | null; git_branch: string | null; turns: Turn[] };
 type Work = { kind: "work"; ts: string; seg: Seg; n: number; wt: number; files: string[]; turns: Turn[] };
@@ -90,8 +91,8 @@ export function Stream({ ticket: t }: { ticket: Ticket }) {
                   {newDay && <div className="day col-span-2">{fmtDate(it.ts)}</div>}
                   <div className="mono pt-[7px] text-right text-[11px] text-faint">{showTime && it.kind !== "seg" ? fmtTime(it.ts) : ""}</div>
                   {it.kind === "seg" && <button onClick={() => setSel(it)} className={`msg-stamp ${on}`} title={`segment on ${it.seg.git_branch ?? "—"}`}><span>session</span><span>·</span><span>{fmtTime(it.ts)}{it.seg.ended_at ? ` → ${fmtTime(it.seg.ended_at)}` : " · live"}</span></button>}
-                  {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}>{stripImg(it.turn.summary ?? it.turn.text) || it.turn.text}{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
-                  {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}>{it.turn.summary ?? oneLine(it.turn.text)}</button></div>}
+                  {it.kind === "you" && <div className="msg-row you"><button onClick={() => setSel(it)} className={`bubble you ${on}`}><Scannable text={stripImg(it.turn.summary ?? it.turn.text) || it.turn.text} />{(it.turn.images?.length ?? 0) > 0 && <span className="bubble-tag">▣ screenshot</span>}</button></div>}
+                  {it.kind === "claude" && <div className="msg-row cl"><button onClick={() => setSel(it)} className={`bubble cl ${on}`}><Scannable text={it.turn.summary ?? oneLine(it.turn.text)} lead /></button></div>}
                   {it.kind === "work" && <button onClick={() => setSel(it)} className={`msg-note ${on}`}>Claude ran <b>{it.n} command{it.n === 1 ? "" : "s"}</b>{it.files.length > 0 && <> · touched <b>{it.files.length} file{it.files.length === 1 ? "" : "s"}</b></>}</button>}
                   {it.kind === "entry" && <EntryStamp e={it.entry} on={!!on} onOpen={() => setSel(it)} />}
                 </div>
