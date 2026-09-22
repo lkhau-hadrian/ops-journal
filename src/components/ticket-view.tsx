@@ -5,13 +5,12 @@
 import { useState } from "react";
 import { useOps } from "./ops-provider";
 import { Topbar, StagePill, Pill } from "./bits";
-import { Changelog } from "./changelog";
 import { Stream } from "./stream";
-import { Timeline } from "./timeline";
-import { loopStep, openFlags } from "@/lib/loop";
+import { DeskGantt, DeskLastSaid, DeskStory, DeskTabs } from "./desk";
+import { loopStep } from "@/lib/loop";
 import { sourceLink } from "@/lib/source";
-import type { Star, Ticket } from "@/lib/types";
-import { fmtDate, fmtDur, fmtTime, isRunning, segDuration, ticketDuration } from "@/lib/format";
+
+import { fmtDur, isRunning, segDuration } from "@/lib/format";
 
 export function Fold({ title, count, children, open: init = false }: { title: string; count?: number | string; children: React.ReactNode; open?: boolean }) {
   const [open, setOpen] = useState(init);
@@ -26,51 +25,16 @@ export function Fold({ title, count, children, open: init = false }: { title: st
   );
 }
 
-// Day if all of this ticket's segments fall in the last 24h, else week, else month.
-const stripRange = (t: Ticket, now: number): "day" | "week" | "month" => {
-  const oldest = Math.min(...t.segments.map((s) => +new Date(s.started_at)), now);
-  const age = now - oldest;
-  return age <= 24 * 3600e3 ? "day" : age <= 7 * 24 * 3600e3 ? "week" : "month";
-};
-
-const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
-
-function Move({ id, text, onDone }: { id?: string; text: string; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
-  const head = firstSentence(text); const more = text.slice(head.length).trim();
-  return (
-    <div className="flex gap-2.5">
-      <button onClick={onDone} className="chk mt-[3px]" aria-label="done" title="mark done">✓</button>
-      <div className="min-w-0 flex-1">
-        <button onClick={() => more && setOpen(!open)} className={`w-full text-left text-[13.5px] leading-[1.45] text-ink ${more ? "hover:underline" : "cursor-default"}`}>{id && <span className="mono mr-1.5 text-[10.5px] text-mut">{id}</span>}{head}{more && !open && <span className="mono ml-1 text-[10px] text-faint">…</span>}</button>
-        {open && more && <p className="m-0 mt-1 text-[12px] leading-relaxed text-mut">{more}</p>}
-      </div>
-    </div>
-  );
-}
-
-function Moves({ t, act }: { t: Ticket; act: (id: string, action: string, extra?: Record<string, unknown>) => void }) {
-  return (
-    <div className="border-b border-line px-[18px] py-3.5">
-      <span className="lbl text-amber">Your move</span>
-      <div className="mt-2 flex flex-col gap-2">
-        {t.waiting_on.length === 0 && <span className="text-[13px] text-mut">Nothing on you right now.</span>}
-        {t.waiting_on.map((w) => <Move key={w} text={w} onDone={() => act(t.id, "resolve", { item: w })} />)}
-      </div>
-    </div>
-  );
-}
 
 export function TicketView({ id }: { id: string }) {
   const { state, now, act, projectOf } = useOps();
   const t = state.tickets.find((x) => x.id === id);
+  const [gantt, setGantt] = useState(false);
+  const [thread, setThread] = useState(false);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
-  const p = projectOf[t.project_id ?? ""]; const running = isRunning(t); const flags = openFlags(t);
+  const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
   const src = sourceLink(t);
-  const commits = t.segments.reduce((a, s) => a + s.commits.length, 0);
-  const where = t.where_we_are ?? "";
-  const whereLead = firstSentence(where);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Topbar
@@ -87,64 +51,20 @@ export function TicketView({ id }: { id: string }) {
         <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation}>{t.context.situation}</span>
       </div>
 
-      {/* The strip: this ticket alone on a time axis. Sessions as bars, commits and PRs as ticks, now as the red line. No journal-entry boxes: on one ticket they only restate the heartbeat cadence. */}
-      <div className="shrink-0 border-b border-line px-6 py-2.5">
-        <Timeline tickets={[t]} projectOf={projectOf} range={stripRange(t, now)} now={now} onSelect={() => {}} onStop={(id) => act(id, "stop")} showAll entryTicks={false} />
-      </div>
+      {/* The desk strip: one tab per running ticket with its next action and today's time; a Gantt tab at the end. */}
+      <DeskTabs tickets={state.tickets} current={t} projectOf={projectOf} now={now} gantt={gantt} onGantt={setGantt} />
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex min-h-0 flex-col border-r border-line">
-          {/* The story card is where the eye lands: what this is, in plain words, then where we are. The conversation follows. */}
-          <StoryCard star={t.star} ticketId={t.id} where={where} whereLead={whereLead} />
-          <Stream ticket={t} />
+      {gantt ? <DeskGantt tickets={state.tickets} projectOf={projectOf} now={now} onStop={(id) => act(id, "stop")} /> :
+      <div className="grid min-h-0 flex-1 grid-cols-1">
+        <div className="flex min-h-0 flex-col">
+          {thread
+            ? <><div className="flex shrink-0 items-center gap-3 border-b border-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[11px] text-mut hover:text-ink">◂ back to the desk</button><span className="lbl">Full thread</span></div><Stream ticket={t} /></>
+            : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
+                <div className="min-h-0 overflow-y-auto bg-side"><DeskStory t={t} /></div>
+                <DeskLastSaid ticketId={t.id} onOpenThread={() => setThread(true)} />
+              </div>}
         </div>
-        <aside className="flex min-h-0 flex-col overflow-y-auto">
-          <Moves t={t} act={act} />
-          <div className="grid grid-cols-2 border-b border-line">
-            {[["Time", fmtDur(ticketDuration(t))], ["Commits", String(commits)]].map(([k, v]) => <div key={k} className="min-w-0 border-r border-line-soft py-3 pl-3.5 last:border-0"><div className="mono text-[10px] uppercase tracking-[0.07em] text-mut">{k}</div><div className="mono num mt-0.5 text-[15px] text-ink">{v}</div></div>)}
-          </div>
-          <Fold title="Segments" count={t.segments.length}>
-            <table className="mono w-full text-[11.5px]"><tbody>{[...t.segments].reverse().map((s) => <tr key={s.id}><td className="pr-2 text-mut">{fmtDate(s.started_at)}</td><td className="pr-2">{fmtTime(s.started_at)} – {s.ended_at ? fmtTime(s.ended_at) : <span className="text-red">live</span>}</td><td className="num text-right">{fmtDur(segDuration(s, now))}</td></tr>)}</tbody></table>
-          </Fold>
-          {t.prs.length > 0 && <Fold title="Pull requests" count={t.prs.length} open>
-            {t.prs.map((pr) => <a key={pr.number} href={pr.url} target="_blank" className="flex items-center gap-2 py-0.5 text-[12px]"><span className="mono">#{pr.number}</span><span className="truncate">{pr.title}</span><Pill kind={pr.state === "merged" ? "green" : pr.state === "open" ? "violet" : "red"}>{pr.state}</Pill>{pr.ci && <span className={`mono text-[10.5px] ${pr.ci === "failure" ? "text-red" : pr.ci === "success" ? "text-green" : "text-mut"}`}>ci {pr.ci}</span>}</a>)}
-          </Fold>}
-          <Fold title="Changelog" count={t.changelog.filter((c) => c.kind !== "entry").length}><Changelog events={t.changelog} limit={12} /></Fold>
-          {flags.length > 0 && <Fold title="Watch" count={flags.length}><div className="flex flex-col gap-2 pt-1">{flags.map((f) => <Move key={f.id} id={f.id} text={f.text} onDone={() => act(t.id, "resolve_flag", { id: f.id })} />)}</div></Fold>}
-          <div className="mt-auto flex items-center justify-between px-[18px] py-2.5 text-[10.5px] text-faint"><span>{t.segments.length} segment{t.segments.length === 1 ? "" : "s"} · {t.journal.length} entries</span><button onClick={() => act(t.id, "sync")} className="hover:text-ink" title="re-harvest git + gh">sync</button></div>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-// The story card. Four short paragraphs a human can read in under a minute,
-// then one line on where we are. Centred, in body type, because this is the
-// thing you look at when you switch terminals and ask "what is this again?".
-function StoryCard({ star, ticketId, where, whereLead }: { star: Star | null; ticketId: string; where: string; whereLead: string }) {
-  const [copied, setCopied] = useState(false);
-  const [more, setMore] = useState(false);
-  const rows: [string, string][] = star ? [["Situation", star.situation], ["Task", star.task], ["Action", star.action], ["Result", star.result]] : [];
-  const asText = rows.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n\n");
-  const copy = async () => { try { await navigator.clipboard.writeText(asText); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* clipboard blocked; nothing to do */ } };
-  const hasMore = where.length > whereLead.length + 10;
-  return (
-    <div className="flex max-h-[46vh] shrink-0 justify-center overflow-y-auto border-b border-line bg-soft px-6 py-4">
-      <div className="story mx-auto w-full max-w-[72ch]">
-        <div className="flex items-center gap-2">
-          <span className="lbl">The story</span>
-          {star && <Pill kind={star.status === "final" ? "green" : "amber"}>{star.status}</Pill>}
-          {star && <button onClick={copy} className="mono ml-auto text-[10.5px] text-mut hover:text-ink" title="copy as plain text">{copied ? "copied" : "copy"}</button>}
-        </div>
-        {!star && <p className="m-0 mt-2 text-[14px] leading-relaxed text-mut">No story yet. It is written in plain language when the ticket starts and finished when it closes. Or now: <code>ops star {ticketId} --json &#39;{"{"}…{"}"}&#39;</code>.</p>}
-        {star && <dl className="m-0 mt-2.5 grid grid-cols-[92px_minmax(0,1fr)] gap-x-4 gap-y-2">
-          {rows.map(([k, v]) => v && <div key={k} className="contents"><dt className="lbl pt-[3px]">{k}</dt><dd className="m-0 text-[14.5px] leading-[1.55] text-ink">{v}</dd></div>)}
-        </dl>}
-        <div className="mt-3 border-t border-line pt-2.5">
-          <span className="lbl text-amber">Where we are</span>
-          <p className="m-0 mt-1 text-[14px] leading-[1.6] text-text">{where ? (more ? where : whereLead) : <span className="text-mut">The heartbeat writes this after the first window of work.</span>}{hasMore && <button onClick={() => setMore(!more)} className="mono ml-2 text-[11px] text-mut hover:text-ink">{more ? "less ▴" : "read the rest ▸"}</button>}</p>
-        </div>
-      </div>
+      </div>}
     </div>
   );
 }
