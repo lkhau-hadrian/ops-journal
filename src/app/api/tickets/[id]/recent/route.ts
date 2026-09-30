@@ -28,5 +28,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       if (text) lines.push({ id: u.id, ts: u.ts, role: u.role === "user" ? "you" : "claude", text });
     }
   }
-  return NextResponse.json({ lines: lines.slice(-n) });
+  // When the current terminal saves no transcript (Claude child session), say so rather
+  // than "nothing said yet" — the panel is empty for a reason the user can act on.
+  const active = t.segments.find((x) => x.ended_at === null) ?? [...t.segments].reverse()[0];
+  const noTranscript = lines.length === 0 && !!active?.no_transcript;
+  return NextResponse.json({ lines: lines.slice(-n), noTranscript });
 }

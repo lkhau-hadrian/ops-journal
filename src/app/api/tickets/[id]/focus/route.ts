@@ -27,12 +27,17 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ ok: false, reason: "this ticket has never run in a directory" });
   }
 
+  // The surface id is the window, named by the terminal itself at start. When we have one
+  // we focus it and nothing else: a directory match is a guess, and every shell here
+  // reports its directory as home, so the guess was always wrong or empty. Directory
+  // matching remains only for segments recorded before surfaces existed.
   const script = path.join(process.cwd(), "bin", "ops-focus.sh");
   try {
-    const { stdout } = await run(script, [seg.cwd, seg.surface_id ?? ""], { timeout: 8000 });
+    const { stdout } = await run(script, [seg.surface_id ? "" : seg.cwd, seg.surface_id ?? ""], { timeout: 8000 });
     const [status, window, cwd] = stdout.trim().split("\t");
     if (status !== "focused") {
-      return NextResponse.json({ ok: false, reason: "no Ghostty terminal is open in " + seg.cwd, cwd: seg.cwd });
+      const reason = seg.surface_id ? "the window this ticket was started in is closed" : "no Ghostty terminal is open in " + seg.cwd;
+      return NextResponse.json({ ok: false, reason, cwd: seg.cwd, surface_id: seg.surface_id });
     }
     return NextResponse.json({ ok: true, window, cwd, running: !!live, exact: !!seg.surface_id });
   } catch (e) {

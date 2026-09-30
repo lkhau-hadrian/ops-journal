@@ -14,7 +14,7 @@ import { summarizeSegment } from "../lib/summarize.ts";
 import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
-import { expireIdle } from "../lib/segment.ts";
+import { expireIdle, expireVanished } from "../lib/segment.ts";
 
 const args = process.argv.slice(2);
 const once = args.includes("--once");
@@ -152,6 +152,9 @@ function tick() {
   // Then retire whatever went quiet, dated to its last real activity, so a forgotten
   // stop never bills a night or a weekend to the ticket.
   try {
+    for (const c of expireVanished(runningTickets())) {
+      console.log(`[${c.ticket_id}] window closed → segment closed at ${c.ended_at.slice(0, 16)}`);
+    }
     for (const c of expireIdle(runningTickets(), IDLE_MINUTES)) {
       console.log(`[${c.ticket_id}] idle ${c.idle_minutes}m → segment closed at ${c.ended_at.slice(0, 16)}`);
     }

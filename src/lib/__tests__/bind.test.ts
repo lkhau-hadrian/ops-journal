@@ -3,7 +3,7 @@
 // it. These tests pin the refusals as hard as the matches.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guessTickets, idleMinutes, inferTicket, lastActivityAt } from "../bind.ts";
+import { guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../bind.ts";
 import type { Segment } from "../types.ts";
 
 const seg = (over: Partial<Segment> = {}): Segment => ({
@@ -50,25 +50,25 @@ test("guessTickets and inferTicket agree on the live store, and refuse ambiguity
   }
 });
 
-// Regression: keying "one ticket at a time" on the Claude session id meant starting a
-// ticket in one terminal silently stopped the ticket in another, because several terminals
-// share one session id. Identity is the terminal.
-test("two terminals can hold two tickets at once", () => {
-  const a = seg({ id: "s_a", session_id: "claude-1", term_id: "TERM-A", cwd: "/repo/one" });
-  const b = seg({ id: "s_b", session_id: "claude-1", term_id: "TERM-B", cwd: "/repo/two" });
-  const sameTerminal = (s: Segment, term: string | null, sid: string | null) =>
-    term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
-  // starting in TERM-B must not claim TERM-A's ticket
-  assert.equal(sameTerminal(a, "TERM-B", "claude-1"), false);
-  assert.equal(sameTerminal(b, "TERM-B", "claude-1"), true);
+test("ticketHome: start-from-anywhere resolves to the ticket's own worktree", () => {
+  const t = { project_id: "p1", segments: [
+    { cwd: "/Users/me/Documents/Default Project" },
+    { cwd: "/Users/me/repos/ops-journal-059" },
+  ] };
+  const repo = () => "/Users/me/repos/ops-journal";
+  // newest existing segment cwd wins
+  const home = ticketHome(t, repo, (p) => p === "/Users/me/repos/ops-journal-059");
+  assert.equal(home, "/Users/me/repos/ops-journal-059");
 });
 
-test("a segment with no term_id still yields to its own claude session", () => {
-  // Segments recorded before term_id existed fall back to the old rule rather than
-  // becoming un-stoppable.
-  const old = seg({ id: "s_old", session_id: "claude-1", term_id: null, cwd: "/repo/one" });
-  const sameTerminal = (s: Segment, term: string | null, sid: string | null) =>
-    term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
-  assert.equal(sameTerminal(old, "TERM-A", "claude-1"), true);
-  assert.equal(sameTerminal(old, "TERM-A", "claude-2"), false);
+test("ticketHome: falls back to the project repo when no segment cwd exists", () => {
+  const t = { project_id: "p1", segments: [{ cwd: "/gone/worktree" }] };
+  const repo = () => "/Users/me/repos/ops-journal";
+  const home = ticketHome(t, repo, (p) => p === "/Users/me/repos/ops-journal");
+  assert.equal(home, "/Users/me/repos/ops-journal");
+});
+
+test("ticketHome: null when neither a live cwd nor a repo is known", () => {
+  const t = { project_id: null, segments: [{ cwd: "/gone" }] };
+  assert.equal(ticketHome(t, () => null, () => false), null);
 });

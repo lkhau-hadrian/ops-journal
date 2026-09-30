@@ -8,6 +8,7 @@ import { addChange, harvestRepo } from "./repo.ts";
 import { summarizeSegment } from "./summarize.ts";
 import { savePastedImages } from "./attachments.ts";
 import { lastActivityAt } from "./bind.ts";
+import { listSurfaces, vanishedSegments } from "./surface.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 // `at` lets a caller close a segment in the past — idle expiry ends it at the last
@@ -42,6 +43,28 @@ export function expireIdle(tickets: Ticket[], idleMinutes: number, nowIso = now(
     saveTicket(t);
     logEvent({ ts: last, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, reason: "idle", idle_minutes: Math.round(idle) } });
     closed.push({ ticket_id: t.id, segment_id: seg.id, ended_at: last, idle_minutes: Math.round(idle) });
+  }
+  return closed;
+}
+
+// Close any running segment whose Ghostty window no longer exists. A closed window is the
+// clearest "stopped" there is, and it should not wait out the idle timer: the dot on a
+// ticket means a terminal is on it, so when the terminal is gone the dot goes out, dated
+// to the last real activity. Segments without a recorded surface are left to idle expiry.
+// Returns what it closed; an empty list when Ghostty is not running (nothing to compare).
+export function expireVanished(tickets: Ticket[]): { ticket_id: string; segment_id: string; ended_at: string }[] {
+  const live = listSurfaces();
+  if (live === null) return [];
+  const ids = new Set(live.map((s) => s.id));
+  const closed: { ticket_id: string; segment_id: string; ended_at: string }[] = [];
+  for (const t of tickets) {
+    const seg = t.segments.find((s) => s.ended_at === null);
+    if (!seg || vanishedSegments([seg], ids).length === 0) continue;
+    const last = lastActivityAt(seg);
+    finalizeSegment(t, seg, "idle", last);
+    saveTicket(t);
+    logEvent({ ts: last, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, reason: "window-closed", surface_id: seg.surface_id } });
+    closed.push({ ticket_id: t.id, segment_id: seg.id, ended_at: last });
   }
   return closed;
 }

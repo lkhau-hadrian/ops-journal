@@ -10,54 +10,22 @@ import type { Usage } from "./types.ts";
 
 export const CLAUDE_PROJECTS = path.join(os.homedir(), ".claude", "projects");
 
+// A Claude child session (spawned by another Claude's Bash tool, hook, or a terminal that
+// inherited that env) saves no transcript, by design. We record it so the "last said" panel
+// can explain the gap. See CLAUDE_CODE_CHILD_SESSION in the Claude Code env-vars docs.
+export function isChildSession(): boolean {
+  return process.env.CLAUDE_CODE_CHILD_SESSION === "1" && process.env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE !== "1";
+}
+
 export function currentSessionId(): string | null {
   return process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null;
 }
 
-// The terminal this command was typed in, from TERM_SESSION_ID (Ghostty, Terminal.app and
-// iTerm all export it).
-//
-// This is what "one ticket per terminal" keys on, and it is the right key for that: a
-// Claude session id is shared by several terminals, so keying on it stopped a ticket in one
-// window when you started one in another.
-//
-// It is NOT a focus target. Ghostty's scripting UUIDs live in a different id space than
-// TERM_SESSION_ID and Ghostty exports no surface id, so there is no way to map a shell to
-// its own surface from inside the shell. Focus matches on working directory.
+// The terminal this command was typed in, from TERM_SESSION_ID. Recorded on the segment
+// for the record only: a nested Claude session inherits its parent's value, so it cannot
+// tell two windows apart. Identity is the Ghostty surface (see surface.ts).
 export function currentTermId(): string | null {
   return process.env.TERM_SESSION_ID ?? null;
-}
-
-// The Ghostty surface this command was typed in — the focus target. A shell cannot name
-// its own surface, but Ghostty can: at bind time the terminal you typed `ops start` in is
-// its focused terminal, so we ask, and keep the answer only if that terminal's directory
-// is the one we are binding (otherwise focus was elsewhere and we would record a stranger).
-// Fallback: if exactly one terminal sits in `cwd`, that is unambiguous too. Anything else
-// stays null and focus falls back to directory matching.
-export function currentSurfaceId(cwd: string): string | null {
-  if (process.platform !== "darwin" || process.env.TERM_PROGRAM !== "ghostty") return null;
-  const script = `tell application "Ghostty"
-  set out to ""
-  try
-    set f to focused terminal of selected tab of front window
-    set out to "F" & "\\t" & (id of f as text) & "\\t" & (working directory of f) & linefeed
-  end try
-  repeat with w in every window
-    repeat with t in every tab of w
-      repeat with s in every terminal of t
-        set out to out & "T" & "\\t" & (id of s as text) & "\\t" & (working directory of s) & linefeed
-      end repeat
-    end repeat
-  end repeat
-  return out
-end tell`;
-  let raw = "";
-  try { raw = execSync("osascript -", { input: script, encoding: "utf8", timeout: 4000, stdio: ["pipe", "pipe", "ignore"] }); } catch { return null; }
-  const rows = raw.split("\n").map((l) => l.split("\t")).filter((r) => r.length === 3);
-  const focused = rows.find((r) => r[0] === "F");
-  if (focused && focused[2] === cwd) return focused[1];
-  const here = rows.filter((r) => r[0] === "T" && r[2] === cwd);
-  return here.length === 1 ? here[0][1] : null;
 }
 
 // Find the transcript for a session id across all project dirs.
