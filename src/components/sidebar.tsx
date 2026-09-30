@@ -16,41 +16,33 @@ import { sourceLink } from "@/lib/source";
 function Row({ t, current }: { t: Ticket; current: boolean }) {
   const src = sourceLink(t);
   const live = isRunning(t);
-  // The live dot is the way back to the terminal: click it and the screen goes there,
-  // across Spaces. A ticket that has ever run in a directory can be found again, so the
-  // dot is clickable whenever there is a cwd to aim at.
-  const findable = live || t.segments.some((s) => s.cwd);
+  const [miss, setMiss] = useState(false);
+  // Clicking a live row goes to its terminal — the whole row, not a target you have to
+  // aim at. Navigation to the ticket page still happens, so one click both opens the
+  // ticket and puts the screen where the work is.
+  const focus = () => {
+    if (!live) return;
+    fetch(`/api/tickets/${t.id}/focus`, { method: "POST" })
+      .then((r) => r.json())
+      .then((j) => { if (!j.ok) { setMiss(true); setTimeout(() => setMiss(false), 1400); } })
+      .catch(() => { setMiss(true); setTimeout(() => setMiss(false), 1400); });
+  };
   return (
-    <Link href={`/ticket/${t.id}`} draggable onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)} className={`sb-row ${current ? "on" : ""}`}>
+    <Link
+      href={`/ticket/${t.id}`}
+      draggable
+      onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)}
+      onClick={focus}
+      title={live ? "open the ticket and go to its terminal" : undefined}
+      className={`sb-row ${current ? "on" : ""} ${live ? "findable" : ""} ${miss ? "miss" : ""}`}
+    >
       <span className="mono sb-id">{t.id}</span>
       <span className="sb-body">
         <span className="sb-title"><Scannable text={t.title} /></span>
         {src && <span className="mono sb-key">{src.label}</span>}
       </span>
-      {findable && <FocusDot id={t.id} live={live} />}
+      {live && <span className="sb-live" title="a terminal is on this ticket" />}
     </Link>
-  );
-}
-
-// A button, not a link: it drives the desktop rather than navigating.
-function FocusDot({ id, live }: { id: string; live: boolean }) {
-  const [miss, setMiss] = useState(false);
-  return (
-    <button
-      type="button"
-      className={`sb-live ${live ? "" : "cold"} ${miss ? "miss" : ""}`}
-      title={live ? "go to this ticket's terminal" : "go to where this ticket last ran"}
-      aria-label="Go to this ticket's terminal"
-      onClick={async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        try {
-          const r = await fetch(`/api/tickets/${id}/focus`, { method: "POST" });
-          const j = await r.json();
-          if (!j.ok) { setMiss(true); setTimeout(() => setMiss(false), 1200); }
-        } catch { setMiss(true); setTimeout(() => setMiss(false), 1200); }
-      }}
-    />
   );
 }
 

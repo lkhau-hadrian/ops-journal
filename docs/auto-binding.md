@@ -103,9 +103,13 @@ final story attached. Neither is a pointer, so neither is inferred.
 
 ## Clicking a ticket to find its terminal
 
-The live dot on a sidebar row is a button. Clicking it jumps the screen to the terminal
-that ticket runs in — across Spaces, which is the whole point when the work is spread over
-five of them.
+Clicking a **live** sidebar row jumps the screen to the terminal that ticket runs in —
+across Spaces, which is the whole point when the work is spread over five of them. The
+whole row, not a target you have to aim at: one click opens the ticket page *and* puts the
+screen where the work is.
+
+Rows that are not running do nothing extra; they just navigate. A live row carries the red
+dot and shows a red edge on hover.
 
 How it works, and why it works this way:
 
@@ -122,9 +126,8 @@ How it works, and why it works this way:
 - Exact cwd match first, then the deepest terminal whose cwd sits *under* the segment's —
   a shell that cd'd into a subdirectory of the worktree is still that worktree's terminal.
 
-The dot is red and pulsing when a segment is running, grey when the ticket is not running
-but its last directory is known (clicking still takes you there), and flashes grey on a
-miss — no terminal is open in that directory.
+When no terminal is open in the ticket's directory any more, the row flashes grey twice and
+nothing moves.
 
 ```bash
 bin/ops-focus.sh --list     # every terminal: uuid, cwd, window
