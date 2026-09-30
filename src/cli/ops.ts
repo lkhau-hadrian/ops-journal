@@ -8,14 +8,15 @@ import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
-import { commitsSince, currentSessionId, findTranscript, gitInfo, newestTranscriptFor, usageBetween } from "../lib/harvest.ts";
+import { currentSessionId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
 import { jiraConfig, jiraMyself } from "../lib/jira.ts";
-import { summarizeSegment, summarizeTicket } from "../lib/summarize.ts";
-import { savePastedImages } from "../lib/attachments.ts";
+import { summarizeTicket } from "../lib/summarize.ts";
 import { applyMarks, hasMarks, markTexts, planMarks } from "../lib/marks.ts";
+import { expireIdle, finalizeSegment } from "../lib/segment.ts";
+import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -41,19 +42,29 @@ function must(ref: string | undefined): Ticket {
   return getTicket(ref!) ?? die(`no ticket "${ref}"`);
 }
 
-function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_reason"]) {
-  seg.ended_at = now();
-  seg.stop_reason = reason;
-  if (seg.cwd) {
-    const g = gitInfo(seg.cwd);
-    seg.git_end_sha = g.sha;
-    seg.commits = commitsSince(seg.cwd, seg.started_at, seg.ended_at);
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
+  if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
+  if (runningSegment(t)) {
+    if (opts.inferred) return; // bind is idempotent; a running ticket is already bound
+    die(`ticket ${t.id} already running (segment ${runningSegment(t)!.id})`);
   }
-  if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, seg.ended_at);
-  harvestRepo(t, seg);
-  try { savePastedImages(t, seg); } catch { /* best-effort */ }
-  try { summarizeSegment(seg, { max: 48 }); } catch { /* previews are best-effort */ }
-  addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${reason === "close" ? "closed" : "stopped"} · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
+  // one running ticket per session: stop any other ticket on this session
+  const sid = currentSessionId();
+  for (const other of runningTickets()) {
+    const s = runningSegment(other)!;
+    if (sid && s.session_id === sid) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
+  }
+  const g = gitInfo(cwd);
+  const seg: Segment = {
+    id: newId("s_"), started_at: now(), ended_at: null,
+    session_id: sid, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
+    cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
+  };
+  t.segments.push(seg);
+  addChange(t, { ts: seg.started_at, kind: "start", text: opts.inferred ? `picked up on ${g.branch ?? "?"} in ${path.basename(cwd)}` : `started on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
+  harvestRepo(t, null);
+  saveTicket(t);
+  logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null } });
 }
 
 const cmds: Record<string, (a: Args) => void> = {
@@ -67,29 +78,45 @@ const cmds: Record<string, (a: Args) => void> = {
     for (const f of arr(a.file)) addArtifact(t, { kind: /\.(png|jpe?g|gif|webp)$/i.test(f) ? "screenshot" : "file", copyFrom: path.resolve(f), label: path.basename(f) });
     out({ ok: true, ticket: getTicket(t.id) });
   },
+  // Open a segment on `t` in `cwd`. Shared by `start` (explicit) and `bind` (inferred).
   start(a) {
     const t = must(a._[0]);
-    if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
-    if (runningSegment(t)) die(`ticket ${t.id} already running (segment ${runningSegment(t)!.id})`);
-    // one running ticket per session: stop any other ticket on this session
-    const sid = currentSessionId();
-    for (const other of runningTickets()) {
-      const s = runningSegment(other)!;
-      if (sid && s.session_id === sid) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
+    openSegment(t, process.cwd());
+    out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: runningSegment(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
+  },
+  // ops bind — infer the ticket for this terminal and open a segment, silently.
+  // Called by the SessionStart hook, so it must never fail loudly and never guess
+  // when the evidence is thin: no binding is always better than the wrong one.
+  bind(a) {
+    const cwd = str(a.cwd) ?? process.cwd();
+    const already = runningTickets().find((t) => runningSegment(t)!.cwd === cwd);
+    if (already) { out({ ok: true, bound: already.id, reason: "already running here", segment: runningSegment(already) }); return; }
+    const guess = inferTicket(cwd);
+    if (!guess) {
+      out({ ok: true, bound: null, reason: "no confident match", candidates: guessTickets(cwd).map((g) => ({ id: g.ticket.id, title: g.ticket.title, confidence: g.confidence, why: g.why })) });
+      return;
     }
-    const cwd = process.cwd();
-    const g = gitInfo(cwd);
-    const seg: Segment = {
-      id: newId("s_"), started_at: now(), ended_at: null,
-      session_id: sid, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
-      cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
-    };
-    t.segments.push(seg);
-    addChange(t, { ts: seg.started_at, kind: "start", text: `started on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
-    harvestRepo(t, null);
-    saveTicket(t);
-    logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid } });
-    out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: seg, context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
+    if (guess.ticket.status === "closed") { out({ ok: true, bound: null, reason: `ticket ${guess.ticket.id} is closed` }); return; }
+    openSegment(guess.ticket, cwd, { inferred: guess.why });
+    const t = getTicket(guess.ticket.id)!;
+    out({ ok: true, bound: t.id, title: t.title, confidence: guess.confidence, why: guess.why, loop_step: loopStep(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3) });
+  },
+  // ops whoami — what would bind in this directory, and why. Read-only.
+  whoami(a) {
+    const cwd = str(a.cwd) ?? process.cwd();
+    const g = inferTicket(cwd);
+    out({
+      cwd, branch: gitInfo(cwd).branch,
+      would_bind: g ? { id: g.ticket.id, title: g.ticket.title, confidence: g.confidence, why: g.why } : null,
+      candidates: guessTickets(cwd).map((x) => ({ id: x.ticket.id, title: x.ticket.title, confidence: x.confidence, why: x.why })),
+      running: runningTickets().map((t) => ({ id: t.id, cwd: runningSegment(t)!.cwd, idle_minutes: Math.round(idleMinutes(runningSegment(t)!, now())) })),
+      idle_cutoff_minutes: IDLE_MINUTES,
+    });
+  },
+  // ops sweep — expire idle segments now (the heartbeat does this on its own cadence).
+  sweep(a) {
+    const mins = a.minutes ? Number(a.minutes) : IDLE_MINUTES;
+    out({ ok: true, closed: expireIdle(runningTickets(), mins) });
   },
   stop(a) {
     let t: Ticket | undefined;

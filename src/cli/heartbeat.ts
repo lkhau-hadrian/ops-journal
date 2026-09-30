@@ -13,6 +13,8 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { summarizeSegment } from "../lib/summarize.ts";
 import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
+import { IDLE_MINUTES } from "../lib/bind.ts";
+import { expireIdle } from "../lib/segment.ts";
 
 const args = process.argv.slice(2);
 const once = args.includes("--once");
@@ -147,6 +149,13 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
 function tick() {
   // Ingestion first: new GitHub issues assigned to me become tickets before the beat.
   try { for (const r of pullAll()) if (r.created.length) console.log(`[pull] ${r.project}: +${r.created.join(", ")}`); } catch (e) { console.error("pull failed:", e); }
+  // Then retire whatever went quiet, dated to its last real activity, so a forgotten
+  // stop never bills a night or a weekend to the ticket.
+  try {
+    for (const c of expireIdle(runningTickets(), IDLE_MINUTES)) {
+      console.log(`[${c.ticket_id}] idle ${c.idle_minutes}m → segment closed at ${c.ended_at.slice(0, 16)}`);
+    }
+  } catch (e) { console.error("idle expiry failed:", e); }
   const list = runningTickets().filter((t) => !only || t.id === only);
   if (list.length === 0) console.log("heartbeat: nothing running");
   for (const t of list) { try { beat(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }

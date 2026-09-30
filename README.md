@@ -63,6 +63,18 @@ Every ticket pulled from GitHub or Jira carries a link back to the issue or task
 | stop ticket | `ops stop [049]` | closes the segment (tokens, commits measured); Claude writes one closing entry |
 | close ticket 049 | `ops close 049` | stops if running, marks closed, final entry with total cost |
 
+**start and stop are usually automatic.** A `SessionStart` hook infers the ticket from the
+directory and branch (`~/repos/nexus-820` on `feat/…-820` → the ticket aliased `gh#820`),
+and the heartbeat retires a segment that has gone quiet, dating the end to the last real
+activity rather than to whenever someone remembered. The explicit commands are the
+override. See [docs/auto-binding.md](docs/auto-binding.md).
+
+| Shell | What it does |
+|---|---|
+| `ops whoami` | what would bind in this directory, and why — read-only |
+| `ops bind` | infer the ticket and open a segment (what the hook calls) |
+| `ops sweep [--minutes N]` | expire idle segments now |
+
 `ops pull [project]` turns the issues assigned to you into tickets, idempotently, and the heartbeat runs it every beat:
 
 - **GitHub**: projects with `--repo` run `gh issue list --assignee @me` there; alias `gh#N`, so `ops start gh#734` works.
@@ -89,9 +101,14 @@ npm run heartbeat:once       # one pass
 npm run heartbeat -- --once --dry   # print the prompt, call nothing
 ```
 
-Each beat refreshes the running segment's live token count, then if the
-transcript or git moved, asks `claude -p` (your own plan, no API key) for one
+Each beat first ingests new assigned issues, then expires any segment that has gone quiet
+for `OPS_IDLE_MINUTES` (default 45), then refreshes the running segment's live token count
+and — if the transcript or git moved — asks `claude -p` (your own plan, no API key) for one
 entry plus a refreshed "where we are". Quiet windows write nothing.
+
+Expiry dates a segment's end to the newest of last transcript write, last commit, and
+segment start, so a forgotten `ops stop` no longer bills a night or a weekend to the
+ticket.
 
 The diff the heartbeat reports counts the working tree, tracked and untracked, not just commits: under the review-first agreement most of a segment's work is uncommitted while it runs. A prompt re-sent within 30 seconds (Claude Code does this itself after a screenshot paste) collapses into one bubble marked ↻ re-sent, with the earlier wording kept in the detail panel.
 

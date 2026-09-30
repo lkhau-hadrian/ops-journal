@@ -12,3 +12,7 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number); if(a<22||(a==
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "note: add ~/.local/bin to PATH";; esac
 "$DIR/bin/ops" doctor || true
 echo "installed: ops → $DIR/bin/ops ; skills → ~/.claude/skills/ticket-{create,start,stop,close} ; store → ${OPS_HOME:-$HOME/.ops}"
+echo
+echo "one more step, run it yourself so you can see the diff first:"
+echo "  $DIR/bin/ops-hook-install.sh        # registers the SessionStart hook"
+echo "  $DIR/bin/ops-hook-install.sh --dry  # show what it would change"

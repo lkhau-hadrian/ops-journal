@@ -5,6 +5,14 @@ description: Start (or resume) an Ops Journal ticket in this terminal — opens 
 
 # Start ticket
 
+**Check first — the session may already be bound.** A `SessionStart` hook runs `ops bind`,
+which infers the ticket from the directory and branch, so in a named worktree the clock is
+usually already on. Run `ops whoami` to see what is bound and why. If it is the ticket you
+want, skip to step 2 and read its memory; do not open a second segment.
+
+Use `ops start` when inference declined (an ambiguous checkout like `nexus` on `main`, where
+several open tickets share the repo) or when it bound the wrong ticket.
+
 1. Run from the repo directory the work happens in (the segment records cwd, branch, and starting SHA):
 
 ```bash

@@ -40,7 +40,7 @@ export type Segment = {
   git_end_sha: string | null;
   commits: { sha: string; subject: string; at: string }[];
   usage: Usage | null; // filled at stop (and refreshed by heartbeat while running)
-  stop_reason: "command" | "app" | "close" | null;
+  stop_reason: "command" | "app" | "close" | "idle" | null; // "idle" = heartbeat closed it at last real activity
 };
 
 export type JournalEntry = {
