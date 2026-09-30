@@ -33,6 +33,10 @@ export type Segment = {
   started_at: string;
   ended_at: string | null;
   session_id: string | null;
+  // The terminal surface this segment runs in (TERM_SESSION_ID). Identifies the window
+  // and split exactly, so focus lands on the right one when several terminals share a
+  // directory, and so two terminals can run two tickets at once.
+  term_id: string | null;
   session_ref: string | null; // absolute path to the transcript .jsonl
   cwd: string | null;
   git_branch: string | null;

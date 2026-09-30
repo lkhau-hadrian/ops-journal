@@ -8,7 +8,7 @@ import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
-import { currentSessionId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
+import { currentSessionId, currentTermId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
@@ -48,16 +48,20 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
     if (opts.inferred) return; // bind is idempotent; a running ticket is already bound
     die(`ticket ${t.id} already running (segment ${runningSegment(t)!.id})`);
   }
-  // one running ticket per session: stop any other ticket on this session
+  // One ticket per *terminal*, not per Claude session: several terminals can share one
+  // session id, and keying on that stopped a ticket in one window when you started one in
+  // another. Only the terminal this command was typed in gives up its ticket.
   const sid = currentSessionId();
+  const term = currentTermId();
   for (const other of runningTickets()) {
     const s = runningSegment(other)!;
-    if (sid && s.session_id === sid) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
+    const sameTerminal = term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
+    if (sameTerminal) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
   }
   const g = gitInfo(cwd);
   const seg: Segment = {
     id: newId("s_"), started_at: now(), ended_at: null,
-    session_id: sid, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
+    session_id: sid, term_id: term, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
     cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
   };
   t.segments.push(seg);
@@ -98,7 +102,11 @@ const cmds: Record<string, (a: Args) => void> = {
     // Resuming a terminal that is already bound is the common case (reopening a session in
     // a worktree that never stopped), so it gets the same brief as a fresh binding — the
     // whole point is to be handed the ticket's memory, not a bare id.
-    const already = runningTickets().find((t) => runningSegment(t)!.cwd === cwd);
+    const term = currentTermId();
+    const already = runningTickets().find((t) => {
+      const s = runningSegment(t)!;
+      return term && s.term_id ? s.term_id === term : s.cwd === cwd;
+    });
     if (already) { brief(already, "already running here", "exact"); return; }
     const guess = inferTicket(cwd);
     if (!guess) {

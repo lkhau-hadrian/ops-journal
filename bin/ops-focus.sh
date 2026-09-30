@@ -6,8 +6,11 @@
 # cannot — it only sees the current Space). So: match a segment's cwd to a terminal,
 # then activate its window and focus the terminal itself.
 #
-#   ops-focus.sh <cwd>              # focus the terminal sitting in this directory
+#   ops-focus.sh <cwd> [term-id]    # focus a terminal: by id when given, else by directory
 #   ops-focus.sh --list             # every Ghostty terminal, with window and cwd
+#
+# The term id (TERM_SESSION_ID, recorded on the segment) is exact. The directory is the
+# fallback for older segments, and it only guesses: several terminals often share one.
 #
 # Exits 0 and says so when there is nothing to focus: a miss is not an error.
 set -u
@@ -32,17 +35,35 @@ AS
 esac
 
 TARGET="$1"
+TERMID="${2:-}"
 
-# Exact cwd match first, then a prefix match (a shell that cd'd into a subdirectory of
-# the worktree is still that worktree's terminal).
-osascript - "$TARGET" <<'AS'
+# Terminal id first (exact), then exact cwd, then a prefix match (a shell that cd'd into a
+# subdirectory of the worktree is still that worktree's terminal).
+osascript - "$TARGET" "$TERMID" <<'AS'
 on run argv
   set target to item 1 of argv
+  set wantId to item 2 of argv
   tell application "Ghostty"
     set hit to missing value
     set hitWin to missing value
-    -- exact match wins
-    repeat with w in every window
+    -- a recorded terminal id is exact: no guessing between shells in the same directory
+    if wantId is not "" then
+      repeat with w in every window
+        repeat with t in every tab of w
+          repeat with s in every terminal of t
+            if (id of s as text) is wantId then
+              set hit to s
+              set hitWin to w
+              exit repeat
+            end if
+          end repeat
+          if hit is not missing value then exit repeat
+        end repeat
+        if hit is not missing value then exit repeat
+      end repeat
+    end if
+    -- exact cwd match next
+    if hit is missing value then repeat with w in every window
       repeat with t in every tab of w
         repeat with s in every terminal of t
           if (working directory of s) is target then

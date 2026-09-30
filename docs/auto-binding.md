@@ -134,11 +134,28 @@ bin/ops-focus.sh --list     # every terminal: uuid, cwd, window
 bin/ops-focus.sh <cwd>      # focus the terminal in that directory
 ```
 
+### One ticket per terminal, not per session
+
+Several terminals share one Claude session id, so keying "one ticket at a time" on the
+session meant starting a ticket in one window silently stopped the ticket in another — you
+could never have more than one live dot. Identity is the **terminal**: `TERM_SESSION_ID`,
+recorded on the segment as `term_id`.
+
+With that, four or five terminals hold four or five live tickets, and each row pans to its
+own one. Segments recorded before `term_id` existed fall back to the old session rule, so
+they stay stoppable.
+
+`term_id` also makes focus exact. In Ghostty it is the same UUID the scripting dictionary
+reports for the terminal, so a ticket lands on its own split even when five shells share a
+directory — which is the normal case, not an edge one. The response says `exact: true` when
+the id matched and falls back to the directory otherwise.
+
 ### Known limits
 
 - **Selecting a specific *tab* is not possible.** `selected tab` is read-only in Ghostty
   1.3.1 (`set selected tab` fails with -10006), so focus lands on the window and the
   terminal, and if the target is in a background tab of a multi-tab window you may still
   need one ⌘⇧[ or ]. Window and split are exact.
-- Two shells in the same directory are indistinguishable by cwd; the first match wins.
+- Segments from before `term_id` existed still match by directory only, so two shells in
+  the same directory are a coin flip for those. New segments are exact.
 - Ghostty only. Terminal.app and iTerm expose different dictionaries.

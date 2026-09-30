@@ -14,6 +14,17 @@ export function currentSessionId(): string | null {
   return process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null;
 }
 
+// The terminal this command was typed in. Ghostty (and Terminal.app, and iTerm) export
+// TERM_SESSION_ID, and in Ghostty it is the same UUID its scripting dictionary reports
+// for the terminal — so it both identifies the surface and lets us focus it later.
+//
+// This is what "one ticket per terminal" keys on. A Claude session id is the wrong key:
+// several terminals can share one, and then starting a ticket in one stops the ticket in
+// another.
+export function currentTermId(): string | null {
+  return process.env.GHOSTTY_SURFACE_ID ?? process.env.TERM_SESSION_ID ?? null;
+}
+
 // Find the transcript for a session id across all project dirs.
 export function findTranscript(sessionId: string): string | null {
   if (!fs.existsSync(CLAUDE_PROJECTS)) return null;

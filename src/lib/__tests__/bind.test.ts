@@ -8,7 +8,7 @@ import type { Segment } from "../types.ts";
 
 const seg = (over: Partial<Segment> = {}): Segment => ({
   id: "s_1", started_at: "2026-09-29T10:00:00.000Z", ended_at: null, session_id: null,
-  session_ref: null, cwd: null, git_branch: null, git_start_sha: null, git_end_sha: null,
+  term_id: null, session_ref: null, cwd: null, git_branch: null, git_start_sha: null, git_end_sha: null,
   commits: [], usage: null, stop_reason: null, ...over,
 });
 
@@ -48,4 +48,27 @@ test("guessTickets and inferTicket agree on the live store, and refuse ambiguity
     assert.ok(all.some((g) => g.ticket.id === one.ticket.id), "inferred must be a candidate");
     assert.notEqual(one.confidence, "weak", "weak evidence must never auto-bind");
   }
+});
+
+// Regression: keying "one ticket at a time" on the Claude session id meant starting a
+// ticket in one terminal silently stopped the ticket in another, because several terminals
+// share one session id. Identity is the terminal.
+test("two terminals can hold two tickets at once", () => {
+  const a = seg({ id: "s_a", session_id: "claude-1", term_id: "TERM-A", cwd: "/repo/one" });
+  const b = seg({ id: "s_b", session_id: "claude-1", term_id: "TERM-B", cwd: "/repo/two" });
+  const sameTerminal = (s: Segment, term: string | null, sid: string | null) =>
+    term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
+  // starting in TERM-B must not claim TERM-A's ticket
+  assert.equal(sameTerminal(a, "TERM-B", "claude-1"), false);
+  assert.equal(sameTerminal(b, "TERM-B", "claude-1"), true);
+});
+
+test("a segment with no term_id still yields to its own claude session", () => {
+  // Segments recorded before term_id existed fall back to the old rule rather than
+  // becoming un-stoppable.
+  const old = seg({ id: "s_old", session_id: "claude-1", term_id: null, cwd: "/repo/one" });
+  const sameTerminal = (s: Segment, term: string | null, sid: string | null) =>
+    term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
+  assert.equal(sameTerminal(old, "TERM-A", "claude-1"), true);
+  assert.equal(sameTerminal(old, "TERM-A", "claude-2"), false);
 });
