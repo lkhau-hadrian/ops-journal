@@ -105,17 +105,23 @@ end run`;
 
 const sleep = (ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { /* spin: this is a 300ms CLI wait */ } };
 
-// The surface this command was typed in, by self-marking. Restores the title afterwards
-// (Claude Code rewrites it within a second anyway; the restore just avoids a flash).
+// The surface this command was typed in, by self-marking. Claude Code repaints the title
+// every ~500ms while it works, so the marker is short-lived: read immediately, keep
+// re-marking between reads, and give up only after several tries. The title is put back
+// afterwards (Claude Code rewrites it within a second anyway; the restore avoids a flash).
 export function currentSurface(): string | null {
   if (!isGhostty()) return null;
   const tty = controllingTty();
   if (!tty) return null;
   const before = listSurfaces();
   const mark = `OPSMARK-${process.pid}-${Date.now()}`;
-  try { fs.writeFileSync(tty, `\x1b]2;${mark}\x07`); } catch { return null; }
+  const write = () => { try { fs.writeFileSync(tty, `\x1b]2;${mark}\x07`); return true; } catch { return false; } };
+  if (!write()) return null;
   let found = "";
-  for (let i = 0; i < 4 && !found; i++) { sleep(150); found = (osa(FIND_SCRIPT, [mark]) ?? "").trim(); }
+  for (let i = 0; i < 8 && !found; i++) {
+    found = (osa(FIND_SCRIPT, [mark]) ?? "").trim();
+    if (!found) { write(); sleep(60); }
+  }
   const prev = before?.find((s) => s.id === found);
   try { fs.writeFileSync(tty, `\x1b]2;${prev?.title ?? ""}\x07`); } catch { /* cosmetic */ }
   return found || null;
