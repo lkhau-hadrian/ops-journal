@@ -100,3 +100,42 @@ final story attached. Neither is a pointer, so neither is inferred.
 
 - `OPS_IDLE_MINUTES` — silence before a segment is considered abandoned. Default 45.
 - Inference reads only open tickets, so closing a ticket removes it from consideration.
+
+## Clicking a ticket to find its terminal
+
+The live dot on a sidebar row is a button. Clicking it jumps the screen to the terminal
+that ticket runs in — across Spaces, which is the whole point when the work is spread over
+five of them.
+
+How it works, and why it works this way:
+
+- Ghostty's scripting dictionary exposes every window, tab and **terminal**, each with a
+  stable UUID and a live `working directory`. So a segment's `cwd` is enough to find the
+  exact split.
+- `activate window` moves macOS to the window's Space. System Events cannot do this — it
+  only sees windows on the *current* Space, so an AXRaise-based approach silently finds
+  nothing when the target is elsewhere. This was the one thing that had to be tested before
+  the feature was worth building.
+- Matching is on `cwd`, not on window title. Titles are transient: Claude Code sets one per
+  session, and Ghostty's shell integration overwrites it with the directory when the
+  session goes idle. A cwd is stable for as long as the shell lives there.
+- Exact cwd match first, then the deepest terminal whose cwd sits *under* the segment's —
+  a shell that cd'd into a subdirectory of the worktree is still that worktree's terminal.
+
+The dot is red and pulsing when a segment is running, grey when the ticket is not running
+but its last directory is known (clicking still takes you there), and flashes grey on a
+miss — no terminal is open in that directory.
+
+```bash
+bin/ops-focus.sh --list     # every terminal: uuid, cwd, window
+bin/ops-focus.sh <cwd>      # focus the terminal in that directory
+```
+
+### Known limits
+
+- **Selecting a specific *tab* is not possible.** `selected tab` is read-only in Ghostty
+  1.3.1 (`set selected tab` fails with -10006), so focus lands on the window and the
+  terminal, and if the target is in a background tab of a multi-tab window you may still
+  need one ⌘⇧[ or ]. Window and split are exact.
+- Two shells in the same directory are indistinguishable by cwd; the first match wins.
+- Ghostty only. Terminal.app and iTerm expose different dictionaries.

@@ -137,6 +137,15 @@
 .sb-title { overflow-wrap: anywhere; }
 .sb-key { font-size: 12px; color: var(--side-mut); }
 .sb-live { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; animation: pulse 1.6s ease-in-out infinite; display: block; margin-top: 5px; }
+/* The live dot doubles as the way back to the terminal. Hover grows the hit area
+   without moving the row; cold means the ticket is not running but its directory is
+   still known; miss flashes when no terminal is open there. */
+button.sb-live { border: 0; padding: 0; cursor: pointer; box-shadow: 0 0 0 0 color-mix(in oklab, var(--red) 45%, transparent); transition: box-shadow .12s ease, transform .12s ease; }
+button.sb-live:hover { transform: scale(1.25); box-shadow: 0 0 0 4px color-mix(in oklab, var(--red) 22%, transparent); }
+button.sb-live:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+button.sb-live.cold { background: var(--side-mut); animation: none; box-shadow: none; }
+button.sb-live.cold:hover { box-shadow: 0 0 0 4px color-mix(in oklab, var(--side-mut) 28%, transparent); }
+button.sb-live.miss { background: var(--side-mut); animation: none; transform: none; box-shadow: 0 0 0 4px transparent; }
 .sb-empty { padding: 4px 12px 4px 29px; font-size: 13px; color: var(--side-mut); font-style: italic; }
 .sb-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--side-line); padding: 0 12px 0 52px; height: 40px; font-size: 12px; color: var(--side-mut); white-space: nowrap; }
 .sb-foot a { color: var(--side-mut); text-decoration: none; }

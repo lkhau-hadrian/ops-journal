@@ -1,0 +1,82 @@
+#!/bin/sh
+# ops-focus — jump to the terminal a ticket is running in.
+#
+# Ghostty's scripting dictionary exposes every window, tab and terminal with a stable
+# UUID and a working directory, and `activate window` crosses Spaces (System Events
+# cannot — it only sees the current Space). So: match a segment's cwd to a terminal,
+# then activate its window and focus the terminal itself.
+#
+#   ops-focus.sh <cwd>              # focus the terminal sitting in this directory
+#   ops-focus.sh --list             # every Ghostty terminal, with window and cwd
+#
+# Exits 0 and says so when there is nothing to focus: a miss is not an error.
+set -u
+
+case "${1:-}" in
+  --list|-l)
+    exec osascript <<'AS'
+tell application "Ghostty"
+  set out to ""
+  repeat with w in every window
+    repeat with t in every tab of w
+      repeat with s in every terminal of t
+        set out to out & (id of s as text) & "\t" & (working directory of s) & "\t" & (name of w) & linefeed
+      end repeat
+    end repeat
+  end repeat
+  return out
+end tell
+AS
+    ;;
+  "") echo "usage: $0 <cwd> | --list" >&2; exit 2 ;;
+esac
+
+TARGET="$1"
+
+# Exact cwd match first, then a prefix match (a shell that cd'd into a subdirectory of
+# the worktree is still that worktree's terminal).
+osascript - "$TARGET" <<'AS'
+on run argv
+  set target to item 1 of argv
+  tell application "Ghostty"
+    set hit to missing value
+    set hitWin to missing value
+    -- exact match wins
+    repeat with w in every window
+      repeat with t in every tab of w
+        repeat with s in every terminal of t
+          if (working directory of s) is target then
+            set hit to s
+            set hitWin to w
+            exit repeat
+          end if
+        end repeat
+        if hit is not missing value then exit repeat
+      end repeat
+      if hit is not missing value then exit repeat
+    end repeat
+    -- otherwise the deepest terminal whose cwd sits under the target
+    if hit is missing value then
+      repeat with w in every window
+        repeat with t in every tab of w
+          repeat with s in every terminal of t
+            set d to working directory of s
+            if d starts with (target & "/") then
+              set hit to s
+              set hitWin to w
+              exit repeat
+            end if
+          end repeat
+          if hit is not missing value then exit repeat
+        end repeat
+        if hit is not missing value then exit repeat
+      end repeat
+    end if
+    if hit is missing value then return "no-terminal"
+    -- activate window moves macOS to the window's Space; focus lands on the split.
+    activate window hitWin
+    focus hit
+    return "focused" & "\t" & (name of hitWin) & "\t" & (working directory of hit)
+  end tell
+end run
+AS
