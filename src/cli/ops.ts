@@ -67,6 +67,12 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
   logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null } });
 }
 
+// Everything a terminal needs to pick a ticket back up, in one shape, so `bind` reads the
+// same whether it just opened the segment or found one already running.
+function brief(t: Ticket, why: string, confidence: string) {
+  out({ ok: true, bound: t.id, title: t.title, confidence, why, loop_step: loopStep(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), segment: runningSegment(t) });
+}
+
 const cmds: Record<string, (a: Args) => void> = {
   create(a) {
     const title = a._[0] ?? die("usage: ops create \"<title>\" [--situation ..] [--project ..] [--alias ..] [--priority P1] [--urgency today] [--resource ..] [--note ..] [--file ..]");
@@ -89,8 +95,11 @@ const cmds: Record<string, (a: Args) => void> = {
   // when the evidence is thin: no binding is always better than the wrong one.
   bind(a) {
     const cwd = str(a.cwd) ?? process.cwd();
+    // Resuming a terminal that is already bound is the common case (reopening a session in
+    // a worktree that never stopped), so it gets the same brief as a fresh binding — the
+    // whole point is to be handed the ticket's memory, not a bare id.
     const already = runningTickets().find((t) => runningSegment(t)!.cwd === cwd);
-    if (already) { out({ ok: true, bound: already.id, reason: "already running here", segment: runningSegment(already) }); return; }
+    if (already) { brief(already, "already running here", "exact"); return; }
     const guess = inferTicket(cwd);
     if (!guess) {
       out({ ok: true, bound: null, reason: "no confident match", candidates: guessTickets(cwd).map((g) => ({ id: g.ticket.id, title: g.ticket.title, confidence: g.confidence, why: g.why })) });
@@ -98,8 +107,7 @@ const cmds: Record<string, (a: Args) => void> = {
     }
     if (guess.ticket.status === "closed") { out({ ok: true, bound: null, reason: `ticket ${guess.ticket.id} is closed` }); return; }
     openSegment(guess.ticket, cwd, { inferred: guess.why });
-    const t = getTicket(guess.ticket.id)!;
-    out({ ok: true, bound: t.id, title: t.title, confidence: guess.confidence, why: guess.why, loop_step: loopStep(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3) });
+    brief(getTicket(guess.ticket.id)!, guess.why, guess.confidence);
   },
   // ops whoami — what would bind in this directory, and why. Read-only.
   whoami(a) {
