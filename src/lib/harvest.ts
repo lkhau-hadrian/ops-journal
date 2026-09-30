@@ -28,6 +28,38 @@ export function currentTermId(): string | null {
   return process.env.TERM_SESSION_ID ?? null;
 }
 
+// The Ghostty surface this command was typed in — the focus target. A shell cannot name
+// its own surface, but Ghostty can: at bind time the terminal you typed `ops start` in is
+// its focused terminal, so we ask, and keep the answer only if that terminal's directory
+// is the one we are binding (otherwise focus was elsewhere and we would record a stranger).
+// Fallback: if exactly one terminal sits in `cwd`, that is unambiguous too. Anything else
+// stays null and focus falls back to directory matching.
+export function currentSurfaceId(cwd: string): string | null {
+  if (process.platform !== "darwin" || process.env.TERM_PROGRAM !== "ghostty") return null;
+  const script = `tell application "Ghostty"
+  set out to ""
+  try
+    set f to focused terminal of selected tab of front window
+    set out to "F" & "\\t" & (id of f as text) & "\\t" & (working directory of f) & linefeed
+  end try
+  repeat with w in every window
+    repeat with t in every tab of w
+      repeat with s in every terminal of t
+        set out to out & "T" & "\\t" & (id of s as text) & "\\t" & (working directory of s) & linefeed
+      end repeat
+    end repeat
+  end repeat
+  return out
+end tell`;
+  let raw = "";
+  try { raw = execSync("osascript -", { input: script, encoding: "utf8", timeout: 4000, stdio: ["pipe", "pipe", "ignore"] }); } catch { return null; }
+  const rows = raw.split("\n").map((l) => l.split("\t")).filter((r) => r.length === 3);
+  const focused = rows.find((r) => r[0] === "F");
+  if (focused && focused[2] === cwd) return focused[1];
+  const here = rows.filter((r) => r[0] === "T" && r[2] === cwd);
+  return here.length === 1 ? here[0][1] : null;
+}
+
 // Find the transcript for a session id across all project dirs.
 export function findTranscript(sessionId: string): string | null {
   if (!fs.existsSync(CLAUDE_PROJECTS)) return null;

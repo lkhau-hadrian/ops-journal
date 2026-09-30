@@ -8,7 +8,7 @@ import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
-import { currentSessionId, currentTermId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
+import { currentSessionId, currentSurfaceId, currentTermId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
@@ -61,7 +61,7 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
   const g = gitInfo(cwd);
   const seg: Segment = {
     id: newId("s_"), started_at: now(), ended_at: null,
-    session_id: sid, term_id: term, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
+    session_id: sid, term_id: term, surface_id: currentSurfaceId(cwd), session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
     cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
   };
   t.segments.push(seg);

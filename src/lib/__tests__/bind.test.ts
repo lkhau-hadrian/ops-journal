@@ -8,7 +8,7 @@ import type { Segment } from "../types.ts";
 
 const seg = (over: Partial<Segment> = {}): Segment => ({
   id: "s_1", started_at: "2026-09-29T10:00:00.000Z", ended_at: null, session_id: null,
-  term_id: null, session_ref: null, cwd: null, git_branch: null, git_start_sha: null, git_end_sha: null,
+  term_id: null, surface_id: null, session_ref: null, cwd: null, git_branch: null, git_start_sha: null, git_end_sha: null,
   commits: [], usage: null, stop_reason: null, ...over,
 });
 

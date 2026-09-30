@@ -6,12 +6,13 @@
 # cannot — it only sees the current Space). So: match a segment's cwd to a terminal,
 # then activate its window and focus the terminal itself.
 #
-#   ops-focus.sh <cwd>              # focus the terminal sitting in this directory
-#   ops-focus.sh --list             # every Ghostty terminal, with window and cwd
+#   ops-focus.sh <cwd> [surface-id]   # focus a terminal: by Ghostty surface id, else by cwd
+#   ops-focus.sh --list               # every Ghostty terminal, with window and cwd
 #
-# Matching is on the working directory. It cannot be on TERM_SESSION_ID: Ghostty's
-# scripting UUIDs are a different id space and Ghostty exports no surface id, so a shell
-# cannot name its own surface. Several shells in one directory means the first one wins.
+# The surface id is Ghostty's own UUID for the terminal, captured at bind time by asking
+# Ghostty which terminal was focused (see currentSurfaceId in harvest.ts). It is exact.
+# The directory is the fallback, and it only guesses: Ghostty lists windows in z-order, so
+# several shells in one directory means "whichever you touched last" wins.
 #
 # Exits 0 and says so when there is nothing to focus: a miss is not an error.
 set -u
@@ -38,7 +39,7 @@ esac
 TARGET="$1"
 TERMID="${2:-}"
 
-# Terminal id first (exact), then exact cwd, then a prefix match (a shell that cd'd into a
+# Surface id first (exact), then exact cwd, then a prefix match (a shell that cd'd into a
 # subdirectory of the worktree is still that worktree's terminal).
 osascript - "$TARGET" "$TERMID" <<'AS'
 on run argv

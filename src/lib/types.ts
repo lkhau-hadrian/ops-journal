@@ -37,6 +37,9 @@ export type Segment = {
   // tickets at once. Not a focus target: it is a different id space than Ghostty's
   // scripting UUIDs.
   term_id: string | null;
+  // Ghostty's UUID for the surface this segment runs in, captured at bind time. This is the
+  // focus target: exact, where a directory is a guess when several shells share it.
+  surface_id: string | null;
   session_ref: string | null; // absolute path to the transcript .jsonl
   cwd: string | null;
   git_branch: string | null;

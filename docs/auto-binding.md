@@ -145,9 +145,15 @@ With that, four or five terminals hold four or five live tickets, and each row p
 own one. Segments recorded before `term_id` existed fall back to the old session rule, so
 they stay stoppable.
 
-`term_id` is **not** a focus target, though. Ghostty's scripting UUIDs are a different id
-space than `TERM_SESSION_ID`, and Ghostty exports no surface id, so a shell cannot name its
-own surface. Focus matches on working directory only.
+`term_id` is **not** a focus target, though — Ghostty's scripting UUIDs are a different id
+space, and Ghostty exports no surface id, so a shell cannot name its own surface.
+
+**Ghostty can, so we ask it.** At bind time `currentSurfaceId(cwd)` asks Ghostty which
+terminal is focused; the one you just typed `ops start` in is that terminal, so its UUID is
+kept as `surface_id` — provided its directory is the one being bound. If focus was
+elsewhere (a hook firing while you look at another window), it falls back to "the only
+terminal in that directory", and stays `null` if that is ambiguous too. Focus then goes by
+`surface_id` first, exactly, and by directory only for segments that have none.
 
 ### Known limits
 
@@ -155,8 +161,8 @@ own surface. Focus matches on working directory only.
   1.3.1 (`set selected tab` fails with -10006), so focus lands on the window and the
   terminal, and if the target is in a background tab of a multi-tab window you may still
   need one ⌘⇧[ or ]. Window and split are exact.
-- **Focus matches on directory, so several shells in one directory are a coin flip.** This
-  is the main limit in practice: if five terminals sit in the same place, a click lands on
-  whichever Ghostty lists first. One terminal per worktree makes it exact — which is the
-  layout the Spaces plan assumes anyway.
+- **Segments without a `surface_id` fall back to directory matching, which is a guess.**
+  Ghostty lists windows in z-order, so with several shells in one directory the click lands
+  on whichever you touched last — the one that "pans to Desktop 2 instead of Desktop 6".
+  New segments bound from inside their terminal carry a `surface_id` and are exact.
 - Ghostty only. Terminal.app and iTerm expose different dictionaries.
