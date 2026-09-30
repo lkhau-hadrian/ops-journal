@@ -6,11 +6,12 @@
 # cannot — it only sees the current Space). So: match a segment's cwd to a terminal,
 # then activate its window and focus the terminal itself.
 #
-#   ops-focus.sh <cwd> [term-id]    # focus a terminal: by id when given, else by directory
+#   ops-focus.sh <cwd>              # focus the terminal sitting in this directory
 #   ops-focus.sh --list             # every Ghostty terminal, with window and cwd
 #
-# The term id (TERM_SESSION_ID, recorded on the segment) is exact. The directory is the
-# fallback for older segments, and it only guesses: several terminals often share one.
+# Matching is on the working directory. It cannot be on TERM_SESSION_ID: Ghostty's
+# scripting UUIDs are a different id space and Ghostty exports no surface id, so a shell
+# cannot name its own surface. Several shells in one directory means the first one wins.
 #
 # Exits 0 and says so when there is nothing to focus: a miss is not an error.
 set -u

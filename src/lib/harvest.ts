@@ -14,15 +14,18 @@ export function currentSessionId(): string | null {
   return process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null;
 }
 
-// The terminal this command was typed in. Ghostty (and Terminal.app, and iTerm) export
-// TERM_SESSION_ID, and in Ghostty it is the same UUID its scripting dictionary reports
-// for the terminal — so it both identifies the surface and lets us focus it later.
+// The terminal this command was typed in, from TERM_SESSION_ID (Ghostty, Terminal.app and
+// iTerm all export it).
 //
-// This is what "one ticket per terminal" keys on. A Claude session id is the wrong key:
-// several terminals can share one, and then starting a ticket in one stops the ticket in
-// another.
+// This is what "one ticket per terminal" keys on, and it is the right key for that: a
+// Claude session id is shared by several terminals, so keying on it stopped a ticket in one
+// window when you started one in another.
+//
+// It is NOT a focus target. Ghostty's scripting UUIDs live in a different id space than
+// TERM_SESSION_ID and Ghostty exports no surface id, so there is no way to map a shell to
+// its own surface from inside the shell. Focus matches on working directory.
 export function currentTermId(): string | null {
-  return process.env.GHOSTTY_SURFACE_ID ?? process.env.TERM_SESSION_ID ?? null;
+  return process.env.TERM_SESSION_ID ?? null;
 }
 
 // Find the transcript for a session id across all project dirs.

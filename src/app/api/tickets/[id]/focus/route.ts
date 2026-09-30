@@ -29,12 +29,12 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
   const script = path.join(process.cwd(), "bin", "ops-focus.sh");
   try {
-    const { stdout } = await run(script, [seg.cwd, seg.term_id ?? ""], { timeout: 8000 });
+    const { stdout } = await run(script, [seg.cwd], { timeout: 8000 });
     const [status, window, cwd] = stdout.trim().split("\t");
     if (status !== "focused") {
       return NextResponse.json({ ok: false, reason: "no Ghostty terminal is open in " + seg.cwd, cwd: seg.cwd });
     }
-    return NextResponse.json({ ok: true, window, cwd, running: !!live, exact: !!seg.term_id });
+    return NextResponse.json({ ok: true, window, cwd, running: !!live });
   } catch (e) {
     return NextResponse.json({ ok: false, reason: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }

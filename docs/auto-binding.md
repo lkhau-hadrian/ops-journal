@@ -145,10 +145,9 @@ With that, four or five terminals hold four or five live tickets, and each row p
 own one. Segments recorded before `term_id` existed fall back to the old session rule, so
 they stay stoppable.
 
-`term_id` also makes focus exact. In Ghostty it is the same UUID the scripting dictionary
-reports for the terminal, so a ticket lands on its own split even when five shells share a
-directory — which is the normal case, not an edge one. The response says `exact: true` when
-the id matched and falls back to the directory otherwise.
+`term_id` is **not** a focus target, though. Ghostty's scripting UUIDs are a different id
+space than `TERM_SESSION_ID`, and Ghostty exports no surface id, so a shell cannot name its
+own surface. Focus matches on working directory only.
 
 ### Known limits
 
@@ -156,6 +155,8 @@ the id matched and falls back to the directory otherwise.
   1.3.1 (`set selected tab` fails with -10006), so focus lands on the window and the
   terminal, and if the target is in a background tab of a multi-tab window you may still
   need one ⌘⇧[ or ]. Window and split are exact.
-- Segments from before `term_id` existed still match by directory only, so two shells in
-  the same directory are a coin flip for those. New segments are exact.
+- **Focus matches on directory, so several shells in one directory are a coin flip.** This
+  is the main limit in practice: if five terminals sit in the same place, a click lands on
+  whichever Ghostty lists first. One terminal per worktree makes it exact — which is the
+  layout the Spaces plan assumes anyway.
 - Ghostty only. Terminal.app and iTerm expose different dictionaries.
