@@ -72,3 +72,25 @@ test("ticketHome: null when neither a live cwd nor a repo is known", () => {
   const t = { project_id: null, segments: [{ cwd: "/gone" }] };
   assert.equal(ticketHome(t, () => null, () => false), null);
 });
+
+test("ticketHome: a new ticket with no segments lands in the worktree named for its gh# alias", () => {
+  const t = { project_id: "p1", segments: [], aliases: ["gh#39"] };
+  const repo = () => "/Users/me/repos/ops-journal";
+  const trees = () => ["/Users/me/repos/ops-journal", "/Users/me/repos/ops-journal-038", "/Users/me/repos/ops-journal-039", "/Users/me/repos/ops-journal-040"];
+  const home = ticketHome(t, repo, () => true, trees);
+  assert.equal(home, "/Users/me/repos/ops-journal-039");
+});
+
+test("ticketHome: a Jira alias is not a worktree suffix, so it falls back to the project repo", () => {
+  const t = { project_id: "p1", segments: [], aliases: ["ENTAPPS-39"] };
+  const repo = () => "/Users/me/repos/ops-journal";
+  const trees = () => ["/Users/me/repos/ops-journal", "/Users/me/repos/ops-journal-039"];
+  assert.equal(ticketHome(t, repo, () => true, trees), "/Users/me/repos/ops-journal");
+});
+
+test("ticketHome: a segment cwd still outranks the alias match", () => {
+  const t = { project_id: "p1", segments: [{ cwd: "/Users/me/repos/ops-journal-059" }], aliases: ["gh#39"] };
+  const repo = () => "/Users/me/repos/ops-journal";
+  const trees = () => ["/Users/me/repos/ops-journal-039", "/Users/me/repos/ops-journal-059"];
+  assert.equal(ticketHome(t, repo, () => true, trees), "/Users/me/repos/ops-journal-059");
+});
