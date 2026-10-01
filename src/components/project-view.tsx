@@ -36,14 +36,14 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
   const pid = { id: p.id };
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Topbar left={<><span className="inline-block h-3 w-3" style={{ background: p.color }} /><span className="text-[17px] font-semibold">{p.name}</span></>} right={<span className="mono text-[13px] text-mut">{tickets.length} ticket{tickets.length === 1 ? "" : "s"}</span>} />
-      <div className="flex shrink-0 items-center gap-x-4 border-b border-line px-6 py-2 text-[14px] text-mut">
-        <span className="mono text-[13px]">{open.length} open</span>
-        {running.length > 0 && <span className="mono text-[13px] text-red">{running.length} running</span>}
-        {blocked.length > 0 && <span className="mono text-[13px] text-amber">{blocked.length} waiting on you</span>}
-        <span className="mono text-[13px]">{fmtK(tokensWeek)} wt this week</span>
-        <span className="mono text-[13px]">{fmtDur(tickets.reduce((a, t) => a + ticketDuration(t), 0))} logged</span>
-        <span className="mono ml-auto text-[13px] text-faint">{STAGES.slice(0, 7).filter((s) => byStage[s]).map((s) => `${s} ${byStage[s]}`).join(" · ")}</span>
+      <Topbar left={<><span className="inline-block h-3 w-3" style={{ background: p.color }} /><span className="text-[19px] font-semibold">{p.name}</span></>} right={<span className="mono text-[15px] text-mut">{tickets.length} ticket{tickets.length === 1 ? "" : "s"}</span>} />
+      <div className="flex shrink-0 items-center gap-x-4 border-b border-line px-6 py-2 text-[16px] text-mut">
+        <span className="mono text-[15px]">{open.length} open</span>
+        {running.length > 0 && <span className="mono text-[15px] text-red">{running.length} running</span>}
+        {blocked.length > 0 && <span className="mono text-[15px] text-amber">{blocked.length} waiting on you</span>}
+        <span className="mono text-[15px]">{fmtK(tokensWeek)} wt this week</span>
+        <span className="mono text-[15px]">{fmtDur(tickets.reduce((a, t) => a + ticketDuration(t), 0))} logged</span>
+        <span className="mono ml-auto text-[15px] text-faint">{STAGES.slice(0, 7).filter((s) => byStage[s]).map((s) => `${s} ${byStage[s]}`).join(" · ")}</span>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-h-0 flex-col border-r border-line">
@@ -53,7 +53,7 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
               {[...tickets].sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => { const s = sourceLink(t); return (
                 <tr key={t.id} onClick={() => router.push(`/ticket/${t.id}`)} className={`cursor-pointer hover:bg-soft ${t.status === "closed" ? "opacity-50" : ""}`}>
                   <td><span className={`mr-2 inline-block h-2 w-2 ${isRunning(t) ? "bg-red pulse" : "border border-line"}`} /><span className="mono mr-2 text-mut">{t.id}</span><Scannable text={t.title} /></td>
-                  <td className="mono text-[13px]">{s ? <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="hover:underline">{s.label} ↗</a> : <span className="text-faint">here</span>}</td>
+                  <td className="mono text-[15px]">{s ? <a href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="hover:underline">{s.label} ↗</a> : <span className="text-faint">here</span>}</td>
                   <td><StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} /></td>
                   <td className="num text-right">{fmtDur(ticketDuration(t))}</td>
                   <td className="num text-right">{fmtK(weighted(sumUsage(t.segments)))}</td>
@@ -63,7 +63,7 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
             {tab === "Journal" && <Journal entries={entries} limit={30} showTicket />}
             {tab === "Rules & terms" && <>
               <div className="lbl">Working agreements · {p.agreements.length}</div>
-              <p className="m-0 text-[13.5px] text-mut">The reader checks the builder against these. A broken one becomes a flag on the ticket.</p>
+              <p className="m-0 text-[15.5px] text-mut">The reader checks the builder against these. A broken one becomes a flag on the ticket.</p>
               <ol className="m-0 list-none p-0">{p.agreements.map((r, i) => <li key={r} className="flex items-baseline gap-3 border-b border-line-soft py-1.5"><span className="mono text-green">A{i + 1}</span><span className="flex-1">{r}</span><button onClick={() => post({ ...pid, action: "unagree", rule: r })} className="text-mut hover:text-red">×</button></li>)}</ol>
               <form onSubmit={(e) => { e.preventDefault(); if (rule.trim()) { post({ ...pid, action: "agree", rule: rule.trim() }); setRule(""); } }} className="flex gap-2"><input value={rule} onChange={(e) => setRule(e.target.value)} placeholder="add an agreement" className="field flex-1" /><button className="btn">Add</button></form>
               <div className="lbl mt-5">Glossary · {p.glossary.length}</div>
@@ -76,13 +76,13 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
         <aside className="flex min-h-0 flex-col overflow-y-auto">
           {(blocked.length > 0 || flags.length > 0) && <div className="border-b border-line px-[18px] py-3.5">
             <span className="lbl text-amber">Your moves</span>
-            <div className="mt-2 flex flex-col gap-2 text-[14.5px] leading-[1.45]">{blocked.flatMap((t) => t.waiting_on.map((w) => <div key={t.id + w}><a href={`/ticket/${t.id}`} className="mono mr-1.5 text-[12px] text-mut hover:text-ink">{t.id}</a><Scannable text={firstSentence(w)} /></div>))}</div>
-            {flags.length > 0 && <div className="mono mt-2 text-[13px] text-mut">{flags.length} thing{flags.length === 1 ? "" : "s"} to watch, on their tickets</div>}
+            <div className="mt-2 flex flex-col gap-2 text-[16.5px] leading-[1.45]">{blocked.flatMap((t) => t.waiting_on.map((w) => <div key={t.id + w}><a href={`/ticket/${t.id}`} className="mono mr-1.5 text-[14px] text-mut hover:text-ink">{t.id}</a><Scannable text={firstSentence(w)} /></div>))}</div>
+            {flags.length > 0 && <div className="mono mt-2 text-[15px] text-mut">{flags.length} thing{flags.length === 1 ? "" : "s"} to watch, on their tickets</div>}
           </div>}
-          {running.map((t) => <div key={t.id} className="border-b border-line px-[18px] py-3.5"><span className="lbl text-red">● Live · {t.id}</span><a href={`/ticket/${t.id}`} className="mt-1 block text-[15px] font-semibold text-ink hover:underline"><Scannable text={t.title} /></a>{t.where_we_are && <p className="m-0 mt-1.5 text-[14px] leading-[1.5] text-text"><Scannable text={firstSentence(t.where_we_are)} /></p>}</div>)}
+          {running.map((t) => <div key={t.id} className="border-b border-line px-[18px] py-3.5"><span className="lbl text-red">● Live · {t.id}</span><a href={`/ticket/${t.id}`} className="mt-1 block text-[17px] font-semibold text-ink hover:underline"><Scannable text={t.title} /></a>{t.where_we_are && <p className="m-0 mt-1.5 text-[16px] leading-[1.5] text-text"><Scannable text={firstSentence(t.where_we_are)} /></p>}</div>)}
           <Fold title="Changelog" count={changelog.length}><Changelog events={changelog} limit={40} /></Fold>
-          <Fold title="Founding document" count={readme ? "README" : undefined}>{readme ? <pre className="m-0 max-h-[60vh] overflow-y-auto whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-text">{readme}</pre> : <p className="m-0 text-[13.5px] text-mut">No README or PRD found in the project repo.</p>}</Fold>
-          <div className="mono mt-auto truncate px-[18px] py-2.5 text-[12px] text-faint" title={p.repo}>{p.repo ?? (p.jira ? `jira:${p.jira.project}${p.jira.board ? ` board ${p.jira.board}` : ""}` : "no repo path")}</div>
+          <Fold title="Founding document" count={readme ? "README" : undefined}>{readme ? <pre className="m-0 max-h-[60vh] overflow-y-auto whitespace-pre-wrap font-sans text-[15.5px] leading-relaxed text-text">{readme}</pre> : <p className="m-0 text-[15.5px] text-mut">No README or PRD found in the project repo.</p>}</Fold>
+          <div className="mono mt-auto truncate px-[18px] py-2.5 text-[14px] text-faint" title={p.repo}>{p.repo ?? (p.jira ? `jira:${p.jira.project}${p.jira.board ? ` board ${p.jira.board}` : ""}` : "no repo path")}</div>
         </aside>
       </div>
     </div>
