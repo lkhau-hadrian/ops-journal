@@ -78,7 +78,7 @@ export function Sidebar() {
         <Link href="/" className="sb-brand">Ops Journal</Link>
         <button onClick={() => setCollapsed(true)} aria-label="Collapse sidebar" className="sb-toggle">‹</button>
       </div>
-      <nav className="sb-navs">{nav("/", "Today")}{nav("/timeline", "Gantt")}{nav("/project", "Projects")}</nav>
+      <nav className="sb-navs">{nav("/", "Today")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}</nav>
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter" className="sb-filter" />
       <div className="sb-list">
         {groups.map((g) => {
