@@ -78,6 +78,21 @@
 .chip { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.04em; padding: 3px 10px; border: 1px solid var(--line); color: var(--mut); background: transparent; cursor: pointer; }
 .chip:hover { color: var(--ink); border-color: var(--ink); }
 .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+/* Today's scope row: one line that says what the list is, then a chip per
+   project with its entry count. A chip off is the project hidden everywhere on
+   the page: dim, dashed, count still shown so you know what turning it back on
+   would add. Chips wrap under the count line rather than clipping at the edge. */
+.today-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.today-what { flex: 0 0 auto; font-size: 16px; color: var(--ink); }
+.today-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.today-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.today-chip:hover { border-color: var(--ink); }
+.today-chip.off { color: var(--faint); border-style: dashed; }
+.today-chip.off .today-dot { opacity: 0.35; }
+.today-chip.reset { color: var(--mut); border-color: transparent; text-decoration: underline; text-underline-offset: 3px; padding-left: 4px; }
+.today-dot { display: inline-block; width: 8px; height: 8px; }
+.today-n { font-family: var(--font-mono); font-size: 14px; color: var(--mut); }
+.today-chip.off .today-n { color: var(--faint); }
 .day { display: flex; align-items: center; gap: 12px; margin: 18px 0 6px; font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mut); }
 .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 /* Conversation as messages. Console rules still hold: 1px lines, system fonts,
