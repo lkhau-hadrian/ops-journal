@@ -39,7 +39,7 @@ export function TurnPanel({ ticketId, sel, onSelect, onClose }: { ticketId: stri
     <section className="desk-x" aria-label="Bubble in full">
       <div className="desk-x-bar">
         <span className="lbl">{who || "Said"}</span>
-        {cur && <span className="mono desk-x-when">{fmtDate(cur.turn.ts)} {fmtTime(cur.turn.ts)} · {i + 1} of {said.length}</span>}
+        {cur && <span className="mono desk-x-when">{fmtDate(cur.turn.ts)} {fmtTime(cur.turn.ts)}{i === said.length - 1 ? " · latest" : ` · ${said.length - 1 - i} before latest`}</span>}
         {!cur && segs && <span className="mono desk-x-when">not in this ticket&apos;s sessions</span>}
         <span className="desk-x-nav">
           <button onClick={() => prev && onSelect(prev.turn.id)} disabled={!prev} aria-label="previous bubble" title="previous (←)">◂</button>

@@ -33,7 +33,7 @@ export function DeskLane({ t, tickets, color, now, gantt, onGantt, onStop }: { t
   const total = t.segments.reduce((a, s) => a + segDuration(s, now), 0);
   return (
     <div className="desk-lane-wrap">
-      <button onClick={() => onGantt(false)} className={`desk-lane ${gantt ? "" : "on"}`}>
+      <div className="desk-lane">
         <div className="desk-lane-axis">{ticks.map((x) => <span key={x} className="mono" style={{ left: `${pct(x)}%` }}>{label(x)}</span>)}</div>
         <div className="desk-lane-track">
           {ticks.map((x) => <i key={x} className="desk-grid" style={{ left: `${pct(x)}%` }} />)}
@@ -43,13 +43,10 @@ export function DeskLane({ t, tickets, color, now, gantt, onGantt, onStop }: { t
               {!s.ended_at && <b onClick={(e) => { e.stopPropagation(); onStop(t.id); }} title="stop this ticket">■</b>}
             </span>); })}
         </div>
-        <div className="desk-lane-meta mono"><span>{t.segments.length} session{t.segments.length === 1 ? "" : "s"}</span><span>{fmtDur(total)}</span>{live ? <span className="desk-live-word">live</span> : t.segments.length ? <span>stopped {fmtTime(t.segments.map((s) => s.ended_at!).filter(Boolean).sort().at(-1) ?? t.segments[0].started_at)}</span> : <span>not started</span>}</div>
-      </button>
-      <button onClick={() => onGantt(true)} className={`desk-gantt-tab ${gantt ? "on" : ""}`}>
-        <span className="desk-gantt-name">▤ Gantt</span>
-        <span className="desk-gantt-sub">every ticket</span>
-        <span className="mono desk-gantt-n">{tickets.filter(isRunning).length} live · {tickets.filter((x) => x.status === "open").length} open</span>
-      </button>
+        <div className="desk-lane-meta mono"><span>{t.segments.length} session{t.segments.length === 1 ? "" : "s"}</span><span>{fmtDur(total)}</span>{!live && (t.segments.length ? <span>stopped {fmtTime(t.segments.map((s) => s.ended_at!).filter(Boolean).sort().at(-1) ?? t.segments[0].started_at)}</span> : <span>not started</span>)}</div>
+      </div>
+      {/* One button, not a stat block: the counts it used to carry live in the sidebar footer. */}
+      <button onClick={() => onGantt(!gantt)} className={`desk-gantt-tab ${gantt ? "on" : ""}`} title={gantt ? "Back to this ticket" : `Every ticket on one axis · ${tickets.filter(isRunning).length} live`}>▤ Gantt</button>
     </div>
   );
 }
