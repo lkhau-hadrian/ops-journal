@@ -1,4 +1,4 @@
-# Ops Journal
+# Mission Control
 
 Terminal sessions, tickets, and the field journal that writes itself.
 
