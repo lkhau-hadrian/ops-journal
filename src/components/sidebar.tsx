@@ -63,7 +63,8 @@ export function Sidebar() {
   const live = state.tickets.filter(isRunning);
   const closedToday = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).length;
   const drop = (pid: string | null) => (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData("text/ticket"); if (id) act(id, "move", { project: pid }); };
-  const nav = (h: string, label: string) => { const on = h === "/" ? path === "/" : path.startsWith(h); return <Link href={h} className={`sb-nav ${on ? "on" : ""}`}>{label}</Link>; };
+  // Five destinations in a 290px rail: a glyph with the word under it, equal cells, so nothing clips.
+  const nav = (h: string, label: string, glyph: string) => { const on = h === "/" ? path === "/" : path.startsWith(h); return <Link href={h} className={`sb-nav ${on ? "on" : ""}`} title={label} aria-label={label}><span className="sb-nav-glyph" aria-hidden>{glyph}</span><span className="sb-nav-word">{label}</span></Link>; };
 
   if (collapsed) return (
     <aside className="sb sb-collapsed">
@@ -78,7 +79,7 @@ export function Sidebar() {
         <Link href="/" className="sb-brand">Ops Journal</Link>
         <button onClick={() => setCollapsed(true)} aria-label="Collapse sidebar" className="sb-toggle">‹</button>
       </div>
-      <nav className="sb-navs">{nav("/", "Today")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}</nav>
+      <nav className="sb-navs">{nav("/", "Today", "☀")}{nav("/standup", "Standup", "☰")}{nav("/timeline", "Gantt", "▤")}{nav("/library", "Library", "▯")}{nav("/project", "Projects", "◫")}</nav>
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter" className="sb-filter" />
       <div className="sb-list">
         {groups.map((g) => {
