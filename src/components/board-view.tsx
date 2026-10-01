@@ -9,6 +9,7 @@ import { fmtDur, fmtK, fmtTime, isRunning, segDuration, sumUsage, weighted } fro
 import { loopStep, openFlags } from "@/lib/loop";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
+import { useHiddenProjects } from "./use-hidden-projects";
 import type { JournalEntry, Ticket } from "@/lib/types";
 
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
@@ -16,22 +17,54 @@ const firstTwo = (s: string) => { const m = s.match(/^(?:[^.!?]*[.!?]\s*){1,2}/)
 
 export function BoardView() {
   const { state, now, act, projectOf } = useOps();
-  const open = state.tickets.filter((t) => t.status === "open");
-  const closed = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? ""));
-  const running = open.filter(isRunning);
   const dayAgo = now - 864e5;
+  // Every number and list below is read from `tickets`, which is the day's
+  // tickets minus the hidden projects. `all` keeps the unfiltered set so the
+  // chips can show what a hidden project would add back.
+  const [hidden, toggleHidden, showAll] = useHiddenProjects();
+  const pid = (t: Ticket) => t.project_id ?? "";
+  const all = state.tickets;
+  const tickets = all.filter((t) => !hidden.has(pid(t)));
+  const open = tickets.filter((t) => t.status === "open");
+  const closed = tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? ""));
+  const running = open.filter(isRunning);
   const segsToday = (t: Ticket) => t.segments.filter((s) => (s.ended_at ? +new Date(s.ended_at) : now) > dayAgo);
-  const tokensToday = state.tickets.reduce((a, t) => a + weighted(sumUsage(segsToday(t))), 0);
-  const timeToday = state.tickets.reduce((a, t) => a + segsToday(t).reduce((x, s) => x + segDuration(s, now), 0), 0);
+  const tokensToday = tickets.reduce((a, t) => a + weighted(sumUsage(segsToday(t))), 0);
+  const timeToday = tickets.reduce((a, t) => a + segsToday(t).reduce((x, s) => x + segDuration(s, now), 0), 0);
   const worked = open.filter((t) => segsToday(t).length > 0);
   const moves = open.flatMap((t) => t.waiting_on.map((w) => ({ t, text: w, done: () => act(t.id, "resolve", { item: w }) })));
   const flagsN = open.reduce((a, t) => a + openFlags(t).length, 0);
-  const entries: (JournalEntry & { t: Ticket })[] = state.tickets.flatMap((t) => t.journal.filter((e) => +new Date(e.ts) > dayAgo).map((e) => ({ ...e, t }))).sort((a, b) => b.ts.localeCompare(a.ts));
+  const entriesOf = (ts: Ticket[]) => ts.flatMap((t) => t.journal.filter((e) => +new Date(e.ts) > dayAgo).map((e) => ({ ...e, t })));
+  const entries: (JournalEntry & { t: Ticket })[] = entriesOf(tickets).sort((a, b) => b.ts.localeCompare(a.ts));
+  const allEntries = entriesOf(all);
+  const hiddenN = allEntries.length - entries.length;
   const today = new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  // One chip per project that has anything today (an entry, a session, or an
+  // open ticket), with its entry count. Projects with nothing today stay off
+  // the row so the row reads as "what is in this list", not a project index.
+  const chips = Object.values(projectOf)
+    .map((p) => ({ p, n: allEntries.filter((e) => pid(e.t) === p.id).length, active: all.some((t) => pid(t) === p.id && (t.status === "open" || segsToday(t).length > 0)) }))
+    .filter((c) => c.n > 0 || c.active)
+    .sort((a, b) => b.n - a.n || a.p.name.localeCompare(b.p.name));
+  const ticketsWithEntries = new Set(entries.map((e) => e.t.id)).size;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Topbar left={<><span className="text-[19px] font-semibold">Today</span><span className="text-mut">{today}</span></>}
         right={<span className="mono text-[15px] text-mut">{fmtDur(timeToday)} · {fmtK(tokensToday)} wt · {worked.length} ticket{worked.length === 1 ? "" : "s"}</span>} />
+      {/* What this page is, and which projects are in it. Click a chip to hide that project everywhere on the page. */}
+      <div className="today-scope">
+        <span className="today-what">
+          {entries.length} entr{entries.length === 1 ? "y" : "ies"} across {ticketsWithEntries} ticket{ticketsWithEntries === 1 ? "" : "s"} today
+          {hiddenN > 0 && <span className="text-mut"> · {hiddenN} hidden</span>}
+        </span>
+        <div className="today-chips" role="group" aria-label="Projects shown">
+          {chips.map(({ p, n }) => { const off = hidden.has(p.id); return (
+            <button key={p.id} onClick={() => toggleHidden(p.id)} className={`today-chip ${off ? "off" : ""}`} aria-pressed={!off} title={off ? `Show ${p.name}` : `Hide ${p.name}`}>
+              <span className="today-dot" style={{ background: p.color }} />{p.name}<span className="today-n">{n}</span>
+            </button>); })}
+          {hidden.size > 0 && <button onClick={showAll} className="today-chip reset">show all</button>}
+        </div>
+      </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-h-0 flex-col overflow-y-auto border-r border-line px-6 pb-8 pt-4">
           {/* Running now */}
