@@ -75,7 +75,7 @@ export function TicketView({ id }: { id: string }) {
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
                 <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
-                  <div className={sel ? "shrink-0" : ""}><DeskStory t={t} /></div>
+                  <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} compact={!!sel} /></div>
                   {sel && <TurnPanel ticketId={t.id} sel={sel} onSelect={setSel} onClose={() => setSel(null)} />}
                 </div>
                 <DeskLastSaid ticketId={t.id} sel={sel} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
