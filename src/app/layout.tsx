@@ -4,7 +4,7 @@ import { listProjects, listTickets } from "@/lib/store";
 import { OpsProvider } from "@/components/ops-provider";
 import { Sidebar } from "@/components/sidebar";
 
-export const metadata: Metadata = { title: "Ops Journal", description: "Terminal sessions, tickets, and the journal that writes itself." };
+export const metadata: Metadata = { title: "Mission Control", description: "Terminal sessions, tickets, and the journal that writes itself." };
 export const dynamic = "force-dynamic";
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

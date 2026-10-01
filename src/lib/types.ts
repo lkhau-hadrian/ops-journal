@@ -1,4 +1,4 @@
-// Ops Journal — data model. Everything is a plain JSON file under OPS_HOME
+// Mission Control — data model. Everything is a plain JSON file under OPS_HOME
 // (default ~/.ops). No database: the inputs (Claude transcripts, git, gh,
 // screenshots) already live on disk; this store is the index over them.
 

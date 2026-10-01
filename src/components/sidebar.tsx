@@ -76,7 +76,7 @@ export function Sidebar() {
   return (
     <aside className="sb">
       <div className="sb-head">
-        <Link href="/" className="sb-brand">Ops Journal</Link>
+        <Link href="/" className="sb-brand">Mission Control</Link>
         <button onClick={() => setCollapsed(true)} aria-label="Collapse sidebar" className="sb-toggle">‹</button>
       </div>
       <nav className="sb-navs">{nav("/", "Today", "☀")}{nav("/standup", "Standup", "☰")}{nav("/timeline", "Gantt", "▤")}{nav("/library", "Library", "▯")}{nav("/project", "Projects", "◫")}</nav>

@@ -1,6 +1,6 @@
-# Ops Journal — read this first
+# Mission Control — read this first
 
-You are in the Ops Journal repo. It is a local, no-database app plus four Claude Code skills that track terminal work per ticket, harvest the Claude transcript and git, and write a field journal while the user works. Everything lives in `~/.ops/` (JSON) and in this repo. See `README.md` for the full model.
+You are in the Mission Control repo (GitHub: ops-journal). It is a local, no-database app plus four Claude Code skills that track terminal work per ticket, harvest the Claude transcript and git, and write a field journal while the user works. Everything lives in `~/.ops/` (JSON) and in this repo. See `README.md` for the full model.
 
 ## Two-terminal setup (the way it is meant to run)
 

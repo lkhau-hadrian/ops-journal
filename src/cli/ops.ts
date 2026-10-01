@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ops — the terminal face of Ops Journal. Runs on plain Node ≥ 22.6 (type
+// ops — the terminal face of Mission Control. Runs on plain Node ≥ 22.6 (type
 // stripping), no build step. Skills call this; the app reads the same files.
 import path from "node:path";
 import fs from "node:fs";

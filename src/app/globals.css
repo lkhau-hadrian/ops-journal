@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Ops Journal — Console. Graphite sidebar, white workspace, 1px rules,
+/* Mission Control — Console. Graphite sidebar, white workspace, 1px rules,
    system type, no radii, dense. */
 :root {
   --bg: #ffffff; --ink: #111827; --text: #1f2937; --mut: #6b7280; --faint: #9ca3af; --line: #d4d4d8; --line-soft: #e4e4e7; --soft: #f4f4f5;
