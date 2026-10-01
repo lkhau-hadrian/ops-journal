@@ -383,3 +383,34 @@
 .lessons li::before { content: "·"; position: absolute; left: 2px; color: var(--mut); }
 .fold-h { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: 10px 18px; border: 0; background: none; cursor: pointer; text-align: left; }
 .fold-h:hover { background: var(--soft); }
+
+/* Library: a reading room. Departments are sections with the project colour on
+   the edge, topics are small-caps groups, each document one row. Pick a row and
+   the page splits: list on the left, the brief itself on the right. */
+.lib-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 1 1 auto; }
+.lib-body.reading { grid-template-columns: minmax(300px, 34%) minmax(0, 1fr); }
+.lib-list { min-height: 0; overflow-y: auto; padding: 18px 24px 28px; }
+.lib-empty { margin: 0; font-size: 16.5px; color: var(--side-mut); }
+.lib-dept { margin-bottom: 26px; padding-left: 14px; border-left: 2px solid var(--proj); }
+.lib-dept-h { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 19px; font-weight: 600; color: var(--side-ink); }
+.lib-sq { display: inline-block; width: 10px; height: 10px; background: var(--proj); }
+.lib-n { font-size: 14px; font-weight: 400; color: var(--side-mut); }
+.lib-topic { margin: 10px 0 0; }
+.lib-topic-h { color: var(--side-mut); padding: 6px 0 4px; border-bottom: 1px solid var(--side-line); }
+.lib-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: baseline; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--side-line); }
+.lib-row.on .lib-title { color: var(--proj-key, var(--side-ink)); }
+.lib-date { font-size: 14px; color: var(--side-mut); white-space: nowrap; }
+.lib-title { min-width: 0; text-align: left; background: none; border: 0; padding: 0; font: inherit; font-size: 16.5px; line-height: 1.4; color: var(--side-ink); cursor: pointer; }
+.lib-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lib-links { display: flex; gap: 10px; font-size: 14px; }
+.lib-links a { color: var(--side-mut); text-decoration: none; border-bottom: 1px solid var(--side-card-line); }
+.lib-links a:hover { color: var(--side-ink); }
+.lib-reader { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--side-line); background: #fff; }
+.lib-reader-bar { flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 8px 18px; background: var(--side); color: var(--side-ink); border-bottom: 1px solid var(--side-line); }
+.lib-reader-bar .lbl { color: var(--side-mut); white-space: nowrap; }
+.lib-reader-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
+.lib-reader-links { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.lib-reader-links a { color: var(--side-mut); text-decoration: none; } .lib-reader-links a:hover { color: var(--side-ink); }
+.lib-reader-links button { width: 28px; height: 26px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 14px; cursor: pointer; }
+.lib-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; background: #fff; }
+@media (max-width: 1000px) { .lib-body.reading { grid-template-columns: 1fr; } .lib-body.reading .lib-list { display: none; } }
