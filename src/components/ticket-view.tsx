@@ -4,11 +4,9 @@
 // is folded shut with a count. Detail is one click away, never on screen uninvited.
 import { useState } from "react";
 import { useOps } from "./ops-provider";
-import { StagePill } from "./bits";
 import { Stream } from "./stream";
 import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
 import { TurnPanel } from "./turn-panel";
-import { loopStep } from "@/lib/loop";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
@@ -46,8 +44,6 @@ export function TicketView({ id }: { id: string }) {
         <div className="desk-head-row">
           <span className="mono desk-id">{t.id}</span>
           <span className="desk-title truncate"><Scannable text={t.title} /></span>
-          <StagePill step={loopStep(t)} blocked={t.waiting_on.length > 0} />
-          {running && <span className="live">LIVE</span>}
           <span className="ml-auto flex items-center gap-2">
             {running && <button onClick={() => act(t.id, "stop")} className="btn desk-btn strong">■ Stop</button>}
             {t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn desk-btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn desk-btn">Reopen</button>}
@@ -55,13 +51,9 @@ export function TicketView({ id }: { id: string }) {
         </div>
         <div className="desk-head-row meta">
           {p ? <a href={`/project/${p.id}`} className="flex shrink-0 items-center gap-1.5 font-semibold text-side-ink hover:underline"><span className="inline-block h-[9px] w-[9px]" style={{ background: p.color }} />{p.name}</a> : <span className="shrink-0">no project</span>}
-          {src
-            ? <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>
-            : <span className="mono shrink-0 text-[15px]">{t.source === "self" ? "created here" : t.source}</span>}
-          {t.priority && <span className="pill desk-pill">{t.priority}</span>}
+          {src && <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>}
           <span className="mono shrink-0 text-[15px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
           {live && <span className="mono shrink-0 text-[15px]">running {fmtDur(segDuration(live, now))}</span>}
-          <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation.replace(/\*\*/g, "")}><Scannable text={t.context.situation} /></span>
         </div>
       </div>
       {/* This ticket's sessions on a clock axis; the Gantt tab at the right edge opens every ticket. */}
