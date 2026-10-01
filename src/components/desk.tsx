@@ -81,9 +81,19 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
 const STEPS: LoopStep[] = ["ticket", "branch", "work", "commit", "PR", "review", "merge"];
 const marks = (s: string) => Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]);
 
-export function DeskStory({ t }: { t: Ticket }) {
+// `compact` is true while a bubble is open under the story. Then the band and
+// the story fold to their header rows so the reply, which is why the bubble was
+// opened, takes the height. Either header re-opens its section while the bubble
+// stays; closing the bubble returns both to open. The choice is not remembered
+// across bubbles: the default is what the moment calls for, not what you last did.
+export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean }) {
   const s = t.star; const where = t.where_we_are ?? "";
   const onYou = t.waiting_on[0] ?? null;
+  // Open on the full desk, folded when a bubble is open; a click overrides for
+  // this mount only. The page keys this component on the open bubble, so each
+  // bubble starts with both folded again rather than remembering the last click.
+  const [bandOpen, setBandOpen] = useState(!compact);
+  const [storyOpen, setStoryOpen] = useState(!compact);
   const [skim, setSkim] = useState(false);
   useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
   const toggle = (v: boolean) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} };
@@ -93,23 +103,37 @@ export function DeskStory({ t }: { t: Ticket }) {
     { k: "Situation", v: s?.situation ?? null, empty: "—" },
     { k: "Action", v: s?.action ?? null, empty: "—" },
   ];
+  const bandText = onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.");
+  const step = loopStep(t);
+  const taskHint = s?.task ? marks(s.task) : [];
   return (
-    <div className="desk-story">
-      <div className="desk-band">
+    <div className={`desk-story ${compact ? "compact" : ""}`}>
+      <div className={`desk-band ${bandOpen ? "" : "folded"}`}>
         <div className="desk-band-main">
-          <span className="lbl">{onYou ? "On you" : "Where we are"}</span>
-          <p><Scannable text={onYou ?? (where ? firstSentence(where) : "Nothing on you right now, and the heartbeat has not written where we are yet.")} /></p>
+          <button onClick={() => setBandOpen(!bandOpen)} className="desk-fold-h" aria-expanded={bandOpen} title={bandOpen ? "Fold where we are" : "Show where we are"}>
+            <span className="lbl">{onYou ? "On you" : "Where we are"}</span>
+            {!bandOpen && <span className="desk-fold-hint"><Scannable text={bandText} /></span>}
+            {!bandOpen && <span className="mono desk-fold-step">{t.status === "closed" ? "closed" : step}</span>}
+            <span className="mono desk-fold-caret">{bandOpen ? "▾" : "▸"}</span>
+          </button>
+          {bandOpen && <p><Scannable text={bandText} /></p>}
         </div>
-        <div className="desk-band-side">
+        {bandOpen && <div className="desk-band-side">
           <LoopRail t={t} />
           <DeskFacts t={t} />
-        </div>
+        </div>}
       </div>
-      <div className="desk-page-head">
-        <span className="lbl">The story</span>
-        <div className="seg desk-seg-ctl"><button onClick={() => toggle(true)} className={skim ? "on" : ""}>Skim</button><button onClick={() => toggle(false)} className={skim ? "" : "on"}>Read</button></div>
+      <div className={`desk-page-head ${storyOpen ? "" : "folded"}`}>
+        <button onClick={() => setStoryOpen(!storyOpen)} className="desk-fold-h" aria-expanded={storyOpen} title={storyOpen ? "Fold the story" : "Show the story"}>
+          <span className="lbl">The story</span>
+          {!storyOpen && (taskHint.length
+            ? <ul className="desk-skim desk-fold-hint">{taskHint.map((m, i) => <li key={i}>{m}</li>)}</ul>
+            : s?.task && <span className="desk-fold-hint"><Scannable text={firstSentence(s.task)} /></span>)}
+          <span className="mono desk-fold-caret">{storyOpen ? "▾" : "▸"}</span>
+        </button>
+        {storyOpen && <div className="seg desk-seg-ctl"><button onClick={() => toggle(true)} className={skim ? "on" : ""}>Skim</button><button onClick={() => toggle(false)} className={skim ? "" : "on"}>Read</button></div>}
       </div>
-      <dl className="desk-fields">
+      {storyOpen && <dl className="desk-fields">
         {fields.map(({ k, v, lead, empty }) => { const ms = v ? marks(v) : []; return (
           <Fragment key={k}>
             <dt className="lbl">{k}</dt>
@@ -119,7 +143,7 @@ export function DeskStory({ t }: { t: Ticket }) {
               {v && !skim && <p><Scannable text={v} /></p>}
             </dd>
           </Fragment>); })}
-      </dl>
+      </dl>}
     </div>
   );
 }
