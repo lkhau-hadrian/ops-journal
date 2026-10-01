@@ -33,7 +33,7 @@ tell application "Ghostty"
 end tell
 AS
     ;;
-  "") echo "usage: $0 <cwd> | --list" >&2; exit 2 ;;
+  "") [ -n "${2:-}" ] || { echo "usage: $0 <cwd> [surface-id] | --list" >&2; exit 2; } ;;
 esac
 
 TARGET="$1"
@@ -68,7 +68,7 @@ on run argv
     if hit is missing value then repeat with w in every window
       repeat with t in every tab of w
         repeat with s in every terminal of t
-          if (working directory of s) is target then
+          if target is not "" and (working directory of s) is target then
             set hit to s
             set hitWin to w
             exit repeat
@@ -84,7 +84,7 @@ on run argv
         repeat with t in every tab of w
           repeat with s in every terminal of t
             set d to working directory of s
-            if d starts with (target & "/") then
+            if target is not "" and d starts with (target & "/") then
               set hit to s
               set hitWin to w
               exit repeat
@@ -96,10 +96,14 @@ on run argv
       end repeat
     end if
     if hit is missing value then return "no-terminal"
+    -- Read the names before activating: `w in every window` is an index reference, and
+    -- activation reorders windows by z-order, so reading afterwards names a stranger.
+    set winName to name of hitWin
+    set hitCwd to working directory of hit
     -- activate window moves macOS to the window's Space; focus lands on the split.
     activate window hitWin
     focus hit
-    return "focused" & "\t" & (name of hitWin) & "\t" & (working directory of hit)
+    return "focused" & "\t" & winName & "\t" & hitCwd
   end tell
 end run
 AS

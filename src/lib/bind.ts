@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getTicket, listProjects, listTickets, runningSegment } from "./store.ts";
-import { gitInfo } from "./harvest.ts";
+import { gitInfo, sh } from "./harvest.ts";
 import type { Ticket } from "./types.ts";
 
 export type Guess = {
@@ -97,6 +97,41 @@ export function inferTicket(cwd: string, branch?: string | null): Guess | null {
   // Ambiguity is not a binding: two strong candidates means ask.
   if (confident.length > 1 && confident[0].confidence === confident[1].confidence) return null;
   return confident[0];
+}
+
+// The worktrees git knows for a repo, as absolute paths. Empty when the repo is not a git
+// checkout or git is unavailable; never throws.
+export function listWorktrees(repo: string): string[] {
+  const out = sh("git worktree list --porcelain", repo);
+  return out ? out.split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length).trim()) : [];
+}
+
+// Where a ticket's work lives, so `ops start <id>` records the segment there no matter
+// which directory it was typed in. In order: the most recent segment cwd that still
+// exists on disk; then a worktree of the project repo whose name ends in one of the
+// ticket's gh# issue numbers (the same rule the auto-binder reads the other way, so a
+// brand-new ticket with no history still lands in its own folder); then the project
+// repo itself. Null when none is known — then the caller keeps the current directory.
+// Pure: the disk check and the worktree lister are injected so it can be tested.
+export function ticketHome(
+  t: { segments: { cwd: string | null }[]; project_id: string | null; aliases?: string[] },
+  projectRepo: (id: string) => string | null,
+  exists: (p: string) => boolean = (p) => { try { return fs.existsSync(p); } catch { return false; } },
+  worktrees: (repo: string) => string[] = listWorktrees,
+): string | null {
+  for (let i = t.segments.length - 1; i >= 0; i--) {
+    const c = t.segments[i].cwd;
+    if (c && exists(c)) return c;
+  }
+  const repo = t.project_id ? projectRepo(t.project_id) : null;
+  if (!repo || !exists(repo)) return null;
+  // Compare as numbers: the folder is zero-padded (ops-journal-039) and the alias is not (gh#39).
+  const nums = new Set(issueNumbers({ aliases: t.aliases ?? [] } as Ticket).map(Number));
+  if (nums.size) {
+    const hit = worktrees(repo).find((w) => { const n = trailingNumber(path.basename(w)); return n !== null && nums.has(Number(n)) && exists(w); });
+    if (hit) return hit;
+  }
+  return repo;
 }
 
 // Resolve a ticket ref the way the CLI does, but tolerate a missing one.

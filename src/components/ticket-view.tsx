@@ -20,7 +20,7 @@ export function Fold({ title, count, children, open: init = false }: { title: st
     <div className="border-b border-line-soft">
       <button onClick={() => setOpen(!open)} className="fold-h">
         <span className="lbl">{title}{count !== undefined && count !== 0 && <span className="ml-1.5 font-normal text-faint">{count}</span>}</span>
-        <span className="mono text-[12px] text-faint">{open ? "▾" : "▸"}</span>
+        <span className="mono text-[14px] text-faint">{open ? "▾" : "▸"}</span>
       </button>
       {open && <div className="px-[18px] pb-3">{children}</div>}
     </div>
@@ -57,10 +57,10 @@ export function TicketView({ id }: { id: string }) {
           {p ? <a href={`/project/${p.id}`} className="flex shrink-0 items-center gap-1.5 font-semibold text-side-ink hover:underline"><span className="inline-block h-[9px] w-[9px]" style={{ background: p.color }} />{p.name}</a> : <span className="shrink-0">no project</span>}
           {src
             ? <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>
-            : <span className="mono shrink-0 text-[13px]">{t.source === "self" ? "created here" : t.source}</span>}
+            : <span className="mono shrink-0 text-[15px]">{t.source === "self" ? "created here" : t.source}</span>}
           {t.priority && <span className="pill desk-pill">{t.priority}</span>}
-          <span className="mono shrink-0 text-[13px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
-          {live && <span className="mono shrink-0 text-[13px]">running {fmtDur(segDuration(live, now))}</span>}
+          <span className="mono shrink-0 text-[15px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
+          {live && <span className="mono shrink-0 text-[15px]">running {fmtDur(segDuration(live, now))}</span>}
           <span className="ml-auto min-w-0 max-w-[52ch] truncate" title={t.context.situation.replace(/\*\*/g, "")}><Scannable text={t.context.situation} /></span>
         </div>
       </div>
@@ -71,7 +71,7 @@ export function TicketView({ id }: { id: string }) {
       <div className="grid min-h-0 flex-1 grid-cols-1">
         <div className="flex min-h-0 flex-col">
           {thread
-            ? <div className="desk-thread flex min-h-0 flex-1 flex-col"><div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[13px] text-side-mut hover:text-side-ink">◂ back to the desk</button><span className="lbl text-side-mut">Full thread</span></div><Stream ticket={t} /></div>
+            ? <div className="desk-thread flex min-h-0 flex-1 flex-col"><div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[15px] text-side-mut hover:text-side-ink">◂ back to the desk</button><span className="lbl text-side-mut">Full thread</span></div><Stream ticket={t} /></div>
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
                 <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>

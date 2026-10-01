@@ -33,12 +33,12 @@ export type Segment = {
   started_at: string;
   ended_at: string | null;
   session_id: string | null;
-  // The terminal this segment runs in (TERM_SESSION_ID), so two terminals can hold two
-  // tickets at once. Not a focus target: it is a different id space than Ghostty's
-  // scripting UUIDs.
+  // TERM_SESSION_ID of the terminal, for the record. Not identity: nested Claude sessions
+  // inherit it, so two windows can share one.
   term_id: string | null;
-  // Ghostty's UUID for the surface this segment runs in, captured at bind time. This is the
-  // focus target: exact, where a directory is a guess when several shells share it.
+  // Ghostty's UUID for the window this segment runs in, named by the terminal itself at
+  // start (surface.ts). This is the segment's identity: focus target, same-seat key, and
+  // liveness check.
   surface_id: string | null;
   session_ref: string | null; // absolute path to the transcript .jsonl
   cwd: string | null;
@@ -48,6 +48,9 @@ export type Segment = {
   commits: { sha: string; subject: string; at: string }[];
   usage: Usage | null; // filled at stop (and refreshed by heartbeat while running)
   stop_reason: "command" | "app" | "close" | "idle" | null; // "idle" = heartbeat closed it at last real activity
+  // True when the terminal ran as a Claude child session (inherited CLAUDE_CODE_CHILD_SESSION),
+  // so Claude Code saves no transcript for it. The panel says so instead of "nothing said yet".
+  no_transcript?: boolean;
 };
 
 export type JournalEntry = {

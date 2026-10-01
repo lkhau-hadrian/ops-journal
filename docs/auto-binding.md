@@ -131,29 +131,41 @@ nothing moves.
 
 ```bash
 bin/ops-focus.sh --list     # every terminal: uuid, cwd, window
-bin/ops-focus.sh <cwd>      # focus the terminal in that directory
+bin/ops-focus.sh "" <surface-id>   # focus that exact window
+bin/ops-focus.sh <cwd>             # legacy: the terminal in that directory
 ```
 
-### One ticket per terminal, not per session
+### One ticket per window, and the window names itself
 
-Several terminals share one Claude session id, so keying "one ticket at a time" on the
-session meant starting a ticket in one window silently stopped the ticket in another — you
-could never have more than one live dot. Identity is the **terminal**: `TERM_SESSION_ID`,
-recorded on the segment as `term_id`.
+Every earlier rule *inferred* which window a ticket lived in, and each inference failed on
+the same night:
 
-With that, four or five terminals hold four or five live tickets, and each row pans to its
-own one. Segments recorded before `term_id` existed fall back to the old session rule, so
-they stay stoppable.
+- **Session id**: several windows share one Claude session id, so starting a ticket in one
+  window stopped the ticket in another.
+- **`TERM_SESSION_ID`**: a nested Claude session inherits its parent's, so two real windows
+  looked like one and each `ops start` stopped the other.
+- **Focused terminal**: whatever you last clicked. Ticket 060 recorded 059's window because
+  059 was focused when 060 started.
+- **Working directory**: every shell here sits at home while Claude runs its tools in a
+  worktree, so Ghostty reports `/Users/lannon.khau` for every window and no directory ever
+  matches.
 
-`term_id` is **not** a focus target, though — Ghostty's scripting UUIDs are a different id
-space, and Ghostty exports no surface id, so a shell cannot name its own surface.
+So identity is no longer inferred. At `ops start` (and `ops bind`), `currentSurface()` in
+`src/lib/surface.ts` walks up from the process to its controlling tty, writes a one-off
+marker into the window title through that tty, asks Ghostty which surface now carries the
+marker, and puts the title back. Exactly one surface answers: this window. Its UUID is
+recorded as `surface_id` and is the segment's identity for everything:
 
-**Ghostty can, so we ask it.** At bind time `currentSurfaceId(cwd)` asks Ghostty which
-terminal is focused; the one you just typed `ops start` in is that terminal, so its UUID is
-kept as `surface_id` — provided its directory is the one being bound. If focus was
-elsewhere (a hook firing while you look at another window), it falls back to "the only
-terminal in that directory", and stays `null` if that is ambiguous too. Focus then goes by
-`surface_id` first, exactly, and by directory only for segments that have none.
+- **Focus.** The click targets `surface_id` and nothing else. Directory matching remains
+  only for segments recorded before surfaces existed.
+- **One ticket per window.** Starting a ticket stops another only when their `surface_id`
+  matches (`sameSurface`). Segments without a surface fall back to the session id.
+- **Liveness.** The heartbeat (and `ops sweep`) closes any running segment whose surface
+  Ghostty no longer lists, dated to its last real activity (`expireVanished`). A closed
+  window drops its dot on the next beat instead of waiting out the idle timer.
+
+`term_id` and `session_id` are still recorded for the transcript lookup and as the
+fallback; neither decides identity any more.
 
 ### Known limits
 
@@ -161,8 +173,6 @@ terminal in that directory", and stays `null` if that is ambiguous too. Focus th
   1.3.1 (`set selected tab` fails with -10006), so focus lands on the window and the
   terminal, and if the target is in a background tab of a multi-tab window you may still
   need one ⌘⇧[ or ]. Window and split are exact.
-- **Segments without a `surface_id` fall back to directory matching, which is a guess.**
-  Ghostty lists windows in z-order, so with several shells in one directory the click lands
-  on whichever you touched last — the one that "pans to Desktop 2 instead of Desktop 6".
-  New segments bound from inside their terminal carry a `surface_id` and are exact.
+- **Segments recorded before `surface_id` existed** still focus by directory, which is a
+  guess. Restart the ticket from its window once and it is exact from then on.
 - Ghostty only. Terminal.app and iTerm expose different dictionaries.

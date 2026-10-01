@@ -8,15 +8,16 @@ import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
-import { currentSessionId, currentSurfaceId, currentTermId, findTranscript, gitInfo, newestTranscriptFor } from "../lib/harvest.ts";
+import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor } from "../lib/harvest.ts";
+import { currentSurface, sameSurface } from "../lib/surface.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
 import { jiraConfig, jiraMyself } from "../lib/jira.ts";
 import { summarizeTicket } from "../lib/summarize.ts";
 import { applyMarks, hasMarks, markTexts, planMarks } from "../lib/marks.ts";
-import { expireIdle, finalizeSegment } from "../lib/segment.ts";
-import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket } from "../lib/bind.ts";
+import { expireIdle, expireVanished, finalizeSegment } from "../lib/segment.ts";
+import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -48,21 +49,23 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
     if (opts.inferred) return; // bind is idempotent; a running ticket is already bound
     die(`ticket ${t.id} already running (segment ${runningSegment(t)!.id})`);
   }
-  // One ticket per *terminal*, not per Claude session: several terminals can share one
-  // session id, and keying on that stopped a ticket in one window when you started one in
-  // another. Only the terminal this command was typed in gives up its ticket.
+  // One ticket per window. The window names itself: currentSurface marks this terminal's
+  // title through its tty and asks Ghostty which surface carries the mark, so nothing is
+  // inferred from focus, cwd or inherited ids (each of which put a ticket in the wrong
+  // window at least once). Only a segment in this same surface gives up its ticket.
   const sid = currentSessionId();
   const term = currentTermId();
+  const surface = currentSurface();
   for (const other of runningTickets()) {
     const s = runningSegment(other)!;
-    const sameTerminal = term && s.term_id ? s.term_id === term : !!sid && !s.term_id && s.session_id === sid;
-    if (sameTerminal) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
+    if (sameSurface({ surface, sid }, s)) { finalizeSegment(other, s, "command"); saveTicket(other); logEvent({ ts: now(), type: "ticket.stop", ticket_id: other.id, data: { auto: true, reason: `start ${t.id}` } }); }
   }
   const g = gitInfo(cwd);
   const seg: Segment = {
     id: newId("s_"), started_at: now(), ended_at: null,
-    session_id: sid, term_id: term, surface_id: currentSurfaceId(cwd), session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
+    session_id: sid, term_id: term, surface_id: surface, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
     cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
+    no_transcript: isChildSession() || undefined,
   };
   t.segments.push(seg);
   addChange(t, { ts: seg.started_at, kind: "start", text: opts.inferred ? `picked up on ${g.branch ?? "?"} in ${path.basename(cwd)}` : `started on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
@@ -91,7 +94,11 @@ const cmds: Record<string, (a: Args) => void> = {
   // Open a segment on `t` in `cwd`. Shared by `start` (explicit) and `bind` (inferred).
   start(a) {
     const t = must(a._[0]);
-    openSegment(t, process.cwd());
+    // Start from anywhere: record the segment in the ticket's own worktree, resolved from
+    // its history, so no `cd` is needed. `--here` forces the current directory instead.
+    const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
+    const home = a.here === true ? process.cwd() : (ticketHome(t, repoOf) ?? process.cwd());
+    openSegment(t, home);
     out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: runningSegment(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
@@ -102,10 +109,10 @@ const cmds: Record<string, (a: Args) => void> = {
     // Resuming a terminal that is already bound is the common case (reopening a session in
     // a worktree that never stopped), so it gets the same brief as a fresh binding — the
     // whole point is to be handed the ticket's memory, not a bare id.
-    const term = currentTermId();
+    const surface = currentSurface();
     const already = runningTickets().find((t) => {
       const s = runningSegment(t)!;
-      return term && s.term_id ? s.term_id === term : s.cwd === cwd;
+      return surface && s.surface_id ? s.surface_id === surface : s.cwd === cwd;
     });
     if (already) { brief(already, "already running here", "exact"); return; }
     const guess = inferTicket(cwd);
@@ -132,7 +139,7 @@ const cmds: Record<string, (a: Args) => void> = {
   // ops sweep — expire idle segments now (the heartbeat does this on its own cadence).
   sweep(a) {
     const mins = a.minutes ? Number(a.minutes) : IDLE_MINUTES;
-    out({ ok: true, closed: expireIdle(runningTickets(), mins) });
+    out({ ok: true, window_closed: expireVanished(runningTickets()), idle: expireIdle(runningTickets(), mins) });
   },
   stop(a) {
     let t: Ticket | undefined;

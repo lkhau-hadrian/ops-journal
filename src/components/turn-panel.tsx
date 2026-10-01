@@ -48,7 +48,7 @@ export function TurnPanel({ ticketId, sel, onSelect, onClose }: { ticketId: stri
         </span>
       </div>
       <div ref={body} className="desk-x-body">
-        {segs === null && <span className="text-[14px] text-side-mut">reading…</span>}
+        {segs === null && <span className="text-[16px] text-side-mut">reading…</span>}
         {cur && (cur.turn.role === "user" ? <YouInFull turn={cur.turn} ticketId={ticketId} /> : <ClaudeInFull turn={cur.turn} segId={cur.seg.id} ticketId={ticketId} />)}
       </div>
     </section>

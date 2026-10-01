@@ -62,7 +62,7 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
       <div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2.5">
         <span className="lbl text-side-mut">Every ticket</span>
         <div className="seg desk-seg-ctl">{(["day", "week", "month"] as const).map((r) => <button key={r} onClick={() => setRange(r)} className={range === r ? "on" : ""}>{r[0].toUpperCase() + r.slice(1)}</button>)}</div>
-        <span className="mono ml-auto text-[13px] text-side-mut">a bar is a session · the red line is now</span>
+        <span className="mono ml-auto text-[15px] text-side-mut">a bar is a session · the red line is now</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         <Timeline tickets={tickets} projectOf={projectOf} range={range} now={now} onSelect={(id) => router.push(`/ticket/${id}`)} onStop={onStop} grouped showAll />
@@ -182,16 +182,18 @@ function DeskFacts({ t }: { t: Ticket }) {
 // stays outlined while it is open. `sel` is the turn id, shared with the panel.
 export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticketId: string; sel: string | null; onSelect: (id: string) => void; onOpenThread: () => void }) {
   const [lines, setLines] = useState<{ id: string; ts: string; role: "you" | "claude"; text: string }[] | null>(null);
+  const [noTranscript, setNoTranscript] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
-  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=14`, { cache: "no-store" }); if (r.ok && on) setLines((await r.json()).lines); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=14`, { cache: "no-store" }); if (r.ok && on) { const j = await r.json(); setLines(j.lines); setNoTranscript(!!j.noTranscript); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
   // Newest at the bottom, like any messages app: open scrolled to the end.
   useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines]);
   return (
     <div className="desk-said">
-      <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[13px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
+      <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[15px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
       <div ref={feed} className="desk-said-feed">
-        {lines === null && <span className="text-[14px] text-side-mut">reading…</span>}
-        {lines && lines.length === 0 && <span className="text-[14px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
+        {lines === null && <span className="text-[16px] text-side-mut">reading…</span>}
+        {lines && lines.length === 0 && !noTranscript && <span className="text-[16px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
+        {lines && lines.length === 0 && noTranscript && <span className="text-[16px] text-side-mut">This terminal isn&apos;t saving a transcript — it started as a Claude child session. Relaunch with <code className="mono">CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 claude</code> to capture what&apos;s said here.</span>}
         {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
           <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
             {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
