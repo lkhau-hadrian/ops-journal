@@ -1,6 +1,6 @@
 "use client";
-// The sidebar answers one question: which ticket needs me? Tickets sit in four
-// sections by state: Live now, On you, Waiting on others, Parked. The project
+// The sidebar answers one question: which ticket do I want? Tickets sit in two
+// sections: Live (a terminal is on it) and Stopped. The project
 // is the row's coloured edge and its key, never a heading. Colour means project
 // and nothing else: live is the edge and the running time, on you is bright
 // ink with →, waiting is grey with ⧗. The legend under the filter names the colours
@@ -22,9 +22,10 @@ function nextOf(t: Ticket): { text: string; mine: boolean } | null {
   if (!mine(w)) return { text: w, mine: false };
   return { text: w.replace(/^Lannon(?::\s+|\s+to\s+)/, "").replace(/^./, (c) => c.toUpperCase()), mine: true };
 }
-type Section = "live" | "you" | "waiting" | "parked";
-const sectionOf = (t: Ticket): Section => isRunning(t) ? "live" : !t.waiting_on.length ? "parked" : t.waiting_on.some(mine) ? "you" : "waiting";
-const SECTIONS: { k: Section; label: string }[] = [{ k: "live", label: "Live now" }, { k: "you", label: "On you" }, { k: "waiting", label: "Waiting on others" }, { k: "parked", label: "Parked" }];
+// Two buckets only: a terminal is on it, or not. Who owes the next move is the row's
+// second line, not a bucket, so a ticket never jumps sections because a note changed.
+type Section = "live" | "stopped";
+const SECTIONS: { k: Section; label: string }[] = [{ k: "live", label: "Live" }, { k: "stopped", label: "Stopped" }];
 
 // The title's name reads first: the part before " — ", or before the first
 // ": " when what follows is a description (lower case). The rest stays, quieter.
@@ -40,11 +41,11 @@ function Row({ t, p, current, now }: { t: Ticket; p: Project | undefined; curren
   const live = t.segments.find((s) => !s.ended_at);
   const [miss, setMiss] = useState(false);
   const next = nextOf(t);
-  // Clicking a live row goes to its terminal — the whole row, not a target you have to
-  // aim at. Navigation to the ticket page still happens, so one click both opens the
+  // Clicking any row goes to its terminal — the whole row, not a target you have to
+  // aim at. A stopped ticket pans to the window it last ran in, if that window is still
+  // open. Navigation to the ticket page still happens, so one click both opens the
   // ticket and puts the screen where the work is.
   const focus = () => {
-    if (!live) return;
     fetch(`/api/tickets/${t.id}/focus`, { method: "POST" })
       .then((r) => r.json())
       .then((j) => { if (!j.ok) { setMiss(true); setTimeout(() => setMiss(false), 1400); } })
@@ -56,8 +57,8 @@ function Row({ t, p, current, now }: { t: Ticket; p: Project | undefined; curren
       draggable
       onDragStart={(e) => e.dataTransfer.setData("text/ticket", t.id)}
       onClick={focus}
-      title={`${t.id} ${t.title}${live ? " · open the ticket and go to its terminal" : ""}`}
-      className={`sb-row ${current ? "on" : ""} ${live ? "findable" : ""} ${miss ? "miss" : ""} ${!live && next && !next.mine ? "dim" : ""}`}
+      title={`${t.id} ${t.title} · open the ticket and go to its terminal`}
+      className={`sb-row findable ${current ? "on" : ""} ${miss ? "miss" : ""} ${!live && next && !next.mine ? "dim" : ""}`}
       style={{ "--proj": p?.color ?? "#6b7280" } as React.CSSProperties}
     >
       <span className="sb-body">
@@ -78,11 +79,12 @@ export function Sidebar() {
   const currentId = path.startsWith("/ticket/") ? path.split("/")[2] : null;
   const match = (t: Ticket) => !q || `${t.id} ${t.title} ${projectOf[t.project_id ?? ""]?.name ?? ""} ${t.aliases.join(" ")}`.toLowerCase().includes(q.toLowerCase());
   const open = state.tickets.filter((t) => t.status === "open" && match(t));
-  // Live: longest-running first. Everything else: priority, then id.
-  const pr = (t: Ticket) => ({ P0: 0, P1: 1, P2: 2, P3: 3 } as Record<string, number>)[t.priority ?? ""] ?? 4;
+  // Live: longest-running first. Stopped: most recently worked first, since those
+  // are the ones whose terminal is most likely still open.
   const runStart = (t: Ticket) => +new Date(t.segments.find((s) => !s.ended_at)?.started_at ?? 0);
-  const bySection = (k: Section) => open.filter((t) => sectionOf(t) === k).sort((a, b) => k === "live" ? runStart(a) - runStart(b) : pr(a) - pr(b) || a.id.localeCompare(b.id));
-  const [shut, setShut] = useState<Record<Section, boolean>>({ live: false, you: false, waiting: false, parked: true });
+  const lastEnd = (t: Ticket) => Math.max(0, ...t.segments.map((s) => +new Date(s.ended_at ?? s.started_at)));
+  const bySection = (k: Section) => open.filter((t) => (isRunning(t) ? "live" : "stopped") === k).sort((a, b) => k === "live" ? runStart(a) - runStart(b) : lastEnd(b) - lastEnd(a) || a.id.localeCompare(b.id));
+  const [shut, setShut] = useState<Record<Section, boolean>>({ live: false, stopped: false });
   const live = state.tickets.filter(isRunning);
   const closedToday = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).length;
   const drop = (pid: string | null) => (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData("text/ticket"); if (id) act(id, "move", { project: pid }); };
