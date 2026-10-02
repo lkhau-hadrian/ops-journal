@@ -1,10 +1,10 @@
 "use client";
-// The sidebar answers one question: which ticket do I want? Tickets sit in two
-// sections: Live (a terminal is on it) and Stopped. The project
-// is the row's coloured edge and its key, never a heading. Colour means project
-// and nothing else: live is the edge and the running time, on you is bright
-// ink with →, waiting is grey with ⧗. The legend under the filter names the colours
-// and takes a dragged row to move it. Closed tickets live on Today.
+// The sidebar answers one question: which ticket do I want? Tickets sit in
+// project folders (ops-journal, nexus, legal, litt), live ones on top of their
+// folder with their running time. Colour means project and nothing else: the
+// folder square, the row's edge, the key and the running time. Whose move it is
+// rides on the row's second line: → yours, ⧗ someone else's. Drag a row onto a
+// folder to move it there. Closed tickets live on Today.
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -22,10 +22,10 @@ function nextOf(t: Ticket): { text: string; mine: boolean } | null {
   if (!mine(w)) return { text: w, mine: false };
   return { text: w.replace(/^Lannon(?::\s+|\s+to\s+)/, "").replace(/^./, (c) => c.toUpperCase()), mine: true };
 }
-// Two buckets only: a terminal is on it, or not. Who owes the next move is the row's
-// second line, not a bucket, so a ticket never jumps sections because a note changed.
-type Section = "live" | "stopped";
-const SECTIONS: { k: Section; label: string }[] = [{ k: "live", label: "Live" }, { k: "stopped", label: "Stopped" }];
+// Project folders, in the order the work is talked about. Projects not named
+// here follow in the order they were created.
+const ORDER = ["ops-journal", "nexus", "legal", "litt"];
+const rank = (p: Project) => { const i = ORDER.indexOf(p.name); return i < 0 ? ORDER.length : i; };
 
 // The title's name reads first: the part before " — ", or before the first
 // ": " when what follows is a description (lower case). The rest stays, quieter.
@@ -79,12 +79,16 @@ export function Sidebar() {
   const currentId = path.startsWith("/ticket/") ? path.split("/")[2] : null;
   const match = (t: Ticket) => !q || `${t.id} ${t.title} ${projectOf[t.project_id ?? ""]?.name ?? ""} ${t.aliases.join(" ")}`.toLowerCase().includes(q.toLowerCase());
   const open = state.tickets.filter((t) => t.status === "open" && match(t));
-  // Live: longest-running first. Stopped: most recently worked first, since those
-  // are the ones whose terminal is most likely still open.
-  const runStart = (t: Ticket) => +new Date(t.segments.find((s) => !s.ended_at)?.started_at ?? 0);
-  const lastEnd = (t: Ticket) => Math.max(0, ...t.segments.map((s) => +new Date(s.ended_at ?? s.started_at)));
-  const bySection = (k: Section) => open.filter((t) => (isRunning(t) ? "live" : "stopped") === k).sort((a, b) => k === "live" ? runStart(a) - runStart(b) : lastEnd(b) - lastEnd(a) || a.id.localeCompare(b.id));
-  const [shut, setShut] = useState<Record<Section, boolean>>({ live: false, stopped: false });
+  // Inside a folder: live first, then most recently worked, since those are the
+  // ones whose terminal is most likely still open. Who owes the next move is the
+  // row's second line, never a reason to move a ticket.
+  const lastWorked = (t: Ticket) => Math.max(0, ...t.segments.map((s) => s.ended_at ? +new Date(s.ended_at) : now));
+  const order = (a: Ticket, b: Ticket) => Number(isRunning(b)) - Number(isRunning(a)) || lastWorked(b) - lastWorked(a) || a.id.localeCompare(b.id);
+  const groups: { project: Project | null; items: Ticket[] }[] = [
+    ...[...state.projects].sort((a, b) => rank(a) - rank(b)).map((p) => ({ project: p as Project | null, items: open.filter((t) => t.project_id === p.id).sort(order) })),
+    { project: null, items: open.filter((t) => !t.project_id || !projectOf[t.project_id]).sort(order) },
+  ].filter((g) => g.items.length > 0 || (g.project && !q));
+  const [shut, setShut] = useState<Record<string, boolean>>({});
   const live = state.tickets.filter(isRunning);
   const closedToday = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).length;
   const drop = (pid: string | null) => (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData("text/ticket"); if (id) act(id, "move", { project: pid }); };
@@ -106,17 +110,17 @@ export function Sidebar() {
       </div>
       <nav className="sb-navs">{nav("/", "Today")}{nav("/standup", "Standup")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}</nav>
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter" className="sb-filter" />
-      {/* The colour key. Drop a dragged row on a project to move it there. */}
-      <div className="sb-legend">{state.projects.map((p) => (
-        <Link key={p.id} href={`/project/${p.id}`} onDragOver={(e) => { e.preventDefault(); setOver(p.id); }} onDragLeave={() => setOver(null)} onDrop={drop(p.id)} className={`sb-leg ${over === p.id ? "over" : ""}`} title={`${p.name} · drop a ticket here to move it`}><i style={{ background: p.color }} />{p.name}</Link>))}</div>
       <div className="sb-list">
-        {SECTIONS.map(({ k, label }) => { const items = bySection(k); if (!items.length) return null; return (
-          <div key={k} className={`sb-sec sb-sec-${k}`}>
-            <button onClick={() => setShut({ ...shut, [k]: !shut[k] })} className="sb-sec-h" aria-expanded={!shut[k]}>
-              <span>{label}</span>
-              <span className="mono sb-sec-n">{items.length} {shut[k] ? "▸" : "▾"}</span>
-            </button>
-            {!shut[k] && items.map((t) => <Row key={t.id} t={t} p={projectOf[t.project_id ?? ""]} current={t.id === currentId} now={now} />)}
+        {groups.map((g) => { const key = g.project?.id ?? "__none"; const n = g.items.filter(isRunning).length; return (
+          <div key={key} onDragOver={(e) => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)} onDrop={drop(g.project?.id ?? null)} className={`sb-sec ${over === key ? "over" : ""}`} style={{ "--proj": g.project?.color ?? "#6b7280" } as React.CSSProperties}>
+            <div className="sb-sec-h">
+              <button onClick={() => setShut({ ...shut, [key]: !shut[key] })} aria-expanded={!shut[key]} className="sb-sec-fold" title={shut[key] ? "Show" : "Fold"}>{shut[key] ? "▸" : "▾"}</button>
+              <i className="sb-sq" />
+              {g.project ? <Link href={`/project/${g.project.id}`} className="sb-sec-name">{g.project.name}</Link> : <span className="sb-sec-name">unassigned</span>}
+              <span className="mono sb-sec-n">{n > 0 && <b>{n} live · </b>}{g.items.length}</span>
+            </div>
+            {!shut[key] && g.items.map((t) => <Row key={t.id} t={t} p={projectOf[t.project_id ?? ""]} current={t.id === currentId} now={now} />)}
+            {!shut[key] && g.items.length === 0 && <div className="sb-empty">nothing open</div>}
           </div>); })}
         {open.length === 0 && <div className="sb-empty">{q ? "nothing matches" : "nothing open"}</div>}
       </div>

@@ -132,19 +132,21 @@
 .sb-filter { margin: 10px 12px 0; height: 30px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 15px; padding: 0 8px; font-family: inherit; }
 .sb-filter::placeholder { color: var(--side-mut); opacity: .8; }
 .sb-filter:focus { outline: none; border-color: var(--side-mut); }
-.sb-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 9px 12px 10px; border-bottom: 1px solid var(--side-line); }
-.sb-leg { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--side-mut); text-decoration: none; border: 1px dashed transparent; padding: 0 2px; }
-.sb-leg i { width: 8px; height: 8px; display: inline-block; }
-.sb-leg:hover { color: var(--side-ink); }
-.sb-leg.over { border-color: var(--side-ink); color: var(--side-ink); }
 .sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
 .sb-list::-webkit-scrollbar { width: 6px; }
 .sb-list::-webkit-scrollbar-thumb { background: var(--side-card-line); }
 .sb-list::-webkit-scrollbar-track { background: transparent; }
-.sb-sec-h { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 12px 7px; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--side-mut); cursor: pointer; text-align: left; }
+.sb-sec { border-left: 2px solid transparent; }
+.sb-sec.over { background: var(--side-card); border-left-color: var(--side-ink); }
+.sb-sec-h { display: flex; align-items: center; gap: 8px; padding: 12px 12px 7px 8px; }
 .sb-sec:not(:first-child) .sb-sec-h { border-top: 1px solid var(--side-line); }
-.sb-sec-h:hover { color: var(--side-ink); }
-.sb-sec-n { margin-left: auto; font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.sb-sec-fold { width: 14px; padding: 0; border: 0; background: none; color: var(--side-mut); font-size: 11px; cursor: pointer; }
+.sb-sec-fold:hover { color: var(--side-ink); }
+.sb-sq { width: 9px; height: 9px; flex-shrink: 0; background: var(--proj); }
+.sb-sec-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
+.sb-sec-name:hover { text-decoration: underline; }
+.sb-sec-n { margin-left: auto; font-size: 13px; color: var(--side-mut); }
+.sb-sec-n b { font-weight: 400; color: color-mix(in oklab, var(--proj) 70%, white); }
 .sb-row { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px 9px 14px; margin-bottom: 2px; color: var(--side-ink); text-decoration: none; box-shadow: inset 3px 0 0 var(--proj); }
 .sb-row:hover { background: var(--side-card); }
 .sb-row.on { background: var(--side-card); }
