@@ -5,11 +5,11 @@
 // cells and the last few lines said. A Gantt tab at the end shows every
 // ticket's segments on one axis. Graphite, like the sidebar, because this is
 // the part of the page that behaves like a console.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LoopStep, Project, Ticket } from "@/lib/types";
 import { loopStep } from "@/lib/loop";
-import { fmtDate, fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
+import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
@@ -185,57 +185,41 @@ function DeskFacts({ t }: { t: Ticket }) {
   );
 }
 
-// Last said, as exchanges, newest at the top. Each exchange is your ask as a
-// quiet grey line with its time, and Claude's replies under it behind one thin
-// rule. The newest exchange is in full; older ones fold to their time and the
-// key phrase of their last reply, and open on a tap. Tap any reply to open that
-// turn in full in the middle panel; the open one wears the project colour, as
-// do the key phrases. Colour means project and nothing else.
+// Last said, as a chat read top to bottom, newest at the end like any messages
+// app. A divider names the day. Your message is a quiet grey line with its time;
+// Claude's reply under it is its key phrase in the project's colour, set in
+// behind a thin rule. Tap a reply to open that turn in full in the middle panel;
+// the open one is marked with the project colour. Nothing is cut off.
 type Said = { id: string; ts: string; role: "you" | "claude"; text: string };
-type Exchange = { ask: Said | null; replies: Said[] };
-const exchangesOf = (lines: Said[]): Exchange[] => {
-  const out: Exchange[] = [];
-  for (const l of lines) {
-    if (l.role === "you" || !out.length) out.push({ ask: l.role === "you" ? l : null, replies: [] });
-    if (l.role === "claude") out.at(-1)!.replies.push(l);
-  }
-  return out;
-};
 const keyOf = (s: string) => s.match(/\*\*([^*]+)\*\*/)?.[1] ?? firstSentence(s.replace(/\*\*/g, ""));
-const dayOf = (ts: string) => new Date(ts).toDateString();
+const dayLabel = (ts: string) => {
+  const d = new Date(ts); const t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1);
+  if (d.toDateString() === t.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
+};
 
 export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticketId: string; sel: string | null; onSelect: (id: string) => void; onOpenThread: () => void }) {
   const [lines, setLines] = useState<Said[] | null>(null);
   const [noTranscript, setNoTranscript] = useState(false);
-  const [unfold, setUnfold] = useState<Set<string>>(new Set());
+  const feed = useRef<HTMLDivElement>(null);
   useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=24`, { cache: "no-store" }); if (r.ok && on) { const j = await r.json(); setLines(j.lines); setNoTranscript(!!j.noTranscript); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
-  const ex = lines ? exchangesOf(lines).reverse() : [];
-  const today = dayOf(new Date().toISOString());
-  const flip = (k: string) => setUnfold((u) => { const n = new Set(u); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  // Newest at the bottom: open scrolled to the end.
+  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines]);
   return (
     <div className="desk-said">
       <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[15px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
-      <div className="desk-said-feed">
+      <div ref={feed} className="desk-said-feed">
         {lines === null && <span className="text-[16px] text-side-mut">reading…</span>}
         {lines && lines.length === 0 && !noTranscript && <span className="text-[16px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
         {lines && lines.length === 0 && noTranscript && <span className="text-[16px] text-side-mut">This terminal isn&apos;t saving a transcript — it started as a Claude child session. Relaunch with <code className="mono">CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 claude</code> to capture what&apos;s said here.</span>}
-        {ex.map((e, i) => {
-          const first = e.ask ?? e.replies[0]; const k = first.id;
-          const when = `${dayOf(first.ts) === today ? "" : fmtDate(first.ts) + " "}${fmtTime(first.ts)}`;
-          const holdsSel = e.replies.some((r) => r.id === sel) || e.ask?.id === sel;
-          const open = i === 0 || unfold.has(k) || holdsSel;
-          if (!open) { const last = e.replies.at(-1); return (
-            <button key={k} onClick={() => flip(k)} className="desk-ex folded" title="Show this exchange">
-              <span className="mono desk-ex-t">{when}</span>
-              <span className="desk-ex-key">{last ? (/\*\*/.test(last.text) ? <mark className="sc-key">{keyOf(last.text)}</mark> : keyOf(last.text)) : e.ask?.text}</span>
-            </button>); }
-          return (
-            <div key={k} className={`desk-ex ${i === 0 ? "now" : ""}`}>
-              {e.ask && <button onClick={() => (i === 0 ? onSelect(e.ask!.id) : flip(k))} className={`desk-ex-ask ${sel === e.ask.id ? "on" : ""}`} title={i === 0 ? "Open your message in full" : "Fold this exchange"}><span className="desk-ex-q"><Scannable text={e.ask.text} plain /></span><span className="mono desk-ex-t">{when}</span></button>}
-              {!e.ask && <span className="mono desk-ex-t solo">{when}</span>}
-              {e.replies.length > 0 && <div className="desk-ex-replies">{e.replies.map((r) => (
-                <button key={r.id} onClick={() => onSelect(r.id)} className={`desk-ex-r ${sel === r.id ? "on" : ""}`} aria-label="open in full"><Scannable text={r.text} /></button>))}</div>}
-            </div>); })}
+        {lines?.map((l, i) => { const prev = lines[i - 1]; const day = dayLabel(l.ts); const newDay = !prev || dayLabel(prev.ts) !== day; return (
+          <Fragment key={l.id}>
+            {newDay && <div className="mono desk-day">{day}</div>}
+            {l.role === "you"
+              ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span></button>
+              : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span></button>}
+          </Fragment>); })}
       </div>
     </div>
   );
