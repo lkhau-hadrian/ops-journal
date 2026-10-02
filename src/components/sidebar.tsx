@@ -1,6 +1,6 @@
 "use client";
 // The sidebar answers one question: which ticket do I want? Tickets sit in
-// project folders (ops-journal, nexus, legal, litt), live ones on top of their
+// project folders (ops-journal, nexus, entapps, legal, litt), live ones on top of their
 // folder with their running time. Colour means project and nothing else: the
 // folder square, the row's edge, the key and the running time. Whose move it is
 // rides on the row's second line: → yours, ⧗ someone else's. Drag a row onto a
@@ -24,7 +24,7 @@ function nextOf(t: Ticket): { text: string; mine: boolean } | null {
 }
 // Project folders, in the order the work is talked about. Projects not named
 // here follow in the order they were created.
-const ORDER = ["ops-journal", "nexus", "legal", "litt"];
+const ORDER = ["ops-journal", "nexus", "entapps", "legal", "litt"];
 const rank = (p: Project) => { const i = ORDER.indexOf(p.name); return i < 0 ? ORDER.length : i; };
 
 // The title's name reads first: the part before " — ", or before the first
