@@ -132,6 +132,11 @@
 .sb-filter { margin: 10px 12px 0; height: 30px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 15px; padding: 0 8px; font-family: inherit; }
 .sb-filter::placeholder { color: var(--side-mut); opacity: .8; }
 .sb-filter:focus { outline: none; border-color: var(--side-mut); }
+.sb-show { display: flex; margin: 8px 12px 6px; border-color: var(--side-card-line); }
+.sb-show button { flex: 1; padding: 4px 0; font-size: 13.5px; background: var(--side-card); color: var(--side-mut); }
+.sb-show button + button { border-left-color: var(--side-card-line); }
+.sb-show button.on { background: var(--side-ink); color: var(--side); }
+.sb-show button .mono { font-size: 12px; opacity: .75; margin-left: 2px; }
 .sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
 .sb-list::-webkit-scrollbar { width: 6px; }
 .sb-list::-webkit-scrollbar-thumb { background: var(--side-card-line); }

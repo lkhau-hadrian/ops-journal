@@ -5,7 +5,7 @@
 // folder square, the row's edge, the key and the running time. Whose move it is
 // rides on the row's second line: → yours, ⧗ someone else's. Drag a row onto a
 // folder to move it there. Closed tickets live on Today.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useOps } from "./ops-provider";
@@ -75,10 +75,16 @@ export function Sidebar() {
   const { state, now, projectOf, act, collapsed, setCollapsed } = useOps();
   const path = usePathname();
   const [q, setQ] = useState("");
+  // Live / Stopped / All. Remembered per browser; the first render is "all" so
+  // server and client agree, then the saved choice applies.
+  const [show, setShowState] = useState<"live" | "stopped" | "all">("all");
+  useEffect(() => { const id = setTimeout(() => { try { const v = localStorage.getItem("ops.rail"); if (v === "live" || v === "stopped" || v === "all") setShowState(v); } catch {} }, 0); return () => clearTimeout(id); }, []);
+  const setShow = (v: "live" | "stopped" | "all") => { setShowState(v); try { localStorage.setItem("ops.rail", v); } catch {} };
   const [over, setOver] = useState<string | null>(null);
   const currentId = path.startsWith("/ticket/") ? path.split("/")[2] : null;
   const match = (t: Ticket) => !q || `${t.id} ${t.title} ${projectOf[t.project_id ?? ""]?.name ?? ""} ${t.aliases.join(" ")}`.toLowerCase().includes(q.toLowerCase());
   const open = state.tickets.filter((t) => t.status === "open" && match(t));
+  const shown = open.filter((t) => show === "all" || (show === "live") === isRunning(t));
   // Inside a folder: live first, then most recently worked, since those are the
   // ones whose terminal is most likely still open. Who owes the next move is the
   // row's second line, never a reason to move a ticket.
@@ -87,7 +93,7 @@ export function Sidebar() {
   const groups: { project: Project | null; items: Ticket[] }[] = [
     ...[...state.projects].sort((a, b) => rank(a) - rank(b)).map((p) => ({ project: p as Project | null, items: open.filter((t) => t.project_id === p.id).sort(order) })),
     { project: null, items: open.filter((t) => !t.project_id || !projectOf[t.project_id]).sort(order) },
-  ].filter((g) => g.items.length > 0 || (g.project && !q));
+  ].map((g) => ({ ...g, items: g.items.filter((t) => shown.includes(t)) })).filter((g) => g.items.length > 0 || (g.project && !q && show === "all"));
   const [shut, setShut] = useState<Record<string, boolean>>({});
   const live = state.tickets.filter(isRunning);
   const closedToday = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).length;
@@ -110,6 +116,7 @@ export function Sidebar() {
       </div>
       <nav className="sb-navs">{nav("/", "Today")}{nav("/standup", "Standup")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}</nav>
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter" className="sb-filter" />
+      <div className="seg sb-show" role="group" aria-label="Which tickets to show">{([["live", "Live"], ["stopped", "Stopped"], ["all", "All"]] as const).map(([k, label]) => { const n = k === "all" ? open.length : open.filter((t) => (k === "live") === isRunning(t)).length; return <button key={k} onClick={() => setShow(k)} className={show === k ? "on" : ""} aria-pressed={show === k}>{label} <span className="mono">{n}</span></button>; })}</div>
       <div className="sb-list">
         {groups.map((g) => { const key = g.project?.id ?? "__none"; const n = g.items.filter(isRunning).length; return (
           <div key={key} onDragOver={(e) => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver(null)} onDrop={drop(g.project?.id ?? null)} className={`sb-sec ${over === key ? "over" : ""}`} style={{ "--proj": g.project?.color ?? "#6b7280" } as React.CSSProperties}>
@@ -122,7 +129,7 @@ export function Sidebar() {
             {!shut[key] && g.items.map((t) => <Row key={t.id} t={t} p={projectOf[t.project_id ?? ""]} current={t.id === currentId} now={now} />)}
             {!shut[key] && g.items.length === 0 && <div className="sb-empty">nothing open</div>}
           </div>); })}
-        {open.length === 0 && <div className="sb-empty">{q ? "nothing matches" : "nothing open"}</div>}
+        {shown.length === 0 && <div className="sb-empty">{q ? "nothing matches" : show === "live" ? "nothing live" : "nothing open"}</div>}
       </div>
       <div className="sb-foot mono" title={closedToday ? `${closedToday} closed today, on the Today page` : undefined}>
         <span>{live.length} live · {open.length} open</span>
