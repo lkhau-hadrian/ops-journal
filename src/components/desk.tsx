@@ -14,8 +14,20 @@ import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
-const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
+export const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
+
+// Skim or Read for the whole desk: the story and the opened reply follow one
+// switch. Remembered per browser under the key the story used before.
+export function useSkim(): [boolean, (v: boolean) => void] {
+  const [skim, setSkim] = useState(false);
+  useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
+  return [skim, (v) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} }];
+}
+
+export function SkimSwitch({ skim, onChange }: { skim: boolean; onChange: (v: boolean) => void }) {
+  return <div className="seg desk-seg-ctl" role="group" aria-label="How to read this desk"><button onClick={() => onChange(true)} className={skim ? "on" : ""} aria-pressed={skim} title="Only the marked phrases">Skim</button><button onClick={() => onChange(false)} className={skim ? "" : "on"} aria-pressed={!skim} title="The full prose">Read</button></div>;
+}
 
 // This ticket alone on a clock axis. Sessions are bars, now is the red line.
 // No commit ticks: they read as noise at this size and the facts line has the count. The range is the tightest that still shows every
@@ -69,21 +81,22 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
 }
 
 // The story as a page, not a grid. Two ways in: a two-second skim (the violet
-// phrases per field) and a one-minute read (the prose). One reading column,
+// phrases per field) and a one-minute read (the prose). The switch lives in the
+// ticket header and drives the opened reply too, so it never folds away. One reading column,
 // labels in the margin, each field the height of its own text. Task leads in
 // headline weight because it is the sentence you would say in a meeting; Result
 // follows; Situation and Action are the story so far. The amber band on top
 // holds what is on you, the loop-step rail, and the facts, so the story ends
 // on Result, not on numbers.
 const STEPS: LoopStep[] = ["ticket", "branch", "work", "commit", "PR", "review", "merge"];
-const marks = (s: string) => Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]);
+export const marks = (s: string) => [...new Set(Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]))];
 
 // `compact` is true while a bubble is open under the story. Then the band and
 // the story fold to their header rows so the reply, which is why the bubble was
 // opened, takes the height. Either header re-opens its section while the bubble
 // stays; closing the bubble returns both to open. The choice is not remembered
 // across bubbles: the default is what the moment calls for, not what you last did.
-export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean }) {
+export function DeskStory({ t, skim, compact = false }: { t: Ticket; skim: boolean; compact?: boolean }) {
   const s = t.star; const where = t.where_we_are ?? "";
   const onYou = t.waiting_on[0] ?? null;
   // Open on the full desk, folded when a bubble is open; a click overrides for
@@ -91,9 +104,6 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
   // bubble starts with both folded again rather than remembering the last click.
   const [bandOpen, setBandOpen] = useState(!compact);
   const [storyOpen, setStoryOpen] = useState(!compact);
-  const [skim, setSkim] = useState(false);
-  useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
-  const toggle = (v: boolean) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} };
   const fields: { k: string; v: string | null; lead?: boolean; empty: string }[] = [
     { k: "Task", v: s?.task ?? null, lead: true, empty: `No story yet. Write it with ops star ${t.id}.` },
     { k: "Result", v: s?.result ?? (where ? firstSentence(where) : null), empty: "Not yet." },
@@ -123,12 +133,11 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
       <div className={`desk-page-head ${storyOpen ? "" : "folded"}`}>
         <button onClick={() => setStoryOpen(!storyOpen)} className="desk-fold-h" aria-expanded={storyOpen} title={storyOpen ? "Fold the story" : "Show the story"}>
           <span className="lbl">The story</span>
-          {!storyOpen && (taskHint.length
+          {!storyOpen && (taskHint.length > 1
             ? <ul className="desk-skim desk-fold-hint">{taskHint.map((m, i) => <li key={i}>{m}</li>)}</ul>
             : s?.task && <span className="desk-fold-hint"><Scannable text={firstSentence(s.task)} /></span>)}
           <span className="mono desk-fold-caret">{storyOpen ? "▾" : "▸"}</span>
         </button>
-        {storyOpen && <div className="seg desk-seg-ctl"><button onClick={() => toggle(true)} className={skim ? "on" : ""}>Skim</button><button onClick={() => toggle(false)} className={skim ? "" : "on"}>Read</button></div>}
       </div>
       {storyOpen && <dl className="desk-fields">
         {fields.map(({ k, v, lead, empty }) => { const ms = v ? marks(v) : []; return (
@@ -136,7 +145,8 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
             <dt className="lbl">{k}</dt>
             <dd className={`${lead ? "lead" : ""} ${v ? "" : "empty"}`}>
               {!v && <p>{empty}</p>}
-              {v && skim && (ms.length ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className="desk-skim-none"><Scannable text={firstSentence(v)} /></p>)}
+              {/* One mark alone reads as a fragment ("one standing desk ticket"), so a field with fewer than two skims to its first sentence instead. */}
+              {v && skim && (ms.length > 1 ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className={ms.length ? "" : "desk-skim-none"}><Scannable text={firstSentence(v)} /></p>)}
               {v && !skim && <p><Scannable text={v} /></p>}
             </dd>
           </Fragment>); })}

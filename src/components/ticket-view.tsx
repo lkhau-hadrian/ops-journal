@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useOps } from "./ops-provider";
 import { Stream } from "./stream";
-import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
+import { DeskGantt, DeskLane, DeskLastSaid, DeskStory, SkimSwitch, useSkim } from "./desk";
 import { TurnPanel } from "./turn-panel";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
@@ -32,6 +32,7 @@ export function TicketView({ id }: { id: string }) {
   const [gantt, setGantt] = useState(false);
   const [thread, setThread] = useState(false);
   const [sel, setSel] = useState<string | null>(null); // turn open in full under the story
+  const [skim, setSkim] = useSkim();
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
@@ -54,6 +55,7 @@ export function TicketView({ id }: { id: string }) {
           {src && <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>}
           <span className="mono shrink-0 text-[15px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
           {live && <span className="mono shrink-0 text-[15px]">running {fmtDur(segDuration(live, now))}</span>}
+          {!gantt && !thread && <span className="ml-auto"><SkimSwitch skim={skim} onChange={setSkim} /></span>}
         </div>
       </div>
       {/* This ticket's sessions on a clock axis; the Gantt tab at the right edge opens every ticket. */}
@@ -67,8 +69,8 @@ export function TicketView({ id }: { id: string }) {
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
                 <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
-                  <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} compact={!!sel} /></div>
-                  {sel && <TurnPanel ticketId={t.id} sel={sel} onSelect={setSel} onClose={() => setSel(null)} />}
+                  <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} skim={skim} compact={!!sel} /></div>
+                  {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} onSelect={setSel} onClose={() => setSel(null)} />}
                 </div>
                 <DeskLastSaid ticketId={t.id} sel={sel} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
