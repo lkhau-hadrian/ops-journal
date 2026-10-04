@@ -92,7 +92,11 @@ function sectionsOf(text: string): Section[] {
     const h = first.match(/^\s*#{1,6}\s+(.+?)\s*$/);
     const lead = first.match(/^\*\*([^*]+?)[.:]?\*\*[\s:.\-–—]*(.*)$/);
     if (h) { out.push({ label: h[1], body: b.slice(1) }); continue; }
-    if (lead && !/^\s*(?:[-*•]|\d+[.)])\s/.test(first)) {
+    // A bold run is a section title only when it reads like one: a few words, or a
+    // short phrase ending in a colon. A bold sentence ("**My pick is A's top half…**")
+    // is the writer's point, so it stays in the body where it can read at full width.
+    const titleLike = lead && (lead[1].split(/\s+/).length <= 4 || (/[:]\*\*/.test(first) && lead[1].split(/\s+/).length <= 7));
+    if (lead && titleLike && !/^\s*(?:[-*•]|\d+[.)])\s/.test(first)) {
       const rest = [lead[2], ...b.slice(1)].filter((x, i) => i > 0 || x.trim());
       // A paragraph that is only a bold line is a lead, not a title for nothing.
       if (!rest.length && !out.length) { out.push({ label: null, body: b }); continue; }
@@ -150,7 +154,7 @@ function ReplyDoc({ text, skim }: { text: string; skim: boolean }) {
         const body = s.body.join("\n");
         if (s.label === null) return <div key={i} className="desk-x-lead">{skim ? <SkimLine body={s.body} /> : <Markdown text={body} />}</div>;
         const full = !skim || open.has(i);
-        const head = <Scannable text={s.label} />;
+        const head = <>{s.label.split(/(`[^`]+`)/).map((x, j) => x.startsWith("`") ? <code key={j}>{x.slice(1, -1)}</code> : x)}</>;
         return <Fragment key={i}>
           <div className="desk-x-lbl">{skim ? <button onClick={() => flip(i)} aria-expanded={full} title={full ? "Back to the skim" : "Read this section"}>{head}<span className="mono desk-x-caret">{full ? "▾" : "▸"}</span></button> : head}</div>
           <div className={`desk-x-sec ${skim && !full ? "skimmed" : ""}`} onClick={skim && !full ? () => flip(i) : undefined}>{body.trim() ? (full ? <Markdown text={body} /> : <SkimLine body={s.body} />) : null}</div>

@@ -369,11 +369,27 @@
 .desk-x-turn.you { padding-left: 12px; border-left: 2px solid #364763; }
 .desk-x-turn .lbl { color: var(--side-mut); }
 .desk-x-turn.you .lbl { color: #9fb3d4; }
-.desk-x-digest { margin: 0; font-size: 18px; line-height: 1.5; color: var(--side-ink); padding-bottom: 6px; border-bottom: 1px solid var(--side-card-line); }
+.desk-x-digest { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 600; letter-spacing: -0.005em; color: var(--side-ink); padding-bottom: 10px; border-bottom: 1px solid var(--side-card-line); }
+.desk-x-digest .sc-key { font-weight: 600; }
+/* Reading sizes, largest to smallest: the digest (20), a pull sentence and the
+   lead (17.5), headings (19/17), body (16), section label (15, project colour),
+   table (15). Size says what to read first; colour stays project only. */
+.desk-x-lead > div { font-size: 17.5px; color: var(--side-ink); }
+.desk-x .md-pull { font-size: 17.5px; line-height: 1.5; color: var(--side-ink); }
+.desk-x .md-h1, .desk-x .md-h2 { font-size: 19px; }
+.desk-x .md-h3 { font-size: 17px; }
+.desk-x-sec > div { font-size: 16px; }
+.desk-x .md-table { overflow-x: auto; margin: 2px 0; }
+.desk-x .t { font-size: 15px; line-height: 1.45; }
+.desk-x .t th { font-size: 12px; white-space: nowrap; padding: 6px 18px 7px 0; }
+.desk-x .t td { padding: 9px 18px 9px 0; min-width: 12ch; }
+.desk-x .t td:first-child { min-width: 0; width: 1%; white-space: nowrap; font-weight: 600; color: var(--side-ink); }
+.desk-x .t td:last-child, .desk-x .t th:last-child { padding-right: 0; }
 /* The excerpt grid: section titles in the margin, body beside. */
 .desk-x-doc { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 22px; row-gap: 0; }
 .desk-x-lead { grid-column: 1 / -1; padding-bottom: 10px; }
-.desk-x-lbl { padding: 11px 0 10px; border-top: 1px solid var(--side-line); font-size: 16.5px; line-height: 1.5; font-weight: 600; color: var(--proj-key); }
+.desk-x-lbl { padding: 12px 0 10px; border-top: 1px solid var(--side-line); font-size: 15px; line-height: 1.45; font-weight: 600; color: var(--proj-key); overflow-wrap: anywhere; }
+.desk-x-lbl code { font-size: .9em; color: var(--proj-key); background: rgba(255,255,255,.06); }
 .desk-x-sec { padding: 11px 0 10px; border-top: 1px solid var(--side-line); min-width: 0; }
 .desk-x-sec:empty { padding: 0; }
 .desk-x-lbl button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

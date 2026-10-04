@@ -5,7 +5,7 @@
 // are the one bright layer, in violet. Nothing else is emphasised.
 import { Fragment } from "react";
 
-const ANCHOR = /(\b(?:[a-z-]+#|#)\d{2,6}\b|\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b|\b0\d{2}\b|\b\d{1,2}:\d{2}(?:\s?[AP]M)?\b|\b[\w./-]+\.(?:tsx?|jsx?|css|md|json|sql|py|sh|yml|yaml|html|png)\b|`[^`]+`|"[^"]{2,60}"|'[^']{2,60}'|\b(?:PR|issue|ticket|commit)\s+#?\d+\b|\b[0-9a-f]{7,10}\b)/g;
+const ANCHOR = /(\b(?:[a-z-]+#|#)\d{2,6}\b|\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b|\b0\d{2}\b|\b\d{1,2}:\d{2}(?:\s?[AP]M)?\b|\b[\w./-]+\.(?:tsx?|jsx?|css|md|json|sql|py|sh|yml|yaml|html|png)\b|`[^`]+`|"[^"]{2,60}"|(?<![A-Za-z])'[^']{2,60}'(?![A-Za-z])|\b(?:PR|issue|ticket|commit)\s+#?\d+\b|\b[0-9a-f]{7,10}\b)/g;
 
 // Writers mark the two or three phrases that carry a paragraph's meaning with
 // **bold**. Those become the brightest thing in the block; anchors and names
@@ -15,7 +15,7 @@ export function Scannable({ text, plain = false }: { text: string; plain?: boole
   if (plain) return <ScannablePlain text={text.replace(/\*\*/g, "")} />;
   if (text.includes("**")) {
     const segs = text.split(/\*\*([^*]+)\*\*/g);
-    return <>{segs.map((seg, i) => i % 2 === 1 ? <mark key={i} className="sc-key">{seg}</mark> : <ScannablePlain key={i} text={seg} />)}</>;
+    return <>{segs.map((seg, i) => i % 2 === 1 ? <mark key={i} className="sc-key">{seg.replace(/`/g, "")}</mark> : <ScannablePlain key={i} text={seg} />)}</>;
   }
   return <ScannablePlain text={text} />;
 }
@@ -27,7 +27,7 @@ function ScannablePlain({ text }: { text: string }) {
   const pieces = rest.split(ANCHOR);
   for (let i = 0; i < pieces.length; i++) {
     const p = pieces[i]; if (!p) continue;
-    if (i % 2 === 1) { parts.push(<span key={k++} className="sc-anchor">{p}</span>); continue; }
+    if (i % 2 === 1) { parts.push(<span key={k++} className="sc-anchor">{p.startsWith("`") && p.endsWith("`") ? p.slice(1, -1) : p}</span>); continue; }
     parts.push(<Fragment key={k++}>{p}</Fragment>);
   }
   return <>{parts}</>;

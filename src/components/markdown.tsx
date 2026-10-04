@@ -18,7 +18,7 @@ function inline(s: string, key = 0, tier: Tier = "term"): ReactNode[] {
     if (m.index > last) out.push(s.slice(last, m.index));
     const k = `${key}-${i++}`;
     if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
-    else if (m[2]) out.push(<b key={k} className={`${tier === "title" && m.index === 0 ? "md-key" : "md-term"} font-semibold text-ink`}>{m[2].slice(2, -2)}</b>);
+    else if (m[2]) out.push(<b key={k} className={`${tier === "title" && m.index === 0 ? "md-key" : "md-term"} font-semibold text-ink`}>{m[2].slice(2, -2).split(/(`[^`]+`)/).map((x, j) => x.startsWith("`") && x.endsWith("`") && x.length > 1 ? <code key={j}>{x.slice(1, -1)}</code> : x)}</b>);
     else if (m[3]) out.push(<i key={k}>{m[3].slice(1, -1)}</i>);
     else if (m[4]) { const label = m[4].slice(1, m[4].indexOf("]")); out.push(<a key={k} href={m[5]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{label}</a>); }
     else if (m[6]) out.push(<a key={k} href={m[6]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{m[6]}</a>);
@@ -48,14 +48,14 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     }
     // heading
     const h = l.match(/^\s*(#{1,6})\s+(.*)$/);
-    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`md-h ${lvl <= 2 ? "text-[17px]" : "text-[16px]"} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
+    if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`md-h md-h${Math.min(lvl, 3)} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }
     // table
     if (isTableRow(l) && i + 1 < lines.length && isSep(lines[i + 1])) {
       const cells = (r: string) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const head = cells(l); i += 2;
       const rows: string[][] = [];
       while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
-      blocks.push(<table key={k++} className="t text-[15.5px]"><thead><tr>{head.map((c, j) => <th key={j}>{inline(c, k)}</th>)}</tr></thead><tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, k * 100 + ri)}</td>)}</tr>)}</tbody></table>);
+      blocks.push(<div key={k++} className="md-table"><table className="t"><thead><tr>{head.map((c, j) => <th key={j}>{inline(c, k)}</th>)}</tr></thead><tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, k * 100 + ri)}</td>)}</tr>)}</tbody></table></div>);
       continue;
     }
     // lists
@@ -73,7 +73,9 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     // paragraph: consecutive non-blank, non-special lines
     const buf: string[] = [];
     while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
-    blocks.push(<p key={k++} className="m-0">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j, j === 0 ? "title" : "term")}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
+    // A paragraph that opens on a bold sentence is the writer's point: one size up.
+    const pull = /^\*\*[^*]{36,}\*\*/.test(buf[0] ?? "");
+    blocks.push(<p key={k++} className={`m-0 ${pull ? "md-pull" : ""}`}>{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j, j === 0 ? "title" : "term")}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
   }
   return <div className={`flex flex-col gap-2.5 text-[16.5px] leading-relaxed text-text ${className}`}>{blocks}</div>;
 }
