@@ -1,11 +1,25 @@
 import { NextResponse } from "next/server";
 import { createProject, findProject, getTicket, logEvent, now, runningSegment, saveTicket } from "@/lib/store";
-import { commitsSince, gitInfo, usageBetween } from "@/lib/harvest";
+import { commitsSince, gitInfo, transcriptTurns, usageBetween } from "@/lib/harvest";
+import { attachImages } from "@/lib/attachments";
+import type { Ticket } from "@/lib/types";
 import fs from "node:fs";
 import { addChange, harvestRepo, resolveFlags } from "@/lib/repo";
 export const dynamic = "force-dynamic";
 
-// POST { action: "stop" | "close" | "reopen" | "move", project?: string }
+// The full turn behind a starred line, read from the ticket's transcripts. The
+// desk only holds one-line previews, so the copy kept on star comes from here.
+function findTurn(t: Ticket, turnId: string) {
+  const prevEnd = (s: { started_at: string }) => t.segments.filter((x) => x.ended_at && x.ended_at <= s.started_at).map((x) => x.ended_at!).sort().at(-1) ?? null;
+  for (const s of t.segments) {
+    if (!s.session_ref || !fs.existsSync(s.session_ref)) continue;
+    const u = transcriptTurns(s.session_ref, s.started_at, s.ended_at, prevEnd(s)).find((x) => x.id === turnId);
+    if (u) return attachImages(t, [u])[0];
+  }
+  return null;
+}
+
+// POST { action: "stop" | "close" | "reopen" | "move" | "save", project?: string, turn_id?: string }
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const t = getTicket(id);
@@ -32,6 +46,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     case "resolve": t.waiting_on = t.waiting_on.filter((w) => w !== body.item); break;
     case "resolve_flag": resolveFlags(t, [body.id], "manual"); break;
     case "sync": harvestRepo(t, seg); break;
+    // Star or unstar one line. The body carries the copy to keep; unstarring needs only the id.
+    case "save": {
+      const list = t.saved ?? [];
+      const i = list.findIndex((x) => x.turn_id === body.turn_id);
+      if (i >= 0) list.splice(i, 1);
+      else {
+        const u = body.turn_id ? findTurn(t, String(body.turn_id)) : null;
+        if (!u) return NextResponse.json({ error: "turn not found in this ticket's transcripts" }, { status: 404 });
+        list.push({ turn_id: u.id, role: u.role === "user" ? "you" : "claude", ts: u.ts, text: u.text, ...(u.images?.length ? { images: u.images } : {}), saved_at: now() });
+      }
+      t.saved = list; break;
+    }
     default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
   }
   saveTicket(t);

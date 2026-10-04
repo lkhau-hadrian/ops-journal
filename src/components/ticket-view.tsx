@@ -33,6 +33,8 @@ export function TicketView({ id }: { id: string }) {
   const [thread, setThread] = useState(false);
   const [sel, setSel] = useState<string | null>(null); // turn open in full under the story
   const [skim, setSkim] = useSkim();
+  const saved = new Set((t?.saved ?? []).map((x) => x.turn_id));
+  const onSave = (turnId: string) => { if (t) act(t.id, "save", { turn_id: turnId }); };
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
@@ -70,9 +72,9 @@ export function TicketView({ id }: { id: string }) {
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
                 <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
                   <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} skim={skim} compact={!!sel} /></div>
-                  {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} onSelect={setSel} onClose={() => setSel(null)} />}
+                  {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} saved={saved} onSave={onSave} onSelect={setSel} onClose={() => setSel(null)} />}
                 </div>
-                <DeskLastSaid ticketId={t.id} sel={sel} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
+                <DeskLastSaid ticketId={t.id} sel={sel} saved={saved} onSave={onSave} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
         </div>
       </div>}

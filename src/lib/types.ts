@@ -72,6 +72,15 @@ export type JournalEntry = {
   files_touched?: string[]; // repo-relative paths seen in the transcript this window (facts)
 };
 
+export type Saved = {
+  turn_id: string; // the transcript turn id (u_<ts> / a_<msg id>), stable across reloads
+  role: "you" | "claude";
+  ts: string; // when it was said
+  text: string; // the full text at the time it was starred
+  images?: string[]; // artifact file names, for a message that carried screenshots
+  saved_at: string;
+};
+
 export type Artifact = {
   id: string;
   kind: "screenshot" | "file" | "link" | "note";
@@ -146,6 +155,10 @@ export type Ticket = {
   // review). Written by the start skill as a draft and finalised by close; the
   // heartbeat never touches it, so it reads as a finished story, not a feed.
   star: Star | null;
+  // Lines starred on the desk, yours or Claude's, kept as a copy so they survive
+  // a moved or pruned transcript. Order is the order they were starred; the
+  // Saved view and the digest read them from here.
+  saved?: Saved[];
   created_at: string;
   closed_at: string | null;
   last_heartbeat_at: string | null;

@@ -12,12 +12,13 @@ import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
 import { Scannable } from "./scannable";
 import { Files, oneLine, stripImg } from "./stream";
+import { StarButton } from "./desk";
 import { firstSentence, marks } from "./desk";
 
 type Seg = { id: string; started_at: string; ended_at: string | null; git_branch: string | null; turns: Turn[] };
 type Said = { turn: Turn; seg: Seg };
 
-export function TurnPanel({ ticketId, sel, skim, onSelect, onClose }: { ticketId: string; sel: string; skim: boolean; onSelect: (id: string) => void; onClose: () => void }) {
+export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClose }: { ticketId: string; sel: string; skim: boolean; saved: Set<string>; onSave: (turnId: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
   const [segs, setSegs] = useState<Seg[] | null>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [sel]);
@@ -43,6 +44,7 @@ export function TurnPanel({ ticketId, sel, skim, onSelect, onClose }: { ticketId
         <span className="lbl">{who || "Said"}</span>
         {cur && <span className="mono desk-x-when">{fmtDate(cur.turn.ts)} {fmtTime(cur.turn.ts)}{i === said.length - 1 ? " · latest" : ` · ${said.length - 1 - i} before latest`}</span>}
         {!cur && segs && <span className="mono desk-x-when">not in this ticket&apos;s sessions</span>}
+        {cur && <StarButton on={saved.has(cur.turn.id)} onToggle={() => onSave(cur.turn.id)} className="bar" />}
         <span className="desk-x-nav">
           <button onClick={() => prev && onSelect(prev.turn.id)} disabled={!prev} aria-label="previous bubble" title="previous (←)">◂</button>
           <button onClick={() => next && onSelect(next.turn.id)} disabled={!next} aria-label="next bubble" title="next (→)">▸</button>

@@ -321,6 +321,13 @@
 .desk-ln.claude:hover { background: var(--side-card); }
 .desk-ln.claude.on { border-left-color: var(--proj); background: color-mix(in oklab, var(--proj) 12%, var(--side)); }
 .desk-ln.you.on { background: var(--side-card); }
+/* Star: hidden until you hover a line, always shown once saved, in the project colour. */
+.desk-star { flex-shrink: 0; width: 16px; text-align: center; font-size: 14px; line-height: 1; color: var(--side-mut); cursor: pointer; opacity: 0; transition: opacity .12s; align-self: baseline; }
+.desk-ln:hover .desk-star, .desk-ln:focus-within .desk-star, .desk-star:focus-visible { opacity: .9; }
+.desk-star:hover { color: var(--side-ink); }
+.desk-star.on { opacity: 1; color: var(--proj-key); }
+.desk-star.bar { opacity: 1; width: auto; padding: 0 4px; font-size: 17px; }
+.desk-ln.saved.claude { border-left-color: color-mix(in oklab, var(--proj) 55%, var(--side-card-line)); }
 .desk-row { display: flex; flex-direction: column; }
 .desk-row.you { align-items: flex-end; margin-top: 8px; }   /* a new exchange starts with you */
 .desk-row.claude { align-items: flex-start; }

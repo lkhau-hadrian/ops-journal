@@ -189,7 +189,8 @@ function DeskFacts({ t }: { t: Ticket }) {
 // app. A divider names the day. Your message is a quiet grey line with its time;
 // Claude's reply under it is its key phrase in the project's colour, set in
 // behind a thin rule. Tap a reply to open that turn in full in the middle panel;
-// the open one is marked with the project colour. Nothing is cut off.
+// the open one is marked with the project colour. Nothing is cut off. A ☆ on
+// any line, yours or Claude's, saves it to the ticket; saved lines keep a ★.
 type Said = { id: string; ts: string; role: "you" | "claude"; text: string };
 const keyOf = (s: string) => s.match(/\*\*([^*]+)\*\*/)?.[1] ?? firstSentence(s.replace(/\*\*/g, ""));
 const dayLabel = (ts: string) => {
@@ -199,7 +200,12 @@ const dayLabel = (ts: string) => {
   return d.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
 };
 
-export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticketId: string; sel: string | null; onSelect: (id: string) => void; onOpenThread: () => void }) {
+// One star, shared by the strip and the reply panel. Stops the click so starring never opens the line.
+export function StarButton({ on, onToggle, className = "" }: { on: boolean; onToggle: () => void; className?: string }) {
+  return <span role="button" tabIndex={0} aria-pressed={on} aria-label={on ? "Unsave" : "Save"} title={on ? "Saved · click to unsave" : "Save this"} onClick={(e) => { e.stopPropagation(); e.preventDefault(); onToggle(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); onToggle(); } }} className={`desk-star ${on ? "on" : ""} ${className}`}>{on ? "★" : "☆"}</span>;
+}
+
+export function DeskLastSaid({ ticketId, sel, saved, onSave, onSelect, onOpenThread }: { ticketId: string; sel: string | null; saved: Set<string>; onSave: (turnId: string) => void; onSelect: (id: string) => void; onOpenThread: () => void }) {
   const [lines, setLines] = useState<Said[] | null>(null);
   const [noTranscript, setNoTranscript] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
@@ -217,8 +223,8 @@ export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticket
           <Fragment key={l.id}>
             {newDay && <div className="mono desk-day">{day}</div>}
             {l.role === "you"
-              ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span></button>
-              : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span></button>}
+              ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>
+              : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>}
           </Fragment>); })}
       </div>
     </div>
