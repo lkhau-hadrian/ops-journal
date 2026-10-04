@@ -205,16 +205,52 @@ export function StarButton({ on, onToggle, className = "" }: { on: boolean; onTo
   return <span role="button" tabIndex={0} aria-pressed={on} aria-label={on ? "Unsave" : "Save"} title={on ? "Saved · click to unsave" : "Save this"} onClick={(e) => { e.stopPropagation(); e.preventDefault(); onToggle(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); onToggle(); } }} className={`desk-star ${on ? "on" : ""} ${className}`}>{on ? "★" : "☆"}</span>;
 }
 
-export function DeskLastSaid({ ticketId, sel, saved, onSave, onSelect, onOpenThread }: { ticketId: string; sel: string | null; saved: Set<string>; onSave: (turnId: string) => void; onSelect: (id: string) => void; onOpenThread: () => void }) {
+// Saved: only the starred lines, in the order you set (the order the digest will
+// follow). Drag a row by its handle to move it; ★ unsaves. Each row shows the
+// line as the strip does, with its day and time, and opens in the middle panel.
+function SavedList({ items, sel, onSave, onSelect, onOrder }: { items: SavedLine[]; sel: string | null; onSave: (turnId: string) => void; onSelect: (id: string) => void; onOrder: (ids: string[]) => void }) {
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const drop = (target: string) => {
+    if (!drag || drag === target) return;
+    const ids = items.map((x) => x.turn_id).filter((id) => id !== drag);
+    ids.splice(ids.indexOf(target), 0, drag); onOrder(ids);
+  };
+  if (!items.length) return <span className="text-[15px] text-side-mut">Nothing saved yet. Hover a line and click ☆ to save it here.</span>;
+  return <>{items.map((x, i) => (
+    <div key={x.turn_id} draggable onDragStart={(e) => { setDrag(x.turn_id); e.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => { setDrag(null); setOver(null); }} onDragOver={(e) => { e.preventDefault(); setOver(x.turn_id); }} onDrop={(e) => { e.preventDefault(); drop(x.turn_id); setDrag(null); setOver(null); }} className={`desk-sv ${x.role} ${sel === x.turn_id ? "on" : ""} ${over === x.turn_id && drag !== x.turn_id ? "over" : ""} ${drag === x.turn_id ? "dragging" : ""}`}>
+      <span className="mono desk-sv-n" title="Drag to reorder">{i + 1}</span>
+      <button onClick={() => onSelect(x.turn_id)} className="desk-sv-body">
+        <span className="mono desk-sv-when">{x.role === "you" ? "You" : "Claude"} · {dayLabel(x.ts)} {fmtTime(x.ts)}{x.images?.length ? ` · ${x.images.length} screenshot${x.images.length === 1 ? "" : "s"}` : ""}</span>
+        <span className={`desk-sv-x ${x.role === "claude" && /\*\*/.test(x.text.split(/\n\s*\n/)[0]) ? "key" : ""}`}><Scannable text={openingOf(x)} plain={x.role === "you"} /></span>
+      </button>
+      <StarButton on onToggle={() => onSave(x.turn_id)} />
+    </div>))}</>;
+}
+type SavedLine = { turn_id: string; role: "you" | "claude"; ts: string; text: string; images?: string[] };
+// The line a saved row shows: the reply's opening paragraph, as the thread would
+// show it (its key phrase if it has one), never a section title from further down.
+const openingOf = (x: SavedLine) => {
+  const para = x.text.replace(/\[Image #\d+\]\s*/g, "").split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^#{1,6}\s/.test(p) && !/^\*\*[^*]{1,40}:?\*\*:?\s*$/.test(p)) ?? x.text;
+  const line = para.split("\n")[0];
+  return x.role === "you" ? firstSentence(line.replace(/\*\*/g, "")) : (/\*\*/.test(line) ? `**${keyOf(line)}**` : firstSentence(line));
+};
+
+export function DeskLastSaid({ ticketId, sel, saved, savedItems, onSave, onOrder, onSelect, onOpenThread }: { ticketId: string; sel: string | null; saved: Set<string>; savedItems: SavedLine[]; onSave: (turnId: string) => void; onOrder: (ids: string[]) => void; onSelect: (id: string) => void; onOpenThread: () => void }) {
+  const [view, setView] = useState<"all" | "saved">("all");
   const [lines, setLines] = useState<Said[] | null>(null);
   const [noTranscript, setNoTranscript] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
   useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=24`, { cache: "no-store" }); if (r.ok && on) { const j = await r.json(); setLines(j.lines); setNoTranscript(!!j.noTranscript); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
   // Newest at the bottom: open scrolled to the end.
-  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines]);
+  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines, view]);
   return (
     <div className="desk-said">
-      <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[15px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
+      <div className="desk-said-h">
+        <div className="seg desk-said-seg" role="group" aria-label="Which lines"><button onClick={() => setView("all")} className={view === "all" ? "on" : ""} aria-pressed={view === "all"}>Last said</button><button onClick={() => setView("saved")} className={view === "saved" ? "on" : ""} aria-pressed={view === "saved"}>★ Saved <span className="mono">{savedItems.length}</span></button></div>
+        <button onClick={onOpenThread} className="mono text-[14px] text-side-mut hover:text-side-ink">full thread ▸</button>
+      </div>
+      {view === "saved" ? <div className="desk-said-feed saved"><SavedList items={savedItems} sel={sel} onSave={onSave} onSelect={onSelect} onOrder={onOrder} /></div> :
       <div ref={feed} className="desk-said-feed">
         {lines === null && <span className="text-[16px] text-side-mut">reading…</span>}
         {lines && lines.length === 0 && !noTranscript && <span className="text-[16px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
@@ -226,7 +262,7 @@ export function DeskLastSaid({ ticketId, sel, saved, onSave, onSelect, onOpenThr
               ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>
               : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>}
           </Fragment>); })}
-      </div>
+      </div>}
     </div>
   );
 }

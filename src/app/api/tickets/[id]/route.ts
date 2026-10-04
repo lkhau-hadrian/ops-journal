@@ -58,6 +58,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
       t.saved = list; break;
     }
+    // Reorder saved lines: the body lists turn ids in the new order. Ids not named keep their place at the end.
+    case "save_order": {
+      const ids: string[] = Array.isArray(body.order) ? body.order.map(String) : [];
+      const list = t.saved ?? []; const by = new Map(list.map((x) => [x.turn_id, x]));
+      t.saved = [...ids.flatMap((id) => by.get(id) ?? []), ...list.filter((x) => !ids.includes(x.turn_id))]; break;
+    }
     default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
   }
   saveTicket(t);

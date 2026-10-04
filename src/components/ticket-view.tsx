@@ -35,6 +35,7 @@ export function TicketView({ id }: { id: string }) {
   const [skim, setSkim] = useSkim();
   const saved = new Set((t?.saved ?? []).map((x) => x.turn_id));
   const onSave = (turnId: string) => { if (t) act(t.id, "save", { turn_id: turnId }); };
+  const onOrder = (ids: string[]) => { if (t) act(t.id, "save_order", { order: ids }); };
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
@@ -74,7 +75,7 @@ export function TicketView({ id }: { id: string }) {
                   <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} skim={skim} compact={!!sel} /></div>
                   {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} saved={saved} onSave={onSave} onSelect={setSel} onClose={() => setSel(null)} />}
                 </div>
-                <DeskLastSaid ticketId={t.id} sel={sel} saved={saved} onSave={onSave} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
+                <DeskLastSaid ticketId={t.id} sel={sel} saved={saved} savedItems={t.saved ?? []} onSave={onSave} onOrder={onOrder} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
         </div>
       </div>}
