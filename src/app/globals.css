@@ -768,3 +768,30 @@ main:has(> .desk-page) { background: var(--side); }
 .ml-cell-x .md-h { font-size: 19px; }
 .ml-cell-x b, .ml-cell-x strong, .ml-cell-x .md-term { color: var(--proj-key) !important; }
 .ml-cell-x .text-ink { color: inherit; }
+
+/* Dropping a screenshot. Between entries: a line in the project colour, with a
+   diamond on the timeline, where it will become its own cell. On one of your
+   cells: the cell takes a project-colour edge. */
+.ml-drop-line { position: relative; display: block; height: 2px; margin: -14px 0 12px 66px; background: var(--proj-key); box-shadow: 0 0 10px color-mix(in oklab, var(--proj) 60%, transparent); animation: ml-drop-in .12s ease-out; pointer-events: none; }
+.ml-drop-line::before { content: ""; position: absolute; left: -26px; top: -4px; width: 9px; height: 9px; transform: rotate(45deg); background: var(--proj-key); }
+@keyframes ml-drop-in { from { opacity: 0; transform: scaleX(.6); transform-origin: left; } }
+.ml-cell.drop { border-color: var(--proj-key); background: color-mix(in oklab, var(--proj) 10%, var(--side-card)); }
+
+/* A file in a note: a chip with its type, name and size; it opens or downloads
+   the file, which lives with the ticket's other files. */
+.md-file { display: inline-flex; align-self: flex-start; align-items: center; gap: 10px; width: fit-content; max-width: 100%; padding: 8px 12px; border: 1px solid var(--side-card-line); background: var(--side); color: var(--side-ink); text-decoration: none; }
+.md-file:hover { border-color: var(--proj-key); }
+.md-file-ext { flex-shrink: 0; min-width: 36px; padding: 2px 6px; font-size: 11px; font-weight: 600; text-align: center; color: #fff; background: var(--proj); }
+.md-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.md-file-size { flex-shrink: 0; font-size: 12px; color: var(--side-mut); }
+
+/* An entry's handle, left of its number on hover or under the selector: ⠿ to
+   drag it, ✕ to remove it. An entry being dragged dims where it was. */
+.ml-entry { position: relative; }
+.ml-grip { position: absolute; left: -26px; top: 0; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .12s; }
+.ml-entry:hover .ml-grip, .ml-entry:has([data-pad-on]) .ml-grip { opacity: 1; }
+.ml-grip-drag, .ml-grip-x { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--side-mut); background: transparent; border: 1px solid transparent; cursor: grab; }
+.ml-grip-x { cursor: pointer; font-size: 11px; }
+.ml-grip-drag:hover { color: var(--side-ink); border-color: var(--side-card-line); }
+.ml-grip-x:hover { color: #fff; background: var(--proj); border-color: var(--proj); }
+.ml-entry.moving { opacity: .35; }

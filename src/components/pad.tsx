@@ -20,7 +20,7 @@
 // on picking: OK picks parts of replies, Note saves them all as one entry.
 // On a notes page, Note ↑ / Note ↓ add a cell of your own above or below the
 // entry the frame is on, at the same level (it takes that number, the rest
-// move down); OK on a cell opens it for typing.
+// move down); OK on a cell opens it for typing; Delete removes the entry.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -326,6 +326,17 @@ export function Pad() {
         const cur0 = current();
         const at = Number(cur0?.closest(".ml-entry")?.querySelector(".ml-n")?.textContent) || 0;
         dispatchEvent(new CustomEvent("pad:cell", { detail: { at, where: k === "cell_above" ? "above" : "below", press: pressId } }));
+        return;
+      }
+      // Delete: on a notes page, remove the entry the selector is on (a piece or
+      // your own note), then stand on the one that takes its place.
+      if (k === "delete") {
+        if (previewOpen.current || !/^\/ticket\/[^/]+\/notes\/?$/.test(location.pathname)) return;
+        if (document.querySelector(".ml-cell.editing")) return; // typing in a note: never delete under it
+        const entry = current()?.closest(".ml-entry"); const at = Number(entry?.querySelector(".ml-n")?.textContent) || 0; if (!at) return;
+        const card = entry!.querySelector(".note-card, .ml-cell"); if (card) flash(card);
+        dispatchEvent(new CustomEvent("notes:delete", { detail: { at, press: pressId } }));
+        setTimeout(() => { const es = [...document.querySelectorAll(".ml-log > .ml-entry")]; const next = es[Math.min(at, es.length) - 1]?.querySelector(".note-card, .ml-cell"); if (next) markEl(next); }, 450);
         return;
       }
       // Multi: picking on or off. Only on a ticket, where there are replies to pick from.
