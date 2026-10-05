@@ -174,6 +174,8 @@ export type Ticket = {
   // Each noted piece is "> where · when" with a hidden trail on the next line,
   // <!--trail {...}-->, holding a NoteTrail: the breadcrumb back to the goal.
   notes?: { text: string; updated_at: string };
+  // Entries removed from the notes, newest last (at most 50), to restore by hand.
+  notes_trash?: { text: string; removed_at: string }[];
   created_at: string;
   closed_at: string | null;
   last_heartbeat_at: string | null;

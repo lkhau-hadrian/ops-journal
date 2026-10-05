@@ -2,8 +2,8 @@
 // Tiny markdown renderer for transcript text in the detail panel. Client-safe,
 // no dependency. Handles what Claude Code replies actually use: headings,
 // paragraphs, bullet and numbered lists, fenced code, tables, bold, italic,
-// inline code, links, and images on their own line from this app's artifact
-// route (pasted screenshots). Anything else falls through as text. Console styling.
+// inline code, links, and images or files on their own line from this app's
+// artifact route (pasted screenshots, dropped documents). Anything else falls through as text. Console styling.
 import { Fragment, type ReactNode } from "react";
 
 // Two tiers of bold. A bold run that opens a paragraph is a title for what
@@ -43,6 +43,9 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     // A local screenshot from this app's own route; next/image adds nothing here.
     // eslint-disable-next-line @next/next/no-img-element
     if (img) { blocks.push(<img key={k++} src={img[2]} alt={img[1]} className="md-img" />); i++; continue; }
+    // a file on its own line: [📎 name · size](/api/artifact/<ticket>/<file>), shown as a chip that opens it
+    const file = l.trim().match(/^\[📎 ([^\]]+)\]\((\/api\/artifact\/[^)\s]+)\)$/);
+    if (file) { const [name, size] = file[1].split(" · "); const ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "file").toUpperCase(); blocks.push(<a key={k++} href={file[2]} target="_blank" rel="noreferrer" className="md-file" title={`Open ${name}`}><span className="mono md-file-ext">{ext}</span><span className="md-file-name">{name}</span>{size && <span className="mono md-file-size">{size}</span>}</a>); i++; continue; }
     // fenced code
     const fence = l.match(/^\s*```(\w*)/);
     if (fence) {
