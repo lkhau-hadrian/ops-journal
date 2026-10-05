@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProject, findProject, getTicket, logEvent, now, runningSegment, saveTicket } from "@/lib/store";
 import { claim } from "@/lib/pad";
+import { NOTE_ACTIONS, applyNoteAction } from "@/lib/note-doc";
 import { titleNotes } from "@/lib/note-titles";
 import { commitsSince, gitInfo, transcriptTurns, usageBetween } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
@@ -11,19 +12,6 @@ export const dynamic = "force-dynamic";
 
 // The full turn behind a starred line, read from the ticket's transcripts. The
 // desk only holds one-line previews, so the copy kept on star comes from here.
-// The numbered entries in the notes, in order, as the notes page counts them: a
-// piece runs from its "> " line to <!--/piece-->, a cell from <!--cell to <!--/cell-->.
-function noteEntries(lines: string[]) {
-  const es: { start: number; end: number }[] = []; let open: { start: number; kind: "piece" | "cell" } | null = null;
-  lines.forEach((l, i) => {
-    const x = l.trim();
-    if (!open && /^<!--cell \S+-->$/.test(x)) open = { start: i, kind: "cell" };
-    else if (!open && /^> /.test(l)) open = { start: i, kind: "piece" };
-    else if (open && ((open.kind === "piece" && x === "<!--/piece-->") || (open.kind === "cell" && x === "<!--/cell-->"))) { es.push({ start: open.start, end: i }); open = null; }
-  });
-  return es;
-}
-const tidy = (x: string) => x.replace(/\n{3,}/g, "\n\n").trim() + "\n";
 
 // The trail behind a reply: the reply itself and the prompt you sent before it,
 // read from the ticket's transcripts. A reply with no prompt in the window keeps
@@ -70,6 +58,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${reason === "close" ? "closed" : "stopped"} from app · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
     logEvent({ ts: seg.ended_at, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, via: "app" } });
   };
+  // Edits to the notes document, shared with the standup (lib/note-doc.ts).
+  if (NOTE_ACTIONS.has(body.action)) {
+    const r = applyNoteAction(t.notes, t.notes_trash, body, now(), claim);
+    if (r.dup) return NextResponse.json({ ok: true, dup: true });
+    if (r.error) return NextResponse.json({ error: r.error }, { status: r.status ?? 400 });
+    if (r.notes) t.notes = r.notes; if (r.trash) t.notes_trash = r.trash;
+    saveTicket(t);
+    return NextResponse.json({ ok: true, ticket: t, notes: t.notes, cell: r.cell });
+  }
   switch (body.action) {
     case "stop": finalize("app"); break;
     case "close": finalize("close"); t.status = "closed"; t.closed_at = now(); logEvent({ ts: t.closed_at, type: "ticket.close", ticket_id: t.id }); break;
@@ -113,74 +110,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       t.notes = { text: `${prev}${prev ? "\n\n" : ""}${head === ">" ? "> Noted" : head}\n<!--trail ${JSON.stringify(trail).replace(/--/g, "\\u002d\\u002d")}-->\n\n${piece}\n<!--/piece-->\n`, updated_at: now() }; break;
     }
     // The notes page saves what you typed, whole.
-    case "note_set": t.notes = { text: String(body.text ?? ""), updated_at: now() }; break;
-    // A cell of your own, empty, at the same level as the pieces: above or below
-    // entry number `at` (1-based, counting pieces and cells alike), so it takes
-    // that number and everything after moves down one. Once per deck press.
-    case "note_cell": {
-      if (body.press && !claim(String(body.press))) return NextResponse.json({ ok: true, dup: true });
-      const cid = `c_${Date.now().toString(36)}`;
-      // A cell can start with text: a screenshot dropped between entries arrives as its markdown.
-      const start = String(body.text ?? "").replace(/<!--\/?(cell|piece)[^>]*-->/g, "").trim();
-      const block = ["<!--cell " + cid + "-->", start, "<!--/cell-->"];
-      const lines = (t.notes?.text ?? "").split("\n");
-      const entries = noteEntries(lines);
-      const at = Math.max(0, Math.min(entries.length, Number(body.at) || 0)); const e = at ? entries[at - 1] : null;
-      if (!e) lines.push("", ...block);
-      else if (body.where === "above") lines.splice(e.start, 0, ...block, "");
-      else lines.splice(e.end + 1, 0, "", ...block);
-      t.notes = { text: lines.join("\n"), updated_at: now() };
-      saveTicket(t);
-      return NextResponse.json({ ok: true, cell: cid, ticket: t });
-    }
-    // Remove entry `at` (a piece or a cell), once per press. A copy goes to the
-    // ticket's notes trash, so a removal can be undone by hand.
-    case "note_entry_delete": {
-      if (body.press && !claim(String(body.press))) return NextResponse.json({ ok: true, dup: true });
-      const lines = (t.notes?.text ?? "").split("\n"); const e = noteEntries(lines)[(Number(body.at) || 0) - 1];
-      if (!e) return NextResponse.json({ error: "no such entry" }, { status: 404 });
-      const block = lines.slice(e.start, e.end + 1).join("\n");
-      lines.splice(e.start, e.end - e.start + 1);
-      t.notes = { text: tidy(lines.join("\n")), updated_at: now() };
-      t.notes_trash = [...(t.notes_trash ?? []), { text: block, removed_at: now() }].slice(-50);
-      break;
-    }
-    // Replace the text of entry `at` (a piece or one of your notes) with what you
-    // edited in the preview. A piece keeps its source line and trail; only the
-    // body between them and its end marker changes.
-    case "note_entry_set": {
-      const lines = (t.notes?.text ?? "").split("\n"); const e = noteEntries(lines)[(Number(body.at) || 0) - 1];
-      if (!e) return NextResponse.json({ error: "no such entry" }, { status: 404 });
-      const v = String(body.text ?? "").replace(/<!--\/?(cell|piece|trail)[^>]*-->/g, "").replace(/^> /gm, ">\u200b ").trim();
-      const isCell = /^<!--cell /.test(lines[e.start].trim());
-      const head = isCell ? 1 : (/^<!--trail /.test((lines[e.start + 1] ?? "").trim()) ? 2 : 1);
-      lines.splice(e.start + head, e.end - (e.start + head), ...(isCell ? [v] : ["", v]));
-      t.notes = { text: tidy(lines.join("\n")), updated_at: now() };
-      break;
-    }
-    // Move entry `from` to just below entry `to` (0 = the top), counted before the move.
-    case "note_entry_move": {
-      const lines = (t.notes?.text ?? "").split("\n"); const from = Number(body.from) || 0, to = Number(body.to);
-      const e = noteEntries(lines)[from - 1];
-      if (!e || !Number.isInteger(to) || to < 0) return NextResponse.json({ error: "bad move" }, { status: 400 });
-      if (to === from || to === from - 1) break;
-      const block = lines.slice(e.start, e.end + 1);
-      lines.splice(e.start, e.end - e.start + 1);
-      const rest = noteEntries(lines); const below = to > from ? to - 1 : to;
-      if (below <= 0) lines.splice(rest[0]?.start ?? 0, 0, ...block, "");
-      else { const after = rest[Math.min(below, rest.length) - 1]; lines.splice(after.end + 1, 0, "", ...block); }
-      t.notes = { text: tidy(lines.join("\n")), updated_at: now() };
-      break;
-    }
-    // The text of one of your cells, replaced in place. Only that cell changes,
-    // so two open windows can't save over each other's notes.
-    case "note_cell_set": {
-      const cid = String(body.cell ?? ""); if (!/^c_[a-z0-9]+$/.test(cid)) return NextResponse.json({ error: "bad cell" }, { status: 400 });
-      const v = String(body.text ?? "").replace(/<!--\/?cell[^>]*-->/g, "");
-      const text = t.notes?.text ?? ""; const re = new RegExp(`(<!--cell ${cid}-->\\n)[\\s\\S]*?\\n?(<!--/cell-->)`);
-      if (!re.test(text)) return NextResponse.json({ error: "cell not found" }, { status: 404 });
-      t.notes = { text: text.replace(re, (_m, a, b) => `${a}${v}\n${b}`), updated_at: now() }; break;
-    }
     // Title any pieces still without one (pieces noted before titles existed).
     case "note_titles": break;
     default: return NextResponse.json({ error: "unknown action" }, { status: 400 });

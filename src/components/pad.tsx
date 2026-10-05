@@ -31,7 +31,7 @@ import { usePathname, useRouter } from "next/navigation";
 // A row of a Claude reply: its digest line, a titled section, or one block of
 // the untitled part (a paragraph, a list, a table, a code block); on a notes
 // page, one noted card.
-const ROW = [".desk-x-digest", ".desk-x-row", ".desk-x-lead > div > *", ".desk-x-blocks > *", ".note-card"].map((x) => `.desk-x-turn.claude ${x}`).join(", ");
+const ROW = [".desk-x-digest", ".desk-x-row", ".desk-x-lead > div > *", ".desk-x-blocks > *", ".note-card", ".ml-cell"].map((x) => `.desk-x-turn.claude ${x}`).join(", ");
 // The parts inside a row. A part that holds another part (a cell's paragraph) gives way to it.
 const PART = "li, td, th, p, pre, blockquote";
 const PICKABLE = `.sb-nav, .sb-row, .desk-fold-h, .desk-ln, .desk-sv-body, .desk-sv-digest, [data-pad], .ml-cell, .desk-sq, ${ROW}`;
@@ -59,8 +59,9 @@ const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-r
 const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.closest("[hidden]") === null; };
 // The scrolling box an element lives in (Last said, the notes, the sidebar list,
 // the desk, the reply, the page), and whether the element is inside its view.
-const SCROLLERS = ".desk-said-feed, .notes-read, .sb-list, .desk-x-body, .pad-pv-stack, [data-pad-zone], main";
-const scrollerOf = (el: Element) => { for (let x = el.parentElement; x; x = x.parentElement) { if (x.matches(SCROLLERS) && x.scrollHeight > x.clientHeight + 1) return x; } return null; };
+const SCROLLERS = ".desk-said-feed, .notes-read, .su-body, .sb-list, .desk-x-body, .pad-pv-stack, [data-pad-zone], main";
+// The box that actually scrolls: one of those, taller than it shows, and set to scroll (not just overflowing).
+const scrollerOf = (el: Element) => { for (let x = el.parentElement; x; x = x.parentElement) { if (x.matches(SCROLLERS) && x.scrollHeight > x.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(x).overflowY)) return x; } return null; };
 const inView = (el: Element) => {
   const r = el.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return false;
   const box = scrollerOf(el)?.getBoundingClientRect(); return !box || (r.bottom > box.top + 2 && r.top < box.bottom - 2);
@@ -104,7 +105,8 @@ function previewOf(part: Element, row: Element | null): Preview {
   // an editor that opened empty over a piece could save over it.
   const md0 = src?.getAttribute("data-md");
   const hasText = !!src && (md0 !== null && md0 !== undefined) && (md0.trim() !== "" || src.matches(".ml-cell") || !(src.textContent ?? "").trim());
-  const edit = hasText && at && location.pathname.endsWith("/notes") ? { at, md: md0 ?? "" } : undefined;
+  // Editing wherever a notes document is open (a ticket's notes, the standup); the Notes page across tickets is read-only.
+  const edit = hasText && at && part.closest("[data-notes-doc]") ? { at, md: md0 ?? "" } : undefined;
   return { html, where, tag: part.tagName.toLowerCase(), key, goal, asked, edit };
 }
 
@@ -144,7 +146,8 @@ function markdownOf(el: Element): string {
 // or the main column. Up and Down stay in their column,
 // the way a console menu moves through one list; Left and Right cross columns.
 const ZONE = "[data-pad-zone], .sb, aside, .desk-said, main";
-const zoneOf = (el: Element) => el.closest(ZONE);
+// Two boxes with the same data-pad-zone name are one column (a notes page's header and its log).
+const zoneOf = (el: Element): Element | null => { const z = el.closest(ZONE); const name = z?.getAttribute("data-pad-zone"); return name ? document.querySelector(`[data-pad-zone="${name}"]`) ?? z : z; };
 
 // Up and Down: the nearest thing that way in the same column, sideways distance
 // counting double so the frame walks down a list rather than across it.
@@ -278,8 +281,7 @@ export function Pad() {
   const closePreview = useCallback(() => {
     // An edited note saves on the way out, whichever key closed it.
     const e = editFor.current, read = readEdit.current; editFor.current = null; readEdit.current = null;
-    const tid = location.pathname.match(/^\/ticket\/([^/]+)\/notes/)?.[1];
-    if (e && read && tid) { const md = read(); if (md.trim() !== e.md.trim() && !(e.md.trim() && !md.trim())) fetch(`/api/tickets/${tid}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "note_entry_set", at: e.at, text: md }) }).then(() => dispatchEvent(new CustomEvent("notes:refresh"))).catch(() => {}); }
+    if (e && read) { const md = read(); if (md.trim() !== e.md.trim() && !(e.md.trim() && !md.trim())) dispatchEvent(new CustomEvent("notes:set", { detail: { at: e.at, text: md } })); }
     previewOpen.current = false; previewing.current = null; place(null, false); setClosing(true);
     setTimeout(() => { if (previewOpen.current) return; setPreview(null); setClosing(false); setPvNoted(0); requestAnimationFrame(() => place(on.current, false)); }, reduced() ? 0 : 180);
   }, [place]);
@@ -309,6 +311,8 @@ export function Pad() {
       return again;
     };
     // A small "Noted" tag on the reticle for a moment, so the press reads as done.
+    // "Sent to standup" on the reticle for a moment.
+    const sent = () => { const r0 = ret.current; if (!r0) return; r0.setAttribute("data-sent", ""); setTimeout(() => r0.removeAttribute("data-sent"), 1100); };
     const noted = (el: Element) => { const r0 = ret.current; if (!r0 || !el.isConnected) return; r0.setAttribute("data-noted", ""); setTimeout(() => r0.removeAttribute("data-noted"), 900); };
     const flash = (el: Element) => {
       const r = el.getBoundingClientRect();
@@ -323,6 +327,9 @@ export function Pad() {
       flash(el); const pick = el.closest(PICKABLE); if (pick && !insideKey.current) { markEl(pick); chose.current = keyOf(pick); }
     };
     addEventListener("click", onClick, true);
+    // A page can hand the frame something new to stand on (a note it just made).
+    const onFrame = (e: Event) => { const el = (e as CustomEvent<Element>).detail; if (el?.isConnected) markEl(el); };
+    addEventListener("pad:frame", onFrame);
     const openStory = (sq: Element) => {
       previewOpen.current = true; previewing.current = null; setClosing(false);
       const all = [...document.querySelectorAll(".desk-sq")];
@@ -379,10 +386,14 @@ export function Pad() {
       return true;
     };
     const handle = (k: string, pressId = "") => {
+      // A note open for typing: OK saves it and closes it, before anything else can take the press.
+      if (k === "select" && !previewOpen.current && document.querySelector(".ml-cell.editing")) { dispatchEvent(new CustomEvent("pad:cell-save")); return; }
+      // While typing in an entry, the arrows and keys belong to the text, not the selector.
+      if (document.querySelector(".ml-cell.editing") && (k === "up" || k === "down" || k === "left" || k === "right" || k === "delete" || k === "view")) return;
       // Cell above / below: on a notes page, add a note of your own next to the
       // piece the frame is on (or at the end), and open it for typing.
       if (k === "cell_above" || k === "cell_below") {
-        if (previewOpen.current || !/^\/ticket\/[^/]+\/notes\/?$/.test(location.pathname)) return;
+        if (previewOpen.current || !document.querySelector("[data-notes-doc]")) return;
         // The entry the frame is on, piece or cell alike, by its number on the log.
         const cur0 = current();
         const at = Number(cur0?.closest(".ml-entry")?.querySelector(".ml-n")?.textContent) || 0;
@@ -392,12 +403,25 @@ export function Pad() {
       // Delete: on a notes page, remove the entry the selector is on (a piece or
       // your own note), then stand on the one that takes its place.
       if (k === "delete") {
-        if (previewOpen.current || !/^\/ticket\/[^/]+\/notes\/?$/.test(location.pathname)) return;
+        if (previewOpen.current || !document.querySelector("[data-notes-doc]")) return;
         if (document.querySelector(".ml-cell.editing")) return; // typing in a note: never delete under it
         const entry = current()?.closest(".ml-entry"); const at = Number(entry?.querySelector(".ml-n")?.textContent) || 0; if (!at) return;
         const card = entry!.querySelector(".note-card, .ml-cell"); if (card) flash(card);
         dispatchEvent(new CustomEvent("notes:delete", { detail: { at, press: pressId } }));
         setTimeout(() => { const es = [...document.querySelectorAll(".ml-log > .ml-entry")]; const next = es[Math.min(at, es.length) - 1]?.querySelector(".note-card, .ml-cell"); if (next) markEl(next); }, 450);
+        return;
+      }
+      // To Standup: a copy of the entry under the selector (a saved piece or your own
+      // note, on a ticket's notes or the Notes page) added to the bottom of today's
+      // standup, headed by its ticket and title. Only from a ticket's notes; never the standup itself.
+      if (k === "to_standup") {
+        if (previewOpen.current || location.pathname.startsWith("/standup")) return;
+        const entry = current()?.closest(".ml-entry"); const src = entry?.querySelector(".note-card, .ml-cell"); if (!entry || !src) return;
+        const text = src.getAttribute("data-md") ?? ""; if (!text.trim()) return;
+        const ticket = src.getAttribute("data-ticket") ?? src.closest("[data-ticket]")?.getAttribute("data-ticket") ?? location.pathname.match(/^\/ticket\/([^/]+)/)?.[1] ?? "";
+        const title = entry.querySelector(".ml-chip-src")?.textContent?.trim() || "Note";
+        fetch("/api/standup/notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "note_append", press: pressId, src: `→ from ${ticket}${ticket ? " · " : ""}${title}`, text }) })
+          .then((r) => r.json()).then((j) => { if (j.ok && !j.dup) { flash(src); sent(); } }).catch(() => {});
         return;
       }
       // Multi: picking on or off. Only on a ticket, where there are replies to pick from.
@@ -448,6 +472,14 @@ export function Pad() {
       if (k === "select" && picking.current && (insideKey.current || isRow(cur)) && cur.closest(".desk-x-turn.claude") && !cur.closest(".notes-read")) {
         togglePick(cur, insideKey.current ? inside.current! : cur); return;
       }
+      // OK on an entry in a notes document (a ticket's notes, the standup): edit it
+      // right there, a piece of Claude's as much as one of your own notes.
+      if (k === "select" && !insideKey.current && cur.closest("[data-notes-doc]") && cur.matches(".note-card, .ml-cell")) {
+        flash(cur);
+        if (cur.matches(".ml-cell")) dispatchEvent(new CustomEvent("pad:cell-open", { detail: cur.getAttribute("data-cell") }));
+        else dispatchEvent(new CustomEvent("pad:piece-open", { detail: Number(cur.getAttribute("data-n")) || 0 }));
+        return;
+      }
       if (k === "select" && isRow(cur) && !insideKey.current) { const parts = partsOf(cur).filter(visible); if (parts.length) { inside.current = cur; insideKey.current = keyOf(cur); cur.setAttribute("data-pad-in", ""); markEl(parts[0]); } return; }
       // Select on a part: a short white flash on it, then the preview.
       if (k === "select" && insideKey.current) { open(cur, inside.current); return; }
@@ -467,8 +499,6 @@ export function Pad() {
       if (k === "view" && cur.matches(".desk-sq")) { openStory(cur); return; }
       // View: preview whatever the frame is on, a whole row or table as much as one part.
       if (k === "view" && (insideKey.current || isRow(cur))) { open(cur, insideKey.current ? inside.current : cur); return; }
-      // A note open for typing: OK saves it and closes it.
-      if (k === "select" && document.querySelector(".ml-cell.editing")) { dispatchEvent(new CustomEvent("pad:cell-save")); return; }
       if (k === "select" && cur.matches(".ml-cell") && !cur.matches(".editing")) { flash(cur); dispatchEvent(new CustomEvent("pad:cell-open", { detail: cur.getAttribute("data-cell") })); return; }
       if (k === "select") { flash(cur); chose.current = keyOf(cur); (cur as HTMLElement).click(); }
       if (k === "star") (cur.querySelector(".desk-star") as HTMLElement | null)?.click();
@@ -496,7 +526,7 @@ export function Pad() {
     const mo = new MutationObserver(() => { if (key.current && !on.current?.isConnected) current(); follow(); });
     mo.observe(document.body, { childList: true, subtree: true });
     addEventListener("scroll", follow, true); addEventListener("resize", follow);
-    return () => { removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
+    return () => { removeEventListener("pad:frame", onFrame); removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
   }, [router, closePreview, place, placeDias]);
   // On every page change, stand where this page was last left. A page that
   // loads its lines late gets a moment for them to arrive.
