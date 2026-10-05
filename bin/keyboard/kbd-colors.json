@@ -1,0 +1,14 @@
+{
+  "#ff4d00": {
+    "hue": 7,
+    "sat": 255,
+    "val": 255,
+    "note": "nexus, tuned by eye"
+  },
+  "#2438ff": {
+    "hue": 169,
+    "sat": 255,
+    "val": 175,
+    "note": "ops-journal, tuned by eye: darker"
+  }
+}
