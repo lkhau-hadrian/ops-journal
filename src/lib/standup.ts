@@ -8,11 +8,53 @@ import path from "node:path";
 import { askClaude, extractJson } from "./claude.ts";
 import { OPS_HOME, listProjects, listTickets } from "./store.ts";
 import { openFlags } from "./loop.ts";
-import type { Standup } from "./standup-types.ts";
+import type { Standup, StandupLine, StandupTicket } from "./standup-types.ts";
+import { entriesOf } from "./notes-index.ts";
 import type { Ticket } from "./types.ts";
 
 const DIR = path.join(OPS_HOME, "standups");
 const localDate = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+// The standup's blocks as a notes document: a piece per ticket, then "Also worked
+// on" and "Waiting on". Each piece is keyed by its source line, so Regenerate can
+// put your cells back after the piece they followed.
+function standupDoc(s: Standup): string {
+  const piece = (src: string, body: string) => `> ${src}\n\n${body.trim()}\n<!--/piece-->`;
+  const refs = (t: string, from: number[]) => (from.length ? " " + from.slice(0, 4).map((n) => `[${String(n).padStart(2, "0")}](/ticket/${t}/notes#n${n})`).join(" ") : "");
+  const out: string[] = [];
+  for (const b of s.tickets ?? []) {
+    const body = [`## ${b.title}`, "**Did**", ...b.did.map((l) => `- ${l.text}${refs(b.ticket, l.from)}`), ...(b.where ? ["**Where it stands**", `${b.where.text}${refs(b.ticket, b.where.from)}`] : []), ...(b.next.length ? ["**Next**", ...b.next.map((l) => `- ${l.text}${refs(b.ticket, l.from)}`)] : [])].join("\n");
+    out.push(piece(`${b.ticket} · ${b.project ?? "no project"} · ${b.source === "notes" ? `from ${b.notes} note${b.notes === 1 ? "" : "s"}` : "from the journal"}`, body));
+  }
+  if (s.also?.length) out.push(piece("Also worked on · no notes", s.also.map((a) => `- ${a.ticket} ${a.line}`).join("\n")));
+  if (s.blocked.length) out.push(piece("Waiting on", s.blocked.map((l) => `- ${l}`).join("\n")));
+  return out.join("\n\n") + "\n";
+}
+// Your cells from the previous version, put back after the piece they followed
+// (matched by its ticket id), or at the top if they came first.
+function keepCells(fresh: string, old: string | undefined): string {
+  if (!old) return fresh;
+  const key = (src: string) => src.split(" · ")[0];
+  const after = new Map<string, string[]>(); let last = ""; const lines = old.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (/^> /.test(lines[i]) && !/^> → from /.test(lines[i])) { last = key(lines[i].slice(2)); continue; }
+    if (/^<!--cell \S+-->$/.test(lines[i].trim())) { let j = i; while (j < lines.length && lines[j].trim() !== "<!--/cell-->") j++; (after.get(last) ?? after.set(last, []).get(last)!).push(lines.slice(i, j + 1).join("\n")); i = j; continue; }
+    // A note you sent here from a ticket ("→ from 080 · …") is yours too: kept like a cell.
+    if (/^> → from /.test(lines[i])) { let j = i; while (j < lines.length && lines[j].trim() !== "<!--/piece-->") j++; (after.get(last) ?? after.set(last, []).get(last)!).push(lines.slice(i, j + 1).join("\n")); i = j; continue; }
+  }
+  if (!after.size) return fresh;
+  const out: string[] = []; const used = new Set<string>(); const fl = fresh.split("\n");
+  if (after.has("")) { out.push(...after.get("")!, ""); used.add(""); }
+  let cur = "";
+  for (const l of fl) { out.push(l); if (/^> /.test(l)) cur = key(l.slice(2)); if (l.trim() === "<!--/piece-->" && after.has(cur) && !used.has(cur)) { out.push("", ...after.get(cur)!); used.add(cur); } }
+  for (const [k, cells] of after) if (!used.has(k)) out.push("", ...cells); // a ticket that dropped out keeps its notes at the end
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+export function saveStandup(s: Standup) { writeStandup(s); }
+// Today's standup before anything is generated: just a document to add notes to.
+export function emptyStandup(now = new Date()): Standup {
+  return { date: localDate(now), generated_at: now.toISOString(), hidden_projects: [], built_from: { entries: 0, tickets: 0, closed: 0, prs_merged: 0, commits: 0, notes: 0 }, projects: [], tickets: [], also: [], blocked: [], next: [], notes: { text: "", updated_at: now.toISOString() } };
+}
 
 export function readStandup(date = localDate()): Standup | null {
   try { return JSON.parse(fs.readFileSync(path.join(DIR, `${date}.json`), "utf8")); } catch { return null; }
@@ -35,6 +77,76 @@ function factsFor(t: Ticket, since: number): { lines: string[]; entries: number;
   for (const f of openFlags(t).slice(0, 3)) lines.push(`- WATCH: ${f.text}`);
   if (t.where_we_are) lines.push(`- Where we are: ${t.where_we_are.replace(/\*\*/g, "").slice(0, 300)}`);
   return { lines, entries: entries.length, closed, prs: prs.length, commits: commits.length };
+}
+
+// The day's notes on a ticket as numbered lines the model can read. Highlights
+// are what you marked as mattering most, so they're called out.
+function notesFor(t: Ticket, since: number) {
+  const day = entriesOf(t).filter((e) => +new Date(e.at) > since && e.body.trim());
+  const plainBody = (b: string) => b.replace(/!\[[^\]]*\]\([^)]*\)/g, "[screenshot]").replace(/\[📎 ([^\]]+)\]\([^)]*\)/g, "[file: $1]").replace(/==([^=\n]+)==/g, "$1").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  const lines = day.map((e) => `NOTE ${e.n}${e.kind === "cell" ? " (Lannon wrote this)" : ` ("${e.title}")`}${e.highlights.length ? ` HIGHLIGHTED: ${e.highlights.map((h) => `"${h}"`).join(", ")}` : ""}\n  ${plainBody(e.body).slice(0, 900)}${e.trail?.asked ? `\n  (he had asked: "${e.trail.asked.text.replace(/\s+/g, " ").slice(0, 200)}")` : ""}`);
+  return { day, lines };
+}
+
+// The standup from the day's notes: one block per ticket you noted on, in your
+// own words where you wrote them; tickets you worked on without noting come from
+// the journal, as one line each. Regenerate replaces today's file.
+export function generateNotesStandup(hidden: string[] = [], now = new Date()): Standup | { error: string } {
+  const since = now.getTime() - 864e5;
+  const projects = listProjects(); const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
+  const hiddenSet = new Set(hidden);
+  const tickets = listTickets().filter((t) => !hiddenSet.has(t.project_id ?? ""));
+  const built = { entries: 0, tickets: 0, closed: 0, prs_merged: 0, commits: 0, notes: 0 };
+  const noted: { t: Ticket; lines: string[]; n: number; facts: string[] }[] = []; const unnoted: { t: Ticket; facts: string[] }[] = [];
+  for (const t of tickets) {
+    const n = notesFor(t, since); const f = factsFor(t, since);
+    if (n.day.length) { noted.push({ t, lines: n.lines, n: n.day.length, facts: f.lines }); built.notes += n.day.length; built.tickets += 1; }
+    else if (f.entries || f.prs || f.commits || f.closed) { unnoted.push({ t, facts: f.lines }); built.tickets += 1; }
+    built.entries += f.entries; built.closed += f.closed ? 1 : 0; built.prs_merged += f.prs; built.commits += f.commits;
+  }
+  if (!noted.length && !unnoted.length) return { error: "Nothing noted or worked on in the last 24 hours on the visible projects." };
+  const blockOf = (x: { t: Ticket; lines: string[]; facts: string[] }) => `TICKET ${x.t.id} "${x.t.title.replace(/\*\*/g, "")}" (project ${byId[x.t.project_id ?? ""]?.name ?? "none"}; goal: ${x.t.star?.task?.replace(/\*\*/g, "") ?? "—"})\nHIS NOTES TODAY:\n${x.lines.join("\n")}\nOTHER FACTS TODAY:\n${x.facts.slice(0, 8).join("\n") || "- none"}`;
+  const prompt = `Lannon reads this standup out loud tomorrow morning to a small team of engineers and a product manager. Build it from HIS NOTES: he saved and annotated them on purpose, so they say what he actually did and thinks matters. Highlighted phrases matter most. Use the other facts only to fill gaps.
+
+For each ticket below write:
+- "did": two to four bullets, what he did or decided today. One spoken sentence each, 18 words or fewer.
+- "where": one line, where the work stands now.
+- "next": one or two lines, what he does next.
+Every line: plain words, no semicolons, no parentheticals, no file paths or ports; wrap exactly ONE phrase in **double asterisks** (the verb and its outcome, two to five words). Each line lists "from": the NOTE numbers it is based on (empty if only from other facts).
+Then for each ticket in WORKED ON, NOT NOTED write ONE line, 14 words or fewer, saying what happened.
+Then "blocked": one line per thing waiting on a named person, the name first, 14 words or fewer; empty if none.
+
+NOTED TICKETS:
+${noted.map(blockOf).join("\n\n") || "(none)"}
+
+WORKED ON, NOT NOTED:
+${unnoted.map((x) => `TICKET ${x.t.id} "${x.t.title.replace(/\*\*/g, "")}"\n${x.facts.slice(0, 6).join("\n")}`).join("\n\n") || "(none)"}
+
+Return strict JSON only:
+{"tickets":[{"ticket":"<id>","did":[{"text":"","from":[1]}],"where":{"text":"","from":[]},"next":[{"text":"","from":[]}]}],"also":[{"ticket":"<id>","line":""}],"blocked":["<line>"]}`;
+  const raw = askClaude(prompt, 180000); const j = raw ? extractJson(raw) : null;
+  if (!j || !Array.isArray(j.tickets)) return { error: "The model did not return a usable standup. Try again." };
+  const trim = (x: unknown) => { const v = String(x ?? "").trim(); if (v.split(/\s+/).length <= 26) return v; const m = /^(.*?[.!?])\s/.exec(v); return m ? m[1] : v.split(/\s+/).slice(0, 26).join(" ") + "…"; };
+  const line = (x: unknown): StandupLine | null => { const o = (x ?? {}) as { text?: unknown; from?: unknown }; const text = trim(o.text); return text ? { text, from: Array.isArray(o.from) ? o.from.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [] } : null; };
+  const ticketOf = Object.fromEntries(tickets.map((t) => [t.id, t]));
+  const blocks: StandupTicket[] = (j.tickets as Record<string, unknown>[]).flatMap((x) => {
+    const t = ticketOf[String(x.ticket)]; if (!t) return [];
+    const p = byId[t.project_id ?? ""]; const nn = noted.find((y) => y.t.id === t.id);
+    return [{ ticket: t.id, title: t.title.replace(/\*\*/g, ""), project: p?.name ?? null, color: p?.color ?? null, source: nn ? "notes" : "journal", notes: nn?.n ?? 0,
+      did: (Array.isArray(x.did) ? x.did : []).map(line).filter((l): l is StandupLine => !!l), where: line(x.where), next: (Array.isArray(x.next) ? x.next : []).map(line).filter((l): l is StandupLine => !!l) }];
+  });
+  const also = (Array.isArray(j.also) ? j.also : []).flatMap((x: { ticket?: unknown; line?: unknown }) => { const t = ticketOf[String(x.ticket)]; const l = trim(x.line); return t && l ? [{ ticket: t.id, title: t.title.replace(/\*\*/g, ""), line: l }] : []; });
+  const s: Standup = {
+    date: localDate(now), generated_at: now.toISOString(), hidden_projects: hidden, built_from: built,
+    projects: [], tickets: blocks, also,
+    blocked: Array.isArray(j.blocked) ? (j.blocked as unknown[]).map(trim).filter(Boolean) : [],
+    next: blocks.flatMap((b) => b.next.slice(0, 1).map((l) => l.text)),
+  };
+  const prev = readStandup(s.date);
+  s.notes = { text: keepCells(standupDoc(s), prev?.notes?.text), updated_at: now.toISOString() };
+  s.notes_trash = prev?.notes_trash;
+  writeStandup(s);
+  return s;
 }
 
 export function generateStandup(hidden: string[] = [], now = new Date()): Standup | { error: string } {

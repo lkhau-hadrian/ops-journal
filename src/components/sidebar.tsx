@@ -99,7 +99,7 @@ export function Sidebar() {
   const live = state.tickets.filter(isRunning);
   const closedToday = state.tickets.filter((t) => t.status === "closed" && t.closed_at && now - +new Date(t.closed_at) < 864e5).length;
   const drop = (pid: string | null) => (e: React.DragEvent) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData("text/ticket"); if (id) act(id, "move", { project: pid }); };
-  // Five destinations as a row of words, the current one underlined.
+  // Six destinations, two rows of three, the current one underlined.
   const nav = (h: string, label: string) => { const on = h === "/" ? path === "/" : path.startsWith(h); return <Link href={h} className={`sb-nav ${on ? "on" : ""}`}>{label}</Link>; };
 
   if (collapsed) return (
@@ -115,7 +115,7 @@ export function Sidebar() {
         <Link href="/" className="sb-brand">Mission Control</Link>
         <button onClick={() => setCollapsed(true)} aria-label="Collapse sidebar" className="sb-toggle">‹</button>
       </div>
-      <nav className="sb-navs">{nav("/", "Today")}{nav("/standup", "Standup")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}</nav>
+      <nav className="sb-navs">{nav("/", "Today")}{nav("/standup", "Standup")}{nav("/timeline", "Gantt")}{nav("/library", "Library")}{nav("/project", "Projects")}{nav("/notes", "Notes")}</nav>
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter tickets" placeholder="Filter" className="sb-filter" />
       <div className="seg sb-show" role="group" aria-label="Which tickets to show">{([["live", "Live"], ["stopped", "Stopped"], ["all", "All"]] as const).map(([k, label]) => { const n = k === "all" ? open.length : open.filter((t) => (k === "live") === isRunning(t)).length; return <button key={k} onClick={() => setShow(k)} className={show === k ? "on" : ""} aria-pressed={show === k}>{label} <span className="mono">{n}</span></button>; })}</div>
       <div className="sb-list">

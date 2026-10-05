@@ -125,7 +125,8 @@
 .sb-brand { font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--side-ink); text-decoration: none; }
 .sb-toggle { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-mut); font-size: 15px; cursor: pointer; }
 .sb-toggle:hover { color: var(--side-ink); }
-.sb-navs { display: flex; justify-content: space-between; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--side-line); }
+.sb-navs { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--side-line); }
+.sb-navs .sb-nav { text-align: center; }
 .sb-nav { padding: 9px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-mut); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .sb-nav:hover { color: var(--side-ink); }
 .sb-nav.on { color: var(--side-ink); border-bottom-color: var(--side-ink); }
@@ -859,3 +860,75 @@ main:has(> .desk-page) { background: var(--side); }
 .note-ed-page h2 { margin: 0; font-size: 1.15em; font-weight: 700; }
 /* A highlight you made: yellow, like a highlighter, on the dark page. */
 .md-hl, .note-ed-page [style*="background-color: rgb(250, 204, 21)"] { background: rgba(250, 204, 21, .32) !important; color: inherit; padding: 0 2px; border-radius: 0; }
+
+/* Notes, across tickets: a ticket list on the left (the ticket's project colour
+   on its edge, how many entries and how many today), the chosen ticket's notes
+   on the right in the mission-log layout. */
+.nh-body { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); }
+.nh-list { min-height: 0; overflow-y: auto; border-right: 1px solid var(--side-card-line); background: var(--side); }
+.nh-row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 12px 16px 12px 14px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--side-line); border-left: 2px solid transparent; color: var(--side-ink); cursor: pointer; font: inherit; }
+.nh-row:hover { background: rgba(255,255,255,.02); }
+.nh-row.on { border-left-color: var(--proj); background: color-mix(in oklab, var(--proj) 9%, var(--side)); }
+.nh-row-h { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; }
+.nh-id { color: color-mix(in oklab, var(--proj) 62%, white); font-weight: 600; }
+.nh-proj { color: var(--side-mut); }
+.nh-when { margin-left: auto; color: var(--side-mut); }
+.nh-title { font-size: 15px; line-height: 1.35; }
+.nh-count { font-size: 11.5px; color: var(--side-mut); }
+.nh-count b { font-weight: 600; color: color-mix(in oklab, var(--proj) 62%, white); }
+.nh-read { min-height: 0; }
+.nh-read-h { display: flex; align-items: center; gap: 12px; max-width: 1240px; padding: 16px 40px 0 32px; }
+.nh-read .ml-main .note-trail { display: none; }
+.nh-empty { padding: 32px; color: var(--side-mut); }
+
+/* Standup from notes: the notes' mission log, one entry per ticket. */
+.su-log { padding: 0 0 48px; }
+.su-day { display: flex; align-items: baseline; gap: 16px; margin: 22px 0 6px 32px; font-size: 22px; font-weight: 600; color: var(--side-ink); }
+.su-day-k { font-size: 12px; font-weight: 400; letter-spacing: .04em; color: var(--side-mut); }
+.su-open { margin-left: 10px; font-size: 11.5px; color: var(--side-mut); } .su-open:hover { color: var(--side-ink); }
+.su-card .note-body { display: flex; flex-direction: column; gap: 6px; }
+.su-title { margin: 0 0 4px; font-size: 17px; font-weight: 600; color: var(--side-ink); }
+.su-k { margin-top: 8px; font-size: 11px !important; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: color-mix(in oklab, var(--proj) 62%, white); }
+.su-lines { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 16px; line-height: 1.55; color: var(--side-ink); }
+.su-lines.next { list-style: "→  "; }
+.su-line { margin: 0; font-size: 16px; line-height: 1.55; color: var(--side-ink); }
+.su-refs { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: 1px; }
+.su-ref { padding: 0 5px; font-size: 10.5px; line-height: 16px; color: var(--side-mut); border: 1px solid var(--side-card-line); text-decoration: none; }
+.su-ref:hover { color: var(--side-ink); border-color: color-mix(in oklab, var(--proj) 62%, white); }
+.su-tid { font-size: 12px; color: var(--side-mut); }
+.su-entry .sc-key { color: color-mix(in oklab, var(--proj) 62%, white); }
+
+/* Each standup block and each ticket in the notes list sets its own project
+   colour; the light shade is worked out again there, so chips, bullets, numbers,
+   diamonds and marks take that project's colour, not the page's. */
+.su-entry, .nh-row { --proj-key: color-mix(in oklab, var(--proj) 62%, white); --proj-term: color-mix(in oklab, var(--proj) 45%, #d7dbe0); }
+
+/* The standup as a notes document: same log, each ticket block in its project colour. */
+.su-doc { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.su-doc .notes-read { overflow: visible; }
+.ml-entry.tinted { --proj-key: color-mix(in oklab, var(--proj) 62%, white); --proj-term: color-mix(in oklab, var(--proj) 45%, #d7dbe0); }
+.su-doc .note-body .md-h { font-size: 17px; margin-bottom: 2px; }
+.su-doc .note-body .md-key, .su-doc .note-body b.md-key { color: color-mix(in oklab, var(--proj) 62%, white) !important; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.su-doc .note-body a[href*="/notes#n"] { display: inline-block; margin-left: 4px; padding: 0 5px; font: 10.5px/16px var(--font-mono, ui-monospace, monospace); color: var(--side-mut); border: 1px solid var(--side-card-line); text-decoration: none; }
+.pad-ret[data-sent]::after { content: "Sent to standup"; position: absolute; right: -2px; top: -22px; padding: 1px 7px; font: 600 11px/18px var(--font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; color: #17191c; background: #fff; animation: pad-noted 1.1s ease-out forwards; }
+
+/* Your own notes carry no project: white and grey, never the page's colour, so
+   they read apart from saved pieces. That covers the edge, the caret, the
+   number and diamond when the selector is on one, and the toolbar. */
+.ml-entry-cell, .ml-cell { --proj: #e5e7eb; --proj-key: #f3f4f6; }
+.ml-cell.editing { border-left-color: #e5e7eb; }
+.ml-entry-cell:has([data-pad-on], [data-pad-in]) .ml-dia { background: #e5e7eb; border-color: #e5e7eb; box-shadow: 0 0 8px rgba(229,231,235,.45); }
+.ml-entry-cell:has([data-pad-on], [data-pad-in]) .ml-n { color: #e5e7eb; }
+.ml-cell-ta { caret-color: #fff; }
+/* The drop line takes the colour of what you're dragging (set on the log while
+   you drag): a ticket's piece in its project colour, one of your notes in white,
+   a file in the page's colour. */
+.ml-log[data-drag-colour] .ml-drop-line, .ml-log[data-drag-colour] .ml-drop-line::before { background: var(--drag-colour); }
+.ml-log[data-drag-colour] .ml-drop-line { box-shadow: 0 0 10px color-mix(in oklab, var(--drag-colour) 60%, transparent); }
+
+/* An open editor: its save state sits on the right of the chip row. */
+.ml-ed-row { justify-content: flex-start; gap: 10px; }
+.ml-ed-row:empty, .ml-ed-row:has(> .ml-ed-state:only-child) { margin: -4px 0 6px; justify-content: flex-end; }
+.ml-ed-state { margin-left: auto; font-size: 11px; color: var(--side-mut); }
+/* Editing one of Claude's pieces: the editor takes the piece's project colour edge. */
+.ml-entry:not(.ml-entry-cell) .ml-cell.editing { border-left-color: var(--proj); }

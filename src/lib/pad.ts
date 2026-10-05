@@ -4,7 +4,7 @@
 // selector, so one OK clicked a different card in each window and the last focus
 // request won: a ticket's terminal would jump to another ticket's. Held on
 // globalThis so dev reloads of this module keep the same windows. Server-only.
-export const PAD_KEYS = ["up", "down", "left", "right", "select", "back", "star", "digest", "view", "note", "notes", "multi", "cell_above", "cell_below", "delete"] as const;
+export const PAD_KEYS = ["up", "down", "left", "right", "select", "back", "star", "digest", "view", "note", "notes", "multi", "cell_above", "cell_below", "delete", "to_standup"] as const;
 export type PadKey = (typeof PAD_KEYS)[number];
 type Listener = (key: PadKey, id: string) => void;
 type Win = { fn: Listener; joined: number };
