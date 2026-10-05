@@ -31,11 +31,16 @@ const END = "<!--/piece-->";
 function cardsOf(text: string): Card[] {
   const out: Card[] = []; let cur: Card = { kind: "you", src: null, body: "", trail: null };
   const push = () => { if (cur.kind === "piece" || cur.kind === "cell" || cur.body.trim()) out.push(cur); };
-  for (const line of text.split("\n")) {
-    const l = line.trim();
+  const lines = text.split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]; const l = line.trim();
+    // A piece starts at a "> source" line, but only where a piece can start (not
+    // inside one) or when its trail follows. A quote inside a piece (Claude's
+    // own "> ..." lines) stays part of that piece.
+    const startsPiece = /^> /.test(line) && (cur.kind !== "piece" || TRAIL.test((lines[li + 1] ?? "").trim()));
     if (CELL.test(l)) { push(); cur = { kind: "cell", src: null, body: "", trail: null, cell: l.match(CELL)![1] }; }
     else if (l === "<!--/cell-->") { if (cur.kind === "cell") out.push(cur); cur = { kind: "you", src: null, body: "", trail: null }; }
-    else if (/^> /.test(line) && cur.kind !== "cell") { push(); cur = { kind: "piece", src: line.slice(2).trim(), body: "", trail: null }; }
+    else if (startsPiece && cur.kind !== "cell") { push(); cur = { kind: "piece", src: line.slice(2).trim(), body: "", trail: null }; }
     else if (l === END) { push(); cur = { kind: "you", src: null, body: "", trail: null }; }
     else if (TRAIL.test(l)) { try { cur.trail = JSON.parse(l.match(TRAIL)![1]); } catch {} }
     else cur.body += line + "\n";
@@ -130,7 +135,7 @@ function Cell({ c, k, editing, onEdit, onDone, ticketId, onSaved }: { c: Card; k
     <i className="ml-dia" />
     <div className="ml-main">
       <div className="ml-chiprow"><span className="mono ml-chip ml-chip-you"><span className="ml-chip-src">Your note</span>{editing && <><span className="ml-chip-dot">·</span><span className="ml-chip-t">{busy ? "adding image" : saving === "saved" ? "saved" : saving === "saving" ? "saving" : "typing"}</span></>}</span></div>
-      {!editing ? <div className={`ml-cell ${v ? "" : "empty"} ${over ? "drop" : ""}`} data-cell={c.cell} onClick={onEdit} role="button" tabIndex={-1}
+      {!editing ? <div className={`ml-cell ${v ? "" : "empty"} ${over ? "drop" : ""}`} data-cell={c.cell} data-md={v} onClick={onEdit} role="button" tabIndex={-1}
         onDragOver={(e) => { if (hasImage(e.dataTransfer)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; setOver(true); } }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { const fs = files(e.dataTransfer); setOver(false); if (!fs.length) return; e.preventDefault(); e.stopPropagation(); void appendImages(fs); }}>
@@ -207,8 +212,10 @@ export function NotesView({ id }: { id: string }) {
       const j = await r.json().catch(() => ({})); if (!j.ticket) return;
       mine.current = j.ticket.notes?.text ?? ""; setText(mine.current); setEditing(null); refresh();
     };
-    addEventListener("pad:cell", onCell); addEventListener("pad:cell-open", onOpen); addEventListener("notes:delete", onDelete);
-    return () => { removeEventListener("pad:cell", onCell); removeEventListener("pad:cell-open", onOpen); removeEventListener("notes:delete", onDelete); };
+    // A note edited in the preview was saved: take the new text.
+    const onRefresh = () => refresh();
+    addEventListener("pad:cell", onCell); addEventListener("pad:cell-open", onOpen); addEventListener("notes:delete", onDelete); addEventListener("notes:refresh", onRefresh);
+    return () => { removeEventListener("pad:cell", onCell); removeEventListener("pad:cell-open", onOpen); removeEventListener("notes:delete", onDelete); removeEventListener("notes:refresh", onRefresh); };
   }, [id, refresh]);
   useKeyboardColour(projectOf[t?.project_id ?? ""]?.color);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
@@ -274,7 +281,7 @@ export function NotesView({ id }: { id: string }) {
               <div className="ml-main">
                 <div className="ml-chiprow"><span className="mono ml-chip"><span className="ml-chip-src">{chip.name}</span><span className="ml-chip-dot">·</span><span className="ml-chip-t">{chip.when}</span></span></div>
                 {c.trail && <Trail tr={c.trail} />}
-                <article className="note-card" data-n={k} data-src={chip.name} data-when={chip.when}>
+                <article className="note-card" data-n={k} data-src={chip.name} data-when={chip.when} data-md={c.body.trim()}>
                   {c.body.trim() ? <div className="note-body"><Markdown text={c.body.trim()} /></div> : <div className="note-body ml-empty">Empty piece</div>}
                 </article>
               </div>

@@ -103,7 +103,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // per Stream Deck press, however many windows heard it.
     case "note_add": {
       if (body.press && !claim(String(body.press))) return NextResponse.json({ ok: true, dup: true });
-      const piece = String(body.text ?? "").trim(); if (!piece) return NextResponse.json({ error: "nothing to add" }, { status: 400 });
+      // A piece's own lines can't be mistaken for note structure: markers are stripped,
+      // and a quote line gets a zero-width space after ">" so it's never a source line.
+      const piece = String(body.text ?? "").replace(/<!--\/?(cell|piece|trail)[^>]*-->/g, "").replace(/^> /gm, ">\u200b ").trim();
+      if (!piece) return NextResponse.json({ error: "nothing to add" }, { status: 400 });
       const head = `> ${[body.where, body.ts].filter(Boolean).join(" · ")}`.trimEnd();
       const trail = trailOf(t, body.reply ? String(body.reply) : null, body.section ? String(body.section) : null);
       const prev = (t.notes?.text ?? "").replace(/\s+$/, "");
@@ -140,6 +143,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       lines.splice(e.start, e.end - e.start + 1);
       t.notes = { text: tidy(lines.join("\n")), updated_at: now() };
       t.notes_trash = [...(t.notes_trash ?? []), { text: block, removed_at: now() }].slice(-50);
+      break;
+    }
+    // Replace the text of entry `at` (a piece or one of your notes) with what you
+    // edited in the preview. A piece keeps its source line and trail; only the
+    // body between them and its end marker changes.
+    case "note_entry_set": {
+      const lines = (t.notes?.text ?? "").split("\n"); const e = noteEntries(lines)[(Number(body.at) || 0) - 1];
+      if (!e) return NextResponse.json({ error: "no such entry" }, { status: 404 });
+      const v = String(body.text ?? "").replace(/<!--\/?(cell|piece|trail)[^>]*-->/g, "").replace(/^> /gm, ">\u200b ").trim();
+      const isCell = /^<!--cell /.test(lines[e.start].trim());
+      const head = isCell ? 1 : (/^<!--trail /.test((lines[e.start + 1] ?? "").trim()) ? 2 : 1);
+      lines.splice(e.start + head, e.end - (e.start + head), ...(isCell ? [v] : ["", v]));
+      t.notes = { text: tidy(lines.join("\n")), updated_at: now() };
       break;
     }
     // Move entry `from` to just below entry `to` (0 = the top), counted before the move.

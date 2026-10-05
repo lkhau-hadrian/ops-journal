@@ -12,6 +12,7 @@ import { useOps } from "./ops-provider";
 import type { Project, Ticket } from "@/lib/types";
 import { fmtDur, isRunning, segDuration } from "@/lib/format";
 import { sourceLink } from "@/lib/source";
+import { FoldOpen } from "./fold-open";
 
 // waiting_on mixes your moves with other people's. "Christen to send…",
 // "Alec: confirm…" are someone else's; "Lannon: merge…", "Ask Alec…" are yours.
@@ -126,8 +127,10 @@ export function Sidebar() {
               {g.project ? <Link href={`/project/${g.project.id}`} className="sb-sec-name">{g.project.name}</Link> : <span className="sb-sec-name">unassigned</span>}
               <span className="mono sb-sec-n">{n > 0 && <b>{n} live · </b>}{g.items.length}</span>
             </div>
-            {!shut[key] && g.items.map((t) => <Row key={t.id} t={t} p={projectOf[t.project_id ?? ""]} current={t.id === currentId} now={now} />)}
-            {!shut[key] && g.items.length === 0 && <div className="sb-empty">nothing open</div>}
+            <FoldOpen open={!shut[key]} className="sb-sec-body">
+              {g.items.map((t) => <Row key={t.id} t={t} p={projectOf[t.project_id ?? ""]} current={t.id === currentId} now={now} />)}
+              {g.items.length === 0 && <div className="sb-empty">nothing open</div>}
+            </FoldOpen>
           </div>); })}
         {shown.length === 0 && <div className="sb-empty">{q ? "nothing matches" : show === "live" ? "nothing live" : "nothing open"}</div>}
       </div>

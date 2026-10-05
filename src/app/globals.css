@@ -596,10 +596,17 @@
    preview does, out from a thin line across its middle. The new page's
    workspace, the middle panel's reply, the full thread, the Gantt. */
 @keyframes pad-open { 0% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 35% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
-main > *, .desk-x-body, .desk-thread { animation: pad-open .32s cubic-bezier(.2,.8,.2,1); }
+main > *, .desk-thread { animation: pad-open .32s cubic-bezier(.2,.8,.2,1); }
+.desk-x-body { animation: pad-open .32s cubic-bezier(.2,.8,.2,1); }
+/* The reply panel opens with a short hold on the line, then grows: it should feel
+   like the reply arriving, not a pause. The panel and its body move as one. */
+.desk-x-wrap.fold-in { animation: reply-in .28s cubic-bezier(.2,.8,.2,1) both; }
+.desk-x-wrap.fold-in .desk-x-body { animation: none; }
+@keyframes reply-in { 0% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 12% { clip-path: inset(49.5% 0 49.5% 0); opacity: .7; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
 /* While a dark ticket opens, the space behind it is graphite, not the light page. */
 main:has(> .desk-page) { background: var(--side); }
 @media (prefers-reduced-motion: reduce) { main > *, .desk-x-body, .desk-thread { animation: none; } }
+.desk-x-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; }
 
 /* Notes: one page of plain text on the graphite desk. Wide margin, reading size. */
 .notes-lbl { color: var(--proj-key); }
@@ -735,11 +742,17 @@ main:has(> .desk-page) { background: var(--side); }
 /* Picking (Multi): the frame's tint and corners take the project colour, with
    a tag counting what is picked. Picked parts keep a project tint and a
    number in pick order until Note saves them or picking ends. */
-.pad-ret.picking { background: color-mix(in oklab, var(--proj, #7c3aed) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--proj-key, #a78bfa) 55%, transparent), inset 0 0 18px color-mix(in oklab, var(--proj, #7c3aed) 22%, transparent); }
+/* Picking (Multi), in the middle panel's own language: the brackets take the
+   project colour; a picked part gets the preview's lit edge and soft tint, and a
+   small number in the gutter for its order; a quiet bar along the panel's foot
+   says how many and which keys to press. */
 .pad-ret.picking i { border-color: var(--proj-key, #a78bfa); }
-.pad-pick-n { position: absolute; right: -2px; bottom: -22px; padding: 1px 7px; font-size: 11px; font-weight: 600; line-height: 18px; letter-spacing: .08em; text-transform: uppercase; color: #fff; background: var(--proj, #7c3aed); white-space: nowrap; }
-[data-pad-picked] { position: relative; background: color-mix(in oklab, var(--proj, #7c3aed) 14%, transparent); box-shadow: inset 2px 0 0 var(--proj-key, #a78bfa); transition: background-color .16s cubic-bezier(.2,.8,.2,1); }
-[data-pad-picked]::after { content: attr(data-pad-picked); position: absolute; right: 6px; top: 4px; min-width: 18px; padding: 0 5px; font: 600 11px/17px var(--font-mono, ui-monospace, monospace); text-align: center; color: #fff; background: var(--proj, #7c3aed); }
+.pad-ret.picking { background: color-mix(in oklab, var(--proj, #7c3aed) 9%, transparent); }
+[data-pad-picked] { position: relative; background: color-mix(in oklab, var(--side-card) 86%, white) !important; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 2px 0 0 var(--proj-key, #a78bfa) !important; transition: background-color .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s cubic-bezier(.2,.8,.2,1); }
+[data-pad-picked]::before { content: attr(data-pad-picked); position: absolute; left: -24px; top: 2px; width: 18px; font: 600 11px/18px var(--font-mono, ui-monospace, monospace); text-align: right; color: var(--proj-key, #a78bfa); }
+.pad-pick-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 95; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: var(--side-card); border: 1px solid var(--side-card-line); border-left: 2px solid var(--proj-key, #a78bfa); box-shadow: 0 12px 40px rgba(0,0,0,.45); font: 12px/18px var(--font-mono, ui-monospace, monospace); letter-spacing: .06em; color: var(--side-mut); animation: pad-pv-open .32s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.pad-pick-bar b { color: var(--side-ink); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.pad-pick-bar i { font-style: normal; color: var(--side-card-line); }
 
 /* Your own note cells, between pieces on the mission log: indented past the
    timeline like your typed lines, a dashed edge when empty, plain when written.
@@ -795,3 +808,54 @@ main:has(> .desk-page) { background: var(--side); }
 .ml-grip-drag:hover { color: var(--side-ink); border-color: var(--side-card-line); }
 .ml-grip-x:hover { color: #fff; background: var(--proj); border-color: var(--proj); }
 .ml-entry.moving { opacity: .35; }
+
+/* The story as four squares, two by two, like a codec screen: each a panel with
+   a numbered header strip and a hairline tick in the project colour, notched
+   corners, and the key phrases lit. The four sit in story order: Situation ·
+   Task across the top, Action · Result below. The selector lands on each. */
+.desk-quad { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 4px; width: 100%; }
+.desk-sq { position: relative; display: flex; flex-direction: column; min-height: 150px; background: var(--side-card); border: 1px solid var(--side-card-line);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+.desk-sq::before, .desk-sq::after { content: ""; position: absolute; width: 14px; height: 1px; background: var(--proj-key); opacity: .7; }
+.desk-sq::before { left: 0; top: 9px; transform: rotate(-45deg); transform-origin: left; width: 14px; }
+.desk-sq::after { right: 0; bottom: 9px; transform: rotate(-45deg); transform-origin: right; }
+.desk-sq-h { display: flex; align-items: center; gap: 10px; padding: 8px 14px 7px 18px; border-bottom: 1px solid var(--side-line); background: color-mix(in oklab, var(--proj) 7%, var(--side-card)); }
+.desk-sq-n { font-size: 12px; color: var(--proj-key); letter-spacing: .04em; }
+.desk-sq-k { color: var(--side-ink) !important; letter-spacing: .14em; }
+.desk-sq-b { padding: 12px 18px 16px; }
+.desk-sq-b p { margin: 0; font-size: 16px; line-height: 1.6; color: var(--side-ink); }
+.desk-sq-b .desk-skim li { font-size: 16px; }
+.desk-sq.empty .desk-sq-b, .desk-sq-empty { color: var(--side-mut); font-style: italic; }
+.desk-sq[data-pad-on] .desk-sq-h { background: color-mix(in oklab, var(--proj) 16%, var(--side-card)); }
+.desk-story.compact .desk-quad { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.desk-story.compact .desk-sq { min-height: 0; }
+.desk-story.compact .desk-sq-b p { font-size: 14.5px; line-height: 1.5; }
+/* The story in the preview: each square a block on the rail, numbered. */
+.pad-pv-story .pad-pv-link-k { letter-spacing: .1em; }
+.pad-pv-story .pad-pv-link-v { font-size: 17px; line-height: 1.6; }
+/* Marked phrases in the preview take the ticket's key colour, as they do on the page. */
+.pad-pv .sc-key { color: var(--pv-key, var(--proj-key)); font-weight: 500; }
+.pad-pv .sc-anchor { color: var(--side-ink); background: rgba(255,255,255,.06); }
+
+/* Open and fold, everywhere: a section grows out of a thin line across its
+   middle and closes back into it, the same beat as the preview (320ms in,
+   200ms out). See fold-open.tsx. */
+.fold-in { animation: fold-in .32s cubic-bezier(.2,.8,.2,1) both; }
+.fold-out { animation: fold-out .2s cubic-bezier(.4,0,1,1) forwards; pointer-events: none; }
+@keyframes fold-in { 0% { clip-path: inset(49.5% 0 49.5% 0); opacity: .5; } 40% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes fold-out { 0% { clip-path: inset(0 0 0 0); opacity: 1; } 100% { clip-path: inset(49.5% 0 49.5% 0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fold-in, .fold-out { animation: none; } }
+
+/* A quote in a reply or a note: a project-colour rule on the left, the text as it was written. */
+.md-quote { margin: 0; padding: 2px 0 2px 14px; border-left: 2px solid var(--proj-key, var(--side-card-line)); color: var(--side-ink); }
+
+/* Editing a note in the preview: a toolbar strip, then the page itself. */
+.note-ed-bar { display: flex; align-items: center; gap: 4px; padding: 6px 20px; border-bottom: 1px solid var(--side-line); background: color-mix(in oklab, var(--side) 60%, var(--side-card)); }
+.note-ed-bar button { min-width: 30px; height: 26px; padding: 0 8px; font-size: 13px; color: var(--side-ink); background: transparent; border: 1px solid transparent; cursor: pointer; }
+.note-ed-bar button:hover { border-color: var(--side-card-line); background: rgba(255,255,255,.05); }
+.note-ed-hint { margin-left: auto; font-size: 11px; letter-spacing: .06em; color: var(--side-mut); }
+.note-ed-page { outline: none; caret-color: var(--pv-key, #fff); cursor: text; min-height: 120px; }
+.note-ed-page:focus { box-shadow: inset 2px 0 0 var(--pv-key, #fff); }
+.note-ed-page h2 { margin: 0; font-size: 1.15em; font-weight: 700; }
+/* A highlight you made: yellow, like a highlighter, on the dark page. */
+.md-hl, .note-ed-page [style*="background-color: rgb(250, 204, 21)"] { background: rgba(250, 204, 21, .32) !important; color: inherit; padding: 0 2px; border-radius: 0; }

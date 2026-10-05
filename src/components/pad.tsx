@@ -22,6 +22,8 @@
 // entry the frame is on, at the same level (it takes that number, the rest
 // move down); OK on a cell opens it for typing; Delete removes the entry.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Scannable } from "./scannable";
+import { NoteEditor } from "./note-editor";
 import { usePathname, useRouter } from "next/navigation";
 
 // What the frame can land on: sidebar destinations and tickets, the Today
@@ -31,8 +33,8 @@ import { usePathname, useRouter } from "next/navigation";
 // page, one noted card.
 const ROW = [".desk-x-digest", ".desk-x-row", ".desk-x-lead > div > *", ".desk-x-blocks > *", ".note-card"].map((x) => `.desk-x-turn.claude ${x}`).join(", ");
 // The parts inside a row. A part that holds another part (a cell's paragraph) gives way to it.
-const PART = "li, td, th, p, pre";
-const PICKABLE = `.sb-nav, .sb-row, .desk-fold-h, .desk-ln, .desk-sv-body, .desk-sv-digest, [data-pad], .ml-cell, ${ROW}`;
+const PART = "li, td, th, p, pre, blockquote";
+const PICKABLE = `.sb-nav, .sb-row, .desk-fold-h, .desk-ln, .desk-sv-body, .desk-sv-digest, [data-pad], .ml-cell, .desk-sq, ${ROW}`;
 type Dir = "up" | "down" | "left" | "right";
 // What opens something when clicked: a link to another page, a sidebar row, a
 // line that opens the middle panel, a saved row, the digest bar, the fold headers.
@@ -50,12 +52,24 @@ const onLight = (el: Element) => {
   return false;
 };
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+// On screen: laid out, and not scrolled out of view inside its column (a Last
+// said line far above the panel's top must not be a target the frame can't show).
+// Laid out on the page: something the frame can move to. A thing scrolled out of
+// its column still counts, so ▲ ▼ keep going and the column scrolls to it.
 const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.closest("[hidden]") === null; };
+// The scrolling box an element lives in (Last said, the notes, the sidebar list,
+// the desk, the reply, the page), and whether the element is inside its view.
+const SCROLLERS = ".desk-said-feed, .notes-read, .sb-list, .desk-x-body, .pad-pv-stack, [data-pad-zone], main";
+const scrollerOf = (el: Element) => { for (let x = el.parentElement; x; x = x.parentElement) { if (x.matches(SCROLLERS) && x.scrollHeight > x.clientHeight + 1) return x; } return null; };
+const inView = (el: Element) => {
+  const r = el.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return false;
+  const box = scrollerOf(el)?.getBoundingClientRect(); return !box || (r.bottom > box.top + 2 && r.top < box.bottom - 2);
+};
 const keyOf = (el: Element) => el.getAttribute("data-pad") || el.getAttribute("href") || el.textContent?.slice(0, 80) || "";
 
 // What the preview shows for a part: its own content, and where it sits (the
 // section title, and a table cell's column heading and row name).
-type Preview = { html: string; where: string[]; tag: string; key: string; goal?: string; asked?: { text: string; when: string } };
+type Preview = { html: string; where: string[]; tag: string; key: string; goal?: string; asked?: { text: string; when: string }; story?: { k: string; v: string }[]; storyAt?: number; proj?: string; edit?: { at: number; md: string } };
 function previewOf(part: Element, row: Element | null): Preview {
   const where: string[] = [];
   const label = (row?.querySelector(".desk-x-lbl")?.textContent ?? row?.getAttribute("data-src") ?? "").replace(/[▾▸]/g, "").trim();
@@ -83,7 +97,15 @@ function previewOf(part: Element, row: Element | null): Preview {
   const key = getComputedStyle(part).getPropertyValue("--proj-key").trim();
   // A block (a table, a list) keeps its own tag, so it previews as itself.
   const html = whole || /^(table|ul|ol|div)$/i.test(part.tagName) ? copy.outerHTML : copy.innerHTML;
-  return { html, where, tag: part.tagName.toLowerCase(), key, goal, asked };
+  // On a notes page, the entry opens as an editor on its whole text.
+  const entry = part.closest(".ml-entry"); const src = entry?.querySelector(".note-card, .ml-cell");
+  const at = Number(entry?.querySelector(".ml-n")?.textContent) || 0;
+  // Only when the entry carries its text (a window from before the editor doesn't):
+  // an editor that opened empty over a piece could save over it.
+  const md0 = src?.getAttribute("data-md");
+  const hasText = !!src && (md0 !== null && md0 !== undefined) && (md0.trim() !== "" || src.matches(".ml-cell") || !(src.textContent ?? "").trim());
+  const edit = hasText && at && location.pathname.endsWith("/notes") ? { at, md: md0 ?? "" } : undefined;
+  return { html, where, tag: part.tagName.toLowerCase(), key, goal, asked, edit };
 }
 
 // A piece of a reply as markdown for the notes: a table cell as its row's
@@ -107,6 +129,12 @@ function markdownOf(el: Element): string {
     return label ? `**${label}:** ${cellText(el)}` : cellText(el);
   }
   if (el.matches("pre")) return "```\n" + (el.textContent ?? "") + "\n```";
+  // A quote: one "> " line per line of it, so it saves as a quote.
+  if (el.matches("blockquote")) {
+    const parts: string[] = []; let cur = "";
+    el.childNodes.forEach((n) => { if (n.nodeName === "BR") { parts.push(cur); cur = ""; } else cur += n.textContent ?? ""; });
+    parts.push(cur); return parts.map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean).map((x) => "> " + x).join("\n");
+  }
   if (el.matches("div") && el.children.length) return [...el.children].map(markdownOf).filter(Boolean).join("\n\n");
   return cellText(el);
 }
@@ -156,10 +184,26 @@ function next(from: Element, dir: Dir, all: Element[]): Element | null {
   let col: Element | null = null, colGap = Infinity;
   const edges = new Map<Element, { left: number; right: number }>();
   for (const el of all) { const z = zoneOf(el); if (!z || z === zone) continue; const b = el.getBoundingClientRect(); const e = edges.get(z); edges.set(z, e ? { left: Math.min(e.left, b.left), right: Math.max(e.right, b.right) } : { left: b.left, right: b.right }); }
-  for (const [z, e] of edges) { const g = gap(e as DOMRect); if (g >= -2 && g < colGap) { colGap = g; col = z; } }
+  // A column overlapping this one counts only if it lies past this item's edge;
+  // the nearest such column wins, so ◀ from the right rail reaches the desk, not the sidebar.
+  for (const [z, e] of edges) { const g = gap(e as DOMRect); const side = dir === "left" ? e.right <= a.left + 2 : e.left >= a.right - 2; if (side && g >= -2 && g < colGap) { colGap = g; col = z; } }
   if (!col) return null;
-  for (const el of all) { if (zoneOf(el) !== col) continue; const d = Math.abs(mid(el).y - ay); if (d < score) { score = d; best = el; } }
+  // Into a new column, land on something already in view there; only if nothing is, the nearest anywhere.
+  for (const pass of [true, false]) {
+    for (const el of all) { if (zoneOf(el) !== col || (pass && !inView(el))) continue; const d = Math.abs(mid(el).y - ay); if (d < score) { score = d; best = el; } }
+    if (best) break;
+  }
   return best;
+}
+
+// Scroll the column an element is in so the element shows, with a margin so the
+// next item peeks in; smooth, and only that column moves.
+function reveal(el: Element) {
+  const box = scrollerOf(el); const behavior: ScrollBehavior = reduced() ? "auto" : "smooth";
+  if (!box) { el.scrollIntoView({ block: "nearest", inline: "nearest", behavior }); return; }
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect(); const pad = Math.min(48, b.height / 6);
+  if (r.top < b.top + pad) box.scrollBy({ top: r.top - b.top - pad, behavior });
+  else if (r.bottom > b.bottom - pad) box.scrollBy({ top: Math.min(r.bottom - b.bottom + pad, r.top - b.top - pad), behavior });
 }
 
 export function Pad() {
@@ -217,6 +261,7 @@ export function Pad() {
   const picking = useRef(false);
   const picked = useRef<{ el: Element; row: Element }[]>([]);
   const [pickN, setPickN] = useState(-1); // -1 off; else how many are picked
+  const [pickColour, setPickColour] = useState("");
   // The preview's rail diamonds: one beside each block, the one the reticle is on lit.
   const [dias, setDias] = useState<{ top: number; on: boolean }[]>([]);
   const placeDias = useCallback(() => {
@@ -226,7 +271,15 @@ export function Pad() {
   }, []);
   // Closing folds the preview away (180ms) before it unmounts; keys go back to the page at once.
   const [closing, setClosing] = useState(false);
+  // The open editor's reader, when the preview is an editable note.
+  const readEdit = useRef<(() => string) | null>(null);
+  const editFor = useRef<{ at: number; md: string } | null>(null);
+  const setReader = useCallback((read: () => string) => { readEdit.current = read; }, []);
   const closePreview = useCallback(() => {
+    // An edited note saves on the way out, whichever key closed it.
+    const e = editFor.current, read = readEdit.current; editFor.current = null; readEdit.current = null;
+    const tid = location.pathname.match(/^\/ticket\/([^/]+)\/notes/)?.[1];
+    if (e && read && tid) { const md = read(); if (md.trim() !== e.md.trim() && !(e.md.trim() && !md.trim())) fetch(`/api/tickets/${tid}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "note_entry_set", at: e.at, text: md }) }).then(() => dispatchEvent(new CustomEvent("notes:refresh"))).catch(() => {}); }
     previewOpen.current = false; previewing.current = null; place(null, false); setClosing(true);
     setTimeout(() => { if (previewOpen.current) return; setPreview(null); setClosing(false); setPvNoted(0); requestAnimationFrame(() => place(on.current, false)); }, reduced() ? 0 : 180);
   }, [place]);
@@ -242,7 +295,7 @@ export function Pad() {
     const markEl = (el: Element | null) => {
       on.current?.removeAttribute("data-pad-on");
       on.current = el; key.current = el ? keyOf(el) : "";
-      if (el) { el.setAttribute("data-pad-on", ""); el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduced() ? "auto" : "smooth" }); placeAt.current[shownPath.current] = key.current; }
+      if (el) { el.setAttribute("data-pad-on", ""); reveal(el); placeAt.current[shownPath.current] = key.current; }
       place(el, true);
     };
     mark.current = markEl;
@@ -270,6 +323,14 @@ export function Pad() {
       flash(el); const pick = el.closest(PICKABLE); if (pick && !insideKey.current) { markEl(pick); chose.current = keyOf(pick); }
     };
     addEventListener("click", onClick, true);
+    const openStory = (sq: Element) => {
+      previewOpen.current = true; previewing.current = null; setClosing(false);
+      const all = [...document.querySelectorAll(".desk-sq")];
+      const at = Math.max(0, all.indexOf(sq));
+      const key = getComputedStyle(sq).getPropertyValue("--proj-key").trim();
+      flash(sq);
+      setTimeout(() => { if (previewOpen.current) setPreview({ html: "", where: [], tag: "story", key, proj: getComputedStyle(sq).getPropertyValue("--proj").trim(), story: all.map((x) => ({ k: x.getAttribute("data-sq-label") ?? "", v: x.getAttribute("data-sq-text") ?? "" })), storyAt: at }); }, reduced() ? 0 : 260);
+    };
     // A short white flash on the thing, then the preview.
     const open = (el: Element, row: Element | null) => {
       previewOpen.current = true; previewing.current = { el, row }; setClosing(false);
@@ -277,7 +338,7 @@ export function Pad() {
       setTimeout(() => { const r0 = ret.current; if (r0 && previewOpen.current) { r0.classList.add("riding"); r0.style.opacity = "0"; } }, reduced() ? 0 : 140);
       const r = el.getBoundingClientRect();
       el.setAttribute("data-pad-flash", r.width * r.height > 60000 ? "big" : "");
-      setTimeout(() => { el.removeAttribute("data-pad-flash"); if (previewOpen.current) setPreview(previewOf(el, row)); }, reduced() ? 0 : 260);
+      setTimeout(() => { el.removeAttribute("data-pad-flash"); if (!previewOpen.current) return; const pv = previewOf(el, row); editFor.current = pv.edit ?? null; setPreview(pv); }, reduced() ? 0 : 260);
     };
     // Add a piece of a reply to this ticket's notes. True when something was sent.
     const addNote = (el: Element, row: Element, pressId: string) => {
@@ -344,9 +405,10 @@ export function Pad() {
         if (previewOpen.current) return;
         if (picking.current) { endPick(); return; }
         if (!/^\/ticket\/[^/]+\/?$/.test(location.pathname)) return;
-        picking.current = true; ret.current?.classList.add("picking"); setPickN(0); return;
+        picking.current = true; ret.current?.classList.add("picking"); setPickColour(ret.current ? getComputedStyle(ret.current).getPropertyValue("--proj-key").trim() : ""); setPickN(0); return;
       }
       if (previewOpen.current) {
+        if (editFor.current && (k === "up" || k === "down" || k === "left" || k === "right")) return;
         // Up and Down move the reticle over the preview's rows: Goal, You asked, the piece.
         if (k === "up" || k === "down") {
           const rows = [...document.querySelectorAll(".pad-pv-link, .pad-pv-stack > .pad-pv-card")];
@@ -354,7 +416,7 @@ export function Pad() {
           const at = rows.findIndex((r) => r.hasAttribute("data-pv-on"));
           const to = at < 0 ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (k === "down" ? 1 : -1)));
           rows.forEach((r) => r.removeAttribute("data-pv-on")); rows[to].setAttribute("data-pv-on", "");
-          rows[to].scrollIntoView({ block: "nearest", behavior: reduced() ? "auto" : "smooth" }); place(rows[to], true); placeDias();
+          reveal(rows[to]); place(rows[to], true); placeDias();
           return;
         }
         if (k === "back" || k === "select" || k === "view") closePreview();
@@ -363,6 +425,12 @@ export function Pad() {
         return;
       }
       const cur = current();
+      // On a story square the arrows walk the 2×2 grid first; off its edge they move on as usual.
+      if ((k === "up" || k === "down" || k === "left" || k === "right") && cur?.matches(".desk-sq")) {
+        const sqs = [...document.querySelectorAll(".desk-sq")]; const i = sqs.indexOf(cur); const cols = getComputedStyle(cur.parentElement!).gridTemplateColumns.split(" ").length;
+        const j = k === "left" ? (i % cols ? i - 1 : -1) : k === "right" ? (i % cols < cols - 1 && i + 1 < sqs.length ? i + 1 : -1) : k === "up" ? (i - cols >= 0 ? i - cols : -1) : (i + cols < sqs.length ? i + cols : -1);
+        if (j >= 0) { markEl(sqs[j]); return; }
+      }
       if (k === "up" || k === "down" || k === "left" || k === "right") { const els = all(); markEl(cur ? next(cur, k, els) ?? cur : els[0] ?? null); return; }
       // Back inside a row steps out to the row; only at the top does it leave the page.
       // Notes: open this ticket's notes page, or go back to the ticket from it.
@@ -394,6 +462,9 @@ export function Pad() {
         if (row && addNote(cur, row, pressId)) { flash(cur); noted(cur); }
         return;
       }
+      // View on a story square: the whole story in the preview, four blocks in
+      // order on the rail, opening on the square you were on.
+      if (k === "view" && cur.matches(".desk-sq")) { openStory(cur); return; }
       // View: preview whatever the frame is on, a whole row or table as much as one part.
       if (k === "view" && (insideKey.current || isRow(cur))) { open(cur, insideKey.current ? inside.current : cur); return; }
       // A note open for typing: OK saves it and closes it.
@@ -462,9 +533,10 @@ export function Pad() {
     const r0 = ret.current;
     if (r0) { r0.style.opacity = "0"; r0.classList.add("riding"); }
     // Same beat on both views: the piece lights as it opens, the corners lock on 120ms later.
-    const lit = setTimeout(() => { const card = document.querySelector(".pad-pv-stack > .pad-pv-card"); if (card) { card.setAttribute("data-pv-on", ""); placeDias(); } }, 0);
+    const startBlock = () => document.querySelector(preview.story ? `.pad-pv-story[data-story-at="${preview.storyAt ?? 0}"]` : ".pad-pv-stack > .pad-pv-card");
+    const lit = setTimeout(() => { const card = startBlock(); if (card) { card.setAttribute("data-pv-on", ""); placeDias(); } }, 0);
     const id = setTimeout(() => {
-      const card = document.querySelector(".pad-pv-stack > .pad-pv-card"); if (!card) return;
+      const card = startBlock(); if (!card) return;
       place(card, true); requestAnimationFrame(() => ret.current?.classList.remove("riding"));
     }, 120);
     return () => { clearTimeout(id); clearTimeout(lit); cancelAnimationFrame(first); };
@@ -475,28 +547,31 @@ export function Pad() {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closePreview(); };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
   }, [preview, closePreview]);
-  const reticle = <div ref={ret} className="pad-ret" aria-hidden="true"><i /><i /><i /><i />{pickN >= 0 && <span className="mono pad-pick-n">{pickN === 0 ? "Pick" : `${pickN} picked`}</span>}</div>;
+  const reticle = <><div ref={ret} className="pad-ret" aria-hidden="true"><i /><i /><i /><i /></div>
+    {pickN >= 0 && <div className="pad-pick-bar" role="status" style={pickColour ? { "--proj-key": pickColour } as React.CSSProperties : undefined}><b>{pickN === 0 ? "Picking" : `${pickN} picked`}</b><i>·</i><span>OK to pick</span><i>·</i><span>Note to save</span><i>·</i><span>Multi to cancel</span></div>}</>;
   if (!preview) return reticle;
   return (<>{reticle}
     <div className={`pad-pv ${closing ? "out" : ""}`} role="dialog" aria-modal="true" aria-label="Preview" onClick={() => closePreview()}>
-      <div className={`pad-pv-stack chained ${preview.goal || preview.asked ? "ctx" : ""}`} style={preview.key ? { "--pv-key": preview.key } as React.CSSProperties : undefined} onClick={(e) => e.stopPropagation()}>
+      <div className={`pad-pv-stack chained ${preview.goal || preview.asked || preview.story ? "ctx" : ""}`} style={{ ...(preview.key ? { "--pv-key": preview.key, "--proj-key": preview.key } : {}), ...(preview.proj ? { "--proj": preview.proj } : {}) } as React.CSSProperties} onClick={(e) => e.stopPropagation()}>
       {/* The story in order, top to bottom, joined by one rail: what the ticket is
           for, what you asked, then the piece. Each opens just after the one above. */}
-      {(preview.goal || preview.asked) && <div className="pad-pv-chain" style={preview.key ? { "--pv-key": preview.key } as React.CSSProperties : undefined}>
+      {preview.story && preview.story.map((b, i) => <div key={b.k} className="pad-pv-link pad-pv-story" data-story-at={i}><span className="mono pad-pv-link-k">{String(i + 1).padStart(2, "0")} · {b.k}</span><div className="pad-pv-link-v">{b.v ? <Scannable text={b.v} /> : "—"}</div></div>)}
+      {!preview.story && (preview.goal || preview.asked) && <div className="pad-pv-chain" style={preview.key ? { "--pv-key": preview.key } as React.CSSProperties : undefined}>
         {preview.goal && <div className="pad-pv-link"><span className="mono pad-pv-link-k">Goal</span><div className="pad-pv-link-v">{preview.goal}</div></div>}
         {preview.asked && <div className="pad-pv-link"><span className="mono pad-pv-link-k">You asked<b>{preview.asked.when}</b></span><div className="pad-pv-link-v asked">&ldquo;{preview.asked.text.replace(/\[Image #\d+\]\s*/g, "").trim()}&rdquo;</div></div>}
       </div>}
       {dias.map((d, i) => <i key={i} className={`pad-pv-dia ${d.on ? "on" : ""}`} style={{ top: d.top }} />)}
-      <div className="pad-pv-card" style={preview.key ? { "--pv-key": preview.key } as React.CSSProperties : undefined} onClick={(e) => e.stopPropagation()}>
+      {!preview.story && <div className="pad-pv-card" style={preview.key ? { "--pv-key": preview.key } as React.CSSProperties : undefined} onClick={(e) => e.stopPropagation()}>
         <div className="pad-pv-h">
           <span className="mono pad-pv-where">{preview.where.length ? preview.where.join(" · ") : "Preview"}</span>
           {pvNoted > 0 && <span key={pvNoted} className="mono pad-pv-noted">Noted</span>}
-          <span className="mono pad-pv-keys">Note to add · Back to close</span>
+          <span className="mono pad-pv-keys">{preview.edit ? "OK to save · Back to close" : "Note to add · Back to close"}</span>
         </div>
-        {preview.tag === "pre"
+        {preview.edit ? <NoteEditor md={preview.edit.md} onReady={setReader} />
+          : preview.tag === "pre"
           ? <pre className="mono pad-pv-body pad-pv-pre" dangerouslySetInnerHTML={{ __html: preview.html }} />
           : <div className="pad-pv-body" dangerouslySetInnerHTML={{ __html: preview.html }} />}
-      </div>
+      </div>}
       </div>
     </div>
   </>);
