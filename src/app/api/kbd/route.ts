@@ -6,8 +6,8 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 // POST /api/kbd  { color: "#2438ff" } | { restore: true }
-// Sets the Keychron V1 Max backlight to the project colour you're on, over its
-// VIA raw HID channel (see ~/.ops/kbd-color.py). Not saved to the keyboard, so
+// Lights the Keychron V1 Max in the project colour of the ticket you open, over
+// its VIA raw HID channel (~/.ops/kbd-color.py; source and setup in bin/keyboard/). Not saved to the keyboard, so
 // unplugging it brings back its own lighting. One call at a time; the latest wins.
 const PY = path.join(os.homedir(), ".ops", "kbd-venv", "bin", "python");
 const SCRIPT = path.join(os.homedir(), ".ops", "kbd-color.py");
