@@ -2,7 +2,8 @@
 // Tiny markdown renderer for transcript text in the detail panel. Client-safe,
 // no dependency. Handles what Claude Code replies actually use: headings,
 // paragraphs, bullet and numbered lists, fenced code, tables, bold, italic,
-// inline code, links. Anything else falls through as text. Console styling.
+// inline code, links, and images on their own line from this app's artifact
+// route (pasted screenshots). Anything else falls through as text. Console styling.
 import { Fragment, type ReactNode } from "react";
 
 // Two tiers of bold. A bold run that opens a paragraph is a title for what
@@ -37,6 +38,11 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
   while (i < lines.length) {
     const l = lines[i];
     if (!l.trim()) { i++; continue; }
+    // image on its own line: ![alt](/api/artifact/<ticket>/<file>)
+    const img = l.trim().match(/^!\[([^\]]*)\]\((\/api\/artifact\/[^)\s]+)\)$/);
+    // A local screenshot from this app's own route; next/image adds nothing here.
+    // eslint-disable-next-line @next/next/no-img-element
+    if (img) { blocks.push(<img key={k++} src={img[2]} alt={img[1]} className="md-img" />); i++; continue; }
     // fenced code
     const fence = l.match(/^\s*```(\w*)/);
     if (fence) {

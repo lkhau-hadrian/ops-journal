@@ -6,7 +6,7 @@
 // as a caption and the tools it ran and files it touched folded under it. ◂ ▸
 // step bubble by bubble; Esc closes. Graphite like the rest of the desk. The
 // full thread stays for the long read; this is for "what was that one?".
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Turn } from "@/lib/harvest";
 import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
@@ -39,7 +39,7 @@ export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClos
   }, [prev, next, onClose, onSelect]);
   const who = cur ? (cur.turn.role === "user" ? "You" : "Claude") : "";
   return (
-    <section className="desk-x" aria-label="Bubble in full">
+    <section className="desk-x" aria-label="Bubble in full" data-turn={cur?.turn.id}>
       <div className="desk-x-bar">
         <span className="lbl">{who || "Said"}</span>
         {cur && <span className="mono desk-x-when">{fmtDate(cur.turn.ts)} {fmtTime(cur.turn.ts)}{i === said.length - 1 ? " · latest" : ` · ${said.length - 1 - i} before latest`}</span>}
@@ -51,7 +51,7 @@ export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClos
           <button onClick={onClose} aria-label="close" title="close (Esc)">×</button>
         </span>
       </div>
-      <div ref={body} className="desk-x-body">
+      <div ref={body} key={sel} className="desk-x-body">
         {segs === null && <span className="text-[16px] text-side-mut">reading…</span>}
         {cur && (cur.turn.role === "user" ? <YouInFull turn={cur.turn} ticketId={ticketId} /> : <ClaudeInFull key={cur.turn.id} turn={cur.turn} segId={cur.seg.id} ticketId={ticketId} skim={skim} />)}
       </div>
@@ -149,7 +149,7 @@ function ReplyDoc({ text, skim }: { text: string; skim: boolean }) {
   // Sections opened by a click while skimming. Reset when the reply changes (the panel keys this on the turn).
   const [open, setOpen] = useState<Set<number>>(new Set());
   const flip = (i: number) => setOpen((o) => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
-  if (!titled) return skim ? <div className="desk-x-lead"><SkimLine body={text.split("\n")} /></div> : <Markdown text={text} />;
+  if (!titled) return skim ? <div className="desk-x-lead"><SkimLine body={text.split("\n")} /></div> : <Markdown text={text} className="desk-x-blocks" />;
   return (
     <div className={`desk-x-doc ${skim ? "skim" : ""}`}>
       {secs.map((s, i) => {
@@ -157,10 +157,10 @@ function ReplyDoc({ text, skim }: { text: string; skim: boolean }) {
         if (s.label === null) return <div key={i} className="desk-x-lead">{skim ? <SkimLine body={s.body} /> : <Markdown text={body} />}</div>;
         const full = !skim || open.has(i);
         const head = <>{s.label.split(/(`[^`]+`)/).map((x, j) => x.startsWith("`") ? <code key={j}>{x.slice(1, -1)}</code> : x)}</>;
-        return <Fragment key={i}>
+        return <div key={i} className="desk-x-row">
           <div className="desk-x-lbl">{skim ? <button onClick={() => flip(i)} aria-expanded={full} title={full ? "Back to the skim" : "Read this section"}>{head}<span className="mono desk-x-caret">{full ? "▾" : "▸"}</span></button> : head}</div>
           <div className={`desk-x-sec ${skim && !full ? "skimmed" : ""}`} onClick={skim && !full ? () => flip(i) : undefined}>{body.trim() ? (full ? <Markdown text={body} /> : <SkimLine body={s.body} />) : null}</div>
-        </Fragment>; })}
+        </div>; })}
     </div>
   );
 }

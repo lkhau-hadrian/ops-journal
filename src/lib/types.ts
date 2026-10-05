@@ -72,6 +72,16 @@ export type JournalEntry = {
   files_touched?: string[]; // repo-relative paths seen in the transcript this window (facts)
 };
 
+// Where a noted piece came from, kept with it: the ticket and what it set out to
+// do, the question you asked, and the reply and section the piece is from.
+export type NoteTrail = {
+  ticket: string; goal: string | null;
+  asked: { id: string; ts: string; text: string } | null;
+  reply: { id: string; ts: string; summary: string | null } | null;
+  section: string | null; noted_at: string;
+  title?: string; // three words or fewer, written by claude -p (see note-titles.ts)
+};
+
 export type Saved = {
   turn_id: string; // the transcript turn id (u_<ts> / a_<msg id>), stable across reloads
   role: "you" | "claude";
@@ -159,6 +169,11 @@ export type Ticket = {
   // a moved or pruned transcript. Order is the order they were starred; the
   // Saved view and the digest read them from here.
   saved?: Saved[];
+  // The ticket's notes page: free text you type and edit, with pieces of
+  // Claude's replies dropped in from the Stream Deck's Note key. Plain markdown.
+  // Each noted piece is "> where · when" with a hidden trail on the next line,
+  // <!--trail {...}-->, holding a NoteTrail: the breadcrumb back to the goal.
+  notes?: { text: string; updated_at: string };
   created_at: string;
   closed_at: string | null;
   last_heartbeat_at: string | null;
