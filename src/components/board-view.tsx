@@ -73,7 +73,7 @@ export function BoardView() {
           {running.map((t) => { const seg = t.segments.find((s) => !s.ended_at)!; const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
             <div key={t.id} className="mb-6 border-l-2 pl-4" style={{ borderColor: p?.color ?? "var(--line)" }}>
               <div className="flex items-center gap-3">
-                <Link href={`/ticket/${t.id}`} className="text-[20px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[15.5px] font-normal text-mut">{t.id}</span><Scannable text={t.title} /></Link>
+                <Link data-pad={`run-${t.id}`} href={`/ticket/${t.id}`} className="text-[20px] font-semibold text-ink hover:underline"><span className="mono mr-2 text-[15.5px] font-normal text-mut">{t.id}</span><Scannable text={t.title} /></Link>
                 <span className="live">LIVE</span>
                 <span className="mono ml-auto text-[15px] text-mut">{seg.git_branch ?? "—"} · {fmtDur(segDuration(seg, now))} · {fmtK(weighted(seg.usage ?? {}))} wt</span>
                 <button onClick={() => act(t.id, "stop")} className="btn xs ink">■ Stop</button>
@@ -93,7 +93,7 @@ export function BoardView() {
                 <div className="mono pt-[14px] text-right text-[15px] text-faint">{fmtTime(e.ts)}</div>
                 <div className="border-t border-line-soft py-3">
                   <Link href={`/ticket/${e.t.id}`} className="mono mb-1 flex items-center gap-2 text-[14px] uppercase tracking-[0.07em] text-mut hover:text-ink"><span className="inline-block h-2 w-2" style={{ background: p?.color ?? "var(--line)" }} />{e.t.id} · {e.t.title.replace(/\*\*/g, "")}</Link>
-                  <Link href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[19px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline"><Scannable text={e.headline} /></Link>
+                  <Link data-pad={`entry-${e.id}`} href={`/ticket/${e.t.id}`} className="block max-w-[60ch] text-[19px] font-semibold leading-[1.35] text-ink [text-wrap:balance] hover:underline"><Scannable text={e.headline} /></Link>
                   <p className="m-0 mt-1 max-w-[68ch] text-[16.5px] leading-[1.55] text-text"><Scannable text={firstSentence(e.body)} /></p>
                   {(e.code_notes?.length ?? 0) > 0 && <div className="mono mt-1.5 text-[15px] text-mut">✎ {e.code_notes!.length} file{e.code_notes!.length === 1 ? "" : "s"} changed</div>}
                 </div>
@@ -114,7 +114,7 @@ export function BoardView() {
             <span className="lbl">Open tickets · {open.length}</span>
             <div className="mt-2 flex flex-col">
               {[...open].sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0) || (segsToday(b).length ? 1 : 0) - (segsToday(a).length ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => { const p = projectOf[t.project_id ?? ""]; const src = sourceLink(t); return (
-                <Link key={t.id} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[16px] first:border-t-0 hover:text-ink">
+                <Link key={t.id} data-pad={`open-${t.id}`} href={`/ticket/${t.id}`} className="flex items-center gap-2 border-t border-line-soft py-1.5 text-[16px] first:border-t-0 hover:text-ink">
                   <span className={`h-2 w-2 shrink-0 ${isRunning(t) ? "bg-red pulse" : ""}`} style={isRunning(t) ? {} : { background: p?.color ?? "var(--line)" }} />
                   <span className="mono text-[15px] text-mut">{t.id}</span>
                   <span className="min-w-0 flex-1 truncate"><Scannable text={t.title} /></span>

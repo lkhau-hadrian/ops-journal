@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { getTicket, runningSegment } from "@/lib/store";
+import { getTicket, listTickets, runningSegment } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +27,12 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ ok: false, reason: "this ticket has never run in a directory" });
   }
 
+  // A stopped ticket's old window may now be running another ticket. Never pan
+  // there: the card you picked must bring you to its own terminal or nowhere.
+  if (!live && seg.surface_id) {
+    const holder = listTickets().find((o) => o.id !== t.id && runningSegment(o)?.surface_id === seg.surface_id);
+    if (holder) return NextResponse.json({ ok: false, reason: `the window this ticket last ran in is now running ticket ${holder.id}`, held_by: holder.id });
+  }
   // The surface id is the window, named by the terminal itself at start. When we have one
   // we focus it and nothing else: a directory match is a guess, and every shell here
   // reports its directory as home, so the guess was always wrong or empty. Directory

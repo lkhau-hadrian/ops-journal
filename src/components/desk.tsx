@@ -14,8 +14,20 @@ import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
-const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
+export const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
 const DAY = 24 * 3600e3;
+
+// Skim or Read for the whole desk: the story and the opened reply follow one
+// switch. Remembered per browser under the key the story used before.
+export function useSkim(): [boolean, (v: boolean) => void] {
+  const [skim, setSkim] = useState(false);
+  useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
+  return [skim, (v) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} }];
+}
+
+export function SkimSwitch({ skim, onChange }: { skim: boolean; onChange: (v: boolean) => void }) {
+  return <div className="seg desk-seg-ctl" role="group" aria-label="How to read this desk"><button onClick={() => onChange(true)} className={skim ? "on" : ""} aria-pressed={skim} title="Only the marked phrases">Skim</button><button onClick={() => onChange(false)} className={skim ? "" : "on"} aria-pressed={!skim} title="The full prose">Read</button></div>;
+}
 
 // This ticket alone on a clock axis. Sessions are bars, now is the red line.
 // No commit ticks: they read as noise at this size and the facts line has the count. The range is the tightest that still shows every
@@ -69,21 +81,22 @@ export function DeskGantt({ tickets, projectOf, now, onStop }: { tickets: Ticket
 }
 
 // The story as a page, not a grid. Two ways in: a two-second skim (the violet
-// phrases per field) and a one-minute read (the prose). One reading column,
+// phrases per field) and a one-minute read (the prose). The switch lives in the
+// ticket header and drives the opened reply too, so it never folds away. One reading column,
 // labels in the margin, each field the height of its own text. Task leads in
 // headline weight because it is the sentence you would say in a meeting; Result
 // follows; Situation and Action are the story so far. The amber band on top
 // holds what is on you, the loop-step rail, and the facts, so the story ends
 // on Result, not on numbers.
 const STEPS: LoopStep[] = ["ticket", "branch", "work", "commit", "PR", "review", "merge"];
-const marks = (s: string) => Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]);
+export const marks = (s: string) => [...new Set(Array.from(s.matchAll(/\*\*([^*]+)\*\*/g), (m) => m[1]))];
 
 // `compact` is true while a bubble is open under the story. Then the band and
 // the story fold to their header rows so the reply, which is why the bubble was
 // opened, takes the height. Either header re-opens its section while the bubble
 // stays; closing the bubble returns both to open. The choice is not remembered
 // across bubbles: the default is what the moment calls for, not what you last did.
-export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean }) {
+export function DeskStory({ t, skim, compact = false }: { t: Ticket; skim: boolean; compact?: boolean }) {
   const s = t.star; const where = t.where_we_are ?? "";
   const onYou = t.waiting_on[0] ?? null;
   // Open on the full desk, folded when a bubble is open; a click overrides for
@@ -91,9 +104,6 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
   // bubble starts with both folded again rather than remembering the last click.
   const [bandOpen, setBandOpen] = useState(!compact);
   const [storyOpen, setStoryOpen] = useState(!compact);
-  const [skim, setSkim] = useState(false);
-  useEffect(() => { const id = setTimeout(() => { try { setSkim(localStorage.getItem("ops.story") === "skim"); } catch {} }, 0); return () => clearTimeout(id); }, []);
-  const toggle = (v: boolean) => { setSkim(v); try { localStorage.setItem("ops.story", v ? "skim" : "read"); } catch {} };
   const fields: { k: string; v: string | null; lead?: boolean; empty: string }[] = [
     { k: "Task", v: s?.task ?? null, lead: true, empty: `No story yet. Write it with ops star ${t.id}.` },
     { k: "Result", v: s?.result ?? (where ? firstSentence(where) : null), empty: "Not yet." },
@@ -123,12 +133,11 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
       <div className={`desk-page-head ${storyOpen ? "" : "folded"}`}>
         <button onClick={() => setStoryOpen(!storyOpen)} className="desk-fold-h" aria-expanded={storyOpen} title={storyOpen ? "Fold the story" : "Show the story"}>
           <span className="lbl">The story</span>
-          {!storyOpen && (taskHint.length
+          {!storyOpen && (taskHint.length > 1
             ? <ul className="desk-skim desk-fold-hint">{taskHint.map((m, i) => <li key={i}>{m}</li>)}</ul>
             : s?.task && <span className="desk-fold-hint"><Scannable text={firstSentence(s.task)} /></span>)}
           <span className="mono desk-fold-caret">{storyOpen ? "▾" : "▸"}</span>
         </button>
-        {storyOpen && <div className="seg desk-seg-ctl"><button onClick={() => toggle(true)} className={skim ? "on" : ""}>Skim</button><button onClick={() => toggle(false)} className={skim ? "" : "on"}>Read</button></div>}
       </div>
       {storyOpen && <dl className="desk-fields">
         {fields.map(({ k, v, lead, empty }) => { const ms = v ? marks(v) : []; return (
@@ -136,7 +145,8 @@ export function DeskStory({ t, compact = false }: { t: Ticket; compact?: boolean
             <dt className="lbl">{k}</dt>
             <dd className={`${lead ? "lead" : ""} ${v ? "" : "empty"}`}>
               {!v && <p>{empty}</p>}
-              {v && skim && (ms.length ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className="desk-skim-none"><Scannable text={firstSentence(v)} /></p>)}
+              {/* One mark alone reads as a fragment ("one standing desk ticket"), so a field with fewer than two skims to its first sentence instead. */}
+              {v && skim && (ms.length > 1 ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className={ms.length ? "" : "desk-skim-none"}><Scannable text={firstSentence(v)} /></p>)}
               {v && !skim && <p><Scannable text={v} /></p>}
             </dd>
           </Fragment>); })}
@@ -175,28 +185,84 @@ function DeskFacts({ t }: { t: Ticket }) {
   );
 }
 
-// Tap a bubble and that one turn opens in full under the story cells; the bubble
-// stays outlined while it is open. `sel` is the turn id, shared with the panel.
-export function DeskLastSaid({ ticketId, sel, onSelect, onOpenThread }: { ticketId: string; sel: string | null; onSelect: (id: string) => void; onOpenThread: () => void }) {
-  const [lines, setLines] = useState<{ id: string; ts: string; role: "you" | "claude"; text: string }[] | null>(null);
+// Last said, as a chat read top to bottom, newest at the end like any messages
+// app. A divider names the day. Your message is a quiet grey line with its time;
+// Claude's reply under it is its key phrase in the project's colour, set in
+// behind a thin rule. Tap a reply to open that turn in full in the middle panel;
+// the open one is marked with the project colour. Nothing is cut off. A ☆ on
+// any line, yours or Claude's, saves it to the ticket; saved lines keep a ★.
+type Said = { id: string; ts: string; role: "you" | "claude"; text: string };
+const keyOf = (s: string) => s.match(/\*\*([^*]+)\*\*/)?.[1] ?? firstSentence(s.replace(/\*\*/g, ""));
+const dayLabel = (ts: string) => {
+  const d = new Date(ts); const t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1);
+  if (d.toDateString() === t.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" });
+};
+
+// One star, shared by the strip and the reply panel. Stops the click so starring never opens the line.
+export function StarButton({ on, onToggle, className = "" }: { on: boolean; onToggle: () => void; className?: string }) {
+  return <span role="button" tabIndex={0} aria-pressed={on} aria-label={on ? "Unsave" : "Save"} title={on ? "Saved · click to unsave" : "Save this"} onClick={(e) => { e.stopPropagation(); e.preventDefault(); onToggle(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); onToggle(); } }} className={`desk-star ${on ? "on" : ""} ${className}`}>{on ? "★" : "☆"}</span>;
+}
+
+// Saved: only the starred lines, in the order you set (the order the digest will
+// follow). Drag a row by its handle to move it; ★ unsaves. Each row shows the
+// line as the strip does, with its day and time, and opens in the middle panel.
+function SavedList({ items, sel, onSave, onSelect, onOrder }: { items: SavedLine[]; sel: string | null; onSave: (turnId: string) => void; onSelect: (id: string) => void; onOrder: (ids: string[]) => void }) {
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const drop = (target: string) => {
+    if (!drag || drag === target) return;
+    const ids = items.map((x) => x.turn_id).filter((id) => id !== drag);
+    ids.splice(ids.indexOf(target), 0, drag); onOrder(ids);
+  };
+  if (!items.length) return <span className="text-[15px] text-side-mut">Nothing saved yet. Hover a line and click ☆ to save it here.</span>;
+  return <>{items.map((x, i) => (
+    <div key={x.turn_id} draggable onDragStart={(e) => { setDrag(x.turn_id); e.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => { setDrag(null); setOver(null); }} onDragOver={(e) => { e.preventDefault(); setOver(x.turn_id); }} onDrop={(e) => { e.preventDefault(); drop(x.turn_id); setDrag(null); setOver(null); }} className={`desk-sv ${x.role} ${sel === x.turn_id ? "on" : ""} ${over === x.turn_id && drag !== x.turn_id ? "over" : ""} ${drag === x.turn_id ? "dragging" : ""}`}>
+      <span className="mono desk-sv-n" title="Drag to reorder">{i + 1}</span>
+      <button onClick={() => onSelect(x.turn_id)} className="desk-sv-body">
+        <span className="mono desk-sv-when">{x.role === "you" ? "You" : "Claude"} · {dayLabel(x.ts)} {fmtTime(x.ts)}{x.images?.length ? ` · ${x.images.length} screenshot${x.images.length === 1 ? "" : "s"}` : ""}</span>
+        <span className={`desk-sv-x ${x.role === "claude" && /\*\*/.test(x.text.split(/\n\s*\n/)[0]) ? "key" : ""}`}><Scannable text={openingOf(x)} plain={x.role === "you"} /></span>
+      </button>
+      <StarButton on onToggle={() => onSave(x.turn_id)} />
+    </div>))}</>;
+}
+type SavedLine = { turn_id: string; role: "you" | "claude"; ts: string; text: string; images?: string[] };
+// The line a saved row shows: the reply's opening paragraph, as the thread would
+// show it (its key phrase if it has one), never a section title from further down.
+const openingOf = (x: SavedLine) => {
+  const para = x.text.replace(/\[Image #\d+\]\s*/g, "").split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^#{1,6}\s/.test(p) && !/^\*\*[^*]{1,40}:?\*\*:?\s*$/.test(p)) ?? x.text;
+  const line = para.split("\n")[0];
+  return x.role === "you" ? firstSentence(line.replace(/\*\*/g, "")) : (/\*\*/.test(line) ? `**${keyOf(line)}**` : firstSentence(line));
+};
+
+export function DeskLastSaid({ ticketId, sel, saved, savedItems, onSave, onOrder, onSelect, onOpenThread }: { ticketId: string; sel: string | null; saved: Set<string>; savedItems: SavedLine[]; onSave: (turnId: string) => void; onOrder: (ids: string[]) => void; onSelect: (id: string) => void; onOpenThread: () => void }) {
+  const [view, setView] = useState<"all" | "saved">("all");
+  const [lines, setLines] = useState<Said[] | null>(null);
   const [noTranscript, setNoTranscript] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
-  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=14`, { cache: "no-store" }); if (r.ok && on) { const j = await r.json(); setLines(j.lines); setNoTranscript(!!j.noTranscript); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
-  // Newest at the bottom, like any messages app: open scrolled to the end.
-  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines]);
+  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/recent?n=24`, { cache: "no-store" }); if (r.ok && on) { const j = await r.json(); setLines(j.lines); setNoTranscript(!!j.noTranscript); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  // Newest at the bottom: open scrolled to the end.
+  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [lines, view]);
   return (
     <div className="desk-said">
-      <div className="flex items-center justify-between"><span className="lbl">Last said</span><button onClick={onOpenThread} className="mono text-[15px] text-side-mut hover:text-side-ink">full thread ▸</button></div>
+      <div className="desk-said-h">
+        <div className="seg desk-said-seg" role="group" aria-label="Which lines"><button onClick={() => setView("all")} className={view === "all" ? "on" : ""} aria-pressed={view === "all"}>Last said</button><button onClick={() => setView("saved")} className={view === "saved" ? "on" : ""} aria-pressed={view === "saved"}>★ Saved <span className="mono">{savedItems.length}</span></button></div>
+        <button onClick={onOpenThread} className="mono text-[14px] text-side-mut hover:text-side-ink">full thread ▸</button>
+      </div>
+      {view === "saved" ? <div className="desk-said-feed saved"><SavedList items={savedItems} sel={sel} onSave={onSave} onSelect={onSelect} onOrder={onOrder} /></div> :
       <div ref={feed} className="desk-said-feed">
         {lines === null && <span className="text-[16px] text-side-mut">reading…</span>}
         {lines && lines.length === 0 && !noTranscript && <span className="text-[16px] text-side-mut">Nothing said yet in this ticket&apos;s sessions.</span>}
         {lines && lines.length === 0 && noTranscript && <span className="text-[16px] text-side-mut">This terminal isn&apos;t saving a transcript — it started as a Claude child session. Relaunch with <code className="mono">CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 claude</code> to capture what&apos;s said here.</span>}
-        {lines?.map((l, i) => { const prev = lines[i - 1]; const gap = !prev || +new Date(l.ts) - +new Date(prev.ts) > 10 * 60e3; return (
-          <div key={`${l.ts}-${i}`} className={`desk-row ${l.role}`}>
-            {gap && l.role === "you" && <span className="mono desk-when">{fmtTime(l.ts)}</span>}
-            <button onClick={() => onSelect(l.id)} className={`desk-bub ${l.role} ${sel === l.id ? "on" : ""}`} aria-label="open in full"><Scannable text={l.text} plain={l.role === "you"} /></button>
-          </div>); })}
-      </div>
+        {lines?.map((l, i) => { const prev = lines[i - 1]; const day = dayLabel(l.ts); const newDay = !prev || dayLabel(prev.ts) !== day; return (
+          <Fragment key={l.id}>
+            {newDay && <div className="mono desk-day">{day}</div>}
+            {l.role === "you"
+              ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>
+              : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>}
+          </Fragment>); })}
+      </div>}
     </div>
   );
 }

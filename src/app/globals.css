@@ -118,51 +118,61 @@
    as the sidebar so it reads as one instrument; the white workspace below it
    is untouched. */
 /* Sidebar: thin rows grouped by project. One question: which ticket? */
-.sb { display: flex; flex-direction: column; width: 272px; flex-shrink: 0; background: var(--side); color: var(--side-ink); border-right: 1px solid var(--side-line); }
+.sb { display: flex; flex-direction: column; width: 340px; flex-shrink: 0; background: var(--side); color: var(--side-ink); border-right: 1px solid var(--side-line); }
 .sb-collapsed { width: 44px; align-items: center; gap: 10px; padding-top: 10px; }
-.sb-head { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--side-line); }
-.sb-brand { font-size: 17px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
+.sb-collapsed .sb-live { margin-top: 0; }
+.sb-head { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--side-line); }
+.sb-brand { font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--side-ink); text-decoration: none; }
 .sb-toggle { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-mut); font-size: 15px; cursor: pointer; }
 .sb-toggle:hover { color: var(--side-ink); }
-.sb-navs { display: flex; gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--side-line); }
-.sb-nav { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0 4px; border: 1px solid var(--side-card-line); color: var(--side-mut); text-decoration: none; }
-.sb-nav-glyph { font-size: 15px; line-height: 1; }
-.sb-nav-word { font-size: 10.5px; letter-spacing: 0; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 0 2px; }
+.sb-navs { display: flex; justify-content: space-between; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--side-line); }
+.sb-nav { padding: 9px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-mut); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .sb-nav:hover { color: var(--side-ink); }
-.sb-nav.on { background: var(--side-ink); color: var(--side); border-color: var(--side-ink); }
-.sb-nav.on .sb-nav-glyph { font-weight: 700; }
-.sb-filter { margin: 10px 12px 2px; height: 30px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 15.5px; padding: 0 8px; font-family: inherit; }
+.sb-nav.on { color: var(--side-ink); border-bottom-color: var(--side-ink); }
+.sb-filter { margin: 10px 12px 0; height: 30px; border: 1px solid var(--side-card-line); background: var(--side-card); color: var(--side-ink); font-size: 15px; padding: 0 8px; font-family: inherit; }
 .sb-filter::placeholder { color: var(--side-mut); opacity: .8; }
 .sb-filter:focus { outline: none; border-color: var(--side-mut); }
+.sb-show { display: flex; margin: 8px 12px 6px; border-color: var(--side-card-line); }
+.sb-show button { flex: 1; padding: 4px 0; font-size: 13.5px; background: var(--side-card); color: var(--side-mut); }
+.sb-show button + button { border-left-color: var(--side-card-line); }
+.sb-show button.on { background: var(--side-ink); color: var(--side); }
+.sb-show button .mono { font-size: 12px; opacity: .75; margin-left: 2px; }
 .sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
 .sb-list::-webkit-scrollbar { width: 6px; }
 .sb-list::-webkit-scrollbar-thumb { background: var(--side-card-line); }
 .sb-list::-webkit-scrollbar-track { background: transparent; }
-.sb-group { padding-bottom: 2px; border-left: 2px solid transparent; }
-.sb-group.over { background: var(--side-card); border-left-color: var(--side-ink); }
-.sb-group-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 5px; border-top: 1px solid var(--side-line); margin-top: 4px; }
-.sb-group:first-child .sb-group-head { padding-top: 8px; border-top: 0; margin-top: 0; }
-.sb-sq { width: 9px; height: 9px; flex-shrink: 0; border: 1px solid; }
-.sb-group-name { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
-.sb-group-name:hover { text-decoration: underline; }
-.sb-group-n { font-size: 14px; color: var(--side-mut); }
-.sb-row { display: flex; align-items: flex-start; gap: 9px; padding: 7px 12px 7px 29px; font-size: 16.5px; line-height: 1.35; color: var(--side-ink); text-decoration: none; border-top: 1px solid var(--side-line); }
-.sb-group-head + .sb-row { border-top-color: transparent; }
+.sb-sec { border-left: 2px solid transparent; }
+.sb-sec.over { background: var(--side-card); border-left-color: var(--side-ink); }
+.sb-sec-h { display: flex; align-items: center; gap: 8px; padding: 12px 12px 7px 8px; }
+.sb-sec:not(:first-child) .sb-sec-h { border-top: 1px solid var(--side-line); }
+.sb-sec-fold { width: 14px; padding: 0; border: 0; background: none; color: var(--side-mut); font-size: 11px; cursor: pointer; }
+.sb-sec-fold:hover { color: var(--side-ink); }
+.sb-sq { width: 9px; height: 9px; flex-shrink: 0; background: var(--proj); }
+.sb-sec-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; color: var(--side-ink); text-decoration: none; }
+.sb-sec-name:hover { text-decoration: underline; }
+.sb-sec-n { margin-left: auto; font-size: 13px; color: var(--side-mut); }
+.sb-sec-n b { font-weight: 400; color: color-mix(in oklab, var(--proj) 70%, white); }
+.sb-row { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px 9px 14px; margin-bottom: 2px; color: var(--side-ink); text-decoration: none; box-shadow: inset 3px 0 0 var(--proj); }
 .sb-row:hover { background: var(--side-card); }
-.sb-row.on { background: var(--side-card); box-shadow: inset 2px 0 0 var(--side-ink); }
-.sb-id { font-size: 14px; color: var(--side-mut); width: 26px; flex-shrink: 0; padding-top: 2px; }
-.sb-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.sb-title { overflow-wrap: anywhere; }
-.sb-key { font-size: 14px; color: var(--side-mut); }
-.sb-live { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; animation: pulse 1.6s ease-in-out infinite; display: block; margin-top: 5px; }
-/* A live row is a way back to its terminal, so it says so on hover and flashes when
-   there is no terminal open in that directory any more. */
-.sb-row.findable:hover { box-shadow: inset 2px 0 0 var(--red); }
+.sb-row.on { background: var(--side-card); }
+.sb-row.on::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--side-card-line); pointer-events: none; }
+.sb-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sb-title { font-size: 14.5px; font-weight: 400; line-height: 1.35; overflow-wrap: anywhere; color: var(--side-mut); }
+.sb-lead { color: var(--side-ink); font-weight: 600; }
+.sb-next { display: flex; align-items: baseline; gap: 6px; font-size: 13px; line-height: 1.35; color: var(--side-mut); }
+.sb-next > * { flex-shrink: 0; }
+.sb-next > .sb-next-t { flex-shrink: 1; min-width: 0; overflow-wrap: anywhere; }
+.sb-next.mine { color: var(--side-ink); }
+.sb-key { font-size: 12px; color: color-mix(in oklab, var(--proj) 70%, white); margin-top: 2px; }
+.sb-run { flex-shrink: 0; font-size: 13px; color: color-mix(in oklab, var(--proj) 70%, white); padding-top: 1px; }
+.sb-row.dim .sb-lead { color: var(--side-mut); }
+.sb-row.dim .sb-key { opacity: .75; }
+.sb-live { width: 7px; height: 7px; border-radius: 50%; background: var(--proj, var(--side-ink)); flex-shrink: 0; animation: pulse 1.6s ease-in-out infinite; display: inline-block; align-self: flex-start; margin-top: 6px; }
+.sb-row.findable:hover { background: var(--side-card); }
 .sb-row.miss { animation: sb-miss .7s ease-out 2; }
 @keyframes sb-miss { 0%, 100% { background: transparent; } 30% { background: color-mix(in oklab, var(--side-mut) 22%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .sb-row.miss { animation: none; background: color-mix(in oklab, var(--side-mut) 18%, transparent); } }
-.sb-empty { padding: 4px 12px 4px 29px; font-size: 15px; color: var(--side-mut); font-style: italic; }
-.sb-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--side-line); padding: 0 12px 0 52px; height: 40px; font-size: 14px; color: var(--side-mut); white-space: nowrap; }
+.sb-empty { padding: 10px 12px; font-size: 15px; color: var(--side-mut); font-style: italic; }
+.sb-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--side-line); padding: 0 12px; height: 40px; font-size: 14px; color: var(--side-mut); white-space: nowrap; }
 .sb-foot a { color: var(--side-mut); text-decoration: none; }
 .sb-foot a:hover { color: var(--side-ink); }
 .sb-vert { font-size: 14px; color: var(--side-mut); writing-mode: vertical-rl; margin-top: auto; margin-bottom: 10px; }
@@ -251,8 +261,8 @@
 .desk-band-main .lbl { color: var(--proj-key); }
 .desk-band-main p { margin: 5px 0 0; font-size: 19px; line-height: 1.5; color: var(--side-ink); }
 .desk-band-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-top: 10px; border-top: 1px solid var(--side-card-line); }
-.desk-rail { display: flex; margin: 0; padding: 0; list-style: none; }
-.desk-rail li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; font-size: 12.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-card-line); }
+.desk-rail { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.desk-rail li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 52px; white-space: nowrap; font-size: 12.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--side-card-line); }
 .desk-rail li i { display: block; width: 100%; height: 3px; background: var(--side-card-line); }
 .desk-rail li.past { color: var(--side-mut); } .desk-rail li.past i { background: var(--side-mut); }
 .desk-rail li.now { color: var(--side-ink); font-weight: 700; } .desk-rail li.now i { background: var(--proj-key); height: 4px; margin-top: -1px; }
@@ -278,7 +288,6 @@
 .desk-band .desk-band-main .desk-fold-h .lbl { color: var(--proj-key); }
 .desk-page-head.folded { margin-top: 10px; padding: 8px 0; }
 .desk-page-head .desk-fold-h { flex: 1 1 auto; }
-.desk-page-head .desk-seg-ctl { flex: 0 0 auto; margin-left: 12px; }
 /* Compact (bubble open): tighter vertical rhythm so two folded headers cost two lines. */
 .desk-story.compact { padding: 12px 24px 12px; }
 .desk-fields { display: grid; grid-template-columns: 84px minmax(0, 72ch); column-gap: 18px; row-gap: 0; margin: 0; }
@@ -296,8 +305,49 @@
 .desk-skim-none { color: var(--side-mut) !important; }
 .desk-said { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; background: var(--side); color: var(--side-ink); border-left: 1px solid var(--side-line); }
 .desk-said .lbl { color: var(--side-mut); }
-.desk-said-feed { margin-top: 10px; min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 3px 3px 3px 3px; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
+.desk-said-feed { margin-top: 10px; min-height: 0; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 2px 8px 0; scrollbar-width: thin; scrollbar-color: var(--side-card-line) transparent; }
 .desk-said-feed::-webkit-scrollbar { width: 6px; } .desk-said-feed::-webkit-scrollbar-thumb { background: var(--side-card-line); }
+.desk-day { display: flex; align-items: center; gap: 12px; margin: 14px 0 8px; font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--side-mut); opacity: .8; }
+.desk-day::before, .desk-day::after { content: ""; flex: 1; height: 1px; background: var(--side-line); }
+.desk-said-feed > .desk-day:first-child { margin-top: 2px; }
+.desk-ln { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 4px 8px; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.desk-ln-x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.desk-ln-t { flex-shrink: 0; font-size: 12px; color: var(--side-mut); opacity: .75; }
+.desk-ln.you { font-size: 14px; line-height: 1.45; color: var(--side-mut); }
+.desk-ln.you.gap { margin-top: 10px; }
+.desk-ln.you:hover, .desk-ln.you.on { color: var(--side-ink); }
+.desk-ln.claude { padding-left: 14px; border-left: 2px solid var(--side-card-line); margin-left: 8px; width: calc(100% - 8px); font-size: 14.5px; line-height: 1.45; color: #c9ced6; }
+.desk-ln.claude .desk-ln-x.key { color: var(--proj-key); font-weight: 600; }
+.desk-ln.claude:hover { background: var(--side-card); }
+.desk-ln.claude.on { border-left-color: var(--proj); background: color-mix(in oklab, var(--proj) 12%, var(--side)); }
+.desk-ln.you.on { background: var(--side-card); }
+/* Star: hidden until you hover a line, always shown once saved, in the project colour. */
+.desk-star { flex-shrink: 0; width: 16px; text-align: center; font-size: 14px; line-height: 1; color: var(--side-mut); cursor: pointer; opacity: 0; transition: opacity .12s; align-self: baseline; }
+.desk-ln:hover .desk-star, .desk-ln:focus-within .desk-star, .desk-star:focus-visible { opacity: .9; }
+.desk-star:hover { color: var(--side-ink); }
+.desk-star.on { opacity: 1; color: var(--proj-key); }
+.desk-star.bar { opacity: 1; width: auto; padding: 0 4px; font-size: 17px; }
+.desk-ln.saved.claude { border-left-color: color-mix(in oklab, var(--proj) 55%, var(--side-card-line)); }
+.desk-said-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.desk-said-seg { border-color: var(--side-card-line); }
+.desk-said-seg button { padding: 3px 10px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: var(--side-card); color: var(--side-mut); }
+.desk-said-seg button + button { border-left-color: var(--side-card-line); }
+.desk-said-seg button.on { background: var(--side-ink); color: var(--side); }
+.desk-said-seg .mono { font-size: 11.5px; letter-spacing: 0; margin-left: 2px; opacity: .8; }
+.desk-said-feed.saved { gap: 6px; padding-top: 4px; }
+.desk-sv { display: flex; align-items: flex-start; gap: 10px; padding: 9px 8px 9px 6px; border: 1px solid var(--side-line); background: var(--side); cursor: grab; }
+.desk-sv.claude { border-left: 2px solid var(--proj-key); }
+.desk-sv:hover { background: var(--side-card); }
+.desk-sv.on { background: color-mix(in oklab, var(--proj) 12%, var(--side)); border-color: color-mix(in oklab, var(--proj) 45%, var(--side-line)); }
+.desk-sv.over { box-shadow: inset 0 2px 0 var(--proj-key); }
+.desk-sv.dragging { opacity: .45; }
+.desk-sv-n { flex-shrink: 0; width: 18px; padding-top: 2px; font-size: 12px; color: var(--side-mut); text-align: right; }
+.desk-sv-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.desk-sv-when { font-size: 11.5px; color: var(--side-mut); }
+.desk-sv-x { font-size: 14.5px; line-height: 1.45; color: #c9ced6; overflow-wrap: anywhere; }
+.desk-sv.you .desk-sv-x { color: var(--side-mut); }
+.desk-sv-x.key { color: var(--proj-key); font-weight: 600; }
+.desk-sv .desk-star { opacity: 1; padding-top: 2px; }
 .desk-row { display: flex; flex-direction: column; }
 .desk-row.you { align-items: flex-end; margin-top: 8px; }   /* a new exchange starts with you */
 .desk-row.claude { align-items: flex-start; }
@@ -346,13 +396,43 @@
 .desk-x-turn.you { padding-left: 12px; border-left: 2px solid #364763; }
 .desk-x-turn .lbl { color: var(--side-mut); }
 .desk-x-turn.you .lbl { color: #9fb3d4; }
-.desk-x-digest { margin: 0; font-size: 18px; line-height: 1.5; color: var(--side-ink); padding-bottom: 6px; border-bottom: 1px solid var(--side-card-line); }
+.desk-x-digest { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 600; letter-spacing: -0.005em; color: var(--side-ink); padding-bottom: 10px; border-bottom: 1px solid var(--side-card-line); }
+.desk-x-digest .sc-key { font-weight: 600; }
+/* Reading sizes, largest to smallest: the digest (20), a pull sentence and the
+   lead (17.5), headings (19/17), body (16), section label (15, project colour),
+   table (15). Size says what to read first; colour stays project only. */
+.desk-x-lead > div { font-size: 17.5px; color: var(--side-ink); }
+.desk-x .md-pull { font-size: 17.5px; line-height: 1.5; color: var(--side-ink); }
+.desk-x .md-h1, .desk-x .md-h2 { font-size: 19px; }
+.desk-x .md-h3 { font-size: 17px; }
+.desk-x-sec > div { font-size: 16px; }
+.desk-x .md-table { overflow-x: auto; margin: 2px 0; }
+.desk-x .t { font-size: 15px; line-height: 1.45; }
+.desk-x .t th { font-size: 12px; white-space: nowrap; padding: 6px 18px 7px 0; }
+.desk-x .t td { padding: 9px 18px 9px 0; min-width: 12ch; }
+.desk-x .t td:first-child { min-width: 0; width: 1%; white-space: nowrap; font-weight: 600; color: var(--side-ink); }
+.desk-x .t td:last-child, .desk-x .t th:last-child { padding-right: 0; }
 /* The excerpt grid: section titles in the margin, body beside. */
 .desk-x-doc { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: 22px; row-gap: 0; }
 .desk-x-lead { grid-column: 1 / -1; padding-bottom: 10px; }
-.desk-x-lbl { padding: 11px 0 10px; border-top: 1px solid var(--side-line); font-size: 16.5px; line-height: 1.5; font-weight: 600; color: var(--proj-key); }
+/* A titled section: its label and body as one box, so the Stream Deck frame can hold the whole row. */
+.desk-x-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.desk-x-lbl { padding: 12px 0 10px; border-top: 1px solid var(--side-line); font-size: 15px; line-height: 1.45; font-weight: 600; color: var(--proj-key); overflow-wrap: anywhere; }
+.desk-x-lbl code { font-size: .9em; color: var(--proj-key); background: rgba(255,255,255,.06); }
 .desk-x-sec { padding: 11px 0 10px; border-top: 1px solid var(--side-line); min-width: 0; }
 .desk-x-sec:empty { padding: 0; }
+.desk-x-lbl button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.desk-x-caret { flex: 0 0 auto; font-size: 12px; color: var(--side-mut); }
+.desk-x-lbl button:hover .desk-x-caret { color: var(--side-ink); }
+.desk-x-sec.skimmed { cursor: pointer; }
+.desk-x-sec.skimmed:hover .desk-x-skim, .desk-x-sec.skimmed:hover .desk-skim li { color: var(--side-ink); }
+.desk-x-skim { margin: 0; font-size: 17px; line-height: 1.55; color: var(--side-mut); }
+.desk-x-lead .desk-x-skim { color: var(--side-ink); }
+.desk-x-skims { display: flex; flex-direction: column; gap: 8px; }
+.desk-x-rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.desk-x-rows li { position: relative; padding-left: 14px; font-size: 17px; line-height: 1.5; color: var(--side-mut); }
+.desk-x-rows li::before { content: ""; position: absolute; left: 0; top: 0.7em; width: 5px; height: 1px; background: var(--side-mut); }
+.desk-x-sec.skimmed:hover .desk-x-rows li { color: var(--side-ink); }
 .desk-x-earlier { font-size: 15px; color: var(--side-mut); border-left: 2px solid var(--side-card-line); padding-left: 8px; }
 .desk-x-shots { display: flex; flex-direction: column; gap: 8px; }
 .desk-x-shots img { width: 100%; border: 1px solid var(--side-card-line); display: block; }
@@ -378,7 +458,7 @@
 .desk-x .t th { color: var(--side-mut); } .desk-x .t td { border-color: var(--side-line); }
 @media (max-width: 900px) { .desk-fields { grid-template-columns: 1fr; } .desk-fields dt { padding-bottom: 4px; } .desk-fields dd { border-top: 0; padding-top: 0; } .desk-said { border-left: 0; border-top: 1px solid var(--side-line); } }
 
-.clip2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.clip2 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bubble.you { color: #0f1012; } }
 :root[data-theme="dark"] .bubble.you { color: #0f1012; }
 .lessons { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 16.5px; color: var(--text); max-width: 68ch; }
@@ -451,3 +531,240 @@
 .su-rail .su-list li { font-size: 15.5px; line-height: 1.45; }
 .su-none { margin: 0; font-size: 15px; color: var(--side-mut); font-style: italic; }
 @media (max-width: 1100px) { .su-grid { grid-template-columns: minmax(0, 1fr); } .su-rail { position: static; padding-top: 0; } }
+
+/* Stream Deck frame: where the controller is standing. White, with a graphite
+   ring so it reads on the white workspace as well as the sidebar. */
+/* The row the frame has stepped into: a faint ring, so you know Back leads out. */
+[data-pad-in] { outline: 1px solid rgba(255,255,255,.35); outline-offset: 3px; }
+/* The reticle: where the controller is standing. Four white corner brackets
+   joined by a faint hairline, with a dark halo so it reads on the white
+   workspace as well as the graphite sidebar. It slides between targets, then
+   the brackets close in from a little wider, a lock-on. Same easing as the preview. */
+/* Inside the brackets, a faint white wash that is brightest at the edges and
+   clear in the middle, so the target reads as lit without the text washing out. */
+.pad-ret { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 110; pointer-events: none; opacity: 0;
+  background: rgba(255,255,255,.07);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 0 18px rgba(255,255,255,.10), 0 0 0 1px rgba(23,25,28,.35);
+  filter: drop-shadow(0 0 1px rgba(23,25,28,.9));
+  transition: transform .16s cubic-bezier(.2,.8,.2,1), width .16s cubic-bezier(.2,.8,.2,1), height .16s cubic-bezier(.2,.8,.2,1), opacity .12s; }
+.pad-ret.light { background: rgba(23,25,28,.05); box-shadow: inset 0 0 0 1px rgba(23,25,28,.14), inset 0 0 18px rgba(23,25,28,.05), 0 0 0 1px rgba(23,25,28,.35); }
+.pad-ret i { position: absolute; width: 12px; height: 12px; border: 0 solid #fff; }
+.pad-ret i:nth-child(1) { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+.pad-ret i:nth-child(2) { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+.pad-ret i:nth-child(3) { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+.pad-ret i:nth-child(4) { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+.pad-ret.lock i { animation: pad-lock .3s cubic-bezier(.2,.8,.2,1); }
+.pad-ret.lock i:nth-child(1) { --lx: -6px; --ly: -6px; } .pad-ret.lock i:nth-child(2) { --lx: 6px; --ly: -6px; }
+.pad-ret.lock i:nth-child(3) { --lx: -6px; --ly: 6px; } .pad-ret.lock i:nth-child(4) { --lx: 6px; --ly: 6px; }
+@keyframes pad-lock { 0% { transform: translate(var(--lx), var(--ly)); opacity: .35; } 100% { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pad-ret { transition: none; } .pad-ret.lock i { animation: none; } }
+
+/* Preview: Select on a part of a reply. The part flashes white twice, then
+   opens large over the page, which blurs behind it. The card opens from a
+   thin line outward, like a codec screen. No radii, per the Console design. */
+/* The flash is a faint white wash that fades out, never a fill, and fainter
+   still on a big row so a whole table does not light up the screen. */
+[data-pad-flash] { animation: pad-flash .26s cubic-bezier(.2,.8,.2,1) 1; }
+[data-pad-flash="big"] { animation-name: pad-flash-big; }
+@keyframes pad-flash { 0% { background: rgba(255,255,255,.22); } 100% { background: rgba(255,255,255,0); } }
+@keyframes pad-flash-big { 0% { background: rgba(255,255,255,.09); } 100% { background: rgba(255,255,255,0); } }
+.pad-pv { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 6vh 6vw; background: rgba(10,11,13,.6); backdrop-filter: blur(14px) saturate(70%); animation: pad-pv-in .18s ease-out; }
+.pad-pv-card { width: min(960px, 100%); max-height: 100%; overflow-y: auto; background: var(--side); color: var(--side-ink); border: 1px solid #fff; box-shadow: 0 0 0 1px #17191c, 0 24px 80px rgba(0,0,0,.55); animation: pad-pv-open .32s cubic-bezier(.2,.8,.2,1); }
+.pad-pv-h { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--side-line); }
+.pad-pv-where { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--pv-key, var(--side-mut)); }
+.pad-pv-keys { font-size: 12px; color: var(--side-mut); }
+.pad-pv-noted { margin-left: auto; padding: 1px 8px; font-size: 11px; font-weight: 600; line-height: 18px; letter-spacing: .08em; text-transform: uppercase; color: #17191c; background: #fff; animation: pad-noted 1.4s ease-out forwards; }
+.pad-pv-noted + .pad-pv-keys { margin-left: 0; }
+.pad-pv-body { padding: 28px 32px 32px; font-size: 24px; line-height: 1.5; color: var(--side-ink); }
+.pad-pv-body code { font-size: .88em; }
+/* The copied part keeps its light-page classes; on the dark card, terms take the ticket's key colour. */
+.pad-pv-body, .pad-pv-body * { color: var(--side-ink); }
+.pad-pv-body b, .pad-pv-body strong, .pad-pv-body a { color: var(--pv-key, var(--side-ink)); }
+.pad-pv-body .t { font-size: 19px; }
+.pad-pv-body .t th { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--side-mut); padding: 8px 22px 10px 0; border-bottom: 1px solid var(--side-card-line); }
+.pad-pv-body .t td { padding: 12px 22px 12px 0; border-bottom: 1px solid var(--side-line); vertical-align: top; }
+.pad-pv-body .t td:first-child { font-weight: 600; }
+.pad-pv-body ul, .pad-pv-body ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 10px; }
+.pad-pv-body .desk-x-sec { padding: 0; border: 0; }
+.pad-pv-body .desk-x-sec > div { font-size: inherit; gap: 16px; }
+.pad-pv-pre { margin: 0; font-size: 17px; line-height: 1.55; white-space: pre-wrap; }
+@keyframes pad-pv-in { from { background: rgba(10,11,13,0); backdrop-filter: blur(0px); } }
+@keyframes pad-pv-open { 0% { clip-path: inset(49.5% 0 49.5% 0); } 45% { clip-path: inset(49.5% 0 49.5% 0); } 100% { clip-path: inset(0 0 0 0); } }
+@media (prefers-reduced-motion: reduce) { [data-pad-flash], .pad-pv, .pad-pv-card { animation: none; } }
+
+/* Opening: whatever a click or the deck's Select opens arrives the way the
+   preview does, out from a thin line across its middle. The new page's
+   workspace, the middle panel's reply, the full thread, the Gantt. */
+@keyframes pad-open { 0% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 35% { clip-path: inset(49.5% 0 49.5% 0); opacity: .6; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
+main > *, .desk-x-body, .desk-thread { animation: pad-open .32s cubic-bezier(.2,.8,.2,1); }
+/* While a dark ticket opens, the space behind it is graphite, not the light page. */
+main:has(> .desk-page) { background: var(--side); }
+@media (prefers-reduced-motion: reduce) { main > *, .desk-x-body, .desk-thread { animation: none; } }
+
+/* Notes: one page of plain text on the graphite desk. Wide margin, reading size. */
+.notes-lbl { color: var(--proj-key); }
+.notes-area { flex: 1 1 0; min-height: 0; width: 100%; resize: none; border: 0; outline: none; background: var(--side); color: var(--side-ink); padding: 26px max(28px, calc((100% - 860px) / 2)) 48px; font: inherit; font-size: 18px; line-height: 1.65; caret-color: var(--proj-key); }
+.notes-area::placeholder { color: var(--side-mut); }
+/* "Noted": a tag on the reticle's top edge for a moment after the Note key. */
+.pad-ret[data-noted]::after { content: "Noted"; position: absolute; right: -2px; top: -22px; padding: 1px 7px; font: 600 11px/18px var(--font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; color: #17191c; background: #fff; animation: pad-noted .9s ease-out forwards; }
+@keyframes pad-noted { 0% { opacity: 0; transform: translateY(4px); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+/* Notes, read: one column of cards at reading width. Each card is a noted piece:
+   a mono source line in the project's key colour with its number, then the piece
+   in the reply's reading layout. 1px rules, no radii. */
+.notes-read { flex: 1 1 0; min-height: 0; overflow-y: auto; background: var(--side); }
+.notes-doc { max-width: 860px; margin: 0 auto; padding: 22px 28px 64px; display: flex; flex-direction: column; gap: 14px; }
+.note-card { border: 1px solid var(--side-card-line); background: var(--side-card); }
+.note-src { display: flex; align-items: baseline; gap: 10px; padding: 9px 16px 8px; border-bottom: 1px solid var(--side-line); font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--proj-key); }
+.note-n { color: var(--side-mut); letter-spacing: 0; }
+.note-body { padding: 14px 18px 16px; }
+.note-body > div { font-size: 17.5px; line-height: 1.6; color: var(--side-ink); gap: 12px; }
+.note-body .t th { color: var(--side-mut); font-size: 12px; } .note-body .t td { border-color: var(--side-line); padding: 9px 18px 9px 0; }
+.note-body b, .note-body strong { color: var(--proj-key); }
+.note-card:not(:has(.note-src)) { background: transparent; border-style: dashed; }
+
+/* The trail: two quiet lines under the source, Goal then You asked, so a note
+   carries its why. Labels in mono, values one line each, cut with an ellipsis. */
+.note-trail { display: flex; flex-direction: column; gap: 3px; padding: 8px 16px 9px; border-bottom: 1px solid var(--side-line); background: color-mix(in oklab, var(--side) 70%, var(--side-card)); }
+.note-crumb { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; font-size: 14px; line-height: 1.45; }
+.note-crumb-k { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--side-mut); }
+.note-crumb-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--side-ink); }
+.note-crumb-v.asked { color: var(--side-mut); font-style: italic; }
+.note-crumb-t { font-size: 11.5px; color: var(--side-mut); }
+.pad-pv-body .note-trail { margin: -28px -32px 18px; padding: 10px 32px 12px; }
+.pad-pv-body .note-crumb { font-size: 15px; } .pad-pv-body .note-crumb-v { white-space: normal; }
+
+/* Notes, mission log: Figma Make option A, values copied from its export.
+   Timeline 1px at 76px from the log's edge, numbers right-aligned in a 44px
+   column, a 7px diamond on the line, a chip (project tint, mono 10-12px) over
+   each card, the card with a 2px project edge. Your own lines sit indented
+   past the line, italic and grey, under "time · you". */
+.ml-head { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 18px; flex-shrink: 0; background: var(--side-card); border-bottom: 1px solid var(--side-card-line); }
+.ml-back { font-size: 13px; color: var(--side-mut); } .ml-back:hover { color: var(--side-ink); }
+.ml-rule { width: 1px; height: 16px; background: var(--side-card-line); }
+.ml-id { font-size: 14px; font-weight: 600; color: var(--proj-key); }
+.ml-title { font-size: 15.5px; color: var(--side-ink); min-width: 0; }
+.ml-auto { margin-left: auto; }
+.ml-meta { font-size: 12px; color: var(--side-mut); white-space: nowrap; }
+.ml-seg { display: flex; border: 1px solid var(--side-card-line); }
+.ml-seg button { padding: 3px 10px; font: 600 11px/18px var(--font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; color: var(--side-mut); background: transparent; border: 0; cursor: pointer; }
+.ml-seg button.on { color: var(--side-ink); background: rgba(255,255,255,.05); }
+.ml-log { position: relative; padding: 26px 40px 64px 32px; max-width: 1240px; }
+.ml-log::before { content: ""; position: absolute; left: 76px; top: 0; bottom: 0; width: 1px; background: var(--side-card-line); }
+.ml-entry { position: relative; display: flex; margin-bottom: 26px; }
+.ml-n { width: 44px; flex-shrink: 0; padding: 3px 10px 0 0; text-align: right; font-size: 12.5px; color: var(--side-mut); }
+.ml-dia { position: absolute; left: 41px; top: 8px; width: 7px; height: 7px; transform: rotate(45deg); background: var(--side-card); border: 1px solid var(--side-card-line); z-index: 1; }
+.ml-entry:has([data-pad-on], [data-pad-in]) .ml-n { color: var(--proj-key); }
+.ml-entry:has([data-pad-on], [data-pad-in]) .ml-dia { background: var(--proj); border-color: var(--proj); }
+.ml-main { flex: 1; min-width: 0; margin-left: 22px; }
+.ml-chiprow { display: flex; align-items: center; margin-bottom: 9px; }
+.ml-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; font-size: 12px; background: color-mix(in oklab, var(--proj) 9%, transparent); border: 1px solid color-mix(in oklab, var(--proj-key) 22%, transparent); }
+.ml-chip-src { color: var(--proj-key); } .ml-chip-dot { color: #40444b; } .ml-chip-t { color: var(--side-mut); }
+.ml-main .note-trail { margin: 0 0 8px; padding: 0 0 0 2px; border: 0; background: none; gap: 2px; }
+.ml-main .note-crumb { grid-template-columns: 70px minmax(0, 1fr) auto; font-size: 13px; }
+.ml-main .note-crumb-k { font-size: 10.5px; }
+.ml-main .note-card { background: var(--side-card); border: 1px solid var(--side-card-line); border-left: 2px solid var(--proj); }
+.ml-main .note-body { padding: 13px 16px 14px; }
+.ml-main .note-body > div { font-size: 16px; line-height: 1.65; gap: 9px; }
+.ml-main .note-body ul { list-style: none; padding-left: 0; }
+.ml-main .note-body ul > li { position: relative; padding-left: 20px; }
+.ml-main .note-body ul > li::before { content: "▸"; position: absolute; left: 2px; top: 0; color: var(--proj-key); font-size: .8em; line-height: 2; }
+.ml-main .note-body pre { background: var(--side); border-color: var(--side-card-line); }
+.ml-empty { color: var(--side-mut); font-style: italic; }
+.ml-you { margin: 0 0 22px 100px; padding-left: 14px; border-left: 1px solid color-mix(in oklab, var(--side-card-line) 45%, transparent); }
+.ml-you-k { margin-bottom: 3px; font-size: 10.5px; letter-spacing: .06em; color: var(--side-mut); }
+.ml-you-x > div { font-size: 16px; line-height: 1.6; color: var(--side-mut); font-style: italic; }
+
+/* The trail stays out of the reading view; the preview shows it. */
+.ml-main .note-trail { display: none; }
+
+/* Preview with its story: three blocks of the same make (Goal, You asked, the
+   piece), stacked with a small gap, on one rail in the left gutter with a
+   diamond beside each. The block the reticle is on lights its diamond in the
+   project colour and its edge goes white; the others stay hollow and grey.
+   They open in turn, 70ms apart, so it reads down. The stack scrolls together. */
+.pad-pv-stack { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; }
+.pad-pv-stack:not(.chained) > .pad-pv-card { max-height: 100%; overflow-y: auto; }
+.pad-pv-stack.chained { position: relative; gap: 10px; padding: 2px 6px 2px 30px; overflow-y: auto; }
+.pad-pv-stack.chained::before { content: ""; position: absolute; left: 13px; top: 20px; bottom: 20px; width: 1px; background: var(--side-card-line); }
+.pad-pv-chain { display: contents; }
+.pad-pv-link, .pad-pv-stack.chained > .pad-pv-card { position: relative; flex-shrink: 0; background: var(--side-card); border: 1px solid var(--side-card-line); box-shadow: 0 18px 50px rgba(0,0,0,.45); animation: pad-pv-open .32s cubic-bezier(.2,.8,.2,1) both; }
+.pad-pv-link { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 14px; padding: 13px 22px; overflow: visible; }
+.pad-pv-link:nth-child(2) { animation-delay: 30ms; }
+.pad-pv-stack.chained > .pad-pv-card { width: 100%; max-height: none; overflow: visible; }
+.pad-pv-stack.chained.ctx > .pad-pv-card { animation-delay: 60ms; }
+/* The diamonds live on the rail (drawn by the stack), not inside the blocks,
+   so the blocks' opening clip can't hide them. Placed by pad.tsx. */
+.pad-pv-dia { position: absolute; left: 9px; width: 9px; height: 9px; transform: rotate(45deg); background: var(--side); border: 1px solid var(--side-mut); z-index: 2; pointer-events: none; }
+.pad-pv-dia.on { background: var(--pv-key, #fff); border-color: var(--pv-key, #fff); box-shadow: 0 0 10px color-mix(in oklab, var(--pv-key, #fff) 60%, transparent); }
+/* Lit: the block the reticle is on. */
+.pad-pv-link[data-pv-on], .pad-pv-stack.chained > .pad-pv-card[data-pv-on] { border-color: rgba(255,255,255,.55); }
+.pad-pv-link-k { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--pv-key, var(--side-mut)); }
+.pad-pv-link-k b { font-weight: 400; letter-spacing: .02em; color: var(--side-mut); }
+.pad-pv-link-v { font-size: 15.5px; line-height: 1.55; color: var(--side-ink); }
+.pad-pv-link-v.asked { color: var(--side-mut); font-style: italic; }
+@media (prefers-reduced-motion: reduce) { .pad-pv-link, .pad-pv-stack.chained > .pad-pv-card { animation: none; } }
+
+/* View mode: the reticle draws only its corners; the lit block carries the
+   tint, so it changes in the same frame as the selection. */
+.pad-ret.in-pv { background: none; box-shadow: none; filter: none; }
+.pad-pv-link[data-pv-on], .pad-pv-stack.chained > .pad-pv-card[data-pv-on] { background: color-mix(in oklab, var(--side-card) 88%, white); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 0 18px rgba(255,255,255,.10), 0 18px 50px rgba(0,0,0,.45); }
+
+/* View mode, smooth: the lit block's tint, edge and diamond glide over the same
+   160ms and easing as the corners, starting the same frame, so a move reads as
+   one motion. Closing runs the opening backwards: the stack folds to a line and
+   the blur lifts, 180ms. */
+.pad-pv-link, .pad-pv-stack.chained > .pad-pv-card { transition: background-color .16s cubic-bezier(.2,.8,.2,1), border-color .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s cubic-bezier(.2,.8,.2,1); }
+.pad-pv-dia { transition: background-color .16s cubic-bezier(.2,.8,.2,1), border-color .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s cubic-bezier(.2,.8,.2,1); }
+.pad-pv.out { animation: pad-pv-out .18s cubic-bezier(.4,0,1,1) forwards; pointer-events: none; }
+.pad-pv.out .pad-pv-stack { animation: pad-pv-fold .18s cubic-bezier(.4,0,1,1) forwards; }
+@keyframes pad-pv-out { to { background: rgba(10,11,13,0); backdrop-filter: blur(0px); } }
+@keyframes pad-pv-fold { to { clip-path: inset(49.5% 0 49.5% 0); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .pad-pv-link, .pad-pv-stack.chained > .pad-pv-card, .pad-pv-dia { transition: none; } .pad-pv.out, .pad-pv.out .pad-pv-stack { animation: none; } }
+
+/* Notes page, smooth: the timeline's diamond and number light and dim over the
+   same 160ms as the corners, and the card's edge with them. While the page
+   scrolls to bring a card in, the corners ride with it rather than trailing. */
+.ml-n { transition: color .16s cubic-bezier(.2,.8,.2,1); }
+.ml-dia { transition: background-color .16s cubic-bezier(.2,.8,.2,1), border-color .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s cubic-bezier(.2,.8,.2,1); }
+.ml-entry:has([data-pad-on], [data-pad-in]) .ml-dia { box-shadow: 0 0 8px color-mix(in oklab, var(--proj) 55%, transparent); }
+.ml-main .note-card { transition: border-color .16s cubic-bezier(.2,.8,.2,1); }
+.pad-ret.riding { transition: opacity .12s; }
+@media (prefers-reduced-motion: reduce) { .ml-n, .ml-dia, .ml-main .note-card { transition: none; } }
+
+/* Picking (Multi): the frame's tint and corners take the project colour, with
+   a tag counting what is picked. Picked parts keep a project tint and a
+   number in pick order until Note saves them or picking ends. */
+.pad-ret.picking { background: color-mix(in oklab, var(--proj, #7c3aed) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--proj-key, #a78bfa) 55%, transparent), inset 0 0 18px color-mix(in oklab, var(--proj, #7c3aed) 22%, transparent); }
+.pad-ret.picking i { border-color: var(--proj-key, #a78bfa); }
+.pad-pick-n { position: absolute; right: -2px; bottom: -22px; padding: 1px 7px; font-size: 11px; font-weight: 600; line-height: 18px; letter-spacing: .08em; text-transform: uppercase; color: #fff; background: var(--proj, #7c3aed); white-space: nowrap; }
+[data-pad-picked] { position: relative; background: color-mix(in oklab, var(--proj, #7c3aed) 14%, transparent); box-shadow: inset 2px 0 0 var(--proj-key, #a78bfa); transition: background-color .16s cubic-bezier(.2,.8,.2,1); }
+[data-pad-picked]::after { content: attr(data-pad-picked); position: absolute; right: 6px; top: 4px; min-width: 18px; padding: 0 5px; font: 600 11px/17px var(--font-mono, ui-monospace, monospace); text-align: center; color: #fff; background: var(--proj, #7c3aed); }
+
+/* Your own note cells, between pieces on the mission log: indented past the
+   timeline like your typed lines, a dashed edge when empty, plain when written.
+   Editing opens a toolbar and a text box with the rendered note under it. */
+.ml-cell { padding: 12px 16px 14px; background: var(--side-card); border-left: 2px solid var(--side-card-line); cursor: text; transition: border-color .16s cubic-bezier(.2,.8,.2,1), background-color .16s cubic-bezier(.2,.8,.2,1); }
+.ml-cell:hover { background: rgba(255,255,255,.02); }
+.ml-cell { border: 1px solid var(--side-card-line); border-left: 2px solid var(--side-mut); }
+.ml-cell.empty { border-style: dashed; border-left-style: solid; background: transparent; }
+.ml-chip-you { background: rgba(255,255,255,.04); border-color: var(--side-card-line); }
+.ml-chip-you .ml-chip-src { color: var(--side-ink); }
+.ml-cell-k { font-size: 10.5px; letter-spacing: .06em; color: var(--side-mut); margin-bottom: 4px; }
+.ml-cell-x > div { font-size: 16px; line-height: 1.6; color: var(--side-ink); gap: 9px; }
+.ml-cell-ph { font-size: 15px; color: var(--side-mut); font-style: italic; }
+.ml-cell.editing { cursor: default; border-left-color: var(--proj-key); padding: 0; }
+.ml-cell-bar { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--side-line); }
+.ml-cell-bar .ml-cell-k { margin: 0 8px 0 0; }
+.ml-cell-bar button, .ml-cell-img { min-width: 28px; height: 24px; padding: 0 7px; font-size: 12px; color: var(--side-ink); background: transparent; border: 1px solid transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ml-cell-bar button:hover, .ml-cell-img:hover { border-color: var(--side-card-line); background: rgba(255,255,255,.04); }
+.ml-cell-hint { margin-left: auto; font-size: 11px; color: var(--side-mut); }
+.ml-cell-bar .ml-cell-done { color: var(--side) ; background: var(--side-ink); border-color: var(--side-ink); margin-left: 8px; }
+.ml-cell-ta { display: block; width: 100%; resize: vertical; min-height: 96px; padding: 12px 14px; border: 0; outline: none; background: var(--side); color: var(--side-ink); font: 15px/1.6 var(--font-mono, ui-monospace, monospace); caret-color: var(--proj-key); }
+.ml-cell-x.preview { padding: 12px 14px 14px; border-top: 1px solid var(--side-line); }
+.md-img { display: block; max-width: 100%; max-height: 520px; border: 1px solid var(--side-card-line); }
+/* Your note on the dark log: headings and bold read light, terms in the project key. */
+.ml-cell-x .md-h, .ml-cell-x .md-key { color: var(--side-ink) !important; }
+.ml-cell-x .md-h { font-size: 19px; }
+.ml-cell-x b, .ml-cell-x strong, .ml-cell-x .md-term { color: var(--proj-key) !important; }
+.ml-cell-x .text-ink { color: inherit; }

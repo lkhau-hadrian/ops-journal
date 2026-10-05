@@ -1,11 +1,12 @@
 "use client";
+import Link from "next/link";
 // One ticket. The stream on the left reads the day back to you; the margin on
 // the right holds state: your move, where we are, four numbers. Everything else
 // is folded shut with a count. Detail is one click away, never on screen uninvited.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useOps } from "./ops-provider";
 import { Stream } from "./stream";
-import { DeskGantt, DeskLane, DeskLastSaid, DeskStory } from "./desk";
+import { DeskGantt, DeskLane, DeskLastSaid, DeskStory, SkimSwitch, useSkim } from "./desk";
 import { TurnPanel } from "./turn-panel";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
@@ -32,6 +33,11 @@ export function TicketView({ id }: { id: string }) {
   const [gantt, setGantt] = useState(false);
   const [thread, setThread] = useState(false);
   const [sel, setSel] = useState<string | null>(null); // turn open in full under the story
+  const [skim, setSkim] = useSkim();
+  const saved = new Set((t?.saved ?? []).map((x) => x.turn_id));
+  const onSave = (turnId: string) => { if (t) act(t.id, "save", { turn_id: turnId }); };
+  const onOrder = (ids: string[]) => { if (t) act(t.id, "save_order", { order: ids }); };
+  useKeyboardColour(projectOf[t?.project_id ?? ""]?.color);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);
@@ -45,6 +51,7 @@ export function TicketView({ id }: { id: string }) {
           <span className="mono desk-id">{t.id}</span>
           <span className="desk-title truncate"><Scannable text={t.title} /></span>
           <span className="ml-auto flex items-center gap-2">
+            <Link href={`/ticket/${t.id}/notes`} data-pad="notes" className="btn desk-btn" title="This ticket's notes: pieces you noted from replies, and anything you type">✎ Notes{t.notes?.text.trim() ? <span className="mono ml-1.5 opacity-70">{(t.notes.text.match(/^> /gm) ?? []).length}</span> : null}</Link>
             {running && <button onClick={() => act(t.id, "stop")} className="btn desk-btn strong">■ Stop</button>}
             {t.status === "open" ? <button onClick={() => act(t.id, "close")} className="btn desk-btn">Close</button> : <button onClick={() => act(t.id, "reopen")} className="btn desk-btn">Reopen</button>}
           </span>
@@ -54,6 +61,7 @@ export function TicketView({ id }: { id: string }) {
           {src && <a href={src.url} target="_blank" rel="noreferrer" className="mono desk-src" title={src.kind === "github" ? "Open the GitHub issue" : "Open the Jira task"}><span>{src.kind === "github" ? "GitHub" : "Jira"}</span><span className="text-side-ink">{src.label}</span><span>↗</span></a>}
           <span className="mono shrink-0 text-[15px]">{(live ?? t.segments.at(-1))?.git_branch ?? "—"}</span>
           {live && <span className="mono shrink-0 text-[15px]">running {fmtDur(segDuration(live, now))}</span>}
+          {!gantt && !thread && <span className="ml-auto"><SkimSwitch skim={skim} onChange={setSkim} /></span>}
         </div>
       </div>
       {/* This ticket's sessions on a clock axis; the Gantt tab at the right edge opens every ticket. */}
@@ -66,14 +74,25 @@ export function TicketView({ id }: { id: string }) {
             ? <div className="desk-thread flex min-h-0 flex-1 flex-col"><div className="flex shrink-0 items-center gap-3 border-b border-side-line px-6 py-2"><button onClick={() => setThread(false)} className="mono text-[15px] text-side-mut hover:text-side-ink">◂ back to the desk</button><span className="lbl text-side-mut">Full thread</span></div><Stream ticket={t} /></div>
             : <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
-                <div className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
-                  <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} compact={!!sel} /></div>
-                  {sel && <TurnPanel ticketId={t.id} sel={sel} onSelect={setSel} onClose={() => setSel(null)} />}
+                <div data-pad-zone="desk" className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
+                  <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} skim={skim} compact={!!sel} /></div>
+                  {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} saved={saved} onSave={onSave} onSelect={setSel} onClose={() => setSel(null)} />}
                 </div>
-                <DeskLastSaid ticketId={t.id} sel={sel} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
+                <DeskLastSaid ticketId={t.id} sel={sel} saved={saved} savedItems={t.saved ?? []} onSave={onSave} onOrder={onOrder} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
         </div>
       </div>}
     </div>
   );
+}
+
+// The keyboard's backlight takes the project colour of the ticket you open (see
+// /api/kbd). Sent when the ticket page opens, from the window you're using; the
+// selector moving around does not change it. Shared with the notes page.
+export function useKeyboardColour(color: string | undefined) {
+  useEffect(() => {
+    if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return;
+    if (!document.hasFocus() && document.visibilityState !== "visible") return;
+    fetch("/api/kbd", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ color }) }).catch(() => {});
+  }, [color]);
 }
