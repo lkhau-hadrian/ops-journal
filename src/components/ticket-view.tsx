@@ -8,6 +8,7 @@ import { useOps } from "./ops-provider";
 import { Stream } from "./stream";
 import { DeskGantt, DeskLane, DeskLastSaid, DeskStory, SkimSwitch, useSkim } from "./desk";
 import { TurnPanel } from "./turn-panel";
+import { FoldOpen, useFold } from "./fold-open";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
 
@@ -21,7 +22,7 @@ export function Fold({ title, count, children, open: init = false }: { title: st
         <span className="lbl">{title}{count !== undefined && count !== 0 && <span className="ml-1.5 font-normal text-faint">{count}</span>}</span>
         <span className="mono text-[14px] text-faint">{open ? "▾" : "▸"}</span>
       </button>
-      {open && <div className="px-[18px] pb-3">{children}</div>}
+      <FoldOpen open={open} className="px-[18px] pb-3">{children}</FoldOpen>
     </div>
   );
 }
@@ -76,7 +77,9 @@ export function TicketView({ id }: { id: string }) {
                 {/* Story cells stay put; with a bubble open, the panel takes the rest and scrolls on its own. */}
                 <div data-pad-zone="desk" className={`flex min-h-0 flex-col bg-side ${sel ? "" : "overflow-y-auto"}`}>
                   <div className={sel ? "shrink-0" : ""}><DeskStory key={sel ?? "desk"} t={t} skim={skim} compact={!!sel} /></div>
-                  {sel && <TurnPanel ticketId={t.id} sel={sel} skim={skim} saved={saved} onSave={onSave} onSelect={setSel} onClose={() => setSel(null)} />}
+                  {/* Opening a line from Last said: the panel opens out from a line like the
+                      preview, and folds back into it on close (fold-open.tsx). */}
+                  <ReplyFold sel={sel}>{(id) => <TurnPanel ticketId={t.id} sel={id} skim={skim} saved={saved} onSave={onSave} onSelect={setSel} onClose={() => setSel(null)} />}</ReplyFold>
                 </div>
                 <DeskLastSaid ticketId={t.id} sel={sel} saved={saved} savedItems={t.saved ?? []} onSave={onSave} onOrder={onOrder} onSelect={(id) => setSel(id === sel ? null : id)} onOpenThread={() => setThread(true)} />
               </div>}
@@ -95,4 +98,14 @@ export function useKeyboardColour(color: string | undefined) {
     if (!document.hasFocus() && document.visibilityState !== "visible") return;
     fetch("/api/kbd", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ color }) }).catch(() => {});
   }, [color]);
+}
+
+// The reply panel, held on the page through its fold so it closes the codec
+// way, still showing the reply it had.
+function ReplyFold({ sel, children }: { sel: string | null; children: (id: string) => React.ReactNode }) {
+  const [last, setLast] = useState(sel);
+  if (sel && sel !== last) setLast(sel);
+  const { shown, cls } = useFold(!!sel);
+  if (!shown || !(sel ?? last)) return null;
+  return <div className={`desk-x-wrap ${cls}`}>{children((sel ?? last)!)}</div>;
 }

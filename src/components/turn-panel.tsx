@@ -11,6 +11,7 @@ import type { Turn } from "@/lib/harvest";
 import { fmtDate, fmtTime } from "@/lib/format";
 import { Markdown } from "./markdown";
 import { Scannable } from "./scannable";
+import { FoldOpen } from "./fold-open";
 import { Files, oneLine, stripImg } from "./stream";
 import { StarButton } from "./desk";
 import { firstSentence, marks } from "./desk";
@@ -18,11 +19,15 @@ import { firstSentence, marks } from "./desk";
 type Seg = { id: string; started_at: string; ended_at: string | null; git_branch: string | null; turns: Turn[] };
 type Said = { turn: Turn; seg: Seg };
 
+const turnsCache = new Map<string, Seg[]>();
+
 export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClose }: { ticketId: string; sel: string; skim: boolean; saved: Set<string>; onSave: (turnId: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
-  const [segs, setSegs] = useState<Seg[] | null>(null);
+  // Turns are kept per ticket between openings, so a reply opens with its text
+  // already there (the panel's open animation never plays over "reading…").
+  const [segs, setSegs] = useState<Seg[] | null>(() => turnsCache.get(ticketId) ?? null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [sel]);
-  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/turns`, { cache: "no-store" }); if (r.ok && on) setSegs((await r.json()).segments); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/turns`, { cache: "no-store" }); if (r.ok && on) { const sg = (await r.json()).segments; turnsCache.set(ticketId, sg); setSegs(sg); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
   // The same turns the strip shows: spoken ones only, tool-only turns skipped, so ◂ ▸ step bubble by bubble.
   const said = useMemo<Said[]>(() => (segs ?? []).flatMap((seg) => seg.turns.filter((u) => u.text.trim()).map((turn) => ({ turn, seg }))), [segs]);
   const i = said.findIndex((x) => x.turn.id === sel);
@@ -159,7 +164,7 @@ function ReplyDoc({ text, skim }: { text: string; skim: boolean }) {
         const head = <>{s.label.split(/(`[^`]+`)/).map((x, j) => x.startsWith("`") ? <code key={j}>{x.slice(1, -1)}</code> : x)}</>;
         return <div key={i} className="desk-x-row">
           <div className="desk-x-lbl">{skim ? <button onClick={() => flip(i)} aria-expanded={full} title={full ? "Back to the skim" : "Read this section"}>{head}<span className="mono desk-x-caret">{full ? "▾" : "▸"}</span></button> : head}</div>
-          <div className={`desk-x-sec ${skim && !full ? "skimmed" : ""}`} onClick={skim && !full ? () => flip(i) : undefined}>{body.trim() ? (full ? <Markdown text={body} /> : <SkimLine body={s.body} />) : null}</div>
+          <div className={`desk-x-sec ${skim && !full ? "skimmed" : ""}`} onClick={skim && !full ? () => flip(i) : undefined}>{body.trim() ? (full ? <div key="full" className={skim ? "fold-in" : ""}><Markdown text={body} /></div> : <SkimLine body={s.body} />) : null}</div>
         </div>; })}
     </div>
   );
@@ -179,10 +184,10 @@ function ClaudeInFull({ turn, segId, ticketId, skim }: { turn: Turn; segId: stri
       {showDigest && <p className="desk-x-digest"><Scannable text={digest} /></p>}
       <ReplyDoc text={turn.text} skim={skim} />
       {(turn.tools.length > 0 || files.length > 0) && <button onClick={() => setTools(!tools)} className="desk-x-fold">{tools ? "▾" : "▸"} ran {turn.tools.length} tool{turn.tools.length === 1 ? "" : "s"}{files.length > 0 && ` · touched ${files.length} file${files.length === 1 ? "" : "s"}`}</button>}
-      {tools && <div className="desk-x-tools">
+      <FoldOpen open={tools} className="desk-x-tools">
         {files.length > 0 && <Files ticketId={ticketId} segId={segId} files={files} />}
         {turn.tools.length > 0 && <ol className="mono">{turn.tools.map((t, i) => <li key={i}><b>{t.name}</b>{t.hint && <span> · {t.hint}</span>}</li>)}</ol>}
-      </div>}
+      </FoldOpen>
     </div>
   );
 }

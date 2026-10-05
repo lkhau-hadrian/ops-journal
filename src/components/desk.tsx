@@ -12,6 +12,7 @@ import { loopStep } from "@/lib/loop";
 import { fmtDur, fmtTime, isRunning, segDuration } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { Scannable } from "./scannable";
+import { FoldOpen } from "./fold-open";
 import { sourceLink } from "@/lib/source";
 
 export const firstSentence = (s: string) => { const m = s.match(/^(?:[^.!?]|\*\*[^*]*\*\*)*?[.!?](?=\s|$)/); return m ? m[0].trim() : s; };
@@ -123,12 +124,12 @@ export function DeskStory({ t, skim, compact = false }: { t: Ticket; skim: boole
             {!bandOpen && <span className="mono desk-fold-step">{t.status === "closed" ? "closed" : step}</span>}
             <span className="mono desk-fold-caret">{bandOpen ? "▾" : "▸"}</span>
           </button>
-          {bandOpen && <p><Scannable text={bandText} /></p>}
+          <FoldOpen open={bandOpen} as="p"><Scannable text={bandText} /></FoldOpen>
         </div>
-        {bandOpen && <div className="desk-band-side">
+        <FoldOpen open={bandOpen} className="desk-band-side">
           <LoopRail t={t} />
           <DeskFacts t={t} />
-        </div>}
+        </FoldOpen>
       </div>
       <div className={`desk-page-head ${storyOpen ? "" : "folded"}`}>
         <button onClick={() => setStoryOpen(!storyOpen)} className="desk-fold-h" aria-expanded={storyOpen} title={storyOpen ? "Fold the story" : "Show the story"}>
@@ -139,18 +140,21 @@ export function DeskStory({ t, skim, compact = false }: { t: Ticket; skim: boole
           <span className="mono desk-fold-caret">{storyOpen ? "▾" : "▸"}</span>
         </button>
       </div>
-      {storyOpen && <dl className="desk-fields">
-        {fields.map(({ k, v, lead, empty }) => { const ms = v ? marks(v) : []; return (
-          <Fragment key={k}>
-            <dt className="lbl">{k}</dt>
-            <dd className={`${lead ? "lead" : ""} ${v ? "" : "empty"}`}>
-              {!v && <p>{empty}</p>}
-              {/* One mark alone reads as a fragment ("one standing desk ticket"), so a field with fewer than two skims to its first sentence instead. */}
-              {v && skim && (ms.length > 1 ? <ul className="desk-skim">{ms.map((m, i) => <li key={i}>{m}</li>)}</ul> : <p className={ms.length ? "" : "desk-skim-none"}><Scannable text={firstSentence(v)} /></p>)}
-              {v && !skim && <p><Scannable text={v} /></p>}
-            </dd>
-          </Fragment>); })}
-      </dl>}
+      {/* The story as four squares, in the order it happened: Situation, Task,
+          Action, Result. Each a codec-style panel: a numbered header and the full
+          text with its key phrases lit. Full width of the panel. The selector lands on each;
+          View opens the whole story in the preview, one square per block. */}
+      <FoldOpen open={storyOpen} className="desk-quad" role="list" aria-label="The story">
+        {[fields[2], fields[0], fields[3], fields[1]].map(({ k, v, empty }, i) => { const ms = v ? marks(v) : []; return (
+          <article key={k} role="listitem" className={`desk-sq ${v ? "" : "empty"}`} data-pad-sq={k} data-sq-label={k} data-sq-text={v ?? ""}>
+            <header className="desk-sq-h"><span className="mono desk-sq-n">{String(i + 1).padStart(2, "0")}</span><span className="lbl desk-sq-k">{k}</span></header>
+            <div className="desk-sq-b">
+              {!v && <p className="desk-sq-empty">{empty}</p>}
+              {v && skim && ms.length > 1 && <ul className="desk-skim">{ms.map((m, j) => <li key={j}>{m}</li>)}</ul>}
+              {v && (!skim || ms.length < 2) && <p><Scannable text={v} /></p>}
+            </div>
+          </article>); })}
+      </FoldOpen>
     </div>
   );
 }

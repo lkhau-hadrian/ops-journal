@@ -193,7 +193,7 @@ function Clip({ k, v, tone = "", italic = false }: { k: string; v: string; tone?
   return (<>
     <dt className={`lbl pt-[3px] text-right ${tone}`}>{k}</dt>
     <dd className={`m-0 text-[17px] leading-[1.5] text-text ${italic ? "italic text-mut" : ""}`}>
-      <span className={open ? "" : "clip2"}>{v}</span>
+      <span key={open ? "all" : "two"} className={open ? "fold-in" : "clip2"}>{v}</span>
       {long && <button onClick={() => setOpen(!open)} className="mono ml-1.5 text-[14px] text-faint hover:text-ink">{open ? "less" : "more"}</button>}
     </dd>
   </>);

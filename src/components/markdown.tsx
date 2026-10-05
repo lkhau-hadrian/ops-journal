@@ -13,7 +13,7 @@ import { Fragment, type ReactNode } from "react";
 type Tier = "title" | "term";
 function inline(s: string, key = 0, tier: Tier = "term"): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(==[^=\n]+==)/g;
   let last = 0, m: RegExpExecArray | null, i = 0;
   while ((m = re.exec(s))) {
     if (m.index > last) out.push(s.slice(last, m.index));
@@ -22,6 +22,7 @@ function inline(s: string, key = 0, tier: Tier = "term"): ReactNode[] {
     else if (m[2]) out.push(<b key={k} className={`${tier === "title" && m.index === 0 ? "md-key" : "md-term"} font-semibold text-ink`}>{m[2].slice(2, -2).split(/(`[^`]+`)/).map((x, j) => x.startsWith("`") && x.endsWith("`") && x.length > 1 ? <code key={j}>{x.slice(1, -1)}</code> : x)}</b>);
     else if (m[3]) out.push(<i key={k}>{m[3].slice(1, -1)}</i>);
     else if (m[4]) { const label = m[4].slice(1, m[4].indexOf("]")); out.push(<a key={k} href={m[5]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{label}</a>); }
+    else if (m[7]) out.push(<mark key={k} className="md-hl">{inline(m[7].slice(2, -2), key * 7 + i)}</mark>);
     else if (m[6]) out.push(<a key={k} href={m[6]} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2 hover:text-ink">{m[6]}</a>);
     last = m.index + m[0].length;
   }
@@ -38,14 +39,21 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
   while (i < lines.length) {
     const l = lines[i];
     if (!l.trim()) { i++; continue; }
+    // quote: consecutive lines starting with ">" (a zero-width space may follow it in saved notes)
+    if (/^\s*>/.test(l)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\u200b?\s?/, ""));
+      blocks.push(<blockquote key={k++} className="md-quote">{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j, j === 0 ? "title" : "term")}{j < buf.length - 1 && <br />}</Fragment>)}</blockquote>);
+      continue;
+    }
     // image on its own line: ![alt](/api/artifact/<ticket>/<file>)
     const img = l.trim().match(/^!\[([^\]]*)\]\((\/api\/artifact\/[^)\s]+)\)$/);
     // A local screenshot from this app's own route; next/image adds nothing here.
     // eslint-disable-next-line @next/next/no-img-element
-    if (img) { blocks.push(<img key={k++} src={img[2]} alt={img[1]} className="md-img" />); i++; continue; }
+    if (img) { blocks.push(<img key={k++} src={img[2]} alt={img[1]} className="md-img" data-md={l.trim()} contentEditable={false} />); i++; continue; }
     // a file on its own line: [📎 name · size](/api/artifact/<ticket>/<file>), shown as a chip that opens it
     const file = l.trim().match(/^\[📎 ([^\]]+)\]\((\/api\/artifact\/[^)\s]+)\)$/);
-    if (file) { const [name, size] = file[1].split(" · "); const ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "file").toUpperCase(); blocks.push(<a key={k++} href={file[2]} target="_blank" rel="noreferrer" className="md-file" title={`Open ${name}`}><span className="mono md-file-ext">{ext}</span><span className="md-file-name">{name}</span>{size && <span className="mono md-file-size">{size}</span>}</a>); i++; continue; }
+    if (file) { const [name, size] = file[1].split(" · "); const ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "file").toUpperCase(); blocks.push(<a key={k++} href={file[2]} target="_blank" rel="noreferrer" className="md-file" title={`Open ${name}`} data-md={l.trim()} contentEditable={false}><span className="mono md-file-ext">{ext}</span><span className="md-file-name">{name}</span>{size && <span className="mono md-file-size">{size}</span>}</a>); i++; continue; }
     // fenced code
     const fence = l.match(/^\s*```(\w*)/);
     if (fence) {
@@ -81,7 +89,7 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     }
     // paragraph: consecutive non-blank, non-special lines
     const buf: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^\s*#{1,6}\s/.test(lines[i]) && !/^\s*>/.test(lines[i]) && !bullet.test(lines[i]) && !num.test(lines[i]) && !(isTableRow(lines[i]) && isSep(lines[i + 1] ?? ""))) buf.push(lines[i++]);
     // A paragraph that opens on a bold sentence is the writer's point: one size up.
     const pull = /^\*\*[^*]{36,}\*\*/.test(buf[0] ?? "");
     blocks.push(<p key={k++} className={`m-0 ${pull ? "md-pull" : ""}`}>{buf.map((b, j) => <Fragment key={j}>{inline(b, k * 100 + j, j === 0 ? "title" : "term")}{j < buf.length - 1 && <br />}</Fragment>)}</p>);
