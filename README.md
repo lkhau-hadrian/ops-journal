@@ -103,7 +103,7 @@ npm run heartbeat -- --once --dry   # print the prompt, call nothing
 
 Each beat first ingests new assigned issues, then closes any segment whose Ghostty window
 is gone (the window named itself at start, so a missing window is a certain stop), then
-expires any segment that has gone quiet for `OPS_IDLE_MINUTES` (default 45), then refreshes the running segment's live token count
+expires any segment that has gone quiet for `OPS_IDLE_MINUTES` (default 300, five hours), then refreshes the running segment's live token count
 and — if the transcript or git moved — asks `claude -p` (your own plan, no API key) for one
 entry plus a refreshed "where we are". Quiet windows write nothing.
 

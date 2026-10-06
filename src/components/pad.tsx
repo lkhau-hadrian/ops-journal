@@ -216,7 +216,8 @@ export function Pad() {
   const key = useRef<string>("");
   // Where the frame last stood on each page. Back returns to the page and puts
   // the frame on the thing you selected to leave it, so the frame never goes missing.
-  const placeAt = useRef<Record<string, string>>({});
+  const placeAt = useRef<Record<string, string>>((() => { try { return JSON.parse(localStorage.getItem("ops.padplace") ?? "{}"); } catch { return {}; } })());
+  const savePlaces = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mark = useRef<(el: Element | null) => void>(() => {});
   // The pages visited in this window, so Back from the first one goes to Today
   // instead of out of the app.
@@ -297,7 +298,18 @@ export function Pad() {
     const markEl = (el: Element | null) => {
       on.current?.removeAttribute("data-pad-on");
       on.current = el; key.current = el ? keyOf(el) : "";
-      if (el) { el.setAttribute("data-pad-on", ""); reveal(el); placeAt.current[shownPath.current] = key.current; }
+      if (el) {
+        el.setAttribute("data-pad-on", ""); reveal(el);
+        // The spot on a ticket page is where you *rest* in its content. A sidebar row is
+        // where you were going, and the stops you pass on the way out don't count: only a
+        // spot you stay on for a moment (or press OK / View on) is remembered.
+        const pagePath = shownPath.current, k0 = key.current;
+        clearTimeout(savePlaces.current);
+        if (!el.closest(".sb")) savePlaces.current = setTimeout(() => {
+          if (key.current !== k0 || shownPath.current !== pagePath) return;
+          placeAt.current[pagePath] = k0; try { localStorage.setItem("ops.padplace", JSON.stringify(placeAt.current)); } catch {}
+        }, 1200);
+      }
       place(el, true);
     };
     mark.current = markEl;
@@ -385,7 +397,9 @@ export function Pad() {
       live.forEach((p) => flash(p.el));
       return true;
     };
+    const pin = () => { const el = on.current; if (!el || el.closest(".sb") || !key.current) return; placeAt.current[shownPath.current] = key.current; try { localStorage.setItem("ops.padplace", JSON.stringify(placeAt.current)); } catch {} };
     const handle = (k: string, pressId = "") => {
+      if (k === "select" || k === "view") pin();
       // A note open for typing: OK saves it and closes it, before anything else can take the press.
       if (k === "select" && !previewOpen.current && document.querySelector(".ml-cell.editing")) { dispatchEvent(new CustomEvent("pad:cell-save")); return; }
       // While typing in an entry, the arrows and keys belong to the text, not the selector.
@@ -537,17 +551,22 @@ export function Pad() {
     const t = trail.current;
     if (t.length > 1 && t[t.length - 2] === path) t.pop(); else if (t[t.length - 1] !== path) t.push(path);
     shownPath.current = path;
-    // A card you just opened beats the page's remembered spot; Back has no choice, so it restores.
-    const want = chose.current || placeAt.current[path]; chose.current = "";
+    // Opening a ticket from the sidebar: stand where you last were on it, or, the first
+    // time, on its newest line in Last said. A card opened anywhere else is where you land.
+    const fromSidebar = !!chose.current && /^\/ticket\//.test(path) && document.querySelector(`.sb [href="${chose.current}"]`) !== null;
+    const want = fromSidebar ? placeAt.current[path] || "@newest" : chose.current || placeAt.current[path]; chose.current = "";
     let tries = 0;
     const find = () => {
       const els = all();
-      const there = want ? els.find((el) => keyOf(el) === want) : undefined;
+      const there = want === "@newest" ? [...document.querySelectorAll(".desk-said-feed .desk-ln")].filter(visible).at(-1) : want ? els.find((el) => keyOf(el) === want) : undefined;
       if (there) { mark.current(there); return; }
-      if (++tries < 12) { id = setTimeout(find, 100); return; }
+      // Last said streams in after the page, so a ticket opened from the sidebar waits
+      // longer for its line to arrive.
+      if (++tries < (fromSidebar ? 50 : 12)) { id = setTimeout(find, 100); return; }
       // A page seen for the first time: the frame stays on what you selected if it
       // is still here, else lands on this page's own row in the sidebar.
-      const keep = els.find((el) => keyOf(el) === key.current) ?? els.find((el) => el.getAttribute("href") === path);
+      const newest = fromSidebar ? [...document.querySelectorAll(".desk-said-feed .desk-ln")].filter(visible).at(-1) : undefined;
+      const keep = newest ?? els.find((el) => keyOf(el) === key.current) ?? els.find((el) => el.getAttribute("href") === path);
       mark.current(keep ?? els[0] ?? null);
     };
     let id = setTimeout(find, 0);
