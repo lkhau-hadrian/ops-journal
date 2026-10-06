@@ -158,8 +158,9 @@ export function lastActivityAt(seg: { started_at: string; session_ref: string | 
   return marks.sort().at(-1)!;
 }
 
-// Minutes of silence before a running segment is considered abandoned.
-export const IDLE_MINUTES = Number(process.env.OPS_IDLE_MINUTES ?? 45);
+// Minutes of silence before a running segment is considered abandoned: five
+// hours, so a long read, a meeting or a slow review doesn't stop the clock.
+export const IDLE_MINUTES = Number(process.env.OPS_IDLE_MINUTES ?? 300);
 
 export function idleMinutes(seg: Parameters<typeof lastActivityAt>[0], nowIso: string): number {
   return (+new Date(nowIso) - +new Date(lastActivityAt(seg))) / 60000;

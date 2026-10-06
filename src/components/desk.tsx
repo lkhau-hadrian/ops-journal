@@ -263,8 +263,8 @@ export function DeskLastSaid({ ticketId, sel, saved, savedItems, onSave, onOrder
           <Fragment key={l.id}>
             {newDay && <div className="mono desk-day">{day}</div>}
             {l.role === "you"
-              ? <button onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>
-              : <button onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>}
+              ? <button data-pad={`ln-${l.id}`} onClick={() => onSelect(l.id)} className={`desk-ln you ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""} ${prev && prev.role === "claude" && !newDay ? "gap" : ""}`}><span className="desk-ln-x">{l.text.replace(/\*\*/g, "")}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>
+              : <button data-pad={`ln-${l.id}`} onClick={() => onSelect(l.id)} className={`desk-ln claude ${sel === l.id ? "on" : ""} ${saved.has(l.id) ? "saved" : ""}`} title={l.text.replace(/\*\*/g, "")}><span className={`desk-ln-x ${/\*\*/.test(l.text) ? "key" : ""}`}>{keyOf(l.text)}</span><span className="mono desk-ln-t">{fmtTime(l.ts)}</span><StarButton on={saved.has(l.id)} onToggle={() => onSave(l.id)} /></button>}
           </Fragment>); })}
       </div>}
     </div>

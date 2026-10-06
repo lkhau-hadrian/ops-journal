@@ -6,7 +6,7 @@ description: Stop the running Ops Journal ticket in this terminal — closes the
 # Stop ticket
 
 **You may not need this.** The heartbeat expires a segment that has gone quiet for
-`OPS_IDLE_MINUTES` (default 45) and dates the end to the last real activity — last
+`OPS_IDLE_MINUTES` (default 300, five hours) and dates the end to the last real activity — last
 transcript write or last commit — so a forgotten stop no longer bills a night or a
 weekend. Use `ops stop` when you want the segment closed *now*, with a closing journal
 entry written while the work is fresh in your head. That last part is the reason to keep
