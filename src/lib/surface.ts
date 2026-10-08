@@ -103,13 +103,56 @@ const FIND_SCRIPT = `on run argv
   return ""
 end run`;
 
+
 const sleep = (ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { /* spin: this is a 300ms CLI wait */ } };
+
+// ---------- WezTerm ----------
+// WezTerm names its panes itself: `wezterm cli list` gives every pane's id and tty, so the
+// pane this command was typed in is the one whose tty is ours. No marking, no guessing.
+// Its surface ids are "wezterm:<pane id>", so they never collide with Ghostty's UUIDs.
+
+const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
+export const isWezSurface = (id: string | null) => !!id && id.startsWith("wezterm:");
+
+// Every live WezTerm pane, or null when WezTerm is not running (nothing to compare).
+export function wezPanes(): { surface: string; pane: number; tty: string }[] | null {
+  if (process.platform !== "darwin" || !fs.existsSync(WEZ)) return null;
+  try {
+    const raw = execFileSync(WEZ, ["cli", "--no-auto-start", "list", "--format", "json"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
+    return (JSON.parse(raw) as { pane_id: number; tty_name: string }[]).map((p) => ({ surface: `wezterm:${p.pane_id}`, pane: p.pane_id, tty: p.tty_name }));
+  } catch { return null; }
+}
+
+// Bring a WezTerm pane to the front, across Spaces. Order matters, and was tested both
+// ways: macOS will not let a background app raise itself, so WezTerm is activated from
+// here first; only then does its own window:focus() (asked for through a user var on the
+// pane's tty, answered in the WezTerm config) take, and pick the right window.
+export function focusWezPane(surface: string): "focused" | "closed" | "no-wezterm" {
+  const panes = wezPanes();
+  if (!panes) return "no-wezterm";
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return "closed";
+  try { execFileSync(WEZ, ["cli", "--no-auto-start", "activate-pane", "--pane-id", String(p.pane)], { timeout: 4000, stdio: "ignore" }); } catch { /* the raise below still helps */ }
+  osa(`tell application "WezTerm" to activate`);
+  sleep(300);
+  try { fs.writeFileSync(p.tty, `\x1b]1337;SetUserVar=ops_focus=${Buffer.from(String(Date.now())).toString("base64")}\x07`); } catch { return "closed"; }
+  return "focused";
+}
 
 // The surface this command was typed in, by self-marking. Claude Code repaints the title
 // every ~500ms while it works, so the marker is short-lived: read immediately, keep
 // re-marking between reads, and give up only after several tries. The title is put back
 // afterwards (Claude Code rewrites it within a second anyway; the restore avoids a flash).
 export function currentSurface(): string | null {
+  if (process.env.TERM_PROGRAM === "WezTerm") {
+    // WezTerm puts the pane id in every process it starts. That needs nothing else, so
+    // it works where `wezterm cli` cannot reach WezTerm (a sandboxed Claude tool call),
+    // which left 072 with no window to jump to. The tty match is the fallback.
+    const pane = process.env.WEZTERM_PANE;
+    if (pane && /^\d+$/.test(pane)) return `wezterm:${pane}`;
+    const tty = controllingTty();
+    return (tty && wezPanes()?.find((p) => p.tty === tty)?.surface) || null;
+  }
   if (!isGhostty()) return null;
   const tty = controllingTty();
   if (!tty) return null;

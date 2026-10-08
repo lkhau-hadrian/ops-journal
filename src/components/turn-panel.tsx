@@ -20,6 +20,18 @@ type Seg = { id: string; started_at: string; ended_at: string | null; git_branch
 type Said = { turn: Turn; seg: Seg };
 
 const turnsCache = new Map<string, Seg[]>();
+const turnsLoading = new Map<string, Promise<Seg[] | null>>();
+// Read a ticket's turns once into the cache. The ticket page calls this as it opens, so
+// a reply opened a moment later already has its text: on a long ticket the read takes
+// about two seconds, and the panel used to open on "reading…" with nothing for the
+// selector to stand on, which sent it to the top-left corner of the page.
+export function loadTurns(ticketId: string): Promise<Seg[] | null> {
+  const going = turnsLoading.get(ticketId); if (going) return going;
+  const p = fetch(`/api/tickets/${ticketId}/turns`, { cache: "no-store" })
+    .then(async (r) => { if (!r.ok) return null; const sg = (await r.json()).segments as Seg[]; turnsCache.set(ticketId, sg); return sg; })
+    .catch(() => null).finally(() => turnsLoading.delete(ticketId));
+  turnsLoading.set(ticketId, p); return p;
+}
 
 export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClose }: { ticketId: string; sel: string; skim: boolean; saved: Set<string>; onSave: (turnId: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
   // Turns are kept per ticket between openings, so a reply opens with its text
@@ -27,7 +39,7 @@ export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClos
   const [segs, setSegs] = useState<Seg[] | null>(() => turnsCache.get(ticketId) ?? null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [sel]);
-  useEffect(() => { let on = true; const load = async () => { const r = await fetch(`/api/tickets/${ticketId}/turns`, { cache: "no-store" }); if (r.ok && on) { const sg = (await r.json()).segments; turnsCache.set(ticketId, sg); setSegs(sg); } }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
+  useEffect(() => { let on = true; const load = async () => { const sg = await loadTurns(ticketId); if (sg && on) setSegs(sg); }; load(); const iv = setInterval(load, 15000); return () => { on = false; clearInterval(iv); }; }, [ticketId]);
   // The same turns the strip shows: spoken ones only, tool-only turns skipped, so ◂ ▸ step bubble by bubble.
   const said = useMemo<Said[]>(() => (segs ?? []).flatMap((seg) => seg.turns.filter((u) => u.text.trim()).map((turn) => ({ turn, seg }))), [segs]);
   const i = said.findIndex((x) => x.turn.id === sel);
@@ -36,12 +48,12 @@ export function TurnPanel({ ticketId, sel, skim, saved, onSave, onSelect, onClos
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName; if (tag === "INPUT" || tag === "TEXTAREA") return;
+      // The arrows belong to the selector (pad.tsx), which moves through this panel's
+      // parts; stepping replies here as well swapped the reply out from under it.
       if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowLeft" && prev) onSelect(prev.turn.id);
-      else if (e.key === "ArrowRight" && next) onSelect(next.turn.id);
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [prev, next, onClose, onSelect]);
+  }, [onClose]);
   const who = cur ? (cur.turn.role === "user" ? "You" : "Claude") : "";
   return (
     <section className="desk-x" aria-label="Bubble in full" data-turn={cur?.turn.id}>

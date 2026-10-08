@@ -523,6 +523,31 @@ export function Pad() {
     const here = () => { fetch("/api/pad/here", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ w: win }) }).catch(() => {}); };
     const onVis = () => { if (document.visibilityState === "visible" && document.hasFocus()) here(); };
     addEventListener("focus", here); addEventListener("pointerdown", here, true); document.addEventListener("visibilitychange", onVis);
+    // The keyboard drives the same selector while this window is in front: arrows move,
+    // Enter is OK, Page Up / Page Down add a note section above / below, Home (or End)
+    // sends to the standup, Backspace goes back, F13 makes a note, Shift tapped on its own is View, and right
+    // Ctrl tapped on its own opens the notes page. Fn never reaches a browser, so the note key is F13: the Keychron's Fn
+    // can be remapped to it. Typing in a field, or a key held with Cmd, Ctrl or Option,
+    // is left alone.
+    const KEYMAP: Record<string, string> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "select", NumpadEnter: "select", PageUp: "cell_above", PageDown: "cell_below", Backspace: "back", Home: "to_standup", End: "to_standup", F13: "note" };
+    // A modifier counts only when tapped alone: pressed and let go with no key between,
+    // so Shift+letter, Shift+arrow and Ctrl shortcuts keep their usual meaning.
+    const TAPS: Record<string, string> = { ShiftLeft: "view", ShiftRight: "view", ControlRight: "notes" };
+    let kseq = 0, tapped = "";
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const onKeyDown = (e: KeyboardEvent) => {
+      tapped = TAPS[e.code] && !e.repeat ? e.code : "";
+      const k = KEYMAP[e.code];
+      if (!k || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      // The reticle is the selector: whatever kept browser focus (the card Enter just
+      // clicked) lets go, so Chrome's own blue focus ring never shows beside it.
+      e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur?.(); here(); handle(k, `kb-${Date.now().toString(36)}-${++kseq}`);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === tapped && !typing(e.target)) { (document.activeElement as HTMLElement | null)?.blur?.(); here(); handle(TAPS[e.code], `kb-${Date.now().toString(36)}-${++kseq}`); }
+      tapped = "";
+    };
+    addEventListener("keydown", onKeyDown); addEventListener("keyup", onKeyUp);
     const es = new EventSource(`/api/pad/stream?w=${win}`);
     es.onopen = () => { if (document.hasFocus()) here(); };
     es.onmessage = (e) => { const [k, id] = String(e.data).split(" "); handle(k, id); };
@@ -540,7 +565,7 @@ export function Pad() {
     const mo = new MutationObserver(() => { if (key.current && !on.current?.isConnected) current(); follow(); });
     mo.observe(document.body, { childList: true, subtree: true });
     addEventListener("scroll", follow, true); addEventListener("resize", follow);
-    return () => { removeEventListener("pad:frame", onFrame); removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
+    return () => { removeEventListener("keydown", onKeyDown); removeEventListener("keyup", onKeyUp); removeEventListener("pad:frame", onFrame); removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
   }, [router, closePreview, place, placeDias]);
   // On every page change, stand where this page was last left. A page that
   // loads its lines late gets a moment for them to arrive.

@@ -27,3 +27,5 @@ export type Standup = {
   notes?: { text: string; updated_at: string };
   notes_trash?: { text: string; removed_at: string }[];
 };
+// One row of the standup history: a saved day and what it held.
+export type StandupDay = { date: string; generated_at: string; tickets: number; notes: number; also: number; projects: { name: string; color: string | null }[]; first: string | null };

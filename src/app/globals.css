@@ -165,6 +165,8 @@
 .sb-next > .sb-next-t { flex-shrink: 1; min-width: 0; overflow-wrap: anywhere; }
 .sb-next.mine { color: var(--side-ink); }
 .sb-key { font-size: 12px; color: color-mix(in oklab, var(--proj) 70%, white); margin-top: 2px; }
+.sb-id { font-weight: 700; }
+.sb-src { opacity: .8; }
 .sb-run { flex-shrink: 0; font-size: 13px; color: color-mix(in oklab, var(--proj) 70%, white); padding-top: 1px; }
 .sb-row.dim .sb-lead { color: var(--side-mut); }
 .sb-row.dim .sb-key { opacity: .75; }
@@ -503,6 +505,20 @@
    width with a heading per project in its colour and one marked phrase per line so
    the eye lands on the verb. Right, what is blocked (amber) and what is next, so
    the page uses its width instead of leaving it as void. */
+.su-nav { display: inline-flex; gap: 6px; align-items: center; }
+.su-nav-off { opacity: .3; pointer-events: none; }
+.su-hist-week { max-width: 980px; margin: 0 0 26px; }
+.su-hist-wk { margin: 0 0 8px; font-size: 12.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--side-mut); }
+.su-hist-row { display: grid; grid-template-columns: minmax(220px, 280px) minmax(150px, 190px) 1fr; grid-template-areas: "day n proj" "first first first"; gap: 4px 18px; align-items: baseline; padding: 12px 14px; border-top: 1px solid var(--side-card-line); color: var(--side-ink); text-decoration: none; }
+.su-hist-row:last-child { border-bottom: 1px solid var(--side-card-line); }
+.su-hist-row:hover { background: color-mix(in oklab, var(--side-ink) 5%, transparent); }
+.su-hist-day { grid-area: day; font-size: 17px; font-weight: 600; }
+.su-hist-today { margin-left: 10px; font-size: 12px; font-weight: 500; color: var(--side-mut); text-transform: uppercase; letter-spacing: .08em; }
+.su-hist-n { grid-area: n; font-size: 13.5px; color: var(--side-mut); }
+.su-hist-proj { grid-area: proj; display: flex; flex-wrap: wrap; gap: 12px; }
+.su-hist-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: color-mix(in oklab, var(--proj) 62%, white); }
+.su-hist-chip .su-sq { width: 9px; height: 9px; background: var(--proj); display: inline-block; }
+.su-hist-first { grid-area: first; font-size: 15px; line-height: 1.5; color: var(--side-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .su-chips-row { gap: 12px; }
 .su-chips-row .lbl { color: var(--side-mut); white-space: nowrap; }
 .su-chips { margin-left: 0; }
@@ -932,3 +948,9 @@ main:has(> .desk-page) { background: var(--side); }
 .ml-ed-state { margin-left: auto; font-size: 11px; color: var(--side-mut); }
 /* Editing one of Claude's pieces: the editor takes the piece's project colour edge. */
 .ml-entry:not(.ml-entry-cell) .ml-cell.editing { border-left-color: var(--proj); }
+
+/* A divider inside a note, with its label on the line: "--- from the terminals ---". */
+.md-hr { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; }
+.md-hr::before, .md-hr::after { content: ""; height: 1px; flex: 1 1 auto; background: color-mix(in oklab, var(--proj, var(--side-mut)) 45%, var(--side-card-line)); }
+.md-hr:not(:has(.md-hr-l))::after { display: none; }
+.md-hr-l { flex: 0 0 auto; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: color-mix(in oklab, var(--proj, var(--side-mut)) 62%, white); }

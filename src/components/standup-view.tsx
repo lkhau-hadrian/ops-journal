@@ -7,6 +7,7 @@
 // what is next in a rail beside them. The project chips here are the same filter as
 // Today's, same memory: hide a project, Regenerate, it is out. Saved per day; Copy puts
 // plain text on the clipboard for Teams.
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NotesDoc, type DocApi } from "./notes-view";
 import { useOps } from "./ops-provider";
@@ -35,9 +36,13 @@ function asText(s: Standup): string {
 }
 
 
-const STANDUP_DOC: DocApi = { act: "/api/standup/notes", upload: "/api/standup/upload" };
-
-export function StandupView({ initial }: { initial: Standup | null }) {
+// A past day is a record: it opens as saved, its notes still edit in place, and only
+// today's standup can be regenerated (Generate reads the last 24 hours, so it would
+// write today's standup over that day's).
+export function StandupView({ initial, day, older = null, newer = null }: { initial: Standup | null; day?: string; older?: string | null; newer?: string | null }) {
+  const past = !!day;
+  const q = day ? `?date=${day}` : "";
+  const STANDUP_DOC: DocApi = useMemo(() => ({ act: `/api/standup/notes${q}`, upload: "/api/standup/upload" }), [q]);
   const { state } = useOps();
   const [hidden, toggleHidden, showAll] = useHiddenProjects();
   const [s, setS] = useState<Standup | null>(initial);
@@ -45,7 +50,7 @@ export function StandupView({ initial }: { initial: Standup | null }) {
   const [err, setErr] = useState<string | null>(null);
   // The standup as a notes document, so it edits like a ticket's notes.
   const [docRaw, setDocRaw] = useState(initial?.notes?.text ?? "");
-  const reload = useCallback(async () => { const r = await fetch("/api/standup/notes", { cache: "no-store" }); if (r.ok) { const j = await r.json(); if (j.notes) setDocRaw(j.notes.text); } }, []);
+  const reload = useCallback(async () => { const r = await fetch(`/api/standup/notes${q}`, { cache: "no-store" }); if (r.ok) { const j = await r.json(); if (j.notes) setDocRaw(j.notes.text); } }, [q]);
   useEffect(() => { const iv = setInterval(reload, 4000); return () => clearInterval(iv); }, [reload]);
   // Each ticket's block carries its project colour, from its source line ("009 · entapps · …").
   // Project name → colour, and "#<ticket>" → its project's colour, for notes sent from a ticket.
@@ -68,22 +73,29 @@ export function StandupView({ initial }: { initial: Standup | null }) {
   const copy = async () => { if (!s) return; try { await navigator.clipboard.writeText(asText(s)); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch {} };
   // The generated standup remembers which projects were hidden when it was written. If the
   // chips have changed since, say so, because the sheet on screen no longer matches the filter.
-  const stale = s ? JSON.stringify([...s.hidden_projects].sort()) !== JSON.stringify([...hidden].sort()) : false;
+  const stale = !past && s ? JSON.stringify([...s.hidden_projects].sort()) !== JSON.stringify([...hidden].sort()) : false;
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
   return (
     <div className="desk-page flex h-full min-h-0 flex-col">
       <div className="desk-head" data-pad-zone="doc">
         <div className="desk-head-row">
           <span className="desk-title">Standup</span>
-          <span className="mono text-[15.5px] text-side-mut">{s ? `written ${fmtTime(s.generated_at)}` : today}</span>
+          {/* Day by day: ← the day before, → the day after, History for every day. */}
+          <span className="su-nav">
+            {older ? <Link href={`/standup/${older}`} data-pad="su-older" className="btn desk-btn" title={`Standup for ${fmtDay(older)}`}>←</Link> : <span className="btn desk-btn su-nav-off" aria-hidden="true">←</span>}
+            {past ? <Link href={newer ? `/standup/${newer}` : "/standup"} data-pad="su-newer" className="btn desk-btn" title={newer ? `Standup for ${fmtDay(newer)}` : "Today's standup"}>→</Link> : <span className="btn desk-btn su-nav-off" aria-hidden="true">→</span>}
+            <Link href="/standup/history" data-pad="su-history" className="btn desk-btn">History</Link>
+            {past && <Link href="/standup" data-pad="su-today" className="btn desk-btn">Today</Link>}
+          </span>
+          <span className="mono text-[15.5px] text-side-mut">{s ? (past ? `${fmtDay(s.date)} · written ${fmtTime(s.generated_at)}` : `written ${fmtTime(s.generated_at)}`) : today}</span>
           {s && <span className="mono text-[14px] text-side-mut">{s.built_from.notes !== undefined ? `${s.built_from.notes} notes · ` : ""}{s.built_from.entries} entries · {s.built_from.tickets} tickets{s.built_from.prs_merged ? ` · ${s.built_from.prs_merged} PRs merged` : ""}{s.built_from.closed ? ` · ${s.built_from.closed} closed` : ""}</span>}
           <span className="ml-auto flex items-center gap-2">
             {s && <button onClick={copy} data-pad="su-copy" className="btn desk-btn">{copied ? "Copied" : "Copy"}</button>}
-            <button onClick={generate} disabled={busy} data-pad="su-generate" className={`btn desk-btn strong ${stale ? "su-pulse" : ""}`}>{busy ? "Writing…" : s ? "Regenerate" : "Generate"}</button>
+            {!past && <button onClick={generate} disabled={busy} data-pad="su-generate" className={`btn desk-btn strong ${stale ? "su-pulse" : ""}`}>{busy ? "Writing…" : s ? "Regenerate" : "Generate"}</button>}
           </span>
         </div>
         {/* Same chips, same memory as Today. Off means out of the standup on the next Generate. */}
-        <div className="desk-head-row meta su-chips-row">
+        {!past && <div className="desk-head-row meta su-chips-row">
           <span className="lbl">In this standup</span>
           <div className="today-chips su-chips" role="group" aria-label="Projects included">
             {state.projects.map((p) => { const off = hidden.has(p.id); return (
@@ -93,7 +105,7 @@ export function StandupView({ initial }: { initial: Standup | null }) {
             {hidden.size > 0 && <button onClick={showAll} className="today-chip reset">all</button>}
           </div>
           {stale && <span className="mono su-stale">filter changed · regenerate</span>}
-        </div>
+        </div>}
       </div>
       <div className="su-body">
         {err && <p className="su-err" role="alert">{err}</p>}
