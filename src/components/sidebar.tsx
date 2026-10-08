@@ -4,7 +4,7 @@
 // folder with their running time. Colour means project and nothing else: the
 // folder square, the row's edge, the key and the running time. Whose move it is
 // rides on the row's second line: → yours, ⧗ someone else's. Drag a row onto a
-// folder to move it there. Closed tickets live on Today.
+// folder to move it there. Closed tickets live on the board (/board).
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -136,7 +136,7 @@ export function Sidebar() {
           </div>); })}
         {shown.length === 0 && <div className="sb-empty">{q ? "nothing matches" : show === "live" ? "nothing live" : "nothing open"}</div>}
       </div>
-      <div className="sb-foot mono" title={closedToday ? `${closedToday} closed today, on the Today page` : undefined}>
+      <div className="sb-foot mono" title={closedToday ? `${closedToday} closed today, on the board at /board` : undefined}>
         <span>{live.length} live · {open.length} open</span>
         <Link href="/project" title="Projects: add, rename, repoint">+ project</Link>
       </div>
