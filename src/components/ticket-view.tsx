@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useOps } from "./ops-provider";
 import { Stream } from "./stream";
 import { DeskGantt, DeskLane, DeskLastSaid, DeskStory, SkimSwitch, useSkim } from "./desk";
-import { TurnPanel } from "./turn-panel";
+import { TurnPanel, loadTurns } from "./turn-panel";
 import { FoldOpen, useFold } from "./fold-open";
 import { Scannable } from "./scannable";
 import { sourceLink } from "@/lib/source";
@@ -39,6 +39,8 @@ export function TicketView({ id }: { id: string }) {
   const onSave = (turnId: string) => { if (t) act(t.id, "save", { turn_id: turnId }); };
   const onOrder = (ids: string[]) => { if (t) act(t.id, "save_order", { order: ids }); };
   useKeyboardColour(projectOf[t?.project_id ?? ""]?.color);
+  // Replies are read as the page opens, so opening one shows its text at once.
+  useEffect(() => { loadTurns(id); }, [id]);
   if (!t) return <div className="p-5 text-mut">No ticket {id}.</div>;
   const p = projectOf[t.project_id ?? ""]; const running = isRunning(t);
   const live = t.segments.find((s) => !s.ended_at);

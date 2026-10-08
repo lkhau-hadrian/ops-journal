@@ -18,7 +18,8 @@ export function isChildSession(): boolean {
 }
 
 export function currentSessionId(): string | null {
-  return process.env.CLAUDE_CODE_SESSION_ID ?? process.env.CLAUDE_SESSION_ID ?? null;
+  // An empty value means "not set" (the WezTerm config blanks an inherited one).
+  return process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDE_SESSION_ID || null;
 }
 
 // The terminal this command was typed in, from TERM_SESSION_ID. Recorded on the segment

@@ -1,4 +1,7 @@
 import { StandupView } from "@/components/standup-view";
-import { readStandup } from "@/lib/standup";
+import { listStandups, readStandup, todayDate } from "@/lib/standup";
 export const dynamic = "force-dynamic";
-export default function StandupPage() { return <StandupView initial={readStandup()} />; }
+export default function StandupPage() {
+  const older = listStandups().find((d) => d.date < todayDate())?.date ?? null;
+  return <StandupView initial={readStandup()} older={older} />;
+}

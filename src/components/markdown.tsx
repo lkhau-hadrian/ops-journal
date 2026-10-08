@@ -63,6 +63,9 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
       blocks.push(<pre key={k++} className="mono m-0 overflow-x-auto border border-line-soft bg-soft px-3 py-2 text-[15px] leading-relaxed"><code className="bg-transparent p-0">{buf.join("\n")}</code></pre>);
       continue;
     }
+    // a divider, optionally labelled: "---" or "--- from the terminals ---"
+    const hr = l.trim().match(/^-{3,}(?:\s+(.+?)\s+-{3,})?$/);
+    if (hr) { blocks.push(<div key={k++} className="md-hr" role="separator" data-md={l.trim()}>{hr[1] && <span className="mono md-hr-l">{hr[1]}</span>}</div>); i++; continue; }
     // heading
     const h = l.match(/^\s*(#{1,6})\s+(.*)$/);
     if (h) { const lvl = h[1].length; blocks.push(<div key={k++} className={`md-h md-h${Math.min(lvl, 3)} pt-1 font-bold text-ink`}>{inline(h[2], k)}</div>); i++; continue; }

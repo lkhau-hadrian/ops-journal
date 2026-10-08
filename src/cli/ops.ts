@@ -3,13 +3,13 @@
 // stripping), no build step. Skills call this; the app reads the same files.
 import path from "node:path";
 import fs from "node:fs";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor } from "../lib/harvest.ts";
-import { currentSurface, sameSurface } from "../lib/surface.ts";
+import { currentSurface, isWezSurface, sameSurface, wezPanes } from "../lib/surface.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
@@ -43,11 +43,32 @@ function must(ref: string | undefined): Ticket {
   return getTicket(ref!) ?? die(`no ticket "${ref}"`);
 }
 
+// In WezTerm, the window wears the ticket it is working on: number, project and title on
+// the background in the project colour (bin/ops-badge). Elsewhere, and on any failure, nothing.
+function badge(arg: string, env: NodeJS.ProcessEnv = process.env) {
+  if (process.env.TERM_PROGRAM !== "WezTerm" && !env.OPS_BADGE_TTY) return;
+  try { execFileSync(path.join(import.meta.dirname, "../../bin/ops-badge"), [arg], { stdio: "ignore", timeout: 60000, env }); } catch {}
+}
+// Badge (or clear) another WezTerm window, by its pane's tty: the window a ticket moved away from.
+function badgeAt(surface: string, arg: string) {
+  const tty = wezPanes()?.find((p) => p.surface === surface)?.tty;
+  if (tty) badge(arg, { ...process.env, OPS_BADGE_TTY: tty });
+}
+
 function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
-  if (runningSegment(t)) {
+  const was = runningSegment(t);
+  if (was) {
     if (opts.inferred) return; // bind is idempotent; a running ticket is already bound
-    die(`ticket ${t.id} already running (segment ${runningSegment(t)!.id})`);
+    // Starting a ticket that already runs elsewhere moves it here: you started it in this
+    // window because this is where you mean to work. The old segment closes, a new one
+    // opens below for this window, and the badge and sidebar link follow. Starting it
+    // again in the same window only puts the badge back.
+    const here = currentSurface(), sid = currentSessionId();
+    if (sameSurface({ surface: here, sid }, was)) { badge(t.id); out({ ok: true, ticket_id: t.id, already_here: true, segment: was }); process.exit(0); }
+    finalizeSegment(t, was, "command"); saveTicket(t);
+    logEvent({ ts: now(), type: "ticket.stop", ticket_id: t.id, data: { segment_id: was.id, reason: "moved", to: here } });
+    if (isWezSurface(was.surface_id)) badgeAt(was.surface_id!, "--clear");
   }
   // One ticket per window. The window names itself: currentSurface marks this terminal's
   // title through its tty and asks Ghostty which surface carries the mark, so nothing is
@@ -72,6 +93,7 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
   harvestRepo(t, null);
   saveTicket(t);
   logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null } });
+  badge(t.id);
 }
 
 // Everything a terminal needs to pick a ticket back up, in one shape, so `bind` reads the
@@ -115,6 +137,11 @@ const cmds: Record<string, (a: Args) => void> = {
       return surface && s.surface_id ? s.surface_id === surface : s.cwd === cwd;
     });
     if (already) { brief(already, "already running here", "exact"); return; }
+    // A window that can name itself (a WezTerm pane, a Ghostty surface) and runs no ticket
+    // is a new terminal: it starts plain. Guessing from the folder bound every new window
+    // opened in a repo to whatever ticket ran there in another window (084's terminal came
+    // up as 080), so it is left to windows that cannot say which they are.
+    if (surface) { out({ ok: true, bound: null, reason: "new window; start a ticket to bind it" }); return; }
     const guess = inferTicket(cwd);
     if (!guess) {
       out({ ok: true, bound: null, reason: "no confident match", candidates: guessTickets(cwd).map((g) => ({ id: g.ticket.id, title: g.ticket.title, confidence: g.confidence, why: g.why })) });
@@ -153,6 +180,7 @@ const cmds: Record<string, (a: Args) => void> = {
     finalizeSegment(t!, seg!, (str(a.reason) as Segment["stop_reason"]) ?? "command");
     saveTicket(t!);
     logEvent({ ts: seg!.ended_at!, type: "ticket.stop", ticket_id: t!.id, data: { segment_id: seg!.id, usage: seg!.usage } });
+    badge("--clear");
     out({ ok: true, ticket_id: t!.id, segment: seg });
   },
   close(a) {
@@ -163,6 +191,7 @@ const cmds: Record<string, (a: Args) => void> = {
     t.closed_at = now();
     saveTicket(t);
     logEvent({ ts: t.closed_at, type: "ticket.close", ticket_id: t.id });
+    if (seg) badge("--clear");
     out({ ok: true, ticket: t });
   },
   reopen(a) {

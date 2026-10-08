@@ -65,7 +65,9 @@ function Row({ t, p, current, now }: { t: Ticket; p: Project | undefined; curren
       <span className="sb-body">
         <span className="sb-title"><Lead text={t.title.replace(/\*\*/g, "")} /></span>
         {next && <span className={`sb-next ${next.mine ? "mine" : ""}`}><span className="mono">{next.mine ? "→" : "⧗"}</span><span className="sb-next-t">{next.text}</span></span>}
-        <span className="mono sb-key">{src ? src.label : t.id}</span>
+        {/* The ticket number always shows, so a row reads as the ticket you start and stop
+            by number; a linked Jira or GitHub issue follows it. */}
+        <span className="mono sb-key"><b className="sb-id">{t.id}</b>{src && <span className="sb-src"> · {src.label}</span>}</span>
       </span>
       {live && <span className="mono sb-run">{fmtDur(segDuration(live, now))}</span>}
     </Link>

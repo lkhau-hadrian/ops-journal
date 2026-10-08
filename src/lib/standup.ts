@@ -8,7 +8,7 @@ import path from "node:path";
 import { askClaude, extractJson } from "./claude.ts";
 import { OPS_HOME, listProjects, listTickets } from "./store.ts";
 import { openFlags } from "./loop.ts";
-import type { Standup, StandupLine, StandupTicket } from "./standup-types.ts";
+import type { Standup, StandupDay, StandupLine, StandupTicket } from "./standup-types.ts";
 import { entriesOf } from "./notes-index.ts";
 import type { Ticket } from "./types.ts";
 
@@ -55,6 +55,27 @@ export function saveStandup(s: Standup) { writeStandup(s); }
 export function emptyStandup(now = new Date()): Standup {
   return { date: localDate(now), generated_at: now.toISOString(), hidden_projects: [], built_from: { entries: 0, tickets: 0, closed: 0, prs_merged: 0, commits: 0, notes: 0 }, projects: [], tickets: [], also: [], blocked: [], next: [], notes: { text: "", updated_at: now.toISOString() } };
 }
+
+// Every saved day, newest first, with what the history list shows for it. Read from
+// the files themselves, so a day keeps whatever it was when it was last written.
+export function listStandups(): StandupDay[] {
+  let files: string[] = []; try { files = fs.readdirSync(DIR).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)); } catch { return []; }
+  const projects = listProjects();
+  const colours = Object.fromEntries(projects.map((p) => [p.name, p.color]));
+  const projOfTicket = Object.fromEntries(listTickets().map((t) => [t.id, projects.find((p) => p.id === t.project_id)?.name ?? null]));
+  // Days saved before LITT joined legal still say "litt": shown as legal, where that work lives now.
+  const now = (n: string | null) => (n === "litt" ? "legal" : n);
+  return files.sort().reverse().flatMap((f) => {
+    const s = readStandup(f.slice(0, 10)); if (!s) return [];
+    const raw = s.tickets ? [...s.tickets.map((b) => b.project), ...(s.also ?? []).map((a) => projOfTicket[a.ticket] ?? null)] : s.projects.map((p) => p.project);
+    const names = [...new Set(raw.map(now).filter((x): x is string => !!x))];
+    const first = s.tickets?.[0]?.did[0]?.text ?? s.also?.[0]?.line ?? s.projects[0]?.said[0] ?? null;
+    const count = s.tickets ? s.tickets.length + (s.also?.length ?? 0) : s.built_from.tickets;
+    return [{ date: s.date, generated_at: s.generated_at, tickets: count, notes: s.built_from.notes ?? 0, also: s.also?.length ?? 0, projects: names.map((n) => ({ name: n, color: colours[n] ?? null })), first }];
+  });
+}
+export const isDate = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+export const todayDate = () => localDate();
 
 export function readStandup(date = localDate()): Standup | null {
   try { return JSON.parse(fs.readFileSync(path.join(DIR, `${date}.json`), "utf8")); } catch { return null; }

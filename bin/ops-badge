@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# ops-badge — put a ticket on this WezTerm window: its number, project and title drawn
+# large and faint on the background, tinted in the project colour, and named in the tab.
+# `ops start` runs it for you; `ops stop` and `ops close` run it with --clear.
+# Usage: ops-badge <ticket-id>      ops-badge --clear
+# Does nothing outside WezTerm. OPS_BADGE_TTY points it at another window's tty.
+set -euo pipefail
+OPS="${OPS_HOME:-$HOME/.ops}"
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+tty_of() { local p=$$; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do local t; t=$(ps -o tty= -p "$p" | tr -d ' '); [ -n "$t" ] && [ "$t" != "??" ] && { echo "/dev/$t"; return; }; p=$(ps -o ppid= -p "$p" | tr -d ' '); [ "$p" -le 1 ] && break; done; }
+[ -z "${OPS_BADGE_TTY:-}" ] && [ "${TERM_PROGRAM:-}" != "WezTerm" ] && exit 0
+tty="${OPS_BADGE_TTY:-$(tty_of)}"; [ -z "$tty" ] && { echo "ops-badge: no terminal found" >&2; exit 1; }
+setvar() { printf '\033]1337;SetUserVar=%s=%s\007' "$1" "$(printf %s "$2" | base64)" > "$tty"; }
+if [ "${1:-}" = "--clear" ]; then setvar ops_ticket ""; exit 0; fi
+id="${1:?ticket id}"
+# The renderer is compiled from badge.swift on first use, and again whenever it changes.
+render="$OPS/bin/badge-render"
+if [ ! -x "$render" ] || [ "$DIR/badge.swift" -nt "$render" ]; then mkdir -p "$OPS/bin"; swiftc -O "$DIR/badge.swift" -o "$render"; fi
+read -r proj color title < <(node -e '
+const fs=require("fs"),h=process.argv[2],t=JSON.parse(fs.readFileSync(h+"/tickets/"+process.argv[1]+".json"));
+const ps=JSON.parse(fs.readFileSync(h+"/projects.json")),p=(ps.projects||ps).find(x=>x.id===t.project_id)||{name:"",color:"#888888"};
+console.log(p.name||"-", p.color||"#888888", t.title)' "$id" "$OPS")
+mkdir -p "$OPS/badges"
+# A new file name per render: WezTerm caches images by path, so a redrawn badge under the
+# old name would never show.
+rm -f "$OPS/badges/$id".*.png
+img="$OPS/badges/$id.$(date +%s).png"
+"$render" "$img" "$id" "$proj" "$color" "$title"
+setvar ops_ticket "$id|$proj|$color|$img|$title"
