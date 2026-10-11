@@ -548,6 +548,39 @@ export function Pad() {
       tapped = "";
     };
     addEventListener("keydown", onKeyDown); addEventListener("keyup", onKeyUp);
+    // A game controller drives the same selector, read through the browser's Gamepad API
+    // in its standard layout (Xbox, PlayStation, Switch Pro and 8BitDo all map to it):
+    //   D-pad or left stick   move        A / Cross     OK         B / Circle   back
+    //   Y / Triangle          view        X / Square    note       Start        notes page
+    //   LB / RB               note section above / below          Select       to standup
+    //   RT                    star
+    // Held directions repeat after a short pause, like a game menu. It only acts while
+    // this window is in front, so a pad in your lap never drives a window behind you.
+    const PAD_BUTTONS: Record<number, string> = { 0: "select", 1: "back", 2: "note", 3: "view", 4: "cell_above", 5: "cell_below", 7: "star", 8: "to_standup", 9: "notes", 12: "up", 13: "down", 14: "left", 15: "right" };
+    const held = new Map<string, number>(); let gpRaf = 0, gpOn = false;
+    const press = (k: string) => { (document.activeElement as HTMLElement | null)?.blur?.(); here(); handle(k, `gp-${Date.now().toString(36)}-${++kseq}`); };
+    const poll = () => {
+      gpRaf = requestAnimationFrame(poll);
+      if (!document.hasFocus()) { held.clear(); return; }
+      const pads = navigator.getGamepads?.() ?? []; const now = performance.now(); const down = new Set<string>();
+      for (const g of pads) {
+        if (!g || !g.connected) continue;
+        for (const [i, k] of Object.entries(PAD_BUTTONS)) if (g.buttons[+i]?.pressed) down.add(k);
+        const [x = 0, y = 0] = g.axes; const dead = 0.55;
+        if (Math.abs(x) > dead || Math.abs(y) > dead) down.add(Math.abs(x) > Math.abs(y) ? (x > 0 ? "right" : "left") : (y > 0 ? "down" : "up"));
+      }
+      for (const k of down) {
+        const at = held.get(k); const dir = k === "up" || k === "down" || k === "left" || k === "right";
+        if (at === undefined) { held.set(k, now + 380); press(k); }
+        else if (dir && now >= at) { held.set(k, now + 110); press(k); }
+      }
+      for (const k of [...held.keys()]) if (!down.has(k)) held.delete(k);
+    };
+    // Polling starts when a pad is connected (or already is) and stops when none is left.
+    const startPad = () => { if (!gpOn) { gpOn = true; poll(); } };
+    const stopPad = () => { if (gpOn && !(navigator.getGamepads?.() ?? []).some((g) => g?.connected)) { gpOn = false; cancelAnimationFrame(gpRaf); held.clear(); } };
+    addEventListener("gamepadconnected", startPad); addEventListener("gamepaddisconnected", stopPad);
+    if ((navigator.getGamepads?.() ?? []).some((g) => g?.connected)) startPad();
     const es = new EventSource(`/api/pad/stream?w=${win}`);
     es.onopen = () => { if (document.hasFocus()) here(); };
     es.onmessage = (e) => { const [k, id] = String(e.data).split(" "); handle(k, id); };
@@ -565,7 +598,7 @@ export function Pad() {
     const mo = new MutationObserver(() => { if (key.current && !on.current?.isConnected) current(); follow(); });
     mo.observe(document.body, { childList: true, subtree: true });
     addEventListener("scroll", follow, true); addEventListener("resize", follow);
-    return () => { removeEventListener("keydown", onKeyDown); removeEventListener("keyup", onKeyUp); removeEventListener("pad:frame", onFrame); removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
+    return () => { cancelAnimationFrame(gpRaf); removeEventListener("gamepadconnected", startPad); removeEventListener("gamepaddisconnected", stopPad); removeEventListener("keydown", onKeyDown); removeEventListener("keyup", onKeyUp); removeEventListener("pad:frame", onFrame); removeEventListener("focus", here); removeEventListener("pointerdown", here, true); document.removeEventListener("visibilitychange", onVis); removeEventListener("click", onClick, true); es.close(); clearTimeout(id); mo.disconnect(); cancelAnimationFrame(raf); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
   }, [router, closePreview, place, placeDias]);
   // On every page change, stand where this page was last left. A page that
   // loads its lines late gets a moment for them to arrive.
