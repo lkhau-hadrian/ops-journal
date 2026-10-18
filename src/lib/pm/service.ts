@@ -1,0 +1,527 @@
+// The tracker's service: loads Legal's board from Jira, caches it briefly, and
+// writes plans, moves, status, owners, sub-tasks, files and comments back. A
+// TypeScript port of LITT's pm/backend/tracker service.go, plan.go, status.go,
+// create.go, comments.go and children.go (Hadrian-MTV/litt @ 19d4b1c). Jira is
+// the only store; nothing here is persisted. Server only.
+import { Client, JiraError, Unauthorized, customString, trackerJira, type Attachment, type Comment as JiraComment, type Issue, type RequestTypeFor, type User } from "./jira.ts";
+import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
+import { SOURCES, type SourceId } from "./sources.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, Task } from "./types.ts";
+
+/**
+ * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
+ * board's own filter (13434, label-only since 2026-10-14), narrowed to Legal
+ * work by component, title prefix, or a theme label. Anything the board doesn't
+ * show stays off the tracker, so the two always agree. Closed work stays
+ * visible for 90 days; it keys on updated, not resolved, because the ENTAPPS
+ * workflow reaches Done without a resolution.
+ */
+export const DEFAULT_JQL = `project = ENTAPPS AND labels = "feature-req-entapps" AND issuetype not in subTaskIssueTypes() ` +
+  `AND (component in ("Internal Legal Ops", "Terms and Conditions") OR summary ~ "LITT" OR summary ~ "Legal" OR summary ~ "TERMS" ` +
+  `OR labels = "pm:tracked" OR labels in (pm-theme-1, pm-theme-2, pm-theme-3, pm-theme-4, pm-theme-5, pm-theme-6, pm-theme-7, pm-theme-8)) ` +
+  `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
+
+/**
+ * People Ops: the green cards on the Feature Req board, without Recruiting (HR
+ * runs that) or Nexus work that mentions Rippling. One list until Jira Epics
+ * give People Ops its own themes.
+ */
+export const PEOPLE_OPS_JQL = `project = ENTAPPS AND labels = "feature-req-entapps" AND issuetype not in subTaskIssueTypes() ` +
+  `AND (summary ~ "People Ops" OR summary ~ "LMS") AND summary !~ "Nexus" AND summary !~ "Recruiting" ` +
+  `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
+
+export const PEOPLE_OPS_THEMES: ThemeSet = {
+  themes: [{ id: "", name: "People Ops", summary: "LMS training compliance and People Ops automation, one list until Jira Epics land." }],
+  generalId: "", labelled: false,
+};
+
+/** How stale a view can be after an edit made in Jira itself. */
+const TTL_MS = 60_000;
+
+/** Portal 18's "Enterprise Apps Feature Request" form, which puts a ticket on board 179. */
+const DEFAULT_REQUEST_TYPE: RequestTypeFor = { serviceDesk: "18", requestType: "484" };
+/** The label the board's filter requires. */
+export const BOARD_LABEL = "feature-req-entapps";
+/** Marks a sub-task as one of Legal's requirements rather than a build step. */
+const REQUIREMENT_LABEL = "requirement";
+/** ENTAPPS's Sub-task issue type. */
+const SUBTASK_TYPE_ID = "10003";
+
+/** The ENTAPPS project roles whose members Jira lets us assign. */
+const ASSIGNABLE_ROLES = ["Administrators", "Developers", "Project Manager", "Service Desk Team"];
+/**
+ * People in those roles who hold them for admin reasons (the App Council) and
+ * shouldn't be handed work from the tracker. Keyed by Jira username.
+ */
+const NOT_ASSIGNABLE = new Set(["basil@hadrian.co", "joseph@hadrian.co", "kris.evans@hadrian.co", "monica@hadrian.co"]);
+
+const NOT_ON_SCREEN = "Jira won't accept it: the field isn't on this ticket's edit screen";
+const MAX_COMMENT = 30_000;
+
+/** A request the tracker refuses before calling Jira. kind picks the HTTP answer. */
+export class Refused extends Error {
+  kind: "plan" | "move" | "update" | "create" | "comment" | "child" | "transition";
+  constructor(kind: Refused["kind"], message = "") { super(message); this.kind = kind; }
+}
+
+export function userError(err: unknown): string {
+  return err instanceof Unauthorized ? "Jira token rejected — it may have expired" : "Jira unreachable — showing the last copy";
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(parseDay(s));
+
+export class Service {
+  jql = DEFAULT_JQL;
+  themes: ThemeSet = LEGAL_THEMES;
+  /** Prefixed to a new ticket's title (e.g. "[People Ops] - "), so the board colours it and the JQL finds it. */
+  titleTag = "";
+  ids: FieldIDs = DEFAULT_FIELD_IDS;
+  rules: ProjectRule[] = DEFAULT_PROJECT_RULES;
+  requestType = DEFAULT_REQUEST_TYPE;
+  /** How long to give Jira's post-create automation before re-applying the theme label. */
+  settleMs = 2000;
+  now: () => number = Date.now;
+
+  private last: Board | null = null;
+  private loading: Promise<Board> | null = null;
+  /** Keys Jira has confirmed deleted; filtered out until the search index stops returning them. */
+  private gone = new Map<string, number>();
+
+  jira: Client;
+  constructor(jira: Client) { this.jira = jira; }
+
+  fields(): string[] {
+    return ["summary", "issuetype", "status", "priority", "assignee", "reporter", "components", "labels", "created", "updated",
+      "resolutiondate", "duedate", "description", "subtasks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank];
+  }
+
+  private task(is: Issue, key = is.key): Task {
+    return fromIssue(is, this.jira.browseURL(key), this.ids, this.rules, this.now(), this.themes);
+  }
+
+  invalidate() { this.last = null; }
+
+  /**
+   * The cached board, refetched once the TTL has passed. On a Jira failure it
+   * serves the last good board marked stale, so the page still renders while
+   * Jira is down. Concurrent callers share one fetch.
+   */
+  async board(): Promise<Board> {
+    const now = this.now();
+    if (this.last && !this.last.stale && now - Date.parse(this.last.fetchedAt) < TTL_MS) return this.last;
+    this.loading ??= this.load(now).finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  private async load(now: number): Promise<Board> {
+    let issues: Issue[];
+    try {
+      issues = await this.jira.search(this.jql, this.fields());
+    } catch (err) {
+      if (!this.last) throw err;
+      return { ...this.last, stale: true, error: userError(err) };
+    }
+    const tasks: Task[] = [];
+    const projects = new Set<string>();
+    for (const is of issues) {
+      if (is.fields.issuetype.subtask) continue; // a row is a ticket; sub-tasks live in their parent's panel
+      const until = this.gone.get(is.key);
+      if (until !== undefined) {
+        if (now < until) continue; // deleted; search hasn't caught up yet
+        this.gone.delete(is.key);
+      }
+      const t = this.task(is);
+      tasks.push(t);
+      projects.add(t.project);
+    }
+    const rank = new Map(this.themes.themes.map((th, i) => [th.id, i]));
+    // Stable sort: theme order, then Jira's rank (the order people set by dragging), then start date.
+    tasks.sort((a, c) => (rank.get(a.theme)! - rank.get(c.theme)!) || (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : a.start < c.start ? -1 : a.start > c.start ? 1 : 0));
+    const b: Board = {
+      tasks, themes: [...this.themes.themes], projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
+      canPlan: await this.planFields(tasks), canCreate: true, people: peopleOf(issues),
+    };
+    this.last = b;
+    return b;
+  }
+
+  /** Which planned dates the timeline may change. ENTAPPS tickets share one edit screen, so one open ticket answers for all. */
+  private async planFields(tasks: Task[]): Promise<Board["canPlan"]> {
+    const open = tasks.find((t) => t.statusCategory !== "done");
+    if (!open) return { start: false, end: false };
+    try {
+      const f = await this.jira.editableFields(open.key);
+      return { start: !!(f[this.ids.targetStart] || f.description), end: !!(f[this.ids.targetEnd] || f.duedate || f.description) };
+    } catch {
+      return { start: false, end: false };
+    }
+  }
+
+  /** Whether key is a ticket the tracker shows, so the token is never pointed at anything else. */
+  async onBoard(key: string): Promise<boolean> {
+    return (await this.board()).tasks.some((t) => t.key === key);
+  }
+
+  /** A board ticket, or a sub-task whose parent is one. A key Jira doesn't know is simply not ours. */
+  async onBoardOrChild(key: string): Promise<boolean> {
+    if (await this.onBoard(key)) return true;
+    let is: Issue;
+    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) return false; throw e; }
+    return is.fields.parent ? this.onBoard(is.fields.parent.key) : false;
+  }
+
+  // ── plan ──────────────────────────────────────────────────────────────────
+
+  /**
+   * Writes a planned span to Jira: start → Target start, end → Target end and
+   * Due date (kept equal so boards that show either agree). Without the target
+   * fields both dates go on a Planned line in the description. A date Jira won't
+   * accept is listed in skipped, not an error.
+   */
+  async setPlan(key: string, p: { start: string; end: string }): Promise<PlanResult> {
+    if (!isDate(p.start) || !isDate(p.end) || p.end < p.start) throw new Refused("plan");
+    const t = (await this.board()).tasks.find((x) => x.key === key);
+    if (!t || t.statusCategory === "done") throw new Refused("plan");
+    const editable = await this.jira.editableFields(key);
+    const res: PlanResult = { saved: [], skipped: {} };
+    const fields: Record<string, unknown> = {};
+    if (editable[this.ids.targetStart]) fields[this.ids.targetStart] = p.start;
+    if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = p.end;
+    if (editable.duedate) fields.duedate = p.end;
+    if ((!editable[this.ids.targetStart] || !editable[this.ids.targetEnd]) && editable.description) {
+      const is = await this.jira.get(key, ["description"]);
+      fields.description = withPlanLine(is.fields.description ?? "", p.start, p.end);
+    }
+    if (editable[this.ids.targetStart] || editable.description) res.saved.push("start"); else res.skipped!.start = NOT_ON_SCREEN;
+    if (editable[this.ids.targetEnd] || editable.duedate || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
+    if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
+    this.invalidate();
+    if (!Object.keys(res.skipped!).length) delete res.skipped;
+    return res;
+  }
+
+  /**
+   * Moves a ticket to another theme by swapping its pm-theme-* label, then ranks
+   * it next to the neighbour it was dropped beside. "" means General. Other
+   * labels are kept, since Jira's labels field is replace-all.
+   */
+  async setTheme(key: string, req: { theme?: string; before?: string; after?: string }): Promise<Task | null> {
+    const theme = req.theme || this.themes.generalId;
+    if (!isTheme(theme, this.themes) || (req.before && req.after)) throw new Refused("move");
+    let anchor = (req.before ?? "") + (req.after ?? "");
+    if (anchor === key) anchor = "";
+    for (const k of [key, anchor]) if (k && !(await this.onBoard(k))) throw new Refused("move");
+    // A single list has no theme labels to swap: a drop only reranks.
+    if (this.themes.labelled) {
+      const is = await this.jira.get(key, ["labels"]);
+      const labels = [...is.fields.labels.filter((l) => !l.startsWith(THEME_LABEL_PREFIX)), theme];
+      if (themeOf(is.fields.labels).id !== theme || labels.length !== is.fields.labels.length) await this.jira.updateFields(key, { labels });
+    }
+    if (anchor) await this.jira.rank(key, anchor, !!req.before);
+    this.invalidate();
+    try { return this.task(await this.jira.get(key, this.fields())); } catch { return null; }
+  }
+
+  // ── status, owner, dates ──────────────────────────────────────────────────
+
+  /**
+   * Changes owner, status and planned dates, in that order, so a ticket that's
+   * started also gets its owner before anyone sees it move. Status is a
+   * category; the tracker picks whichever Jira transition gets there.
+   */
+  async update(key: string, req: { status?: string; owner?: string; start?: string; end?: string }): Promise<{ task: Task | null; plan: PlanResult | null }> {
+    if (req.status !== undefined && !["todo", "inprogress", "done"].includes(req.status)) throw new Refused("update", "status must be todo, inprogress or done");
+    if (req.start !== undefined && req.end === undefined) throw new Refused("update", "a start date needs an end date");
+    // Board tickets and their sub-tasks: ticking a requirement is a status change too.
+    if (!(await this.onBoardOrChild(key))) throw new Refused("update");
+
+    if (req.owner !== undefined) {
+      try { await this.jira.updateFields(key, { assignee: req.owner ? { name: req.owner } : null }); } catch (e) { throw new Error(`owner: ${(e as Error).message}`); }
+    }
+
+    // Dates go through setPlan, which refuses done tickets. Closing: save dates first.
+    // (Re)opening: save them after the status change so the board already shows it open.
+    let plan: PlanResult | null = null;
+    const saveDates = async () => {
+      if (!req.end) return;
+      let start = req.end;
+      if (req.start) start = req.start;
+      else {
+        try {
+          const t = this.task(await this.jira.get(key, this.fields()), "");
+          const today = ymd(dayOf(this.now()));
+          if (t.planStart) start = t.planStart;
+          else if (t.actualStart && t.actualStart <= req.end) start = t.actualStart;
+          else if (today <= req.end) start = today;
+        } catch { /* keep end as start */ }
+      }
+      try { plan = await this.setPlan(key, { start, end: req.end }); } catch (e) {
+        if (e instanceof Refused) throw new Refused("plan", "dates: bad plan");
+        throw new Error(`dates: ${(e as Error).message}`);
+      }
+    };
+    const closing = req.status === "done";
+    if (closing) await saveDates();
+
+    if (req.status !== undefined) {
+      const trs = await this.jira.transitions(key);
+      const id = trs.find((t) => categoryOf(t.to.statusCategory.key) === req.status)?.id ?? "";
+      if (!id) {
+        // Already there is fine; anything else the workflow doesn't allow.
+        const is = await this.jira.get(key, ["status"]).catch(() => null);
+        if (!is || categoryOf(is.fields.status.statusCategory.key) !== req.status) throw new Refused("transition");
+      } else {
+        try { await this.jira.transition(key, id); } catch (e) { throw new Error(`status: ${(e as Error).message}`); }
+      }
+      this.invalidate(); // the date step below must see the new status
+    }
+    if (!closing) await saveDates();
+
+    this.invalidate();
+    try { return { task: this.task(await this.jira.get(key, this.fields())), plan }; } catch { return { task: null, plan }; }
+  }
+
+  /** Who can own a ticket in ENTAPPS, for the owner picker. */
+  async people(): Promise<Person[]> {
+    const users = await this.jira.assignableUsers("ENTAPPS", ASSIGNABLE_ROLES);
+    return users.filter((u) => u.name && !NOT_ASSIGNABLE.has(u.name)).map((u) => ({ name: u.name, display: u.displayName })).sort((a, b) => (a.display < b.display ? -1 : a.display > b.display ? 1 : 0));
+  }
+
+  // ── create ────────────────────────────────────────────────────────────────
+
+  /**
+   * Files the ticket through the portal (as the caller), then sets the board
+   * label, theme, priority, owner and dates in one edit. Everything after the
+   * create is best effort and reported in partial, never fatal.
+   */
+  async create(reporter: string, req: CreateRequest): Promise<CreateResult> {
+    const title = (req.title ?? "").trim();
+    if (!title || title.length > 250) throw new Refused("create", "title is required (250 characters max)");
+    const theme = req.theme || this.themes.generalId;
+    if (!isTheme(theme, this.themes)) throw new Refused("create", "unknown theme");
+    if (req.priority && !jiraPriority(req.priority)) throw new Refused("create", "priority must be P1-P4");
+    if (req.start && !isDate(req.start)) throw new Refused("create", "start must be YYYY-MM-DD");
+    if (req.end && !isDate(req.end)) throw new Refused("create", "end must be YYYY-MM-DD");
+    if (req.start && req.end && req.end < req.start) throw new Refused("create", "end is before start");
+    if (req.start && !req.end) throw new Refused("create", "a start date needs an end date");
+
+    const tagged = this.titleTag && !title.toLowerCase().startsWith(this.titleTag.trim().split(" ")[0].toLowerCase()) ? this.titleTag + title : title;
+    const key = await this.jira.createRequest(this.requestType, tagged, (req.description ?? "").trim(), reporter);
+    const res: CreateResult = { key, url: this.jira.browseURL(key) };
+    const partial: string[] = [];
+    const fields: Record<string, unknown> = { labels: this.themes.labelled ? [BOARD_LABEL, theme] : [BOARD_LABEL] };
+    if (jiraPriority(req.priority)) fields.priority = { name: jiraPriority(req.priority) };
+    if (req.owner) fields.assignee = { name: req.owner };
+    if (req.end) {
+      const editable = await this.jira.editableFields(key).catch(() => ({} as Record<string, boolean>));
+      if (req.start && editable[this.ids.targetStart]) fields[this.ids.targetStart] = req.start;
+      else if (req.start) partial.push("start date");
+      if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = req.end;
+      if (editable.duedate) fields.duedate = req.end;
+      if (!editable[this.ids.targetEnd] && !editable.duedate) partial.push("end date");
+    }
+    try { await this.jira.updateFields(key, fields); } catch {
+      // Retry without the owner: an unknown username is the usual reason a whole edit is rejected.
+      let failed = true;
+      if ("assignee" in fields) {
+        delete fields.assignee;
+        partial.push("owner");
+        failed = !(await this.jira.updateFields(key, fields).then(() => true, () => false));
+      }
+      if (failed) partial.push("label, theme, priority and dates");
+    }
+    // A Jira automation on new feature requests rewrites the labels a moment
+    // after creation and drops the theme. Wait for it, then put the theme back.
+    await new Promise((r) => setTimeout(r, this.settleMs));
+    const after = this.themes.labelled ? await this.jira.get(key, ["labels"]).catch(() => null) : null;
+    if (after && themeCount(after.fields.labels) === 0) {
+      await this.jira.updateFields(key, { labels: [...withoutThemes(after.fields.labels), theme] }).catch(() => partial.push("theme"));
+    }
+    this.invalidate();
+    const full = await this.jira.get(key, this.fields()).catch(() => null);
+    if (full) res.task = fromIssue(full, res.url, this.ids, this.rules, this.now(), this.themes);
+    if (partial.length) res.partial = partial;
+    return res;
+  }
+
+  // ── comments ──────────────────────────────────────────────────────────────
+
+  async comments(key: string): Promise<Comment[]> {
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    return (await this.jira.comments(key)).map(fromComment);
+  }
+
+  async addComment(key: string, body: string): Promise<Comment> {
+    body = (body ?? "").trim();
+    if (!body || body.length > MAX_COMMENT) throw new Refused("comment", "write something (30,000 characters max)");
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    return fromComment(await this.jira.addComment(key, body));
+  }
+
+  // ── sub-tasks and files ───────────────────────────────────────────────────
+
+  /** A ticket's sub-tasks (requirements first) and files, sub-tasks fetched in one search. */
+  async detail(key: string): Promise<Detail> {
+    if (!(await this.onBoardOrChild(key))) throw new Refused("child");
+    const is = await this.jira.get(key, [...this.fields(), "attachment", "subtasks", "parent"]);
+    const d: Detail = { children: [], files: filesOf(is.fields.attachment), met: 0, total: 0 };
+    if (is.fields.subtasks.length) {
+      const keys = is.fields.subtasks.map((s) => s.key);
+      const kids = await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "labels", "assignee", "attachment", this.ids.rank]);
+      const ranked: (Child & { rank: string })[] = kids.map((k) => ({
+        key: k.key, url: this.jira.browseURL(k.key), title: k.fields.summary, status: k.fields.status.name,
+        statusCategory: categoryOf(k.fields.status.statusCategory.key), requirement: k.fields.labels.includes(REQUIREMENT_LABEL),
+        owner: displayName(k.fields.assignee), files: k.fields.attachment.length, rank: customString(k.fields, this.ids.rank),
+      }));
+      for (const c of ranked) if (c.requirement) { d.total++; if (c.statusCategory === "done") d.met++; }
+      ranked.sort((a, b) => (a.requirement !== b.requirement ? (a.requirement ? -1 : 1) : a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+      d.children = ranked.map((c) => { const { rank, ...rest } = c; void rank; return rest; });
+    }
+    return d;
+  }
+
+  /**
+   * Files a sub-task under a board ticket. No board label on purpose: board 179
+   * is a Kanban with a label-only filter, so a labelled sub-task becomes its own
+   * card (decided 15 Oct). Assigned to the parent's owner, else to the person
+   * adding it, so Jira's project default never fills it in silently.
+   */
+  async addChild(parent: string, title: string, requirement: boolean, by: string): Promise<Child> {
+    title = (title ?? "").trim();
+    if (!title || title.length > 250) throw new Refused("child", "give it a name (250 characters max)");
+    if (!(await this.onBoard(parent))) throw new Refused("child");
+    const labels = requirement ? [REQUIREMENT_LABEL] : [];
+    let assignee = by, owner = "";
+    const p = await this.jira.get(parent, ["assignee"]).catch(() => null);
+    if (p?.fields.assignee?.name) { assignee = p.fields.assignee.name; owner = p.fields.assignee.displayName; }
+    let key: string;
+    try {
+      key = await this.jira.createSubtask("ENTAPPS", parent, SUBTASK_TYPE_ID, title, labels, assignee);
+    } catch (e) {
+      if (!assignee) throw e;
+      // An unknown username is the usual reason; file it unassigned rather than fail.
+      key = await this.jira.createSubtask("ENTAPPS", parent, SUBTASK_TYPE_ID, title, labels, "");
+      owner = "";
+    }
+    this.invalidate();
+    return { key, url: this.jira.browseURL(key), title, status: "To Do", statusCategory: "todo", requirement, owner, files: 0 };
+  }
+
+  async attachFile(key: string, filename: string, data: Blob): Promise<FileRec> {
+    filename = (filename ?? "").trim();
+    if (!filename || /[/\\]/.test(filename)) throw new Refused("child", "bad file name");
+    if (!(await this.onBoardOrChild(key))) throw new Refused("child");
+    return fileOf(await this.jira.upload(key, filename, data));
+  }
+
+  async openFile(key: string, id: string): Promise<{ res: Response; name: string }> {
+    if (!(await this.onBoardOrChild(key))) throw new Refused("child");
+    const is = await this.jira.get(key, ["attachment"]);
+    const a = is.fields.attachment.find((x) => x.id === id);
+    if (!a) throw new Refused("child");
+    return { res: await this.jira.download(a.content), name: a.filename };
+  }
+
+  /** The sub-task's parent key if, and only if, that parent is on the board. */
+  private async childOf(key: string): Promise<string> {
+    let is: Issue;
+    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) throw new Refused("child"); throw e; }
+    if (!is.fields.parent || !(await this.onBoard(is.fields.parent.key))) throw new Refused("child");
+    return is.fields.parent.key;
+  }
+
+  /** Renames a sub-task, flips it between requirement and plain sub-task, or reassigns it; other labels are kept. */
+  async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string }): Promise<void> {
+    await this.childOf(key);
+    const fields: Record<string, unknown> = {};
+    if (e.title !== undefined) {
+      const t = e.title.trim();
+      if (!t || t.length > 250) throw new Refused("child", "give it a name (250 characters max)");
+      fields.summary = t;
+    }
+    if (e.requirement !== undefined) {
+      const is = await this.jira.get(key, ["labels"]);
+      fields.labels = [...is.fields.labels.filter((l) => l !== REQUIREMENT_LABEL), ...(e.requirement ? [REQUIREMENT_LABEL] : [])];
+    }
+    if (e.owner !== undefined) fields.assignee = e.owner ? { name: e.owner } : null;
+    if (!Object.keys(fields).length) return;
+    await this.jira.updateFields(key, fields);
+    this.invalidate();
+  }
+
+  /**
+   * Deletes, then confirms against the issue itself (Jira updates it at once;
+   * the search index can lag), then keeps the key off the board until the
+   * search stops returning it, so the row never reappears after a delete.
+   */
+  private async deleteConfirmed(key: string): Promise<void> {
+    await this.jira.deleteIssue(key);
+    const still = await this.jira.get(key, ["summary"]).then(() => true, () => false);
+    if (still) throw new Error("jira answered OK but the ticket still exists");
+    this.invalidate();
+    this.gone.set(key, this.now() + 2 * 60_000);
+  }
+
+  async deleteChild(key: string): Promise<void> {
+    await this.childOf(key);
+    await this.deleteConfirmed(key);
+  }
+
+  /** Removes a board ticket; Jira deletes its sub-tasks, files and comments with it. */
+  async deleteTask(key: string): Promise<void> {
+    if (!(await this.onBoard(key))) throw new Refused("child");
+    await this.deleteConfirmed(key);
+  }
+}
+
+function peopleOf(issues: Issue[]): Person[] {
+  const seen = new Set<string>();
+  const out: Person[] = [];
+  const add = (u: User | null) => { if (u?.name && !seen.has(u.name)) { seen.add(u.name); out.push({ name: u.name, display: u.displayName }); } };
+  for (const is of issues) { add(is.fields.assignee); add(is.fields.reporter); }
+  return out.sort((a, b) => (a.display < b.display ? -1 : a.display > b.display ? 1 : 0));
+}
+
+function withoutThemes(labels: string[]): string[] {
+  const out = labels.filter((l) => !l.startsWith(THEME_LABEL_PREFIX));
+  return out.includes(BOARD_LABEL) ? out : [BOARD_LABEL, ...out];
+}
+
+const htmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z"); };
+
+function fromComment(c: JiraComment): Comment {
+  const created = rfc3339(c.created), updated = rfc3339(c.updated);
+  return {
+    id: c.id, author: c.author?.displayName ?? "", email: c.author?.emailAddress ?? "",
+    html: c.renderedBody || `<p>${htmlEscape(c.body ?? "")}</p>`, text: c.body ?? "",
+    created, updated, edited: Date.parse(updated) > Date.parse(created) + 60_000,
+  };
+}
+
+function fileOf(a: Attachment): FileRec {
+  return { id: a.id, name: a.filename, size: a.size, mime: a.mimeType, by: a.author?.displayName ?? "", created: rfc3339(a.created), download: "" };
+}
+
+function filesOf(as: Attachment[]): FileRec[] {
+  return as.map(fileOf).sort((a, b) => (a.created > b.created ? -1 : a.created < b.created ? 1 : 0));
+}
+
+// One service per source per server process, so each 60 s cache and deleted-key
+// memory is shared across requests (and survives dev hot reloads). null = no Jira token.
+const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null> };
+export function service(id: SourceId = "legal"): Service | null {
+  g.__pmServices ??= new Map();
+  if (!g.__pmServices.has(id)) {
+    const c = trackerJira();
+    let s: Service | null = null;
+    if (c) {
+      s = new Service(c);
+      if (id === "people-ops") { s.jql = PEOPLE_OPS_JQL; s.themes = PEOPLE_OPS_THEMES; }
+      s.titleTag = SOURCES[id].titleTag;
+    }
+    g.__pmServices.set(id, s);
+  }
+  return g.__pmServices.get(id)!;
+}

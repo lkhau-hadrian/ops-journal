@@ -44,4 +44,7 @@ src/lib/loop.ts       derived loop step (client-safe)
 skills/               ticket-create, ticket-start, ticket-stop, ticket-close
 install.sh            links CLI + skills, runs doctor
 scripts/up.sh         app + heartbeat together
+src/lib/pm, src/components/pm, src/app/api/pm   legal project → Gantt tab: 1:1 TypeScript port of LITT /pm
+                      (Hadrian-MTV/litt @ 19d4b1c), talks to Jira directly with ~/.ops/jira.token.
+                      npm test = unit; npm run test:e2e = LITT's Playwright suite (see playwright.config.ts)
 ```

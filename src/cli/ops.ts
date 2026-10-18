@@ -13,7 +13,7 @@ import { currentSurface, isWezSurface, sameSurface, wezPanes } from "../lib/surf
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
-import { jiraConfig, jiraMyself } from "../lib/jira.ts";
+import { jiraConfig, jiraGet, jiraMyself } from "../lib/jira.ts";
 import { summarizeTicket } from "../lib/summarize.ts";
 import { applyMarks, hasMarks, markTexts, planMarks } from "../lib/marks.ts";
 import { expireIdle, expireVanished, finalizeSegment } from "../lib/segment.ts";
@@ -55,7 +55,32 @@ function badgeAt(surface: string, arg: string) {
   if (tty) badge(arg, { ...process.env, OPS_BADGE_TTY: tty });
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
+// `ops start ENTAPPS-191`: a Jira key starts work on that Jira ticket. A sub-task's key
+// starts work on its parent and records the sub-task on the session, so the tracker can
+// say which piece it was for. With no MC ticket carrying the key yet, one is created
+// (titled from Jira, filed under the project whose tracker shows it), so a session is
+// always on a ticket. Returns the MC ticket plus what the session was for.
+const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
+function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_subtask?: string; created: boolean } | null {
+  const key = ref.toUpperCase();
+  if (!JIRA_KEY.test(key) || !jiraConfig()) return null;
+  const is = jiraGet<{ key: string; fields: { summary: string; issuetype: { subtask: boolean }; parent?: { key: string; fields?: { summary?: string } } } }>(`/issue/${key}`, { fields: "summary,issuetype,parent" });
+  const parent = is.fields.issuetype.subtask && is.fields.parent ? is.fields.parent : null;
+  const jiraKey = parent?.key ?? is.key;
+  const title = (parent?.fields?.summary ?? is.fields.summary).replace(/^\s*\[[^\]]+\]\s*-?\s*/, "").trim();
+  const has = (x: Ticket) => x.aliases.some((a) => a.toUpperCase() === jiraKey);
+  let t = listTickets().filter((x) => x.status === "open" && has(x)).sort((a, b) => b.id.localeCompare(a.id))[0];
+  let created = false;
+  if (!t) {
+    const tag = (parent?.fields?.summary ?? is.fields.summary).match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase() ?? "";
+    const project = tag === "people ops" ? "people ops" : tag === "legal" || tag === "litt" || tag === "terms" ? "legal" : tag === "nexus" ? "nexus" : "entapps";
+    t = createTicket({ title, situation: `Work on Jira ${jiraKey}: ${title}`, project, aliases: [jiraKey] });
+    created = true;
+  }
+  return { t, jira_key: jiraKey, jira_subtask: parent ? is.key : undefined, created };
+}
+
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   const was = runningSegment(t);
   if (was) {
@@ -87,6 +112,8 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string } = {}) {
     session_id: sid, term_id: term, surface_id: surface, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
     cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
     no_transcript: isChildSession() || undefined,
+    ...(opts.jira_key ? { jira_key: opts.jira_key } : null),
+    ...(opts.jira_subtask ? { jira_subtask: opts.jira_subtask } : null),
   };
   t.segments.push(seg);
   addChange(t, { ts: seg.started_at, kind: "start", text: opts.inferred ? `picked up on ${g.branch ?? "?"} in ${path.basename(cwd)}` : `started on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
@@ -115,13 +142,15 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   // Open a segment on `t` in `cwd`. Shared by `start` (explicit) and `bind` (inferred).
   start(a) {
-    const t = must(a._[0]);
+    // A Jira key (ENTAPPS-191) resolves through Jira: sub-task → its parent, recorded on the session.
+    const viaJira = a._[0] && JIRA_KEY.test(a._[0].toUpperCase()) ? resolveJira(a._[0]) : null;
+    const t = viaJira?.t ?? must(a._[0]);
     // Start from anywhere: record the segment in the ticket's own worktree, resolved from
     // its history, so no `cd` is needed. `--here` forces the current directory instead.
     const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
     const home = a.here === true ? process.cwd() : (ticketHome(t, repoOf) ?? process.cwd());
-    openSegment(t, home);
-    out({ ok: true, ticket_id: t.id, title: t.title, loop_step: loopStep(t), segment: runningSegment(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
+    openSegment(t, home, viaJira ? { jira_key: viaJira.jira_key, jira_subtask: viaJira.jira_subtask } : {});
+    out({ ok: true, ticket_id: t.id, ...(viaJira ? { jira: { key: viaJira.jira_key, subtask: viaJira.jira_subtask ?? null, created_ticket: viaJira.created } } : null), title: t.title, loop_step: loopStep(t), segment: runningSegment(t), context: t.context, star: t.star, where_we_are: t.where_we_are, waiting_on: t.waiting_on, open_flags: openFlags(t), prs: t.prs, recent_journal: t.journal.slice(-3), recent_changelog: t.changelog.slice(-8) });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
   // Called by the SessionStart hook, so it must never fail loudly and never guess
