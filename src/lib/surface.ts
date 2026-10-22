@@ -139,6 +139,33 @@ export function focusWezPane(surface: string): "focused" | "closed" | "no-wezter
   return "focused";
 }
 
+// Type a message into a WezTerm pane and press Enter, as if you'd typed it there. Claude
+// Code takes typing while it works and queues it, so this is safe mid-reply. The text goes
+// in as one bracketed paste: sent as keystrokes, a long message lost its start and arrived
+// as only its last ~600 characters (ENTAPPS-264's brief, 2026-10-22). Newlines become
+// spaces so the message reads as one line, and Enter is a separate keystroke.
+export function typeIntoWezPane(surface: string, text: string): "sent" | "closed" | "no-wezterm" {
+  const panes = wezPanes();
+  if (!panes) return "no-wezterm";
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return "closed";
+  execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane)], { input: text.replace(/\s*\n\s*/g, " "), timeout: 4000, stdio: ["pipe", "ignore", "ignore"] });
+  sleep(400);
+  execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", "\r"], { timeout: 4000, stdio: "ignore" });
+  return "sent";
+}
+
+// Press Escape in a WezTerm pane: Claude Code stops what it's doing and waits, keeping the
+// conversation, as if you'd pressed Esc in the terminal.
+export function interruptWezPane(surface: string): "sent" | "closed" | "no-wezterm" {
+  const panes = wezPanes();
+  if (!panes) return "no-wezterm";
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return "closed";
+  execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", "\x1b"], { timeout: 4000, stdio: "ignore" });
+  return "sent";
+}
+
 // The surface this command was typed in, by self-marking. Claude Code repaints the title
 // every ~500ms while it works, so the marker is short-lived: read immediately, keep
 // re-marking between reads, and give up only after several tries. The title is put back
