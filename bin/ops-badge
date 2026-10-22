@@ -16,10 +16,12 @@ id="${1:?ticket id}"
 # The renderer is compiled from badge.swift on first use, and again whenever it changes.
 render="$OPS/bin/badge-render"
 if [ ! -x "$render" ] || [ "$DIR/badge.swift" -nt "$render" ]; then mkdir -p "$OPS/bin"; swiftc -O "$DIR/badge.swift" -o "$render"; fi
-read -r proj color title < <(node -e '
+# Tab-separated: a project name can have a space ("people ops"), which split on spaces
+# put "ops" in the colour and the colour in the title, so the badge never drew.
+IFS=$'\t' read -r proj color title < <(node -e '
 const fs=require("fs"),h=process.argv[2],t=JSON.parse(fs.readFileSync(h+"/tickets/"+process.argv[1]+".json"));
 const ps=JSON.parse(fs.readFileSync(h+"/projects.json")),p=(ps.projects||ps).find(x=>x.id===t.project_id)||{name:"",color:"#888888"};
-console.log(p.name||"-", p.color||"#888888", t.title)' "$id" "$OPS")
+console.log([p.name||"-", p.color||"#888888", t.title].join("\t"))' "$id" "$OPS")
 mkdir -p "$OPS/badges"
 # A new file name per render: WezTerm caches images by path, so a redrawn badge under the
 # old name would never show.
