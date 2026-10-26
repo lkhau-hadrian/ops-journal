@@ -1,0 +1,212 @@
+// The crew's cadence. On every heartbeat: each agent still working reports one line of
+// progress into its ticket's log (read from its own branch and transcript, so it costs the
+// agent nothing), agents whose window closed are marked stopped, and the ticket's live
+// manager is told what's new since it last heard. The manager hears it from the log, not
+// from the agents, so a report reads the same whether it came from the cadence, the agent
+// itself (`ops agent ask|done|review`), or you. Server only.
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
+import { findTranscript, transcriptTurns } from "./harvest.ts";
+import { sessionsByJiraKey } from "./pm/sessions.ts";
+import { listTickets, now } from "./store.ts";
+import { typeIntoWezPane, wezPanes } from "./surface.ts";
+import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
+import type { Segment } from "./types.ts";
+
+const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
+
+/** The worker's own session: the live segment opened from its window. */
+function segmentOf(w: Worker): Segment | null {
+  for (const t of listTickets()) {
+    const s = [...t.segments].reverse().find((x) => x.worker_id === w.id);
+    if (s) return s;
+  }
+  return null;
+}
+
+/** One plain progress line from what the agent did since `since`: commits and its last words. */
+export function progressLine(w: Worker, since: string, read = { commits: commitsSince, said: lastSaid }): string | null {
+  const commits = read.commits(w, since);
+  const said = read.said(w, since);
+  if (!commits.length && !said) return null; // nothing happened: no line, so the log stays readable
+  const parts: string[] = [];
+  if (commits.length) parts.push(`${commits.length} new commit${commits.length === 1 ? "" : "s"} (${commits.slice(0, 2).map((c) => `"${c}"`).join(", ")}${commits.length > 2 ? ", …" : ""})`);
+  if (said) parts.push(`last said: "${said}"`);
+  return `${w.name} on ${w.subtask}: ${parts.join("; ")}`;
+}
+
+function commitsSince(w: Worker, since: string): string[] {
+  try {
+    const out = execFileSync("git", ["-C", w.worktree, "log", `--since=${since}`, "--format=%s", `${w.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return out ? out.split("\n") : [];
+  } catch { return []; }
+}
+
+function lastSaid(w: Worker, since: string): string | null {
+  const seg = segmentOf(w);
+  const ref = seg?.session_ref ?? (seg?.session_id ? findTranscript(seg.session_id) : null);
+  if (!ref || !fs.existsSync(ref)) return null;
+  const turn = transcriptTurns(ref, since, null).filter((x) => x.role === "assistant" && x.text.trim()).at(-1);
+  if (!turn) return null;
+  const first = turn.text.replace(/\s+/g, " ").trim();
+  return first.length > 160 ? `${first.slice(0, 157)}…` : first;
+}
+
+/**
+ * A session's newest reply since `since`, once it has finished speaking: the last assistant
+ * turn, if nothing from Lannon came after it and it's at least a minute old (so a reply that
+ * is still being written isn't passed on half done). Long replies are trimmed.
+ */
+function latestReply(ticketId: string, segmentId: string, since: string): { text: string; ts: string } | null {
+  const t = listTickets().find((x) => x.id === ticketId);
+  const g = t?.segments.find((x) => x.id === segmentId);
+  const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
+  if (!g || !ref || !fs.existsSync(ref)) return null;
+  const turns = transcriptTurns(ref, since, null).filter((x) => x.text.trim());
+  const last = turns.at(-1);
+  if (!last || last.role !== "assistant" || last.ts <= since) return null;
+  if (Date.now() - Date.parse(last.ts) < 60_000) return null;
+  const text = last.text.replace(/\s+/g, " ").trim();
+  return { text: text.length > 1800 ? `${text.slice(0, 1800)}…` : text, ts: last.ts };
+}
+
+/**
+ * Who a crew log line is from, in words: "Agent 3 · worker on ENTAPPS-143", "Agent 5 ·
+ * reviewer of Agent 3 on ENTAPPS-143", or "Lannon" / "the manager" for their own lines.
+ * With several agents reporting at once, every line names its sender.
+ */
+export function senderOf(c: Crew, line: { worker?: string; subtask?: string; text: string }): string {
+  const w = line.worker ? c.workers.find((x) => x.id === line.worker) : undefined;
+  if (w) {
+    const of = w.role === "reviewer" ? `reviewer of ${c.workers.find((x) => x.id === w.for)?.name ?? "a worker"}` : "worker";
+    return `${w.name} · ${of} on ${w.subtask}`;
+  }
+  if (/^Lannon /.test(line.text)) return "Lannon";
+  if (/^The manager /.test(line.text)) return "you (the manager)";
+  return line.subtask ? `Mission Control · ${line.subtask}` : "Mission Control";
+}
+
+/** A session's map label and what it's on: "ENTAPPS-99-B · Lannon's session on ENTAPPS-144". */
+function sessionName(key: string, ticketId: string, segmentId: string): string {
+  const t = listTickets().find((x) => x.id === ticketId);
+  const g = t?.segments.find((x) => x.id === segmentId);
+  const s = (sessionsByJiraKey(listTickets()).get(key) ?? []).find((x) => x.segmentId === segmentId || (g?.session_id && x.conversation === g.session_id));
+  return `${s?.label ?? "a session"} · Lannon's session${s?.subtask ? ` on ${s.subtask}` : g?.jira_subtask ? ` on ${g.jira_subtask}` : ""}`;
+}
+
+/** The ticket's live manager window, if one is open. */
+function managerWindow(key: string): string | null {
+  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  for (const t of listTickets()) {
+    const s = t.segments.find((x) => x.role === "manager" && x.ended_at === null && x.jira_key === key && x.surface_id && open.has(x.surface_id));
+    if (s) return s.surface_id;
+  }
+  return null;
+}
+
+type Beat = { key: string; lines: string[]; told: boolean; closed: string[] };
+
+// A reviewer that sent work back waits for the second round; after this long with no
+// resubmission it's finished, and its window goes. (The worker can still resubmit: a new
+// reviewer starts then.)
+const REVIEWER_WAIT_MS = 45 * 60_000;
+
+/** One crew beat for one ticket. Pure enough to test: windows, reading and telling are injected. */
+export function beatCrew(c: Crew, io: {
+  alive: (w: Worker) => boolean;
+  progress: (w: Worker, since: string) => string | null;
+  manager: (key: string) => string | null;
+  tell: (surface: string, text: string) => boolean;
+  close?: (surface: string) => boolean; // close an agent's window; true if it was open
+  reply?: (ticketId: string, segmentId: string, since: string) => { text: string; ts: string } | null; // a followed session's newest reply after `since`
+  sessionName?: (key: string, ticketId: string, segmentId: string) => string; // its map label, for the sender line
+  isAgent?: (ticketId: string, segmentId: string) => boolean; // the segment is an agent's window, not Lannon's
+  at?: string;
+}): Beat {
+  const at = io.at ?? now();
+  const before = c.log.length;
+  // The sweep: any agent with nothing left to do loses its window. Covers whatever the
+  // commands missed (an agent that crashed, a close that didn't take, older agents).
+  const closed: string[] = [];
+  for (const w of c.workers) {
+    const idleReviewer = w.role === "reviewer" && w.state === "working" && c.workers.find((x) => x.id === w.for)?.state === "changes" && Date.parse(at) - Date.parse(w.updated) > REVIEWER_WAIT_MS;
+    if (idleReviewer) { set(w, { state: "finished" }); log(c, `${w.name} closed: no resubmission within ${REVIEWER_WAIT_MS / 60_000} minutes of its notes.`, w); }
+    if ((isDone(w) || idleReviewer) && w.surface && io.close?.(w.surface)) { closed.push(w.name); }
+  }
+  for (const w of c.workers.filter((x) => ACTIVE.includes(x.state) && !(x.role === "reviewer" && x.state === "working" && c.workers.find((y) => y.id === x.for)?.state === "changes"))) {
+    if (!io.alive(w)) {
+      // Its window is gone and it never said it was done: stopped, not lost. Its branch stays.
+      set(w, { state: "stopped" });
+      log(c, `${w.name}'s window closed before it finished ${w.subtask}. Marked stopped; its branch ${w.branch} keeps whatever it committed.`, w);
+      continue;
+    }
+    if (!DIR_STATES.includes(w.state)) continue;
+    const since = c.log.filter((e) => e.worker === w.id).map((e) => e.ts).sort().at(-1) ?? w.started;
+    const line = io.progress(w, since);
+    if (line) log(c, line, w);
+  }
+  // Sessions the manager is following for Lannon: bring it each one's newest reply, once.
+  // Only Lannon's own sessions are followed. A follow that points at an agent's window (a
+  // manager, director, VP or crew agent) is dropped: following the manager's own window fed
+  // its replies back to it as "session updates", an echo loop (2026-10-25).
+  if (io.isAgent) c.following = (c.following ?? []).filter((f) => !io.isAgent!(f.ticketId, f.segmentId));
+  for (const f of c.following ?? []) {
+    const reply = io.reply?.(f.ticketId, f.segmentId, f.since);
+    if (!reply) continue;
+    const win = io.manager(c.key);
+    if (!win) break;
+    const from = io.sessionName?.(c.key, f.ticketId, f.segmentId) ?? `session [${f.segmentId}]`;
+    if (io.tell(win, `[From ${from} · via Mission Control's heartbeat, not Lannon] It replied: "${reply.text}" — If it needs Lannon (a draft to approve, a question), tell him who said it and what it needs, with options.`)) f.since = reply.ts;
+  }
+  const fresh = c.log.slice(before);
+  // Questions for the manager that couldn't be delivered when they were asked ("a sub-task
+  // finished: what's next?"). Delivered first, on their own, so they're not lost in an update.
+  if (c.pendingAsk?.length) {
+    const win = io.manager(c.key);
+    if (win) c.pendingAsk = c.pendingAsk.filter((q) => !io.tell(win, q));
+    if (!c.pendingAsk.length) delete c.pendingAsk;
+  }
+  // Tell the manager everything it hasn't heard: this beat's lines plus any reports the
+  // agents made themselves since the last time it was told.
+  const told = c.told ?? "";
+  const unheard = c.log.filter((e) => e.ts > told);
+  let sent = false;
+  if (unheard.length) {
+    const win = io.manager(c.key);
+    if (win) {
+      // One line per sender, so several agents reporting at once never blur together.
+      const lines = unheard.map((e) => `- [From ${senderOf(c, e)}] ${e.text}`);
+      const text = `Crew update for ${c.key} (via Mission Control's heartbeat, not Lannon), ${unheard.length} line${unheard.length === 1 ? "" : "s"}: ${lines.join(" ")} — Note anything that needs Lannon and say who it came from; otherwise just keep track. Don't reply unless something needs him.`;
+      sent = io.tell(win, text);
+      if (sent) c.told = at;
+    }
+  }
+  return { key: c.key, lines: fresh.map((e) => e.text), told: sent, closed };
+}
+
+/** Every crew on this machine, one beat each. */
+export function beatAllCrews(): Beat[] {
+  const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
+  if (!fs.existsSync(dir)) return [];
+  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const out: Beat[] = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    const c = readCrew(f.slice(0, -5));
+    const lingering = c.workers.some((w) => isDone(w) && w.surface && open.has(w.surface));
+    if (!lingering && !c.workers.some((w) => ACTIVE.includes(w.state)) && !c.log.some((e) => e.ts > (c.told ?? "")) && !c.pendingAsk?.length && !c.following?.length) continue;
+    const r = beatCrew(c, {
+      alive: (w) => !!w.surface && open.has(w.surface),
+      progress: (w, since) => progressLine(w, since),
+      manager: managerWindow,
+      tell: (s, text) => typeIntoWezPane(s, text) === "sent",
+      close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
+      reply: latestReply,
+      sessionName,
+      isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },
+    });
+    saveCrew(c);
+    out.push(r);
+  }
+  return out;
+}

@@ -4,7 +4,7 @@
 // user's own plan) for one field-journal entry + a refreshed where-we-are.
 import fs from "node:fs";
 import { getTicket, listProjects, logEvent, newId, now, runningTickets, saveTicket, updateProject } from "../lib/store.ts";
-import { commitsSince, diffStat, emptyUsage, transcriptDigest, transcriptTurns, usageBetween } from "../lib/harvest.ts";
+import { commitsSince, diffStat, emptyUsage, findTranscript, transcriptDigest, transcriptTurns, usageBetween } from "../lib/harvest.ts";
 import { changeSummary, collectTouched } from "../lib/changes.ts";
 import type { JournalEntry, Ticket, Usage } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
@@ -15,6 +15,13 @@ import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished } from "../lib/segment.ts";
+import { beatAllCrews } from "../lib/crew-beat.ts";
+import { beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
+import { nameWindows } from "../lib/windows.ts";
+import { beatRequests } from "../lib/requests.ts";
+import { listReports, rollup } from "../lib/chain.ts";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 const args = process.argv.slice(2);
 const once = args.includes("--once");
@@ -36,13 +43,25 @@ function markFlat(t: Ticket) {
   try { const m = markTicket(t); if (m.length) console.log(`[${t.id}] marked ${m.join(", ")}`); } catch (e) { console.error(`[${t.id}] marks failed:`, e); }
 }
 
-function beat(t: Ticket) {
-  const seg = t.segments.find((s) => s.ended_at === null)!;
+// One beat per live session: a ticket with two windows open gets a journal line for each,
+// each covering only its own conversation since its own last entry.
+function beatAll(t: Ticket) {
+  for (const seg of t.segments.filter((s) => s.ended_at === null)) {
+    try { beat(getTicket(t.id)!, seg.id); } catch (e) { console.error(`[${t.id}/${seg.id}] beat failed:`, e); }
+  }
+}
+
+function beat(t: Ticket, segId: string) {
+  const seg = t.segments.find((s) => s.id === segId && s.ended_at === null);
+  if (!seg) return;
+  // Bound before Claude wrote its transcript (every window opened from the app): find it now.
+  if (!seg.session_ref && seg.session_id) { const ref = findTranscript(seg.session_id); if (ref) { seg.session_ref = ref; saveTicket(t); } }
+  const lastMine = t.journal.filter((e) => e.segment_id === seg.id).map((e) => e.ts).sort().at(-1) ?? null;
   // 0. pasted screenshots → artifacts (idempotent), then bubble previews for any long turn that has none yet
   try { savePastedImages(t, seg); } catch (e) { console.error(`[${t.id}] images failed:`, e); }
   try { const n = summarizeSegment(seg, { max: 48 }); if (n) console.log(`[${t.id}] ${n} previews`); } catch (e) { console.error(`[${t.id}] summarize failed:`, e); }
   markFlat(t); // a story the skill left flat gets its marks even on a quiet beat
-  const from = t.last_heartbeat_at && t.last_heartbeat_at > seg.started_at ? t.last_heartbeat_at : seg.started_at;
+  const from = lastMine && lastMine > seg.started_at ? lastMine : seg.started_at;
   const to = now();
   const prevUsage = seg.usage;
   // 1. refresh live usage on the running segment
@@ -146,6 +165,8 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
   console.log(`[${t.id}] ${entry.headline}`);
 }
 
+const namedWindows = new Map<string, string>(); // surface → the seat name it was last given
+
 function tick() {
   // Ingestion first: new GitHub issues assigned to me become tickets before the beat.
   try { for (const r of pullAll()) if (r.created.length) console.log(`[pull] ${r.project}: +${r.created.join(", ")}`); } catch (e) { console.error("pull failed:", e); }
@@ -159,11 +180,47 @@ function tick() {
       console.log(`[${c.ticket_id}] idle ${c.idle_minutes}m → segment closed at ${c.ended_at.slice(0, 16)}`);
     }
   } catch (e) { console.error("idle expiry failed:", e); }
+  // Every agent window wears its seat's name (VP, Legal director, ENTAPPS-99 manager,
+  // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
+  try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
+  // The crew: each working agent reports a line, and each ticket's live manager hears it.
+  try {
+    for (const b of beatAllCrews()) {
+      for (const l of b.lines) console.log(`[crew ${b.key}] ${l}`);
+      if (b.told) console.log(`[crew ${b.key}] manager told`);
+      if (b.closed.length) console.log(`[crew ${b.key}] closed windows: ${b.closed.join(", ")}`);
+    }
+  } catch (e) { console.error("crew beat failed:", e); }
+  // The reporting chain: managers → directors → the VP, each on its cadence.
+  try {
+    const keys = new Map<string, string[]>();
+    const deptKeys = (dept: string) => {
+      if (!keys.has(dept)) {
+        try {
+          const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
+          keys.set(dept, (JSON.parse(raw) as { tasks: { key: string }[] }).tasks.map((t) => t.key));
+        } catch { keys.set(dept, []); }
+      }
+      return keys.get(dept)!;
+    };
+    const ops = path.join(import.meta.dirname, "../../bin/ops");
+    const c = beatChain({ deptKeys, window: chainWindows(), tell: tellWindow, asked: chainAsked }, ops);
+    if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
+    if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
+    // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
+    const roll = (level: "director" | "vp", scope: string) => level === "vp" ? rollup("vp", "all", listReports("director")) : rollup("director", scope, listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)));
+    for (const q of beatRequests({ window: chainWindows(), tell: tellWindow, ops }, roll)) {
+      if (q.asked.length) console.log(`[request ${q.id}] asked: ${q.asked.join(", ")}`);
+      if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
+      if (q.done) console.log(`[request ${q.id}] done`);
+    }
+  } catch (e) { console.error("chain beat failed:", e); }
   const list = runningTickets().filter((t) => !only || t.id === only);
   if (list.length === 0) console.log("heartbeat: nothing running");
-  for (const t of list) { try { beat(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }
+  for (const t of list) { try { beatAll(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }
 }
 
+const chainAsked = new Map<string, string>();
 tick();
 if (!once) {
   console.log(`heartbeat: every ${interval}s`);

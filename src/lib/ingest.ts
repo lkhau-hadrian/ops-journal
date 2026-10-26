@@ -89,7 +89,10 @@ export function pullJira(project: Project): PullResult {
   let issues;
   try {
     const scope = j.jql ?? (j.board ? jiraBoardJql(j.board) : null) ?? `project = ${j.project}`;
-    issues = jiraSearch(`(${scope}) AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`);
+    // Top-level issues only. A sub-task is a step on its parent's ticket (the Gantt and the
+    // ticket map read sub-tasks straight from Jira), never a Mission Control ticket of its own:
+    // pulling them made 53 duplicate tickets on 2026-10-20.
+    issues = jiraSearch(`(${scope}) AND assignee = currentUser() AND statusCategory != Done AND issuetype not in subTaskIssueTypes() ORDER BY updated DESC`);
   } catch (e) { res.error = (e as Error).message; return res; }
   const all = listTickets();
   for (const i of issues) {

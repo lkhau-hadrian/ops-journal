@@ -33,9 +33,7 @@ export function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_r
 // the end to the last thing that actually happened. Returns what it closed.
 export function expireIdle(tickets: Ticket[], idleMinutes: number, nowIso = now()): { ticket_id: string; segment_id: string; ended_at: string; idle_minutes: number }[] {
   const closed: { ticket_id: string; segment_id: string; ended_at: string; idle_minutes: number }[] = [];
-  for (const t of tickets) {
-    const seg = t.segments.find((s) => s.ended_at === null);
-    if (!seg) continue;
+  for (const t of tickets) for (const seg of t.segments.filter((s) => s.ended_at === null)) {
     const last = lastActivityAt(seg);
     const idle = (+new Date(nowIso) - +new Date(last)) / 60000;
     if (idle < idleMinutes) continue;
@@ -58,9 +56,7 @@ export function expireVanished(tickets: Ticket[]): { ticket_id: string; segment_
   const ghostty = listSurfaces(), wez = wezPanes();
   const ghosttyIds = ghostty && new Set(ghostty.map((s) => s.id)), wezIds = wez && new Set(wez.map((p) => p.surface));
   const closed: { ticket_id: string; segment_id: string; ended_at: string }[] = [];
-  for (const t of tickets) {
-    const seg = t.segments.find((s) => s.ended_at === null);
-    if (!seg) continue;
+  for (const t of tickets) for (const seg of t.segments.filter((s) => s.ended_at === null)) {
     const ids = isWezSurface(seg.surface_id) ? wezIds : ghosttyIds;
     if (!ids || vanishedSegments([seg], ids).length === 0) continue;
     const last = lastActivityAt(seg);

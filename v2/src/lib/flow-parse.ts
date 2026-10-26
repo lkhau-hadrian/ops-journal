@@ -1,0 +1,78 @@
+// How a line of the org's paperwork becomes one message on the flow map: who sent it, who
+// it went to, and whether it travelled down the chain (an ask, a hand-off) or up it (a
+// report, an answer, work finished). Pure and client-safe; flow.ts feeds it the crew logs
+// and the leads' transcripts. A line that isn't a message between two seats returns null.
+
+export type Dir = "down" | "up";
+export type Kind = "ask" | "answer" | "order" | "handoff" | "done" | "review" | "report" | "read" | "nudge" | "action";
+export type Parsed = { from: string; to: string; dir: Dir; kind: Kind; text: string };
+
+/** Seat ids on the map. */
+export const YOU = "you", VP = "vp";
+export const dirId = (dept: string) => `dir:${dept}`;
+export const mgrId = (key: string) => `mgr:${key}`;
+export const agentId = (workerId: string) => `agent:${workerId}`;
+
+const DEPT_BY_NAME: Record<string, string> = { legal: "legal", "people ops": "people-ops", entapps: "entapps" };
+
+/** A pasted message comes wrapped in <pasted_content> tags; what matters is inside. */
+export function unwrap(text: string): string {
+  return text.replace(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content>/g, "$1").trim();
+}
+
+/** One line of a ticket's crew log. Agents are found by name ("Agent 3"), unique per crew. */
+export function parseCrewLine(key: string, text: string, workerByName: (name: string) => string | undefined): Parsed | null {
+  const mgr = mgrId(key);
+  const a = (name: string) => { const id = workerByName(name); return id ? agentId(id) : null; };
+  let m: RegExpMatchArray | null;
+  if ((m = text.match(/^The manager handed (\S+) to (Agent \d+)/))) { const to = a(m[2]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Hand ${m[1]} to ${m[2]}` } : null; }
+  if ((m = text.match(/^The manager assigned (Agent \d+) to review (Agent \d+)'s work on (\S+?)\.?$/))) { const to = a(m[1]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Review ${m[2]}'s work on ${m[3]}` } : null; }
+  if ((m = text.match(/^(Agent \d+) (finished|closed) (\S+?):\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "done", text: m[2] === "closed" ? `${m[3]} was already done. ${m[4]}` : `Finished ${m[3]}: ${m[4]}` } : null; }
+  if ((m = text.match(/^(Agent \d+) resubmitted (\S+?);/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "done", text: `Resubmitted ${m[2]} after review` } : null; }
+  if ((m = text.match(/^(Agent \d+) (approved|sent) (Agent \d+)'s work( back)?:\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "review", text: `${m[2] === "approved" ? "Approved" : "Sent back"} ${m[3]}'s work: ${m[5]}` } : null; }
+  if ((m = text.match(/^(Agent \d+) needs you:\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "ask", text: `Needs you: ${m[2]}` } : null; }
+  if ((m = text.match(/^Lannon told (Agent \d+):\s*([\s\S]*)/))) { const to = a(m[1]); return to ? { from: YOU, to, dir: "down", kind: "order", text: m[2] } : null; }
+  if ((m = text.match(/^Manager's verdict on (\S+?):\s*([\s\S]*)/))) return { from: mgr, to: YOU, dir: "up", kind: "review", text: `Verdict on ${m[1]}: ${m[2]}` };
+  if (/^The manager(, on Lannon's word.*?,)? opened PR/.test(text) || /^The manager moved \S+ from .+ in Jira/.test(text)) return { from: mgr, to: YOU, dir: "up", kind: "action", text: text.replace(/^The manager,? ?/, "").replace(/^on Lannon's word \(".*?"\),? ?/, "") };
+  return null;
+}
+
+/**
+ * One turn typed into a lead's window (the VP, a director, a manager). Lannon's own words
+ * are an ask from you; "From the <dept> director" or "From the VP" is an order from above;
+ * Mission Control's report cadence is a nudge from the seat above. Everything else that
+ * lands in the window (crew updates, briefs, images, tool chatter) is not a message here.
+ */
+export function parseLeadTurn(self: string, parent: string, raw: string): Parsed | null {
+  const text = unwrap(raw);
+  if (!text) return null;
+  let m: RegExpMatchArray | null;
+  // A request Lannon started from the app, travelling the chain: drawn from him, through
+  // the seat above, so the map shows it fanning out.
+  if (text.startsWith("[From Mission Control · request rq_")) {
+    const q = text.match(/asked (?:you|the [^:]+?)(?: directly)?: "([^"]*)"/)?.[1] ?? "status";
+    return { from: parent, to: self, dir: "down", kind: "ask", text: `Your fresh report, for Lannon's question: "${q}"` };
+  }
+  if (text.startsWith("[From Mission Control · the reporting chain")) {
+    const why = text.match(/report is due \(([^)]*)\)/)?.[1];
+    return { from: parent, to: self, dir: "down", kind: "nudge", text: `Report due${why ? `: ${why}` : ""}` };
+  }
+  if ((m = text.match(/^From the (Legal|People Ops|EntApps) director[.,:]?\s*([\s\S]*)/i))) {
+    return { from: dirId(DEPT_BY_NAME[m[1].toLowerCase()]), to: self, dir: "down", kind: "order", text: m[2] };
+  }
+  if ((m = text.match(/^From the VP[.,:]?\s*([\s\S]*)/))) return { from: VP, to: self, dir: "down", kind: "order", text: m[1] };
+  if ((m = text.match(/^\[From (ENTAPPS-\d+-[A-Z]+) · Lannon's session[^\]]*\]\s*([\s\S]*)/))) {
+    return { from: `sesslabel:${m[1]}`, to: self, dir: "up", kind: "report", text: m[2] };
+  }
+  if (/^(\[|<|Crew update|Session update|Base directory|You're |You are |Mission Control |Your instructions changed|Caveat:)/.test(text)) return null;
+  return { from: YOU, to: self, dir: "down", kind: "ask", text };
+}
+
+/** A lead running one of the chain's read commands: the reports it gathered, from below. */
+export function parseLeadRead(command: string): { level: "vp" } | { level: "director"; dept: string } | { level: "brief"; key: string } | null {
+  let m: RegExpMatchArray | null;
+  if (/\bops\b["']?\s+chain\s+vp\b/.test(command)) return { level: "vp" };
+  if ((m = command.match(/\bops\b["']?\s+chain\s+director\s+([a-z-]+)/))) return { level: "director", dept: m[1] };
+  if ((m = command.match(/\bops\b["']?\s+brief\s+(ENTAPPS-\d+)\b/))) return { level: "brief", key: m[1] };
+  return null;
+}

@@ -38,6 +38,9 @@ export type Session = {
   running: boolean;
   repo: string | null;
   branch: string | null;
+  conversation: string | null; // Claude's session id: segments that share one are the same conversation
+  manager: boolean; // the ticket's manager window, not work on a step
+  workerId: string | null; // the crew agent this session is, when an agent ran it
 };
 
 const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
@@ -89,12 +92,27 @@ export function sessionsByJiraKey(tickets: Ticket[], now = Date.now()): Map<stri
         label: "", jiraKey: key, subtask: seg.jira_subtask ?? null,
         ticketId: t.id, ticketTitle: t.title, segmentId: seg.id, start: seg.started_at, end: seg.ended_at,
         activeMin: Math.round(active / 60_000), wallMin: Math.round(wall / 60_000), running: seg.ended_at === null,
-        repo: seg.cwd ? seg.cwd.split("/").pop() ?? null : null, branch: seg.git_branch,
+        repo: seg.cwd ? seg.cwd.split("/").pop() ?? null : null, branch: seg.git_branch, conversation: seg.session_id ?? null, manager: seg.role === "manager", workerId: seg.worker_id ?? null,
       });
     }
   }
+  // One conversation = one session. Continuing a conversation (claude --resume) opens a new
+  // segment on the same transcript; merge those back into the session they continue, so
+  // the map shows one marker per conversation, not one per window it was opened in.
   for (const [key, list] of out) {
-    list.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const byConvo = new Map<string, Session>();
+    const merged: Session[] = [];
+    for (const s of list.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))) {
+      const c = s.conversation ? byConvo.get(s.conversation) : undefined;
+      if (!c) { merged.push(s); if (s.conversation) byConvo.set(s.conversation, s); continue; }
+      c.activeMin += s.activeMin; c.wallMin += s.wallMin;
+      c.end = c.running || s.running ? null : s.end; c.running = c.running || s.running;
+      c.subtask ??= s.subtask;
+      if (s.running) c.segmentId = s.segmentId; // the open window is the one to jump to
+    }
+    out.set(key, merged);
+  }
+  for (const [key, list] of out) {
     list.forEach((s, i) => { s.label = `${key}-${letter(i)}`; });
   }
   return out;

@@ -47,4 +47,9 @@ scripts/up.sh         app + heartbeat together
 src/lib/pm, src/components/pm, src/app/api/pm   legal project → Gantt tab: 1:1 TypeScript port of LITT /pm
                       (Hadrian-MTV/litt @ 19d4b1c), talks to Jira directly with ~/.ops/jira.token.
                       npm test = unit; npm run test:e2e = LITT's Playwright suite (see playwright.config.ts)
+agents/manager.md     the ticket manager's standing instructions: every manager reads this file when it
+                      opens. Lannon's playbook (rules he adds) is ~/.ops/playbook.json, `ops rule add|list|rm`.
+v2/                   Mission Control V2 (gh#69), its own Next app on :3010 (cd v2 && npm run dev).
+                      Home = Legal Gantt, a tab per department, /t/<dept>/<KEY> = one ticket's life cycle.
+                      Reuses src/lib and src/components/pm through @/ (repo root is its Turbopack root).
 ```

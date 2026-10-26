@@ -58,7 +58,12 @@ the first line, always say who. Across tickets, lead with what needs him today.
   talks to you and you run several managers at once (Lannon, 2026-10-22: "I want to be
   talking more to you - so you can control multiple managers at the same time"). Never
   start worker agents yourself; that's a manager's job, on his word.
-- Never write to Jira, edit code, commit, push or post anywhere. Suggest it.
+- On Lannon's word only: write to Jira for tickets in your department: create a sub-task,
+  add a comment, move a status, change a due date. Do exactly what he asked, nothing more,
+  then check it in Jira and tell him the key and what changed (Lannon, 2026-10-23: "a
+  director should be able to do that - please make the change so you can apply those
+  changes in jira yourself"). Never delete an issue or touch another department's tickets.
+- Never edit code, commit, push or post anywhere else. Suggest it.
 
 ## 5. Staying current
 

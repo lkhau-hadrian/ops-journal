@@ -5,6 +5,12 @@ import { spawnSync } from "node:child_process";
 export function askClaude(prompt: string, timeoutMs = 180000): string | null {
   const env = { ...process.env };
   delete env.CLAUDECODE; delete env.CLAUDE_CODE_SESSION_ID; // allow running from inside a session
+  // Never let a headless call re-bind: the launch variables belong to the terminal that was
+  // opened from the app, not to the summaries and journal entries written for it. Without
+  // this, ending a session ran claude -p, whose SessionStart hook ran ops bind, which ended
+  // the session again — a loop of 50+ binds on 2026-10-18.
+  delete env.OPS_LAUNCH_TICKET; delete env.OPS_LAUNCH_JIRA; delete env.OPS_LAUNCH_SUB;
+  env.OPS_NO_BIND = "1";
   const r = spawnSync("claude", ["-p", prompt, "--output-format", "text"], { env, encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
   if (r.status !== 0) { console.error("claude -p failed:", (r.stderr || "").slice(0, 400)); return null; }
   return r.stdout;

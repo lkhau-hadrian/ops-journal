@@ -12,7 +12,7 @@
     "ops": "node --no-warnings src/cli/ops.ts",
     "typecheck": "tsc --noEmit",
     "up": "bash scripts/up.sh",
-    "test": "node --no-warnings --test \"src/**/__tests__/*.test.ts\"",
+    "test": "node --no-warnings --test \"src/**/__tests__/*.test.ts\" \"v2/src/**/__tests__/*.test.ts\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {

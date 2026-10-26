@@ -1,0 +1,191 @@
+// Every agent in the org at once: the VP, the directors, each ticket's manager and its
+// workers and reviewers, each with what it's doing this second, read straight from its
+// Claude transcript. The control room's one read. Server only.
+//
+// "Doing" is the transcript's last line: a tool running ("Editing stage-map.tsx"), Claude
+// writing, or waiting on you (its last turn ended with text). Busy = written in the last
+// 90 seconds. Numbers are this session's: turns, tool calls, tokens, minutes since it opened.
+import fs from "node:fs";
+import { readCrew, type Worker } from "./crew.ts";
+import { findTranscript } from "./harvest.ts";
+import { listTickets, saveTicket } from "./store.ts";
+import { wezPanes, isWezSurface } from "./surface.ts";
+import type { Segment, Ticket } from "./types.ts";
+
+export type AgentKind = "vp" | "director" | "manager" | "worker" | "reviewer";
+export type LiveAgent = {
+  id: string; // segment id
+  ticketId: string;
+  kind: AgentKind;
+  name: string; // "VP" · "Legal director" · "ENTAPPS-99 manager" · "Agent 3"
+  scope: string; // "all" · "legal" · "ENTAPPS-99" · "ENTAPPS-143"
+  parent: string | null; // the Jira key a worker's manager owns
+  live: boolean; // its window is open
+  busy: boolean; // wrote to its transcript in the last 90s
+  state: "working" | "waiting" | "idle" | "closed"; // waiting = it ended its turn on a real question for you
+  stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error"
+  ask: string | null; // the question it ended on, when it's waiting
+  doing: string; // one line: what it's doing right now
+  lastSaid: string; // its last words, a line
+  lastAt: string | null;
+  started: string;
+  metrics: { turns: number; tools: number; tokensOut: number; tokensIn: number; minutes: number; edits: number };
+  recent: { ts: string; what: string }[]; // the last few actions, newest first
+  workerState?: Worker["state"];
+  pr?: { number: number; url: string };
+};
+
+const BUSY_MS = 90_000;
+const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+const VERB: Record<string, string> = { Edit: "Editing", Write: "Writing", Read: "Reading", Bash: "Running", Grep: "Searching", Glob: "Finding files", Agent: "Delegating", WebFetch: "Fetching", WebSearch: "Searching the web", TodoWrite: "Planning", Skill: "Using a skill" };
+
+type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
+const cache = new Map<string, { size: number; mtime: number; tail: Tail }>();
+
+function hint(name: string, input: Record<string, unknown> | undefined): string {
+  const s = (k: string) => (typeof input?.[k] === "string" ? (input[k] as string) : "");
+  const file = s("file_path").split("/").pop();
+  const what = s("description") || file || s("pattern") || s("command").slice(0, 70) || s("url") || s("query");
+  const v = VERB[name] ?? (name.startsWith("mcp__") ? name.split("__").slice(1).join(" · ").replace(/-/g, " ") : name);
+  return what ? `${v} · ${what}` : v;
+}
+
+/** One pass over a transcript, from `from`: its last state and its totals. Cached by size. */
+function readTail(file: string, from: string): Tail {
+  const st = fs.statSync(file);
+  const c = cache.get(file + from);
+  if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.tail;
+  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
+  const seen = new Set<string>();
+  for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
+    if (!raw) continue;
+    let j: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; requestId?: string; message?: { stop_reason?: string; usage?: Record<string, number>; content?: unknown } };
+    try { j = JSON.parse(raw); } catch { continue; }
+    if (!j.timestamp || j.timestamp < from || j.isSidechain) continue;
+    const content = j.message?.content;
+    if (j.type === "user") {
+      const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join(" ") : "";
+      const isResult = Array.isArray(content) && (content as { type?: string }[]).some((p) => p.type === "tool_result");
+      if (!isResult && text.trim() && !text.startsWith("<")) { t.doing = "Reading your message"; t.waiting = false; t.lastAt = j.timestamp; t.recent.unshift({ ts: j.timestamp, what: `Told: ${text.replace(/\s+/g, " ").slice(0, 90)}` }); }
+      continue;
+    }
+    if (j.type !== "assistant" || !Array.isArray(content)) continue;
+    t.lastAt = j.timestamp;
+    // An API failure ends the turn with its error as the text; the next real turn clears it.
+    const said = (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n").trim();
+    if (j.isApiErrorMessage) { t.apiError = said.replace(/^API Error:\s*/, "").slice(0, 120) || "API error"; continue; }
+    if (said) { t.apiError = null; t.lastText = said; t.echoes = /^(echo\b|this (one )?is my own reply)/i.test(said) ? t.echoes + 1 : 0; }
+    const key = j.requestId ?? j.timestamp;
+    if (!seen.has(key)) {
+      seen.add(key); t.m.turns++;
+      const u = j.message?.usage ?? {};
+      t.m.tokensOut += u.output_tokens ?? 0;
+      t.m.tokensIn += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    }
+    for (const p of content as { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
+      if (p.type === "tool_use" && p.name) {
+        t.m.tools++;
+        if (p.name === "Edit" || p.name === "Write") t.m.edits++;
+        t.doing = hint(p.name, p.input); t.waiting = false;
+        t.recent.unshift({ ts: j.timestamp, what: t.doing });
+      } else if (p.type === "text" && p.text?.trim()) {
+        t.lastSaid = p.text.trim().replace(/\s+/g, " ").slice(0, 220);
+        t.doing = "Writing"; t.waiting = false;
+      } else if (p.type === "thinking") { t.doing = "Thinking"; t.waiting = false; }
+    }
+    if (j.message?.stop_reason === "end_turn") { t.waiting = true; t.doing = "Waiting for you"; }
+  }
+  t.recent = t.recent.slice(0, 6);
+  cache.set(file + from, { size: st.size, mtime: st.mtimeMs, tail: t });
+  return t;
+}
+
+/**
+ * The question an agent ended its turn on, if any. A turn that ends with numbered options
+ * ("1. Open the PR"), a question mark in its closing lines, or a plain request ("say go",
+ * "tell me", "which…") is an ask. "Report filed", "Echo" or a status line is not.
+ */
+export function askIn(text: string): string | null {
+  const t = text.replace(/\*\*|`/g, "").trim(); // plain words: no bold or code marks
+  if (!t) return null;
+  const lines = t.split("\n").map((l) => l.trim()).filter(Boolean);
+  const tail = lines.slice(-6).join("\n");
+  // Options Lannon can press are short lines at the very end ("2. Open a pull request");
+  // a numbered list of findings mid-reply is not an ask.
+  const options = lines.slice(-5).filter((l) => /^\d\.\s+\S/.test(l) && l.length <= 90);
+  if (options.length >= 2 && /^\d\./.test(lines.at(-1)!)) return (lines.slice(-8).find((l) => /\?\s*$/.test(l)) ?? lines[Math.max(0, lines.indexOf(options[0]) - 1)] ?? options[0]).slice(0, 200);
+  // A question mark in the closing lines, from a line that is itself the question (not a
+  // quoted source or a parenthetical), and not a rhetorical "report filed?" style line.
+  const q = lines.slice(-4).reverse().find((l) => /\?["”]?\s*$/.test(l) && !/^(echo|report filed|no change|source:|\(|")/i.test(l) && l.length < 240);
+  if (q) return q.slice(0, 200);
+  // A direct request for his word, in the last lines that are his to act on (not a quoted
+  // source line, not a status sentence that merely mentions waiting on him).
+  const asks = lines.slice(-3).filter((l) => !/^(source:|"|\()/i.test(l));
+  const ask = asks.reverse().find((l) => /\b(say go|say the word|your call|let me know|tell me (which|what|whether|if)|which (one|would|do you)|should i|shall i|do you want|pick [ab1-9]|on your word|i'?m (still )?waiting on you|waiting for you to|need(s)? (you|your) (to|go|ok|call|word|answer))\b/i.test(l));
+  return ask ? ask.slice(0, 200) : null;
+}
+
+function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
+  if (g.role === "vp" || g.role === "director" || g.role === "manager") return g.role;
+  if (w) return w.role;
+  return null;
+}
+
+/** Every agent session: open ones, plus each agent's last session if it closed today. */
+export function liveAgents(at = Date.now()): LiveAgent[] {
+  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const workers = new Map<string, { w: Worker; key: string }>();
+  const crews = new Map<string, Worker[]>();
+  const out: LiveAgent[] = [];
+  const tickets = listTickets();
+  for (const t of tickets) for (const g of t.segments) {
+    if (!g.worker_id || workers.has(g.worker_id)) continue;
+    const key = g.jira_key ?? t.aliases.find((a) => /^[A-Z][A-Z0-9]+-\d+$/.test(a));
+    if (!key) continue;
+    if (!crews.has(key)) crews.set(key, readCrew(key).workers);
+    const w = crews.get(key)!.find((x) => x.id === g.worker_id);
+    if (w) workers.set(g.worker_id, { w, key });
+  }
+  // The newest segment per conversation (a resumed one is the same agent).
+  const newest = new Map<string, { t: Ticket; g: Segment }>();
+  for (const t of tickets) for (const g of t.segments) {
+    const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
+    if (!kindOf(g, ag?.w)) continue;
+    const id = g.worker_id ?? (g.role === "manager" ? `m:${g.jira_key ?? t.id}` : `${g.role}:${g.chain_scope ?? "all"}`);
+    const prev = newest.get(id);
+    if (!prev || g.started_at > prev.g.started_at) newest.set(id, { t, g });
+  }
+  const today = new Date(at - 18 * 3_600_000).toISOString();
+  for (const { t, g } of newest.values()) {
+    const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
+    const kind = kindOf(g, ag?.w)!;
+    const live = g.ended_at === null && isWezSurface(g.surface_id) && open.has(g.surface_id!);
+    if (!live && (g.ended_at ?? g.started_at) < today) continue;
+    if (!g.session_ref && g.session_id) { const ref = findTranscript(g.session_id); if (ref) { g.session_ref = ref; saveTicket(t); } }
+    const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
+    const from = same.map((x) => x.started_at).sort()[0];
+    const tail = g.session_ref && fs.existsSync(g.session_ref) ? readTail(g.session_ref, from) : null;
+    const busy = live && !!tail?.lastAt && at - Date.parse(tail.lastAt) < BUSY_MS && !tail.waiting;
+    // Ended its turn, but on what? Only a real question for Lannon counts as waiting; a
+    // report filed, an echo or a status line is just idle. Stuck beats both.
+    const ask = tail?.waiting ? askIn(tail.lastText) : null;
+    const stuck = !live ? null : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
+    const key = ag?.key ?? g.jira_key ?? null;
+    const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "manager" ? `${key} manager` : ag!.w.name;
+    out.push({
+      id: g.id, ticketId: t.id, kind, name,
+      scope: kind === "vp" ? "all" : kind === "director" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
+      parent: kind === "worker" || kind === "reviewer" ? key : null,
+      live, busy,
+      state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
+      stuck, ask,
+      doing: !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
+      lastSaid: tail?.lastSaid ?? "", lastAt: tail?.lastAt ?? null, started: from,
+      metrics: { ...(tail?.m ?? { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 }), minutes: Math.round(((live ? at : Date.parse(g.ended_at ?? from)) - Date.parse(from)) / 60_000) },
+      recent: tail?.recent ?? [],
+      ...(ag ? { workerState: ag.w.state, ...(ag.w.pr ? { pr: ag.w.pr } : {}) } : {}),
+    });
+  }
+  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, manager: 2, worker: 3, reviewer: 4 };
+  return out.sort((a, b) => Number(b.live) - Number(a.live) || RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
+}

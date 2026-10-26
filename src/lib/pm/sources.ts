@@ -3,7 +3,7 @@
 // tickets appear, whether they group into themes, and the words on the page.
 // Legal is the 1:1 copy of LITT /pm; its copy here is LITT's wording verbatim.
 // Client-safe: no node imports. The Jira side (JQL, theme labels) lives in service.ts.
-export type SourceId = "legal" | "people-ops";
+export type SourceId = "legal" | "people-ops" | "entapps";
 
 export type Source = {
   id: SourceId;
@@ -39,6 +39,16 @@ export const SOURCES: Record<SourceId, Source> = {
       detailsHint: "Why it matters, who it's for, anything People Ops already decided",
       waitingOn: "Waiting on People Ops", reqHint: "What People Ops must provide or decide before this task can finish.", reqShort: "Something People Ops must provide or decide",
       reqExample: "e.g. Monica and Kylie decide whether HR courses stay in the report",
+    },
+  },
+  entapps: {
+    id: "entapps", project: "entapps", themed: false, titleTag: "[EntApps] ",
+    copy: {
+      product: "Enterprise Apps", eyebrow: "ENTAPPS ROADMAP", blurb: "Enterprise Apps' own platform work: the directory, MCP tools and shared infrastructure the other teams build on.",
+      newHeading: "Add to the EntApps roadmap", newBlurb: "Files an Enterprise Apps feature request in Jira under your name, tagged [EntApps], so it shows here and on the Feature Req board.",
+      detailsHint: "What it fixes, which tools or teams rely on it, anything already decided",
+      waitingOn: "Waiting on someone", reqHint: "What must be provided or decided before this task can finish.", reqShort: "Something that must be provided or decided",
+      reqExample: "e.g. Kris confirms the depth limit for the org-subtree lookup",
     },
   },
 };

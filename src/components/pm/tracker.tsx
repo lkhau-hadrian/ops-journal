@@ -64,17 +64,35 @@ type View = 'timeline' | 'board';
 const SourceCtx = React.createContext<Source>(SOURCES.legal);
 const useCopy = () => React.useContext(SourceCtx).copy;
 
-export function Tracker({ source = 'legal' }: { source?: SourceId }) {
+// MC V2: `onOpen` replaces the side panel with a page of the host's own (the ticket's life cycle).
+// `chrome={false}` drops the tracker's own top bar so the host's navigation stands alone.
+type Host = { onOpen?: (t: Task) => void; chrome: boolean };
+const HostCtx = React.createContext<Host>({ chrome: true });
+
+export function Tracker({ source = 'legal', onOpen, chrome = true }: { source?: SourceId; onOpen?: (t: Task) => void; chrome?: boolean }) {
   useSource(source);
-  return <SourceCtx.Provider value={SOURCES[source]}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider>;
+  return <HostCtx.Provider value={{ onOpen, chrome }}><SourceCtx.Provider value={SOURCES[source]}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider></HostCtx.Provider>;
 }
 
 function Board_() {
   const copy = useCopy();
+  const host = React.useContext(HostCtx);
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState('');
   const [view, setView] = useState<View>('timeline');
-  const [selected, setSelected] = useState<Task | null>(null);
+  const [selected, setSelectedState] = useState<Task | null>(null);
+  // One click opens the side panel, as in LITT. A double click (MC V2) opens the host's own
+  // page for the ticket, its map of every sub-task. The panel's backdrop would swallow the
+  // second click of a double, so with a host page the panel waits a beat: a second click on
+  // the same ticket within that beat opens the map instead.
+  const pending = React.useRef<{ key: string; timer: number } | null>(null);
+  const setSelected = (t: Task | null) => {
+    if (!t || !host.onOpen) { setSelectedState(t); return; }
+    const p = pending.current;
+    if (p && p.key === t.key) { window.clearTimeout(p.timer); pending.current = null; host.onOpen(t); return; }
+    if (p) window.clearTimeout(p.timer);
+    pending.current = { key: t.key, timer: window.setTimeout(() => { pending.current = null; setSelectedState(t); }, 260) };
+  };
   const [creating, setCreating] = useState(false);
   const [landed, setLanded] = useState<string | null>(null);
   useEffect(() => {
@@ -233,36 +251,38 @@ function Board_() {
   return (
     <div className="pm" ref={rootRef}>
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700&display=swap" precedence="default" />
+      {host.chrome && (<>
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">H</div>
-          <span className="brand-name">Hadrian</span>
-          <span className="brand-divider" />
-          <span className="product-name">{copy.product}</span>
-        </div>
-        <nav className="primary-nav" role="tablist" aria-label="View">
-          {(['timeline', 'board'] as const).map((v) => (
-            <button key={v} role="tab" aria-selected={view === v} className={`nav-item${view === v ? ' active' : ''}`} onClick={() => setView(v)}>
-              <Icon name={v === 'timeline' ? 'calendar' : 'grid'} size={16} />{v === 'timeline' ? 'Timeline' : 'Board'}
-            </button>
-          ))}
-        </nav>
-        <div className="top-actions">
-          {board && (
-            <div className="sync-state" title={new Date(board.fetchedAt).toLocaleString()}>
-              <span className={`sync-dot${board.stale ? ' stale' : ''}`} />{board.stale ? 'Jira unreachable' : 'Synced with Jira'}
-              <span>{new Date(board.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-            </div>
-          )}
-          <div className="theme-seg" role="group" aria-label="Colour theme">
-            {(['light', 'dark', 'system'] as const).map((c) => (
-              <button key={c} aria-pressed={themeChoice === c} onClick={() => setThemeChoice(c)} title={c === 'light' ? 'Light' : c === 'dark' ? 'Dark' : 'Follow system'}>
-                <Icon name={c === 'light' ? 'sun' : c === 'dark' ? 'moon' : 'auto'} size={15} />
+          <div className="brand">
+            <div className="brand-mark">H</div>
+            <span className="brand-name">Hadrian</span>
+            <span className="brand-divider" />
+            <span className="product-name">{copy.product}</span>
+          </div>
+          <nav className="primary-nav" role="tablist" aria-label="View">
+            {(['timeline', 'board'] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={view === v} className={`nav-item${view === v ? ' active' : ''}`} onClick={() => setView(v)}>
+                <Icon name={v === 'timeline' ? 'calendar' : 'grid'} size={16} />{v === 'timeline' ? 'Timeline' : 'Board'}
               </button>
             ))}
+          </nav>
+          <div className="top-actions">
+            {board && (
+              <div className="sync-state" title={new Date(board.fetchedAt).toLocaleString()}>
+                <span className={`sync-dot${board.stale ? ' stale' : ''}`} />{board.stale ? 'Jira unreachable' : 'Synced with Jira'}
+                <span>{new Date(board.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+              </div>
+            )}
+            <div className="theme-seg" role="group" aria-label="Colour theme">
+              {(['light', 'dark', 'system'] as const).map((c) => (
+                <button key={c} aria-pressed={themeChoice === c} onClick={() => setThemeChoice(c)} title={c === 'light' ? 'Light' : c === 'dark' ? 'Dark' : 'Follow system'}>
+                  <Icon name={c === 'light' ? 'sun' : c === 'dark' ? 'moon' : 'auto'} size={15} />
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      </>)}
     <div className="page">
       {error && !board && <div className="notice error" role="alert">{error}</div>}
       {board?.stale && (
@@ -634,6 +654,23 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
     if (!changed) return;
     land(d);
   };
+  // MC: a late bar's red fill hides the plan's own end handle under it, so a late row gets
+  // a visible grip at the end of the fill. Drag it out to pick the new due date (it starts
+  // from today, since that's where the fill ends); a plain click gives one more week.
+  const extendBegin = (e: React.PointerEvent) => {
+    if (!editable || !planDates || e.button !== 0) return;
+    e.stopPropagation();
+    const box = (e.currentTarget as HTMLElement).closest('.track')!.getBoundingClientRect();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    grab.current = { kind: 'end', x0: e.clientX, width: box.width, left: box.left, from: { start: planDates.start, end: iso(today) }, moved: false };
+  };
+  const extendEnd = () => {
+    const g = grab.current;
+    if (!g || g.moved) return end();
+    grab.current = null;
+    setDraft(null);
+    if (planDates) onPlan(task, planDates.start, iso(addDays(today, 7)));
+  };
   const nudge = (e: React.KeyboardEvent) => {
     if (!editable || !planDates || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault();
@@ -646,7 +683,10 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
   const reach = (sp?: { span: { left: number; width: number } }) => (sp ? sp.span.left + sp.span.width : -1);
   const tail = reach(plan) >= reach(actual) ? plan ?? actual : actual ?? plan;
   const dayPx = (sp: { width: number }) => sp.width * (range.to - range.from) / 86_400_000;
-  const inside = !plan && actual && dayPx(actual.span) >= (day ? 6 : 21);
+  // One rule for finished work: the green bar says done, and the date is on hover. Text inside
+  // some done bars and beside others (by bar width) read as noise.
+  const doneBar = !!actual?.done && !plan;
+  const inside = !plan && actual && !doneBar && dayPx(actual.span) >= (day ? 6 : 21);
 
   return (
     <>
@@ -666,15 +706,15 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
           <span className="who" title={task.owner || 'Unassigned'} aria-label={task.owner || 'Unassigned'}>{initials(task.owner)}</span>
         </small>
       </button>
-      <div className={['track', editable && 'editable', landed && 'landed'].filter(Boolean).join(' ')} style={cols} onPointerDown={plan ? undefined : (e) => begin('new', e)} {...handlers}>
+      <div className={['track', editable && 'editable', landed && 'landed'].filter(Boolean).join(' ')} data-key={task.key} style={cols} onPointerDown={plan ? undefined : (e) => begin('new', e)} {...handlers}>
         {range.cols.map((c) => (
           <i key={c} className={[(!day || new Date(c).getUTCDay() === 1) && 'wk', day && isWeekend(c) && 'wknd', !day && c <= today && today < c + 7 * 86_400_000 && 'now'].filter(Boolean).join(' ') || undefined} />
         ))}
         <span className="today" style={{ left: `${todayX * 100}%` }} aria-hidden />
         {actual && (
           <button className={['actual', actual.done ? 'done' : 'inprog', late && 'late', plan && 'under', actual.open && 'arrow', actual.span.clipLeft && 'clip-l', done && 'reopenable', stretchSpan && 'stretching'].filter(Boolean).join(' ')}
-            style={at(actual.span)} onClick={() => onSelect(task)}
-            title={done ? 'Finished · pull the right end past today to reopen' : undefined}
+            style={at(actual.span)} data-key={task.key} onClick={() => onSelect(task)}
+            title={done ? `${label} · pull the right end past today to reopen` : undefined}
             aria-label={`${task.key}: worked ${fmtDay(parseDay(task.actualStart))} to ${actual.done ? fmtDay(parseDay(task.actualEnd)) : 'today'}${done ? '. Pull the right end past today to reopen.' : ''}`}>
             {inside ? label : ''}
             {done && <span className="h r" onPointerDown={reopenBegin} onPointerMove={reopenMove} onPointerUp={reopenEnd}
@@ -698,11 +738,21 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
             {editable && <span className="h r" onPointerDown={(e) => begin('end', e)} />}
           </div>
         )}
+        {late && editable && plan && !draft && (() => {
+          const reach = actual ? actual.span.left + actual.span.width : plan.span.left + plan.span.width;
+          return (
+            <button type="button" className="extend" style={{ left: `calc(${reach * 100}% - 4px)` }} aria-label={`${task.key} is late. Drag to set a new due date, or click for one more week`}
+              title="Late · drag to set a new due date, or click for one more week" onPointerDown={extendBegin} onPointerMove={move} onPointerUp={extendEnd}
+              onPointerCancel={() => { grab.current = null; setDraft(null); }} onClick={(e) => e.stopPropagation()}>
+              <span aria-hidden>⇥</span>
+            </button>
+          );
+        })()}
         {!actual && !plan && (
           <span className={`mark ${task.statusCategory === 'inprogress' ? 'inprog' : 'todo'}`} style={{ left: `calc(${todayX * 100}% - 11px)` }} aria-hidden />
         )}
-        {(draft || !inside) && !stretchSpan && (
-          <span className={['after', draft && 'live', late && !draft && 'late', !draft && !late && tail && 'quiet'].filter(Boolean).join(' ')} style={{ left: tail ? `calc(${(tail.span.left + tail.span.width) * 100}% + 12px)` : `calc(${todayX * 100}% + 14px)` }}>
+        {(draft || (!inside && !doneBar)) && !stretchSpan && (
+          <span className={['after', draft && 'live', late && !draft && 'late', !draft && !late && tail && 'quiet'].filter(Boolean).join(' ')} style={{ left: tail ? `calc(${(tail.span.left + tail.span.width) * 100}% + ${late && editable && plan && !draft ? 30 : 12}px)` : `calc(${todayX * 100}% + 14px)` }}>
             {draft ? `${lockStart ? 'Due ' : fmtDay(parseDay(draft.start)) + ' – '}${fmtDay(parseDay(draft.end))}${(() => { const to = statusFor(draft.start, draft.end, today); return to !== task.statusCategory ? ` · ${to === 'done' ? 'done' : to === 'todo' ? 'not started' : 'in progress'}` : ''; })()}` : label}
             {!draft && !plan && editable && <em> · drag to plan</em>}
           </span>
@@ -733,7 +783,7 @@ function Kanban({ tasks, themes, onSelect }: { tasks: Task[]; themes: Theme[]; o
             <div key={c.key} className="col">
               <div className="hd">{c.label} · {col.length}</div>
               {col.map((t) => (
-                <button key={t.key} className="card" onClick={() => onSelect(t)}>
+                <button key={t.key} className="card" data-key={t.key} onClick={() => onSelect(t)}>
                   <span className="p">{themeName(t.theme)}</span>
                   <span className="t">{t.title}</span>
                   <small>
@@ -831,6 +881,7 @@ const TABS: { id: Tab; label: string }[] = [
 const tabMemory = new Map<string, Tab>(); // last tab per ticket, for this page load
 
 function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, deleting, onClose }: { task: Task; themes: Theme[]; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; deleting: boolean; onClose: () => void }) {
+  const host = React.useContext(HostCtx);
   const copy = useCopy(); const themed = themes.some((th) => th.id);
   const confirmDelete = () => {
     const n = task.children ? ` and its ${task.children} sub-task${task.children === 1 ? '' : 's'}` : '';
@@ -1001,6 +1052,7 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
             {task.missing?.length ? (
               <p className="fix">To place this properly on the timeline, set in Jira: <b>{task.missing.join(', ')}</b>.</p>
             ) : null}
+            {host.onOpen && <button type="button" className="map-open" onClick={() => host.onOpen!(task)} title="Double-click a ticket to go straight there">Open its sub-task map →</button>}
             <a className="jira" href={task.url} target="_blank" rel="noreferrer">Open in Jira ↗</a>
           </div>
         )}

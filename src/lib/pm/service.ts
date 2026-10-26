@@ -30,6 +30,22 @@ export const PEOPLE_OPS_JQL = `project = ENTAPPS AND labels = "feature-req-entap
   `AND (summary ~ "People Ops" OR summary ~ "LMS") AND summary !~ "Nexus" AND summary !~ "Recruiting" ` +
   `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
 
+/**
+ * EntApps: Enterprise Apps' own platform work, not a department's request. Tickets
+ * tagged [EntApps], or labelled for the directory or MCP tools (ENTAPPS-215 came in
+ * labelled employee-directory/mcp, without the board label), and nothing a department
+ * tab already shows.
+ */
+export const ENTAPPS_JQL = `project = ENTAPPS AND issuetype not in subTaskIssueTypes() ` +
+  `AND (summary ~ "EntApps" OR labels in ("employee-directory", "mcp", "entapps-platform")) ` +
+  `AND summary !~ "Legal" AND summary !~ "LITT" AND summary !~ "People Ops" AND summary !~ "Nexus" AND summary !~ "Recruiting" ` +
+  `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
+
+export const ENTAPPS_THEMES: ThemeSet = {
+  themes: [{ id: "", name: "EntApps", summary: "Enterprise Apps' own platform: the directory, MCP tools and shared infrastructure." }],
+  generalId: "", labelled: false,
+};
+
 export const PEOPLE_OPS_THEMES: ThemeSet = {
   themes: [{ id: "", name: "People Ops", summary: "LMS training compliance and People Ops automation, one list until Jira Epics land." }],
   generalId: "", labelled: false,
@@ -519,6 +535,7 @@ export function service(id: SourceId = "legal"): Service | null {
     if (c) {
       s = new Service(c);
       if (id === "people-ops") { s.jql = PEOPLE_OPS_JQL; s.themes = PEOPLE_OPS_THEMES; }
+      if (id === "entapps") { s.jql = ENTAPPS_JQL; s.themes = ENTAPPS_THEMES; }
       s.titleTag = SOURCES[id].titleTag;
     }
     g.__pmServices.set(id, s);
