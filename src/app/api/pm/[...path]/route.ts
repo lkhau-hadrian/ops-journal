@@ -94,6 +94,20 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         return fail(502, "Jira didn't save the move");
       }
     }
+    // PUT /tasks/{key}/epic
+    if (m === "PUT" && b === "epic" && parts.length === 3) {
+      const r = await body<{ epic?: string; before?: string; after?: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const task = await svc.setEpic(key, r);
+        log("ticket moved to project", { key, ...r });
+        return json(200, { task });
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, "pick a project on the tracker for a ticket that isn't one itself");
+        log("project move failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the move");
+      }
+    }
     // PATCH /tasks/{key}
     if (m === "PATCH" && parts.length === 2) {
       const r = await body<{ status?: string; owner?: string; start?: string; end?: string }>(req);

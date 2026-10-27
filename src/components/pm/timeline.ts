@@ -157,6 +157,27 @@ export function groupByTheme(tasks: Task[], themes: Theme[]): Group[] {
   return groups.filter((g) => g.theme.id !== '' || g.tasks.length > 0);
 }
 
+export interface EpicGroup {
+  epic: Task | null; // null: the tickets in no project yet
+  tasks: Task[];
+  done: number;
+}
+
+/** One group per project (Jira epic) in rank order, its tickets in rank order, then the
+ *  tickets in no project. Epics themselves head their group rather than sit in it. */
+export function groupByEpic(tasks: Task[], epics: Task[]): EpicGroup[] {
+  const groups: EpicGroup[] = [...epics.map((epic) => ({ epic, tasks: [] as Task[], done: 0 })), { epic: null, tasks: [], done: 0 }];
+  const byKey = new Map(groups.map((g) => [g.epic?.key ?? '', g]));
+  const byRank = [...tasks].sort((a, c) => (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : 0));
+  for (const t of byRank) {
+    if (t.isEpic) continue;
+    const g = byKey.get(t.epic) ?? byKey.get('')!;
+    g.tasks.push(t);
+    if (t.statusCategory === 'done') g.done++;
+  }
+  return groups.filter((g) => g.tasks.length > 0 || (g.epic && g.epic.statusCategory !== 'done'));
+}
+
 /** "12 Oct", matching the workstreams map. */
 export function fmtDay(t: number): string {
   const d = new Date(t);

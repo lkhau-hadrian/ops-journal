@@ -100,6 +100,34 @@ test("board: theme order, then Jira rank, unlabelled under General, all eight th
   assert.equal(b.tasks[3].theme, GENERAL_ID);
 });
 
+test("board: projects are the epics tickets link to, on the board or fetched by key, in rank order", async () => {
+  const j = new FakeJira()
+    .add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false }, [IDS.rank]: "0|b" }))
+    .add(mk("E-2", "new", { issuetype: { name: "Epic", subtask: false }, [IDS.rank]: "0|a" }), false) // off the board's search
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-1" }))
+    .add(mk("A-2", "new", { [IDS.epicLink]: "E-2" }))
+    .add(mk("A-3", "new"));
+  const b = await svc(j).board();
+  assert.deepEqual(b.epics.map((e) => [e.key, e.isEpic]), [["E-2", true], ["E-1", true]]);
+  assert.deepEqual(b.tasks.map((t) => [t.key, t.epic]).sort(), [["A-1", "E-1"], ["A-2", "E-2"], ["A-3", ""], ["E-1", ""]]);
+});
+
+test("epic: sets the Epic Link and ranks; out of a project clears it; refuses what isn't ours", async () => {
+  const j = new FakeJira()
+    .add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false } }))
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-1" }))
+    .add(mk("A-2", "new"))
+    .add(mk("X-9", "new"), false);
+  const s = svc(j);
+  await s.setEpic("A-2", { epic: "E-1", before: "A-1" });
+  assert.deepEqual([j.updates["A-2"], j.ranked], [{ [IDS.epicLink]: "E-1" }, ["A-2 before A-1"]]);
+  await s.setEpic("A-1", { epic: "" });
+  assert.deepEqual(j.updates["A-1"], { [IDS.epicLink]: null });
+  await s.setEpic("A-1", { epic: "", after: "A-2" }); // same project: only a rerank
+  assert.equal(Object.keys(j.updates).length, 2);
+  for (const bad of [["X-9", "E-1"], ["A-2", "NOPE-1"], ["E-1", "E-1"]] as const) await assert.rejects(s.setEpic(bad[0], { epic: bad[1] }), Refused);
+});
+
 test("plan: saves the end when the start isn't on the edit screen", async () => {
   const j = open();
   const res = await svc(j).setPlan("ENTAPPS-77", { start: "2026-10-14", end: "2026-10-30" });

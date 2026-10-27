@@ -7,6 +7,8 @@ export interface Task {
   url: string;
   title: string;
   theme: string;
+  epic: string; // the Jira epic (the project) it belongs to; '' when none
+  isEpic: boolean; // the ticket is itself an epic: a project, drawn as its group's header
   project: string;
   projectSource: 'jira' | 'derived';
   status: string;
@@ -41,6 +43,9 @@ export interface Theme {
 export interface Board {
   tasks: Task[];
   themes: Theme[];
+  /** The projects: every epic a ticket links to, in Jira's rank order. Ones the board's
+   *  own search doesn't return are fetched by key and are read-only here. */
+  epics: Task[];
   projects: string[];
   fetchedAt: string;
   stale: boolean;

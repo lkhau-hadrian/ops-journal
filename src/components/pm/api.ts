@@ -82,6 +82,20 @@ export async function moveTheme(key: string, move: Move): Promise<Task | null> {
   return body.task ?? null;
 }
 
+export interface EpicMove { epic: string; before?: string; after?: string }
+
+export async function moveEpic(key: string, move: EpicMove): Promise<Task | null> {
+  const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/epic`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(move),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body.task ?? null;
+}
+
 export interface Update { status?: 'todo' | 'inprogress' | 'done'; owner?: string; ownerDisplay?: string; start?: string; end?: string; plannedEnd?: string }
 
 export async function updateTask(key: string, up: Update): Promise<{ task: Task | null; plan: PlanResult | null }> {

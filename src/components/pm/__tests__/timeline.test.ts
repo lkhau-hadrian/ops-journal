@@ -1,9 +1,9 @@
 import { describe, expect, it } from './expect.ts';
-import { barSpan, dayAt, dragPlan, fmtDay, groupByTheme, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, weekStart, windowFor } from '../timeline.ts';
+import { barSpan, dayAt, dragPlan, fmtDay, groupByEpic, groupByTheme, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, weekStart, windowFor } from '../timeline.ts';
 import type { Task } from '@/lib/pm/types';
 
 const task = (over: Partial<Task>): Task => ({
-  key: 'X-1', url: '', title: 't', theme: '', project: 'LITT', projectSource: 'derived', status: 'To Do',
+  key: 'X-1', url: '', title: 't', theme: '', epic: '', isEpic: false, project: 'LITT', projectSource: 'derived', status: 'To Do',
   statusCategory: 'todo', priority: '', jiraPriority: '', owner: '', requester: '',
   start: '2026-10-12', startSource: 'today', end: '2026-10-19', endSource: 'placeholder',
   scheduled: false, actualStart: '', actualEnd: '', planStart: '', planEnd: '', rank: '', children: 0, childrenDone: 0, missing: null, ...over,
@@ -166,6 +166,21 @@ describe('timeline', () => {
     const withUnthemed = groupByTheme([task({ theme: '' })], eight);
     expect(withUnthemed.find((x) => x.theme.id === 'pm-theme-7')!.tasks).toHaveLength(1);
     expect(withUnthemed.find((x) => x.theme.id === 'pm-theme-8')!.tasks).toHaveLength(0);
+  });
+
+  it('groups by project: epics in their order, tickets by rank, the rest last; empty done epics drop out', () => {
+    const e1 = task({ key: 'E-1', isEpic: true }), e2 = task({ key: 'E-2', isEpic: true, statusCategory: 'done' }), e3 = task({ key: 'E-3', isEpic: true });
+    const g = groupByEpic([
+      e1,
+      task({ key: 'B', epic: 'E-1', rank: '0|b' }),
+      task({ key: 'A', epic: 'E-1', rank: '0|a', statusCategory: 'done' }),
+      task({ key: 'C', epic: 'GONE-1' }),
+      task({ key: 'D' }),
+    ], [e3, e1, e2]);
+    expect(g.map((x) => x.epic?.key ?? '')).toEqual(['E-3', 'E-1', '']);
+    expect(g[1].tasks.map((t) => t.key)).toEqual(['A', 'B']);
+    expect(g[1].done).toBe(1);
+    expect(g[2].tasks.map((t) => t.key)).toEqual(['C', 'D']);
   });
 
   it('counts days past the planned end for open work only', () => {

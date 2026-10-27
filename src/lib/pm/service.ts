@@ -109,7 +109,7 @@ export class Service {
 
   fields(): string[] {
     return ["summary", "issuetype", "status", "priority", "assignee", "reporter", "components", "labels", "created", "updated",
-      "resolutiondate", "duedate", "description", "subtasks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank];
+      "resolutiondate", "duedate", "description", "subtasks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
   }
 
   private task(is: Issue, key = is.key): Task {
@@ -155,11 +155,22 @@ export class Service {
     // Stable sort: theme order, then Jira's rank (the order people set by dragging), then start date.
     tasks.sort((a, c) => (rank.get(a.theme)! - rank.get(c.theme)!) || (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : a.start < c.start ? -1 : a.start > c.start ? 1 : 0));
     const b: Board = {
-      tasks, themes: [...this.themes.themes], projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
+      tasks, themes: [...this.themes.themes], epics: await this.epicsOf(tasks), projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
       canPlan: await this.planFields(tasks), canCreate: true, people: peopleOf(issues),
     };
     this.last = b;
     return b;
+  }
+
+  /** Every epic the board's tickets link to, plus the ones on the board, in rank order. */
+  private async epicsOf(tasks: Task[]): Promise<Task[]> {
+    const have = tasks.filter((t) => t.isEpic);
+    const missing = [...new Set(tasks.map((t) => t.epic).filter((k) => k && !have.some((e) => e.key === k)))];
+    let extra: Task[] = [];
+    if (missing.length) {
+      try { extra = (await this.jira.search(`key in (${missing.join(", ")})`, this.fields())).map((is) => this.task(is)); } catch { /* the groups still draw; those tickets fall under no project */ }
+    }
+    return [...have, ...extra].sort((a, c) => (a.rank < c.rank ? -1 : a.rank > c.rank ? 1 : 0));
   }
 
   /** Which planned dates the timeline may change. ENTAPPS tickets share one edit screen, so one open ticket answers for all. */
@@ -234,6 +245,25 @@ export class Service {
       const labels = [...is.fields.labels.filter((l) => !l.startsWith(THEME_LABEL_PREFIX)), theme];
       if (themeOf(is.fields.labels).id !== theme || labels.length !== is.fields.labels.length) await this.jira.updateFields(key, { labels });
     }
+    if (anchor) await this.jira.rank(key, anchor, !!req.before);
+    this.invalidate();
+    try { return this.task(await this.jira.get(key, this.fields())); } catch { return null; }
+  }
+
+  /**
+   * Puts a ticket in a project by setting its Epic Link, then ranks it next to the
+   * neighbour it was dropped beside. "" takes it out of every project. An epic can't go
+   * inside another, and only an epic the board knows can be picked.
+   */
+  async setEpic(key: string, req: { epic?: string; before?: string; after?: string }): Promise<Task | null> {
+    const epic = req.epic ?? "";
+    const b = await this.board();
+    const t = b.tasks.find((x) => x.key === key);
+    if (!t || t.isEpic || (epic && !b.epics.some((e) => e.key === epic)) || (req.before && req.after)) throw new Refused("move");
+    let anchor = (req.before ?? "") + (req.after ?? "");
+    if (anchor === key) anchor = "";
+    if (anchor && !(await this.onBoard(anchor))) throw new Refused("move");
+    if (t.epic !== epic) await this.jira.updateFields(key, { [this.ids.epicLink]: epic || null });
     if (anchor) await this.jira.rank(key, anchor, !!req.before);
     this.invalidate();
     try { return this.task(await this.jira.get(key, this.fields())); } catch { return null; }
@@ -526,8 +556,10 @@ function filesOf(as: Attachment[]): FileRec[] {
 
 // One service per source per server process, so each 60 s cache and deleted-key
 // memory is shared across requests (and survives dev hot reloads). null = no Jira token.
-const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null> };
+// An edit to this file makes a new Service class; the old instances are dropped then.
+const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null>; __pmClass?: unknown };
 export function service(id: SourceId = "legal"): Service | null {
+  if (g.__pmClass !== Service) { g.__pmServices = new Map(); g.__pmClass = Service; }
   g.__pmServices ??= new Map();
   if (!g.__pmServices.has(id)) {
     const c = trackerJira();

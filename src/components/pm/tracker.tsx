@@ -8,9 +8,9 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, useSource, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
-import { applyTheme, loadTheme, loadScale, saveScale, type ThemeChoice } from './theme';
-import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByTheme, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
+import { addChild, addComment, useSource, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
+import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
 import type { Board, Child, Comment, CreateRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
@@ -178,6 +178,33 @@ function Board_() {
     }
   };
 
+  // Into another project: the Epic Link changes in Jira; the row lands where it was dropped.
+  const moveToEpic = async (t: Task, mv: { epic: string; before?: string; after?: string }) => {
+    const anchor = mv.before ?? mv.after;
+    if (mv.epic === t.epic && (!anchor || anchor === t.key)) return;
+    const prev = board?.tasks ?? [];
+    setBoard((b) => {
+      if (!b) return b;
+      const moved = { ...t, epic: mv.epic };
+      const rest = b.tasks.filter((x) => x.key !== t.key);
+      let at = rest.length;
+      if (mv.before) at = rest.findIndex((x) => x.key === mv.before);
+      else if (mv.after) at = rest.findIndex((x) => x.key === mv.after) + 1;
+      if (at < 0) at = rest.length;
+      return { ...b, tasks: [...rest.slice(0, at), moved, ...rest.slice(at)] };
+    });
+    setLanded(t.key);
+    const name = (k: string) => board?.epics.find((e) => e.key === k)?.title ?? 'No project';
+    try {
+      const fresh = await moveEpic(t.key, mv);
+      if (fresh) setBoard((b) => b && { ...b, tasks: b.tasks.map((x) => (x.key === t.key ? { ...x, ...fresh, epic: mv.epic } : x)) });
+      setFlash({ text: mv.epic === t.epic ? `${t.key} reordered in Jira.` : mv.epic ? `${t.key} moved into ${name(mv.epic)} in Jira.` : `${t.key} taken out of ${name(t.epic)} in Jira.` });
+    } catch (e) {
+      setBoard((b) => b && { ...b, tasks: prev });
+      setFlash({ text: `${t.key} not moved: ${(e as Error).message}`, error: true });
+    }
+  };
+
   const update = async (t: Task, up: Update, opt: { undo?: boolean } = {}) => {
     const prev = board?.tasks ?? [];
     const patch = (over: Partial<Task>) =>
@@ -297,9 +324,9 @@ function Board_() {
           {flash.undo && <button type="button" className="undo" onClick={flash.undo}>Undo</button>}
         </div>
       )}
-      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating(true)} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
+      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating(true)} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
       {creating && board && <NewTicket themes={board.themes} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
-      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
+      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
     </div>
     </div>
   );
@@ -379,11 +406,45 @@ function colLabel(t: number, i: number, r: Range, today: number): { top: string;
 type CanPlan = Board['canPlan'];
 type OnPlan = (t: Task, start: string, end: string) => void;
 type OnMove = (t: Task, mv: Move) => void;
+type OnMoveEpic = (t: Task, mv: { epic: string; before?: string; after?: string }) => void;
+
+/** A project's header row: the epic's name, owner, how far along its tickets are, and the
+ *  epic's own planned span on the calendar, so every ticket under it reads against it. */
+function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over, onSelect }: { epic: Task; number: number; tasks: Task[]; done: number; range: Range; cols: React.CSSProperties; today: number; todayX: number; over: boolean; onSelect: (t: Task) => void }) {
+  const { plan, actual } = spansFor(epic, range, today);
+  const sp = plan?.span ?? actual?.span;
+  const late = lateDays(epic, today) > 0;
+  const due = epic.planEnd ? `due ${fmtDay(parseDay(epic.planEnd))}` : 'no end date';
+  const at = (s: { left: number; width: number }) => ({ left: `calc(${s.left * 100}% + 3px)`, width: `calc(${s.width * 100}% - 6px)` });
+  return (
+    <>
+      <button type="button" className={['grp', 'epic', over && 'over'].filter(Boolean).join(' ')} data-theme={epic.key} data-key={epic.key} onClick={() => onSelect(epic)} title={`${epic.title} · open the epic`}>
+        <span className="num">{number}</span>
+        <span className="en">{epic.title}</span>
+        <small>
+          {epic.key}
+          <span className={`kids${tasks.length && done === tasks.length ? ' all' : ''}`} title={`${done} of ${tasks.length} tickets done`}>{done}/{tasks.length}</span>
+          <span className={late ? 'late' : undefined}>{due}{late ? ` · ${lateDays(epic, today)}d late` : ''}</span>
+          <span className="who" title={epic.owner || 'Unassigned'}>{initials(epic.owner)}</span>
+        </small>
+      </button>
+      <div className={['track', 'epic', over && 'over'].filter(Boolean).join(' ')} style={cols} aria-hidden>
+        {range.cols.map((c) => <i key={c} />)}
+        <span className="today" style={{ left: `${todayX * 100}%` }} />
+        {sp && <div className={['span', late && 'late', epic.statusCategory === 'done' && 'done'].filter(Boolean).join(' ')} style={at(sp)} />}
+      </div>
+    </>
+  );
+}
 type OnUpdate = (t: Task, up: Update) => void;
 
-function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate }: { tasks: Task[]; themes: Theme[]; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void }) {
+function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate }: { tasks: Task[]; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void }) {
   const copy = useCopy();
   const [hideDone, setHideDone] = useState(false);
+  // Rows grouped by project (Jira epic) when the board has any, else by theme. Your pick is kept.
+  const [groupPick, setGroupPick] = useState<GroupChoice | null>(loadGroup);
+  const by: GroupChoice = groupPick ?? (epics.length ? 'epic' : 'theme');
+  const pickGroup = (g: GroupChoice) => { setGroupPick(g); saveGroup(g); };
   // Moving a ticket between themes: pointer-driven so a drop anywhere inside a
   // group counts, with a line showing where it will land.
   const [dragging, setDragging] = useState<Task | null>(null);
@@ -408,7 +469,7 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
         groups.push({ theme, top: r.top, bottom: r.bottom, lastBottom: r.bottom });
         continue;
       }
-      if (el.classList.contains('empty')) { groups[groups.length - 1].lastBottom = r.bottom; continue; }
+      if (el.classList.contains('empty') || (el.classList.contains('track') && el.classList.contains('epic'))) { groups[groups.length - 1].lastBottom = r.bottom; continue; }
       if (el.classList.contains('sess-line')) { groups[groups.length - 1].lastBottom = r.bottom; continue; } // MC: belongs to the row above
       if (el.classList.contains('lbl')) {
         const key = el.dataset.key ?? '';
@@ -451,7 +512,10 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
     const l = lifted.current;
     lifted.current = null;
     if (!l) return false;
-    if (l.live && target) onMove(l.task, { theme: target.theme, before: target.before, after: target.after });
+    if (l.live && target) {
+      if (by === 'epic') onMoveEpic(l.task, { epic: target.theme, before: target.before, after: target.after });
+      else onMove(l.task, { theme: target.theme, before: target.before, after: target.after });
+    }
     setDragging(null);
     setTarget(null);
     return l.live;
@@ -461,7 +525,11 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
   useEffect(() => saveScale(scale), [scale]);
   const range = useMemo(() => windowFor(tasks, today, scale), [tasks, today, scale]);
   const shown = useMemo(() => tasks.filter((t) => onTimeline(t, range) && !(hideDone && t.statusCategory === 'done')), [tasks, range, hideDone]);
-  const groups = useMemo(() => groupByTheme(shown, themes), [shown, themes]);
+  // One shape for both groupings: a header (a theme, or a project with its own dates) and its rows.
+  const groups = useMemo(() => by === 'epic'
+    ? groupByEpic(shown.filter((t) => !t.isEpic), epics.filter((e) => !(hideDone && e.statusCategory === 'done'))).map((g, i) => ({ id: g.epic?.key ?? '', number: g.epic ? i + 1 : 0, name: g.epic?.title ?? 'No project', summary: g.epic ? '' : 'Tickets with no epic in Jira. Drag one onto a project to put it there.', epic: g.epic, tasks: g.tasks, done: g.done }))
+    : groupByTheme(shown, themes).map((g) => ({ id: g.theme.id, number: g.number, name: g.theme.name, summary: g.theme.summary, epic: null as Task | null, tasks: g.tasks, done: g.done })),
+  [by, shown, themes, epics, hideDone]);
   const minCol = scale === 'day' ? 30 : 72;
   const cols = { gridTemplateColumns: `repeat(${range.cols.length}, minmax(${minCol}px, 1fr))` };
   // The now line marks the end of today, so a bar ending today sits fully to its left.
@@ -497,6 +565,15 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
           </div>
           <div className="toolbar-actions">
             <SessionsControl />
+            {epics.length > 0 && (
+              <div className="segmented" role="radiogroup" aria-label="Group rows by">
+                {(['epic', 'theme'] as const).map((g) => (
+                  <button key={g} role="radio" aria-checked={by === g} className={by === g ? 'selected' : ''} onClick={() => pickGroup(g)}>
+                    {g === 'epic' ? 'Projects' : 'Themes'}
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="checkbox-label">
               <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
               Hide completed
@@ -515,10 +592,10 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
         <div className={`g scale-${scale}`} ref={gridRef} style={{ position: 'relative' }}>
           {dragging && target && (
             <div className="dropline" style={{ top: target.y }} aria-hidden>
-              <span>{dragging.key} → {themes.find((th) => th.id === target.theme)?.name ?? 'General'}</span>
+              <span>{dragging.key} → {groups.find((g) => g.id === target.theme)?.name ?? (by === 'epic' ? 'No project' : 'General')}</span>
             </div>
           )}
-          <div className="hd">Workstream</div>
+          <div className="hd">{by === 'epic' ? 'Project' : 'Workstream'}</div>
           <div className="hd weeks" style={cols}>
             {range.cols.map((c, i) => {
               const l = colLabel(c, i, range, today);
@@ -531,13 +608,18 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
             })}
           </div>
           {groups.map((g) => (
-            <React.Fragment key={g.theme.id || 'unthemed'}>
-              <div className={['grp', dragging && target?.theme === g.theme.id && 'over'].filter(Boolean).join(' ')} data-theme={g.theme.id} title={g.theme.summary}>
-                {g.number ? <span className="num">{g.number}</span> : null}
-                {g.theme.name}
-                <span className="sum">{g.theme.summary}</span>
-              </div>
-              {g.tasks.length === 0 && <div className="empty">{dragging ? 'Drop here' : 'No tickets in Jira yet'}</div>}
+            <React.Fragment key={g.id || 'unthemed'}>
+              {g.epic ? (
+                <EpicHead epic={g.epic} number={g.number} tasks={g.tasks} done={g.done} range={range} cols={cols} today={today} todayX={todayX}
+                  over={!!dragging && target?.theme === g.id} onSelect={onSelect} />
+              ) : (
+                <div className={['grp', dragging && target?.theme === g.id && 'over'].filter(Boolean).join(' ')} data-theme={g.id} title={g.summary}>
+                  {g.number ? <span className="num">{g.number}</span> : null}
+                  {g.name}
+                  <span className="sum">{g.summary}</span>
+                </div>
+              )}
+              {g.tasks.length === 0 && <div className="empty">{dragging ? 'Drop here' : by === 'epic' ? 'No tickets in this project yet. Drag one in.' : 'No tickets in Jira yet'}</div>}
               {g.tasks.map((t) => (
                 <React.Fragment key={t.key}>
                 <Row task={t} range={range} cols={cols} today={today} todayX={todayX} canPlan={canPlan} onPlan={onPlan} onUpdate={onUpdate} onSelect={onSelect}
@@ -880,7 +962,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const tabMemory = new Map<string, Tab>(); // last tab per ticket, for this page load
 
-function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, deleting, onClose }: { task: Task; themes: Theme[]; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; deleting: boolean; onClose: () => void }) {
+function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; deleting: boolean; onClose: () => void }) {
   const host = React.useContext(HostCtx);
   const copy = useCopy(); const themed = themes.some((th) => th.id);
   const confirmDelete = () => {
@@ -1038,6 +1120,13 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
             <section className="sec">
               <h3>Details</h3>
               <dl>
+                {(epics.length > 0 || task.epic) && !task.isEpic && <><dt>Project</dt>
+                <dd>
+                  <select className="inline" value={task.epic} onChange={(e) => onMoveEpic(task, { epic: e.target.value })} aria-label="Move to project">
+                    <option value="">Not in a project</option>
+                    {epics.map((ep) => <option key={ep.key} value={ep.key}>{ep.title} · {ep.key}</option>)}
+                  </select>
+                </dd></>}
                 {themed && <><dt>Theme</dt>
                 <dd>
                   <select className="inline" value={task.theme} onChange={(e) => onMove(task, { theme: e.target.value })} aria-label="Move to theme">
