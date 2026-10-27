@@ -537,7 +537,4 @@
 .pm .g .grp.epic small .who { margin-left: auto; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--unk-soft); color: var(--ink-2); font-size: 9.5px; font-weight: 700; }
 .pm .g .track.epic { background: var(--sheet-2); border-bottom: 1px solid var(--rule); border-top: 2px solid var(--ink); min-height: 56px; }
 .pm .g .track.epic > i { border-left: 1px solid var(--rule-soft); }
-.pm .g .track.epic .span { position: absolute; top: 50%; height: 10px; transform: translateY(-50%); background: var(--ink); opacity: .75; }
-.pm .g .track.epic .span.late { background: var(--late, #c0392b); opacity: 1; }
-.pm .g .track.epic .span.done { background: var(--done, #2e9d5b); }
 .pm .g .track.epic.over, .pm .g .grp.epic.over { background: var(--accent-soft); }

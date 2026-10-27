@@ -421,14 +421,11 @@ type OnPlan = (t: Task, start: string, end: string) => void;
 type OnMove = (t: Task, mv: Move) => void;
 type OnMoveEpic = (t: Task, mv: { epic: string; before?: string; after?: string }) => void;
 
-/** A project's header row: the epic's name, owner, how far along its tickets are, and the
- *  epic's own planned span on the calendar, so every ticket under it reads against it. */
+/** A project's header row: the epic's name, key, how far along its tickets are, its due
+ *  date (red when late) and owner. No bar on the calendar: its tickets' bars are the plan. */
 function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over, onSelect }: { epic: Task; number: number; tasks: Task[]; done: number; range: Range; cols: React.CSSProperties; today: number; todayX: number; over: boolean; onSelect: (t: Task) => void }) {
-  const { plan, actual } = spansFor(epic, range, today);
-  const sp = plan?.span ?? actual?.span;
   const late = lateDays(epic, today) > 0;
   const due = epic.planEnd ? `due ${fmtDay(parseDay(epic.planEnd))}` : 'no end date';
-  const at = (s: { left: number; width: number }) => ({ left: `calc(${s.left * 100}% + 3px)`, width: `calc(${s.width * 100}% - 6px)` });
   return (
     <>
       <button type="button" className={['grp', 'epic', over && 'over'].filter(Boolean).join(' ')} data-theme={epic.key} data-key={epic.key} onClick={() => onSelect(epic)} title={`${epic.title} · open the epic`}>
@@ -444,7 +441,6 @@ function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over,
       <div className={['track', 'epic', over && 'over'].filter(Boolean).join(' ')} style={cols} aria-hidden>
         {range.cols.map((c) => <i key={c} />)}
         <span className="today" style={{ left: `${todayX * 100}%` }} />
-        {sp && <div className={['span', late && 'late', epic.statusCategory === 'done' && 'done'].filter(Boolean).join(' ')} style={at(sp)} />}
       </div>
     </>
   );
