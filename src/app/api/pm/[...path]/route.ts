@@ -65,6 +65,21 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
     }
   }
 
+  // POST /epics — a new project
+  if (m === "POST" && a === "epics" && parts.length === 1) {
+    const r = await body<Parameters<Service["createProject"]>[0]>(req);
+    if (r instanceof Response) return r;
+    try {
+      const res = await svc.createProject(r);
+      log("project created", { key: res.key, partial: res.partial });
+      return json(201, res);
+    } catch (e) {
+      if (e instanceof Refused) return fail(400, e.message);
+      log("project create failed", { err: String(e) });
+      return fail(502, "Jira didn't create the project");
+    }
+  }
+
   if (a === "tasks" && key) {
     // PUT /tasks/{key}/plan
     if (m === "PUT" && b === "plan" && parts.length === 3) {

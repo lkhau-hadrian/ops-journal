@@ -8,10 +8,10 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, useSource, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
-import type { Board, Child, Comment, CreateRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
 import './pm.css';
@@ -93,7 +93,8 @@ function Board_() {
     if (p) window.clearTimeout(p.timer);
     pending.current = { key: t.key, timer: window.setTimeout(() => { pending.current = null; setSelectedState(t); }, 260) };
   };
-  const [creating, setCreating] = useState(false);
+  // What the create panel is making: a ticket, or a project (a Jira epic).
+  const [creating, setCreating] = useState<false | 'ticket' | 'project'>(false);
   const [landed, setLanded] = useState<string | null>(null);
   useEffect(() => {
     if (!landed) return;
@@ -258,6 +259,17 @@ function Board_() {
     }
   };
 
+  const newProject = async (req: ProjectRequest) => {
+    const res = await createProject(req);
+    // The new epic is its own project group straight away; Jira's search catches up on the next load.
+    if (res.task) setBoard((b) => b && { ...b, epics: [...b.epics.filter((e) => e.key !== res.task!.key), res.task!] });
+    setCreating(false);
+    setFlash({
+      text: `${res.key} created in Jira${res.partial?.length ? `, but these didn't save: ${res.partial.join(', ')}. Fix them in Jira.` : ' as a new project.'}`,
+      error: !!res.partial?.length,
+    });
+  };
+
   const create = async (req: CreateRequest) => {
     const res = await createTask(req);
     if (res.task) setBoard((b) => b && { ...b, tasks: [...b.tasks, res.task!] });
@@ -324,8 +336,9 @@ function Board_() {
           {flash.undo && <button type="button" className="undo" onClick={flash.undo}>Undo</button>}
         </div>
       )}
-      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating(true)} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
-      {creating && board && <NewTicket themes={board.themes} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
+      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating('ticket')} onCreateProject={() => setCreating('project')} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
+      {creating === 'ticket' && board && <NewTicket themes={board.themes} epics={board.epics} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
+      {creating === 'project' && board && <NewProject canPlan={board.canPlan} onCreate={newProject} onClose={() => setCreating(false)} />}
       {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
     </div>
     </div>
@@ -438,8 +451,9 @@ function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over,
 }
 type OnUpdate = (t: Task, up: Update) => void;
 
-function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate }: { tasks: Task[]; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void }) {
+function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate, onCreateProject }: { tasks: Task[]; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void; onCreateProject: () => void }) {
   const copy = useCopy();
+  const offersProjects = React.useContext(SourceCtx).projects;
   const [hideDone, setHideDone] = useState(false);
   // Rows grouped by project (Jira epic) when the board has any, else by theme. Your pick is kept.
   const [groupPick, setGroupPick] = useState<GroupChoice | null>(loadGroup);
@@ -544,6 +558,7 @@ function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed
           <p>{copy.blurb}</p>
         </div>
         <div className="heading-actions">
+          {canCreate && offersProjects && <button className="secondary-button" onClick={onCreateProject}><Icon name="plus" size={17} /> New project</button>}
           {canCreate && <button className="primary-button" onClick={onCreate}><Icon name="plus" size={17} /> New ticket</button>}
         </div>
       </section>
@@ -886,9 +901,9 @@ const PRIORITIES: { v: CreateRequest['priority']; label: string }[] = [
   { v: '', label: 'Not set' }, { v: 'P1', label: 'P1 · urgent' }, { v: 'P2', label: 'P2 · high' }, { v: 'P3', label: 'P3 · normal' }, { v: 'P4', label: 'P4 · low' },
 ];
 
-function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: Theme[]; people: Board['people']; canPlan: Board['canPlan']; onCreate: (r: CreateRequest) => Promise<void>; onClose: () => void }) {
+function NewTicket({ themes, epics, people, canPlan, onCreate, onClose }: { themes: Theme[]; epics: Task[]; people: Board['people']; canPlan: Board['canPlan']; onCreate: (r: CreateRequest) => Promise<void>; onClose: () => void }) {
   const copy = useCopy(); const themed = themes.some((t) => t.id);
-  const [form, setForm] = useState<CreateRequest>({ title: '', description: '', theme: themes[0]?.id ?? '', priority: '', owner: '', start: '', end: '' });
+  const [form, setForm] = useState<CreateRequest>({ title: '', description: '', theme: themes[0]?.id ?? '', epic: '', priority: '', owner: '', start: '', end: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = <K extends keyof CreateRequest>(k: K) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
@@ -920,7 +935,12 @@ function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: The
         <form className="new-form body" onSubmit={submit}>
           <label>Title<input value={form.title} onChange={set('title')} maxLength={250} autoFocus required placeholder="What needs doing, in one line" /></label>
           <label>Details<textarea value={form.description} onChange={set('description')} rows={4} placeholder={copy.detailsHint} /></label>
-          {themed && <label>Theme
+          {epics.length > 0 ? <label>Project
+            <select value={form.epic} onChange={set('epic')}>
+              <option value="">No project</option>
+              {epics.filter((e) => e.statusCategory !== 'done').map((e) => <option key={e.key} value={e.key}>{e.title}</option>)}
+            </select>
+          </label> : themed && <label>Theme
             <select value={form.theme} onChange={set('theme')}>
               {themes.filter((t) => t.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
@@ -951,6 +971,53 @@ function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: The
   );
 }
 
+/** A new project: files a Jira epic on the Feature Req board, which becomes its own group. */
+function NewProject({ canPlan, onCreate, onClose }: { canPlan: Board['canPlan']; onCreate: (r: ProjectRequest) => Promise<void>; onClose: () => void }) {
+  const [form, setForm] = useState<ProjectRequest>({ title: '', description: '', start: '', end: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = <K extends keyof ProjectRequest>(k: K) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim()) return setError('Give it a name.');
+    if (form.start && !form.end) return setError('A start date needs an end date.');
+    if (form.start && form.end && form.end < form.start) return setError('The end date is before the start.');
+    setBusy(true);
+    setError('');
+    try {
+      await onCreate({ ...form, title: form.title.trim(), start: canPlan.start ? form.start : '' });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="scrim" onClick={busy ? undefined : onClose} aria-hidden />
+      <aside className="detail" role="dialog" aria-label="New project">
+        <button className="close" onClick={onClose} aria-label="Close" disabled={busy}>×</button>
+        <div className="head">
+          <div className="eyebrow"><span className="key">New project</span></div>
+          <h2>Start a Legal project</h2>
+          <p className="foot">Creates a Jira epic on the Feature Req board. It shows here as its own project; put tickets in it from New ticket, or drag them onto it.</p>
+        </div>
+        <form className="new-form body" onSubmit={submit}>
+          <label>Name<input value={form.title} onChange={set('title')} maxLength={240} autoFocus required placeholder="One owned piece of work with an end date" /></label>
+          <label>Details<textarea value={form.description} onChange={set('description')} rows={4} placeholder="The goal, who it's for, and the milestones you expect" /></label>
+          <div className="two">
+            {canPlan.start && <label>Target start<input type="date" value={form.start} onChange={set('start')} /></label>}
+            <label>Target end<input type="date" value={form.end} onChange={set('end')} min={form.start || undefined} /></label>
+          </div>
+          {error && <p className="fix" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+            <button type="submit" className="primary" disabled={busy}>{busy ? 'Creating in Jira…' : 'Create project'}</button>
+          </div>
+        </form>
+      </aside>
+    </>
+  );
+}
 
 const STATUS: { v: StatusCategory; label: string }[] = [
   { v: 'todo', label: 'Not started' }, { v: 'inprogress', label: 'In progress' }, { v: 'done', label: 'Done' },

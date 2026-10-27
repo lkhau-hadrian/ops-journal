@@ -59,6 +59,12 @@ class FakeJira {
   }
   async rank(key: string, anchor: string, before: boolean) { this.ranked.push(`${key} ${before ? "before" : "after"} ${anchor}`); }
   async assignableUsers() { return [{ name: "greg@x", displayName: "Greg" }, { name: "monica@hadrian.co", displayName: "Monica Callas" }]; }
+  filed: Record<string, unknown>[] = [];
+  async createIssue(fields: Record<string, unknown>) {
+    this.filed.push(fields);
+    this.add(mk("ENTAPPS-950", "new", { issuetype: { name: "Epic", subtask: false }, labels: fields.labels as string[] }), false);
+    return "ENTAPPS-950";
+  }
   async createSubtask(_p: string, parent: string, _t: string, summary: string, labels: string[], assignee: string) {
     if (assignee === "ghost@x") throw new Error("HTTP 400: user does not exist");
     this.created.push(`${parent}|${summary}|${labels.join(",")}|${assignee}`);
@@ -147,6 +153,35 @@ test("epic: sets the Epic Link and ranks; out of a project clears it; refuses wh
   await s.setEpic("A-1", { epic: "", after: "A-2" }); // same project: only a rerank
   assert.equal(Object.keys(j.updates).length, 2);
   for (const bad of [["X-9", "E-1"], ["A-2", "NOPE-1"], ["E-1", "E-1"]] as const) await assert.rejects(s.setEpic(bad[0], { epic: bad[1] }), Refused);
+});
+
+test("project: files a Legal epic with Epic Name, the board label and its dates", async () => {
+  const j = new FakeJira(); j.editable = { [IDS.targetStart]: true, [IDS.targetEnd]: true, duedate: true };
+  const res = await svc(j).createProject({ title: "Contract repository", description: "why", start: "2026-11-02", end: "2026-11-30" });
+  assert.equal(res.key, "ENTAPPS-950");
+  assert.deepEqual(j.filed[0], { project: { key: "ENTAPPS" }, issuetype: { id: "10000" }, summary: "[Legal] Contract repository", [IDS.epicName]: "Contract repository", labels: [BOARD_LABEL], description: "why" });
+  assert.deepEqual(j.updates["ENTAPPS-950"], { [IDS.targetStart]: "2026-11-02", [IDS.targetEnd]: "2026-11-30", duedate: "2026-11-30" });
+  assert.equal(res.partial, undefined);
+  assert.equal(res.task?.isEpic, true);
+});
+
+test("project: tags once, puts the board label back if automation drops it, refuses bad forms", async () => {
+  const j = new FakeJira(); const s = svc(j);
+  const realGet = j.get.bind(j); let dropped = false;
+  j.get = async (k: string) => { const is = await realGet(k); if (k === "ENTAPPS-950" && !dropped) { dropped = true; is.fields.labels = ["keep-me"]; } return is; };
+  await s.createProject({ title: "[Legal] Already tagged", description: "", start: "", end: "" });
+  assert.equal(j.filed[0].summary, "[Legal] Already tagged");
+  assert.deepEqual(j.updates["ENTAPPS-950"], { labels: ["keep-me", BOARD_LABEL] });
+  for (const bad of [{ title: " " }, { title: "x", start: "2026-11-02" }, { title: "x", start: "2026-11-09", end: "2026-11-02" }, { title: "x", end: "soon" }])
+    await assert.rejects(s.createProject({ description: "", start: "", end: "", ...bad }), Refused);
+});
+
+test("create: a ticket in a project gets its Epic Link; an unknown project is refused", async () => {
+  const j = new FakeJira().add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false } }));
+  const s = svc(j);
+  await s.create("me@x", { title: "t", description: "", theme: "", epic: "E-1", priority: "", owner: "", start: "", end: "" });
+  assert.equal(j.updates["ENTAPPS-900"][IDS.epicLink], "E-1");
+  await assert.rejects(s.create("me@x", { title: "t", description: "", theme: "", epic: "NOPE-1", priority: "", owner: "", start: "", end: "" }), Refused);
 });
 
 test("plan: saves the end when the start isn't on the edit screen", async () => {

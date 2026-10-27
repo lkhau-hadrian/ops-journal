@@ -69,8 +69,17 @@ export interface CreateRequest {
   title: string;
   description: string;
   theme: string;
+  epic?: string; // the project (an epic's key) it goes in; '' or absent for none
   priority: '' | 'P1' | 'P2' | 'P3' | 'P4';
   owner: string;
+  start: string;
+  end: string;
+}
+
+/** A new project: a Jira epic, with an optional planned span. */
+export interface ProjectRequest {
+  title: string;
+  description: string;
   start: string;
   end: string;
 }

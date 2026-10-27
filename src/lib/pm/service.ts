@@ -4,9 +4,9 @@
 // create.go, comments.go and children.go (Hadrian-MTV/litt @ 19d4b1c). Jira is
 // the only store; nothing here is persisted. Server only.
 import { Client, JiraError, Unauthorized, customString, trackerJira, type Attachment, type Comment as JiraComment, type Issue, type RequestTypeFor, type User } from "./jira.ts";
-import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
+import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
 import { SOURCES, type SourceId } from "./sources.ts";
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, Task } from "./types.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Task } from "./types.ts";
 
 /**
  * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
@@ -60,6 +60,8 @@ const DEFAULT_REQUEST_TYPE: RequestTypeFor = { serviceDesk: "18", requestType: "
 export const BOARD_LABEL = "feature-req-entapps";
 /** Marks a sub-task as one of Legal's requirements rather than a build step. */
 const REQUIREMENT_LABEL = "requirement";
+/** ENTAPPS's Epic issue type: a project. */
+const EPIC_TYPE_ID = "10000";
 /** ENTAPPS's Sub-task issue type. */
 const SUBTASK_TYPE_ID = "10003";
 
@@ -92,6 +94,8 @@ export class Service {
   themes: ThemeSet = LEGAL_THEMES;
   /** Prefixed to a new ticket's title (e.g. "[People Ops] - "), so the board colours it and the JQL finds it. */
   titleTag = "";
+  /** Prefixed to a new project's summary, so the board's search (which matches "Legal") finds the epic. */
+  epicTag = "[Legal] ";
   ids: FieldIDs = DEFAULT_FIELD_IDS;
   rules: ProjectRule[] = DEFAULT_PROJECT_RULES;
   requestType = DEFAULT_REQUEST_TYPE;
@@ -356,6 +360,7 @@ export class Service {
     if (req.end && !isDate(req.end)) throw new Refused("create", "end must be YYYY-MM-DD");
     if (req.start && req.end && req.end < req.start) throw new Refused("create", "end is before start");
     if (req.start && !req.end) throw new Refused("create", "a start date needs an end date");
+    if (req.epic && !(await this.board()).epics.some((e) => e.key === req.epic)) throw new Refused("create", "unknown project");
 
     const tagged = this.titleTag && !title.toLowerCase().startsWith(this.titleTag.trim().split(" ")[0].toLowerCase()) ? this.titleTag + title : title;
     const key = await this.jira.createRequest(this.requestType, tagged, (req.description ?? "").trim(), reporter);
@@ -364,14 +369,8 @@ export class Service {
     const fields: Record<string, unknown> = { labels: this.themes.labelled ? [BOARD_LABEL, theme] : [BOARD_LABEL] };
     if (jiraPriority(req.priority)) fields.priority = { name: jiraPriority(req.priority) };
     if (req.owner) fields.assignee = { name: req.owner };
-    if (req.end) {
-      const editable = await this.jira.editableFields(key).catch(() => ({} as Record<string, boolean>));
-      if (req.start && editable[this.ids.targetStart]) fields[this.ids.targetStart] = req.start;
-      else if (req.start) partial.push("start date");
-      if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = req.end;
-      if (editable.duedate) fields.duedate = req.end;
-      if (!editable[this.ids.targetEnd] && !editable.duedate) partial.push("end date");
-    }
+    if (req.epic) fields[this.ids.epicLink] = req.epic;
+    partial.push(...(await this.datesInto(key, req.start, req.end, fields)));
     try { await this.jira.updateFields(key, fields); } catch {
       // Retry without the owner: an unknown username is the usual reason a whole edit is rejected.
       let failed = true;
@@ -380,7 +379,7 @@ export class Service {
         partial.push("owner");
         failed = !(await this.jira.updateFields(key, fields).then(() => true, () => false));
       }
-      if (failed) partial.push("label, theme, priority and dates");
+      if (failed) partial.push("label, theme, project, priority and dates");
     }
     // A Jira automation on new feature requests rewrites the labels a moment
     // after creation and drops the theme. Wait for it, then put the theme back.
@@ -392,6 +391,57 @@ export class Service {
     this.invalidate();
     const full = await this.jira.get(key, this.fields()).catch(() => null);
     if (full) res.task = fromIssue(full, res.url, this.ids, this.rules, this.now(), this.themes);
+    if (partial.length) res.partial = partial;
+    return res;
+  }
+
+  /** Adds a new issue's planned span to fields, as far as its edit screen allows; returns the dates it couldn't place. */
+  private async datesInto(key: string, start: string, end: string, fields: Record<string, unknown>): Promise<string[]> {
+    if (!end) return [];
+    const partial: string[] = [];
+    const editable = await this.jira.editableFields(key).catch(() => ({} as Record<string, boolean>));
+    if (start && editable[this.ids.targetStart]) fields[this.ids.targetStart] = start;
+    else if (start) partial.push("start date");
+    if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = end;
+    if (editable.duedate) fields.duedate = end;
+    if (!editable[this.ids.targetEnd] && !editable.duedate) partial.push("end date");
+    return partial;
+  }
+
+  /**
+   * Files a project: a Jira epic in ENTAPPS. Epic Name is the title; the summary is the
+   * title tagged for the department's board search ("[Legal] " here); the board label puts
+   * it on the Feature Req board. Its planned span, if given, is set like a new ticket's.
+   * Everything after the create is best effort and reported in partial.
+   */
+  async createProject(req: ProjectRequest): Promise<CreateResult> {
+    const title = (req.title ?? "").trim();
+    if (!title || title.length > 240) throw new Refused("create", "title is required (240 characters max)");
+    if (req.start && !isDate(req.start)) throw new Refused("create", "start must be YYYY-MM-DD");
+    if (req.end && !isDate(req.end)) throw new Refused("create", "end must be YYYY-MM-DD");
+    if (req.start && req.end && req.end < req.start) throw new Refused("create", "end is before start");
+    if (req.start && !req.end) throw new Refused("create", "a start date needs an end date");
+    const tag = this.epicTag.trim().split(" ")[0].toLowerCase();
+    const summary = this.epicTag && !title.toLowerCase().startsWith(tag) ? this.epicTag + title : title;
+    const fields: Record<string, unknown> = {
+      project: { key: "ENTAPPS" }, issuetype: { id: EPIC_TYPE_ID }, summary, [this.ids.epicName]: cleanTitle(title), labels: [BOARD_LABEL],
+    };
+    if ((req.description ?? "").trim()) fields.description = req.description.trim();
+    const key = await this.jira.createIssue(fields);
+    const res: CreateResult = { key, url: this.jira.browseURL(key) };
+    const dates: Record<string, unknown> = {};
+    const partial = await this.datesInto(key, req.start, req.end, dates);
+    if (Object.keys(dates).length) await this.jira.updateFields(key, dates).catch(() => partial.push("dates"));
+    // The automation that rewrites a new ticket's labels may touch an epic too; without the
+    // board label it would drop off the Gantt, so check once it has settled.
+    await new Promise((r) => setTimeout(r, this.settleMs));
+    const after = await this.jira.get(key, ["labels"]).catch(() => null);
+    if (after && !after.fields.labels.includes(BOARD_LABEL)) {
+      await this.jira.updateFields(key, { labels: [...after.fields.labels, BOARD_LABEL] }).catch(() => partial.push("board label"));
+    }
+    this.invalidate();
+    const full = await this.jira.get(key, this.fields()).catch(() => null);
+    if (full) res.task = this.task(full);
     if (partial.length) res.partial = partial;
     return res;
   }
@@ -574,6 +624,7 @@ export function service(id: SourceId = "legal"): Service | null {
       if (id === "people-ops") { s.jql = PEOPLE_OPS_JQL; s.themes = PEOPLE_OPS_THEMES; }
       if (id === "entapps") { s.jql = ENTAPPS_JQL; s.themes = ENTAPPS_THEMES; }
       s.titleTag = SOURCES[id].titleTag;
+      if (SOURCES[id].titleTag) s.epicTag = SOURCES[id].titleTag;
     }
     g.__pmServices.set(id, s);
   }

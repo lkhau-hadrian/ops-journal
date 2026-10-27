@@ -1,4 +1,4 @@
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, Task } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Task } from '@/lib/pm/types';
 
 // MC: one tracker page per source (legal, people-ops); the page picks which one this module talks to.
 let BASE = '/api/pm/legal';
@@ -39,6 +39,18 @@ export async function savePlan(key: string, start: string, end: string): Promise
 
 export async function createTask(req: CreateRequest): Promise<CreateResult> {
   const res = await fetch(`${BASE}/tasks`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+export async function createProject(req: ProjectRequest): Promise<CreateResult> {
+  const res = await fetch(`${BASE}/epics`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },

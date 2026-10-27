@@ -13,6 +13,8 @@ export type Source = {
   themed: boolean;
   /** The title tag a new ticket gets, so the Feature Req board colours it and this source's JQL finds it. */
   titleTag: string;
+  /** New project (a Jira epic) is offered on this board (ENTAPPS-327: Legal's). */
+  projects: boolean;
   copy: {
     product: string; eyebrow: string; blurb: string;
     newHeading: string; newBlurb: string; detailsHint: string;
@@ -22,7 +24,7 @@ export type Source = {
 
 export const SOURCES: Record<SourceId, Source> = {
   legal: {
-    id: "legal", project: "legal", themed: true, titleTag: "",
+    id: "legal", project: "legal", themed: true, titleTag: "", projects: true,
     copy: {
       product: "Legal Operations", eyebrow: "LEGAL ROADMAP", blurb: "Plan legal work, surface delivery risk, and keep every team aligned.",
       newHeading: "Add to the Legal roadmap", newBlurb: "Files an Enterprise Apps feature request in Jira under your name, so it shows here and on the Feature Req board.",
@@ -32,7 +34,7 @@ export const SOURCES: Record<SourceId, Source> = {
     },
   },
   "people-ops": {
-    id: "people-ops", project: "people ops", themed: false, titleTag: "[People Ops] - ",
+    id: "people-ops", project: "people ops", themed: false, titleTag: "[People Ops] - ", projects: false,
     copy: {
       product: "People Operations", eyebrow: "PEOPLE OPS ROADMAP", blurb: "Track People Ops work, surface delivery risk, and keep every team aligned.",
       newHeading: "Add to the People Ops roadmap", newBlurb: "Files an Enterprise Apps feature request in Jira under your name, tagged [People Ops], so it shows here and green on the Feature Req board.",
@@ -42,7 +44,7 @@ export const SOURCES: Record<SourceId, Source> = {
     },
   },
   entapps: {
-    id: "entapps", project: "entapps", themed: false, titleTag: "[EntApps] ",
+    id: "entapps", project: "entapps", themed: false, titleTag: "[EntApps] ", projects: false,
     copy: {
       product: "Enterprise Apps", eyebrow: "ENTAPPS ROADMAP", blurb: "Enterprise Apps' own platform work: the directory, MCP tools and shared infrastructure the other teams build on.",
       newHeading: "Add to the EntApps roadmap", newBlurb: "Files an Enterprise Apps feature request in Jira under your name, tagged [EntApps], so it shows here and on the Feature Req board.",

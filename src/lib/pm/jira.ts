@@ -251,6 +251,13 @@ export class Client {
     return out;
   }
 
+  /** Files an issue with the given fields (project, issuetype, summary, ...) and returns its key. */
+  async createIssue(fields: Record<string, unknown>): Promise<string> {
+    const out = await this.do<{ key?: string }>("POST", "/rest/api/2/issue", { fields });
+    if (!out?.key) throw new Error("jira created the issue but returned no key");
+    return out.key;
+  }
+
   async createSubtask(project: string, parent: string, typeID: string, summary: string, labels: string[], assignee: string): Promise<string> {
     const fields: Record<string, unknown> = { project: { key: project }, parent: { key: parent }, issuetype: { id: typeID }, summary };
     if (labels.length) fields.labels = labels;

@@ -147,8 +147,8 @@ export function categoryOf(key: string): Task["statusCategory"] {
 export const displayName = (u: User | null | undefined) => u?.displayName ?? "";
 
 /** Hadrian Jira's instance-specific custom fields. */
-export type FieldIDs = { targetStart: string; targetEnd: string; rank: string; epicLink: string };
-export const DEFAULT_FIELD_IDS: FieldIDs = { targetStart: "customfield_10109", targetEnd: "customfield_10110", rank: "customfield_10101", epicLink: "customfield_10102" };
+export type FieldIDs = { targetStart: string; targetEnd: string; rank: string; epicLink: string; epicName: string };
+export const DEFAULT_FIELD_IDS: FieldIDs = { targetStart: "customfield_10109", targetEnd: "customfield_10110", rank: "customfield_10101", epicLink: "customfield_10102", epicName: "customfield_10104" };
 
 // Date sources, shown in the UI so a reader knows which dates are real.
 export const SRC = {
