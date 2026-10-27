@@ -11,6 +11,11 @@ export type Parsed = { from: string; to: string; dir: Dir; kind: Kind; text: str
 export const YOU = "you", VP = "vp";
 export const dirId = (dept: string) => `dir:${dept}`;
 export const mgrId = (key: string) => `mgr:${key}`;
+/** A project under a director: `proj:<EPIC-KEY>` for a Jira epic, `proj:none:<dept>` for a
+ *  department's "No project". An epic's id is its key alone, the way `mgr:<KEY>` is a
+ *  ticket's, so a project manager agent can take that seat later (a segment with
+ *  role "project" and jira_key = the epic) with no change to the tree. */
+export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epic}` : `proj:none:${dept}`);
 export const agentId = (workerId: string) => `agent:${workerId}`;
 
 const DEPT_BY_NAME: Record<string, string> = { legal: "legal", "people ops": "people-ops", entapps: "entapps" };

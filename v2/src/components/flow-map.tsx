@@ -22,10 +22,11 @@ const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#0
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
+const FOLDED = "mc-v3-flow-folded";
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
@@ -61,6 +62,10 @@ export function FlowMap() {
   const [toast, setToast] = useState("");
   useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
   const [hideIdle, setHideIdle] = useState(false);
+  // Projects folded shut: their managers (and everything under them) leave the map.
+  const [folded, setFolded] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { return new Set(); } });
+  useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* storage blocked */ } }, [folded]);
+  const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
   const [ganttDept, setGanttDept] = useState<string>("legal");
   const [ask, setAsk] = useState(false);
@@ -91,11 +96,17 @@ export function FlowMap() {
 
   // ── seats on the plane ────────────────────────────────────────────────────
   const seats = useMemo(() => {
-    const all = flow?.seats ?? [];
+    const parentIn = new Map((flow?.seats ?? []).map((s) => [s.id, s.parent]));
+    const underFold = (id: string) => { let c = parentIn.get(id); while (c) { if (folded.has(c)) return true; c = parentIn.get(c); } return false; };
+    const all = (flow?.seats ?? []).filter((s) => !underFold(s.id));
     if (!hideIdle) return all;
     const spoke = new Set((flow?.messages ?? []).flatMap((m) => [m.from, m.to]));
-    return all.filter((s) => s.kind === "you" || s.kind === "vp" || s.kind === "director" || s.live || spoke.has(s.id));
-  }, [flow, hideIdle]);
+    // A project stays while anything under it is showing, so a live manager keeps its branch.
+    const shown = all.filter((s) => s.kind === "you" || s.kind === "vp" || s.kind === "director" || s.live || spoke.has(s.id));
+    const keep = new Set(shown.map((s) => s.id));
+    for (const s of shown) { let c = s.parent; while (c) { keep.add(c); c = parentIn.get(c) ?? null; } }
+    return all.filter((s) => keep.has(s.id));
+  }, [flow, hideIdle, folded]);
   const byId = useMemo(() => new Map(seats.map((s) => [s.id, s])), [seats]);
   const base = useMemo(() => layout(seats, sizeOf), [seats, sizeOf]);
   const pos = useCallback((id: string): Pt => moved[id] ?? base.get(id) ?? { x: 0, y: 0 }, [moved, base]);
@@ -299,10 +310,10 @@ export function FlowMap() {
               <div key={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
                 onPointerDown={(e) => down(e, s.id)}
-                onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
-                title={resized[s.id] ? "Double-click to snap back to its text" : undefined}>
+                onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { fold(s.id); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
+                title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its managers" : "Double-click to fold its managers away") : undefined}>
                 <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={!!resized[s.id]}>
-                  <Card s={s} />
+                  <Card s={s} folded={folded.has(s.id)} />
                 </Measured>
                 <span className="fm-grip" onPointerDown={(e) => sizeDown(e, s.id, s.kind)} aria-label="Resize" title="Drag to resize · double-click the card to snap back" />
               </div>
@@ -376,7 +387,9 @@ export function FlowMap() {
         {showWindows ? (
           <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
         ) : side === "gantt" ? (
-          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
+          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
+        ) : picked?.kind === "project" ? (
+          <ProjectPanel key={picked.id} s={picked} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }} />
         ) : picked ? (
           <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
         ) : side === "inbox" ? (
@@ -430,7 +443,8 @@ function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h:
 // stuck, what it's on. A manager leads with its ticket's title and shows its sub-tasks as a
 // strip of boxes (done, in progress, to do) and a due badge; an agent leads with the
 // sub-task it holds.
-function Card({ s }: { s: Seat }) {
+function Card({ s, folded }: { s: Seat; folded: boolean }) {
+  if (s.kind === "project" && s.project) return <ProjectCard s={s} folded={folded} />;
   const crew = s.kind === "worker" || s.kind === "reviewer" || s.kind === "session";
   const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
   const done = subs.filter((x) => x.status === "done").length;
@@ -465,6 +479,61 @@ function Card({ s }: { s: Seat }) {
       {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>
+  );
+}
+
+// A project (a Jira epic): its name, its dates, how many of its tickets are open, and the
+// worst of them. No state line: a project is a group, not an agent.
+function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
+  const p = s.project!;
+  const worst = [p.blocked && `${p.blocked} blocked`, p.late && `${p.late} late${p.lateDays ? ` · worst ${p.lateDays}d` : ""}`, p.waiting && `${p.waiting} waiting`].filter(Boolean).join(" · ") || (p.open ? "on time" : "");
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">{p.epic ? "Project" : "No project"}</span>
+        {folded && <span className="fm-c-fold">folded</span>}
+      </div>
+      <div className="fm-c-name wrap">{p.epic ? s.title : s.task}</div>
+      <div className="fm-c-key">
+        {p.epic && <>{p.epic} · </>}{p.planEnd ? `${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : p.epic ? "no end date" : ""}
+      </div>
+      <div className="fm-c-proj">
+        <b>{p.open} open</b>{worst && <span className={p.blocked ? "bad" : p.late ? "late" : p.waiting ? "wait" : undefined}>{worst}</span>}
+      </div>
+    </>
+  );
+}
+const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+// The side panel for a project: what it is, its managers (worst first), and the way to its group on the Gantt.
+function ProjectPanel({ s, byId, folded, onFold, onClose, onPick, onGantt }: { s: Seat; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void }) {
+  const p = s.project!;
+  const rank = (m: Seat) => (m.report?.health === "blocked" ? 0 : m.state === "waiting" ? 1 : (m.ticket?.lateDays ?? 0) > 0 ? 2 : (m.report?.blocked?.length ?? 0) > 0 ? 3 : m.live ? 4 : 5);
+  const mgrs = [...byId.values()].filter((m) => m.parent === s.id && m.kind === "manager").sort((a, b) => rank(a) - rank(b));
+  return (
+    <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
+      <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
+      <div className="fm-p-k">{p.epic ? "Project" : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
+      <h2>{p.epic ? s.title : "Tickets with no project"}</h2>
+      <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
+      <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
+      <div className="fm-p-acts">
+        <button type="button" className="fm-pri" onClick={onGantt}>On the Gantt →</button>
+        <button type="button" onClick={onFold}>{folded ? "Show its managers" : "Fold its managers away"}</button>
+        {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
+      </div>
+      {!folded && (
+        <ul className="fm-p-mgrs">
+          {mgrs.map((m) => (
+            <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
+              <b>{m.task}</b>
+              <span>{m.title} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
+            </button></li>
+          ))}
+          {!mgrs.length && <li className="quiet">No open tickets in it.</li>}
+        </ul>
+      )}
+    </div>
   );
 }
 

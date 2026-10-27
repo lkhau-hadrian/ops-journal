@@ -25,16 +25,18 @@ export function timing(r: GanttRow, today: string): string {
   return `Due ${fmt(r.end)} · ${d} days`;
 }
 
+// focusKey is a ticket key, or a project seat id (proj:…): a project lights up every row in it.
 export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: DeptGantt[]; dept: string; focusKey: string | null; onDept: (d: string) => void; onPick: (seat: string) => void }) {
   const g = gantts.find((x) => x.dept === dept) ?? gantts[0];
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (!list.current) return;
     // A department with no picked ticket starts at the top; a picked ticket is centred.
-    if (!focusKey || !list.current.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) { list.current.scrollTo({ top: 0 }); return; }
+    const sel = focusKey?.startsWith("proj:") ? `[data-project="${CSS.escape(focusKey)}"]` : focusKey ? `[data-key="${CSS.escape(focusKey)}"]` : null;
+    if (!sel || !list.current.querySelector(sel)) { list.current.scrollTo({ top: 0 }); return; }
     // Scroll the list itself (scrollIntoView would also nudge the page and the map's
     // sidebar, hiding the first rows under the header).
-    const el = list.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`);
+    const el = list.current.querySelector<HTMLElement>(sel);
     if (el) list.current.scrollTo({ top: Math.max(0, el.offsetTop - list.current.clientHeight / 2 + el.offsetHeight / 2), behavior: "smooth" });
   }, [focusKey, dept]);
   // The timeline: weeks across the window; today as a line. The bars share one scale, so
@@ -73,10 +75,10 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
       </div>
       <ol className="gt-rows" ref={list}>
         {g.rows.map((r, i) => {
-          const me = r.key === focusKey;
+          const me = r.key === focusKey || r.project === focusKey;
           const sep = i === open.length && done.length > 0;
           return (
-            <li key={r.key} data-key={r.key} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
+            <li key={r.key} data-key={r.key} data-project={r.project} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
               {sep && <div className="gt-sep">Finished in the last two weeks</div>}
               <div className="gt-name">
                 <b>{r.title}</b>

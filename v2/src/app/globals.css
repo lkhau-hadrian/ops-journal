@@ -656,6 +656,21 @@ main { min-height: calc(100vh - 56px); }
 .fm-card.k-you { border: 1.5px solid var(--ink); }
 .fm-card.k-director { border-top: 4px solid var(--c); }
 .fm-card.k-manager { border-left: 4px solid var(--c); }
+/* a project (Jira epic): a group between a director and its managers, not an agent */
+.fm-card.k-project { border-top: 2px solid var(--c); background: color-mix(in srgb, var(--c) 6%, var(--sheet)); }
+.fm-card.k-project.s-off { background: color-mix(in srgb, var(--c) 6%, var(--sheet)); }
+.k-project .fm-c-lvl { color: var(--c); }
+.fm-c-fold { font-size: 11px; color: var(--ink-3); }
+.fm-c-proj { display: flex; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.fm-c-proj .late { color: var(--late, #c0392b); font-weight: 700; }
+.fm-c-proj .bad { color: var(--late, #c0392b); font-weight: 700; }
+.fm-c-proj .wait { color: var(--ink-2); }
+.fm-p-mgrs { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--rule-soft); }
+.fm-p-mgrs li { border-bottom: 1px solid var(--rule-soft); }
+.fm-p-mgrs button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 0; background: none; border: 0; text-align: left; cursor: pointer; font: inherit; }
+.fm-p-mgrs button:hover b { color: var(--c); }
+.fm-p-mgrs b { font-size: 13px; font-weight: 600; color: var(--ink); }
+.fm-p-mgrs span { font-size: 12px; color: var(--ink-3); }
 .fm-card.k-worker, .fm-card.k-reviewer, .fm-card.k-session { border-radius: 10px; padding: 8px 10px; background: var(--sheet-2); }
 .fm-card.k-worker::before, .fm-card.k-reviewer::before, .fm-card.k-session::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); }
 .fm-card.k-session { border-style: dashed; }

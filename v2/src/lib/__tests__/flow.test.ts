@@ -2,7 +2,7 @@
 // travel, how a message routes along the tree, and the default org-chart layout.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseCrewLine, parseLeadRead, parseLeadTurn } from "../flow-parse.ts";
+import { parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
 import { layout, route } from "../flow-layout.ts";
 
 const names: Record<string, string> = { "Agent 1": "w_a", "Agent 2": "w_b" };
@@ -61,4 +61,115 @@ test("layout: you over the VP over each director, managers below their own direc
   assert.ok(y("you") < y("vp") && y("vp") < y("dir:legal") && y("dir:legal") < y("mgr:A") && y("mgr:A") < y("agent:1"));
   assert.equal(at.get("dir:legal")!.x < at.get("dir:people-ops")!.x, true);
   assert.equal(at.get("mgr:A")!.x, at.get("dir:legal")!.x); // a lone manager sits under its director
+});
+
+// ── the project level (Jira epics) between a director and its managers ──────
+import { blockedIn, projectsOf, treeParent, type ProjTicket } from "../flow-projects.ts";
+
+const tk = (key: string, dept: string, more: Partial<ProjTicket> = {}): ProjTicket =>
+  ({ key, title: key, url: `https://jira/${key}`, dept, epic: "", isEpic: false, rank: "", done: false, lateDays: 0, planStart: null, planEnd: null, ...more });
+const legal = [
+  tk("E-292", "legal", { isEpic: true, rank: "0|a", planStart: "2026-10-27", planEnd: "2026-11-22" }),
+  tk("E-313", "legal", { isEpic: true, rank: "0|b" }),
+  tk("A-221", "legal", { epic: "E-292", lateDays: 3 }),
+  tk("A-80", "legal", { epic: "E-292" }),
+  tk("A-317", "legal", { epic: "E-313" }),
+  tk("A-260", "legal"),
+];
+
+test("projects: a ticket with an epic hangs under that project, under its own director", () => {
+  const ps = projectsOf(legal, ["legal"]);
+  assert.deepEqual(ps.map((p) => p.id), ["proj:E-292", "proj:E-313", "proj:none:legal"]);
+  assert.equal(treeParent("legal", "E-292", ps), "proj:E-292");
+  const lit = ps[0].project;
+  assert.deepEqual([lit.open, lit.late, lit.lateDays, lit.planEnd], [2, 1, 3, "2026-11-22"]);
+});
+
+test("projects: a ticket with no epic, or an epic the board doesn't know, goes under No project", () => {
+  const ps = projectsOf(legal, ["legal"]);
+  assert.equal(treeParent("legal", "", ps), "proj:none:legal");
+  assert.equal(treeParent("legal", "E-999", ps), "proj:none:legal");
+  assert.equal(ps.find((p) => p.id === "proj:none:legal")!.project.open, 1);
+});
+
+test("projects: a department with no epics still draws, as one No project", () => {
+  const ps = projectsOf([tk("P-1", "people-ops"), tk("P-2", "people-ops")], ["people-ops"]);
+  assert.deepEqual(ps.map((p) => [p.id, p.project.open]), [["proj:none:people-ops", 2]]);
+});
+
+test("projects: another department's epic never shows under this director", () => {
+  const board = [...legal, tk("E-500", "people-ops", { isEpic: true }), tk("P-1", "people-ops", { epic: "E-500" })];
+  const ps = projectsOf(board, ["legal", "people-ops"]);
+  assert.ok(!ps.some((p) => p.dept === "legal" && p.project.epic === "E-500"));
+  assert.equal(ps.find((p) => p.id === "proj:E-500")!.dept, "people-ops"); // one seat per epic, under its own director
+  assert.equal(treeParent("legal", "E-500", ps), "proj:none:legal"); // a Legal ticket linked to it: No project here
+  assert.equal(treeParent("people-ops", "E-500", ps), "proj:E-500");
+});
+
+test("projects: an epic's seat is proj:<EPIC>, the shape a project manager agent's seat would take", () => {
+  assert.equal(projId("legal", "ENTAPPS-292"), "proj:ENTAPPS-292");
+  assert.equal(projId("legal", null), "proj:none:legal");
+});
+
+test("projects: a finished epic with nothing open drops out; one with open work stays", () => {
+  const board = [tk("E-1", "legal", { isEpic: true, done: true }), tk("E-2", "legal", { isEpic: true, done: true }), tk("A-1", "legal", { epic: "E-2" })];
+  assert.deepEqual(projectsOf(board, ["legal"]).map((p) => p.id), ["proj:E-2", "proj:none:legal"]);
+});
+
+test("the chain still runs director ↔ manager: a project is on the drawn path, not a hop of its own", () => {
+  // The tree the map draws puts the manager under its project...
+  const drawn: Record<string, string | null> = { you: null, vp: "you", "dir:legal": "vp", "proj:E-292": "dir:legal", "mgr:A-221": "proj:E-292" };
+  assert.deepEqual(route("mgr:A-221", "dir:legal", (id) => drawn[id] ?? null), ["mgr:A-221", "proj:E-292", "dir:legal"]);
+  // ...and the message itself stays between the manager and its director, both ends seats with agents.
+  const msg = parseLeadTurn("mgr:A-221", "dir:legal", "From the Legal director. Lannon said: go on 221")!;
+  assert.deepEqual([msg.from, msg.to], ["dir:legal", "mgr:A-221"]);
+});
+
+test("layout: a director with projects splits into a column per project, managers beneath their own", () => {
+  const seats = [
+    { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
+    { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" },
+    { id: "proj:E-292", kind: "project", parent: "dir:legal", dept: "legal" },
+    { id: "proj:none:legal", kind: "project", parent: "dir:legal", dept: "legal" },
+    { id: "mgr:A", kind: "manager", parent: "proj:E-292", dept: "legal" },
+    { id: "mgr:B", kind: "manager", parent: "proj:E-292", dept: "legal" },
+    { id: "mgr:C", kind: "manager", parent: "proj:none:legal", dept: "legal" },
+  ];
+  const at = layout(seats);
+  const p = (id: string) => at.get(id)!;
+  assert.ok(p("dir:legal").y < p("proj:E-292").y && p("proj:E-292").y < p("mgr:A").y);
+  assert.equal(p("proj:E-292").y, p("proj:none:legal").y); // projects share a row
+  assert.ok(p("proj:E-292").x < p("proj:none:legal").x); // side by side: wider, not longer
+  assert.equal(p("mgr:A").x, p("proj:E-292").x); // a short project stacks its managers in one column
+  assert.ok(p("mgr:A").y < p("mgr:B").y);
+  assert.equal(p("mgr:C").x, p("proj:none:legal").x);
+});
+
+test("projects: blocked and late count open tickets only, never done ones still on the map", () => {
+  // late: from the board, open tickets only (a done ticket's lateDays is 0, but guard the rule anyway)
+  const board = [tk("A-1", "legal", { lateDays: 2 }), tk("A-2", "legal", { done: true, lateDays: 5 }), tk("A-3", "legal", { done: true })];
+  const none = projectsOf(board, ["legal"]).find((p) => p.id === "proj:none:legal")!.project;
+  assert.deepEqual([none.open, none.late, none.lateDays], [1, 1, 2]);
+  // blocked: from managers' reports; the done tickets' managers spoke in the window, with old blocked reports
+  const blocked = { health: "blocked", blocked: [{ what: "x", on: "y" }] };
+  const seats = [
+    { kind: "manager", parent: "proj:none:legal", ticket: { done: false }, report: blocked },
+    { kind: "manager", parent: "proj:none:legal", ticket: { done: true }, report: blocked },
+    { kind: "manager", parent: "proj:none:legal", ticket: { done: true }, report: { health: "at-risk", blocked: [{ what: "x", on: "y" }] } },
+    { kind: "manager", parent: "proj:none:legal", report: blocked }, // a manager with no ticket on the board: not counted
+    { kind: "manager", parent: "proj:E-1", ticket: { done: false }, report: blocked }, // another project
+  ];
+  // only the open ticket counts, and it's blocked; the done ones' old reports are ignored
+  assert.deepEqual(blockedIn("proj:none:legal", seats), { blocked: 1, waiting: 0 });
+});
+
+test("projects: a blocked list on an on-track or at-risk ticket is waiting, not blocked", () => {
+  const item = [{ what: "Christen's comments", on: "Christen" }];
+  const seats = [
+    { kind: "manager", parent: "proj:E-1", ticket: { done: false }, report: { health: "on-track", blocked: item } },
+    { kind: "manager", parent: "proj:E-1", ticket: { done: false }, report: { health: "at-risk", blocked: item } },
+    { kind: "manager", parent: "proj:E-1", ticket: { done: false }, report: { health: "blocked", blocked: item } },
+    { kind: "manager", parent: "proj:E-1", ticket: { done: false }, report: { health: "at-risk", blocked: [] } },
+  ];
+  assert.deepEqual(blockedIn("proj:E-1", seats), { blocked: 1, waiting: 2 });
 });

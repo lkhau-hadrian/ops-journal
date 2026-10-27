@@ -19,11 +19,12 @@ import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { DEPTS } from "./depts";
+import { blockedIn, projectsOf, treeParent } from "./flow-projects";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, type Dir, type Kind, type Parsed } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "manager" | "worker" | "reviewer" | "session";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "worker" | "reviewer" | "session";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -45,12 +46,15 @@ export type Seat = {
   workerState?: Worker["state"];
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
+  project?: Project; // a project seat: its epic and what's under it
 };
+export type { Project } from "./flow-projects";
+import type { Project } from "./flow-projects";
 /** A ticket as the Gantt knows it: status, the dates that place its bar, and how late it is. */
 export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string;
   planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
 /** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
-export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; subtasks: { done: number; total: number } };
+export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
 export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[] };
@@ -123,7 +127,9 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
 }
 
 // ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
-type BoardTicket = Ticket & { dept: string; owner: string };
+// `epic` is the same Epic Link the Gantt groups by, so the tree and the Gantt can't disagree.
+// `isEpic` marks the epics themselves: they become project seats, not managers.
+type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string };
 const DAY = 86_400_000;
 const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
 export async function boards(at = Date.now()): Promise<BoardTicket[]> {
@@ -131,10 +137,12 @@ export async function boards(at = Date.now()): Promise<BoardTicket[]> {
   const today = dayOf(new Date(at).toISOString());
   await Promise.all(DEPTS.filter((d) => d.source).map(async (d) => {
     const b = await service(d.source!)?.board().catch(() => null);
-    for (const t of b?.tasks ?? []) {
+    // The epics fetched by key (off the board's own search) are projects too.
+    const extra = (b?.epics ?? []).filter((e) => !(b?.tasks ?? []).some((t) => t.key === e.key));
+    for (const t of [...(b?.tasks ?? []), ...extra]) {
       const done = t.statusCategory === "done";
       const end = t.planEnd || t.end || null;
-      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme,
+      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "",
         planStart: t.planStart || null, planEnd: t.planEnd || null, actualStart: t.actualStart || null, actualEnd: t.actualEnd || null,
         lateDays: done || !end ? 0 : Math.max(0, Math.round((today - dayOf(end)) / DAY)), scheduled: !!t.scheduled });
     }
@@ -155,16 +163,16 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
 /** A department's Gantt for the side panel: every open ticket (and what finished in the
  *  last two weeks), in due-date order, with its bar, owner, lateness and sub-task count.
  *  The window runs from a week before the earliest bar to a week after the latest. */
-export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now()): DeptGantt {
+export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
   const recent = new Date(at - 14 * DAY).toISOString().slice(0, 10);
   const rows: GanttRow[] = [];
   for (const t of board) {
-    if (t.dept !== dept) continue;
+    if (t.dept !== dept || t.isEpic) continue;
     if (t.done && (t.actualEnd ?? "") < recent) continue;
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
-    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
+    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
   }
   // Open first, soonest due first; then undated; then recently done.
   rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.end ?? "9").localeCompare(y.end ?? "9") || (x.start ?? "9").localeCompare(y.start ?? "9"));
@@ -289,24 +297,37 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   fill(VP, "vp", YOU, null, "VP", vpR?.headline ?? "Sees every department.", vpR);
   for (const d of DEPTS.filter((x) => x.source)) {
     const r = readReport("director", d.id);
-    fill(dirId(d.id), "director", VP, d.id, `${d.name} director`, r?.headline ?? `${board.filter((t) => t.dept === d.id && !t.done).length} open tickets.`, r);
+    fill(dirId(d.id), "director", VP, d.id, `${d.name} director`, r?.headline ?? `${board.filter((t) => t.dept === d.id && !t.done && !t.isEpic).length} open tickets.`, r);
+  }
+
+  // Projects: one seat per epic a department's board knows, plus its "No project". A project
+  // is a group, not an agent: no session, chat or report. Messages still go director ↔
+  // manager (parentOf above); the tree only draws them through the project.
+  const projects = projectsOf(board, DEPTS.filter((d) => d.source).map((d) => d.id));
+  for (const p of projects) {
+    // Through fill(), like every other seat: no agent sits here yet, so it reads "off" with no
+    // chat, but a project manager agent (segment role "project") would light it up as is.
+    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, null, { project: p.project });
   }
 
   // Managers: every open ticket on a board (with or without a manager), plus any ticket
-  // whose manager is running or spoke in the window.
+  // whose manager is running or spoke in the window. Epics are projects, not managers.
   const spoke = new Set(raws.flatMap((m) => [m.from, m.to]));
   const keys = new Set<string>([
-    ...board.filter((t) => !t.done).map((t) => t.key),
+    ...board.filter((t) => !t.done && !t.isEpic).map((t) => t.key),
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
-  ]);
+  ].filter((k) => !onBoard.get(k)?.isEpic));
   const subs = await subtasksOf([...keys]);
   for (const key of keys) {
     const t = onBoard.get(key);
     const r = readReport("manager", key);
     const dept = t?.dept ?? deptOf.get(key) ?? null;
-    fill(mgrId(key), "manager", dept ? dirId(dept) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
+    fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
       { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
   }
+  // A project's worst state: how many of its open tickets are blocked, and how many are
+  // waiting on something (late is counted from the board in projectsOf, open tickets only too).
+  for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
   const subOf = (key: string) => { for (const l of subs.values()) for (const x of l) if (x.key === key) return { key: x.key, title: x.title, status: x.status }; return null; };
 
   // Agents: running, still holding work, or spoke in the window.
@@ -339,7 +360,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     .filter((m) => { const k = `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 80)}`; return once.has(k) ? false : (once.add(k), true); })
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
-  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at));
+  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
   return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts };
 }
 
