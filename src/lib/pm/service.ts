@@ -154,23 +154,28 @@ export class Service {
     const rank = new Map(this.themes.themes.map((th, i) => [th.id, i]));
     // Stable sort: theme order, then Jira's rank (the order people set by dragging), then start date.
     tasks.sort((a, c) => (rank.get(a.theme)! - rank.get(c.theme)!) || (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : a.start < c.start ? -1 : a.start > c.start ? 1 : 0));
+    // A board missing an off-board project would show its tickets under No project, and a
+    // drop there would clear their real Epic Link. So it's the stale copy or nothing.
+    let epics: Task[];
+    try { epics = await this.epicsOf(tasks); } catch (err) {
+      if (!this.last) throw err;
+      return { ...this.last, stale: true, error: userError(err) };
+    }
     const b: Board = {
-      tasks, themes: [...this.themes.themes], epics: await this.epicsOf(tasks), projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
+      tasks, themes: [...this.themes.themes], epics, projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
       canPlan: await this.planFields(tasks), canCreate: true, people: peopleOf(issues),
     };
     this.last = b;
     return b;
   }
 
-  /** Every epic the board's tickets link to, plus the ones on the board, in rank order. */
+  /** Every epic the board's tickets link to, plus the ones on the board, in rank order
+   *  (unranked last). Failing to fetch the ones off the board throws, never a shorter list. */
   private async epicsOf(tasks: Task[]): Promise<Task[]> {
     const have = tasks.filter((t) => t.isEpic);
     const missing = [...new Set(tasks.map((t) => t.epic).filter((k) => k && !have.some((e) => e.key === k)))];
-    let extra: Task[] = [];
-    if (missing.length) {
-      try { extra = (await this.jira.search(`key in (${missing.join(", ")})`, this.fields())).map((is) => this.task(is)); } catch { /* the groups still draw; those tickets fall under no project */ }
-    }
-    return [...have, ...extra].sort((a, c) => (a.rank < c.rank ? -1 : a.rank > c.rank ? 1 : 0));
+    const extra = missing.length ? (await this.jira.search(`key in (${missing.join(", ")})`, this.fields())).map((is) => this.task(is)) : [];
+    return [...have, ...extra].sort((a, c) => (!a.rank || !c.rank ? (a.rank ? -1 : c.rank ? 1 : 0) : a.rank < c.rank ? -1 : a.rank > c.rank ? 1 : 0));
   }
 
   /** Which planned dates the timeline may change. ENTAPPS tickets share one edit screen, so one open ticket answers for all. */

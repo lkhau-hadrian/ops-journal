@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, type Source, type SourceId } from '@/lib/pm/sources';
 import { addChild, addComment, useSource, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
-import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
+import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
 import type { Board, Child, Comment, CreateRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
@@ -443,7 +443,7 @@ function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed
   const [hideDone, setHideDone] = useState(false);
   // Rows grouped by project (Jira epic) when the board has any, else by theme. Your pick is kept.
   const [groupPick, setGroupPick] = useState<GroupChoice | null>(loadGroup);
-  const by: GroupChoice = groupPick ?? (epics.length ? 'epic' : 'theme');
+  const by: GroupChoice = groupingFor(groupPick, epics);
   const pickGroup = (g: GroupChoice) => { setGroupPick(g); saveGroup(g); };
   // Moving a ticket between themes: pointer-driven so a drop anywhere inside a
   // group counts, with a line showing where it will land.
@@ -527,9 +527,9 @@ function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed
   const shown = useMemo(() => tasks.filter((t) => onTimeline(t, range) && !(hideDone && t.statusCategory === 'done')), [tasks, range, hideDone]);
   // One shape for both groupings: a header (a theme, or a project with its own dates) and its rows.
   const groups = useMemo(() => by === 'epic'
-    ? groupByEpic(shown.filter((t) => !t.isEpic), epics.filter((e) => !(hideDone && e.statusCategory === 'done'))).map((g, i) => ({ id: g.epic?.key ?? '', number: g.epic ? i + 1 : 0, name: g.epic?.title ?? 'No project', summary: g.epic ? '' : 'Tickets with no epic in Jira. Drag one onto a project to put it there.', epic: g.epic, tasks: g.tasks, done: g.done }))
+    ? groupByEpic(shown.filter((t) => !t.isEpic), epics).map((g, i) => ({ id: g.epic?.key ?? '', number: g.epic ? i + 1 : 0, name: g.epic?.title ?? 'No project', summary: g.epic ? '' : 'Tickets with no epic in Jira. Drag one onto a project to put it there.', epic: g.epic, tasks: g.tasks, done: g.done }))
     : groupByTheme(shown, themes).map((g) => ({ id: g.theme.id, number: g.number, name: g.theme.name, summary: g.theme.summary, epic: null as Task | null, tasks: g.tasks, done: g.done })),
-  [by, shown, themes, epics, hideDone]);
+  [by, shown, themes, epics]);
   const minCol = scale === 'day' ? 30 : 72;
   const cols = { gridTemplateColumns: `repeat(${range.cols.length}, minmax(${minCol}px, 1fr))` };
   // The now line marks the end of today, so a bar ending today sits fully to its left.

@@ -163,19 +163,33 @@ export interface EpicGroup {
   done: number;
 }
 
+/** Jira's lexorank order, with unranked work after every ranked ticket. */
+export function byRank(a: { rank: string }, c: { rank: string }): number {
+  if (!a.rank || !c.rank) return a.rank ? -1 : c.rank ? 1 : 0;
+  return a.rank < c.rank ? -1 : a.rank > c.rank ? 1 : 0;
+}
+
+/** Projects need epics: with none on the board the rows group by theme, whatever was picked. */
+export function groupingFor(pick: 'epic' | 'theme' | null, epics: Task[]): 'epic' | 'theme' {
+  return epics.length ? pick ?? 'epic' : 'theme';
+}
+
 /** One group per project (Jira epic) in rank order, its tickets in rank order, then the
- *  tickets in no project. Epics themselves head their group rather than sit in it. */
+ *  tickets in no project. Epics themselves head their group rather than sit in it. Pass
+ *  every epic: a finished project keeps its header while it has a ticket showing, and
+ *  drops out only once it's empty. "No project" stays, empty or not, as somewhere to drop
+ *  a ticket out of its project. */
 export function groupByEpic(tasks: Task[], epics: Task[]): EpicGroup[] {
   const groups: EpicGroup[] = [...epics.map((epic) => ({ epic, tasks: [] as Task[], done: 0 })), { epic: null, tasks: [], done: 0 }];
   const byKey = new Map(groups.map((g) => [g.epic?.key ?? '', g]));
-  const byRank = [...tasks].sort((a, c) => (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : 0));
-  for (const t of byRank) {
+  const ranked = [...tasks].sort(byRank);
+  for (const t of ranked) {
     if (t.isEpic) continue;
     const g = byKey.get(t.epic) ?? byKey.get('')!;
     g.tasks.push(t);
     if (t.statusCategory === 'done') g.done++;
   }
-  return groups.filter((g) => g.tasks.length > 0 || (g.epic && g.epic.statusCategory !== 'done'));
+  return groups.filter((g) => g.tasks.length > 0 || (g.epic ? g.epic.statusCategory !== 'done' : epics.length > 0));
 }
 
 /** "12 Oct", matching the workstreams map. */

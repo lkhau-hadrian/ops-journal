@@ -112,6 +112,27 @@ test("board: projects are the epics tickets link to, on the board or fetched by 
   assert.deepEqual(b.tasks.map((t) => [t.key, t.epic]).sort(), [["A-1", "E-1"], ["A-2", "E-2"], ["A-3", ""], ["E-1", ""]]);
 });
 
+test("board: without its off-board epics it fails or serves the last full copy stale, never a partial board", async () => {
+  const j = new FakeJira()
+    .add(mk("E-2", "new", { issuetype: { name: "Epic", subtask: false } }), false)
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-2" }));
+  const realSearch = j.search.bind(j); let fail = true;
+  j.search = async (jql: string) => { if (fail && jql.startsWith("key in (")) throw new Error("HTTP 503"); return realSearch(jql); };
+  let now = today; const s = svc(j); s.now = () => now;
+  await assert.rejects(s.board());
+  fail = false;
+  assert.deepEqual((await s.board()).epics.map((e) => e.key), ["E-2"]);
+  now += 60_000; fail = true;
+  const b = await s.board();
+  assert.deepEqual([b.stale, b.epics.map((e) => e.key)], [true, ["E-2"]]);
+});
+
+test("board: epics in rank order, unranked last", async () => {
+  const ep = (k: string, rank?: string) => mk(k, "new", { issuetype: { name: "Epic", subtask: false }, ...(rank ? { [IDS.rank]: rank } : {}) });
+  const j = new FakeJira().add(ep("E-1")).add(ep("E-2", "0|b")).add(ep("E-3", "0|a")).add(ep("E-4"));
+  assert.deepEqual((await svc(j).board()).epics.map((e) => e.key), ["E-3", "E-2", "E-1", "E-4"]);
+});
+
 test("epic: sets the Epic Link and ranks; out of a project clears it; refuses what isn't ours", async () => {
   const j = new FakeJira()
     .add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false } }))
