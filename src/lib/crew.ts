@@ -8,6 +8,7 @@
 // you merge (or stop it). Every step is a line in the log; nothing happens off the log.
 import fs from "node:fs";
 import path from "node:path";
+import type { Loop } from "./build-loop.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
 export type Role = "worker" | "reviewer";
@@ -52,7 +53,9 @@ export type LogLine = { ts: string; text: string; subtask?: string; worker?: str
 // that couldn't be typed into its window when they were asked; the heartbeat delivers them.
 // following: Lannon's own sessions the manager passed an answer to; the heartbeat brings their
 // new replies to the manager, so it can tell him when one needs him.
-export type Crew = { key: string; workers: Worker[]; log: LogLine[]; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
+// loop: the two-seat build loop (see loop.ts), once the ticket has one; before that the
+// workers above are read as its history.
+export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
 
 const DIR = path.join(OPS_HOME, "crew");
 const file = (key: string) => path.join(DIR, `${key}.json`);
