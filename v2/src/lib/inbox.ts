@@ -20,6 +20,7 @@ export type Action =
   | { do: "tell"; label: string; agent: string }             // answer the agent in words
   | { do: "talk"; label: string; ticketId: string; segmentId: string } // open its chat
   | { do: "resume"; label: string; ticketId: string; segmentId: string } // reopen a closed window
+  | { do: "answer-prompt"; label: string; ticketId: string; segmentId: string } // press the keys a startup prompt wants
   | { do: "report"; label: string; url: string }
   | { do: "jira"; label: string; url: string };
 
@@ -81,8 +82,8 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     const who = a.name;
     const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : null;
     const ticket = key ? titleOf(key) : null;
-    if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.lastSaid, since: a.lastAt ?? a.started,
-      actions: [{ do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
+    if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.prompt ? "Its window is stopped at a startup question and hasn't started yet." : a.lastSaid, since: a.lastAt ?? a.started,
+      actions: [...(a.prompt?.answer ? [{ do: "answer-prompt", label: "Answer the prompt", ticketId: a.ticketId, segmentId: a.id } as Action] : []), { do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
     else if (a.ask && !(a.kind === "vp" && /^(status|needs you|i filed)/i.test(a.ask))) items.push({ id: `a:${a.id}`, rank: 15, kind: "question", who, seat, key, ticket, subtask: null, dept, title: `${who} is asking you`, detail: a.ask, since: a.lastAt ?? a.started,
       actions: [{ do: "talk", label: "Answer in its chat", ticketId: a.ticketId, segmentId: a.id }] });
   }

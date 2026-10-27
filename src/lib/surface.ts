@@ -155,6 +155,26 @@ export function typeIntoWezPane(surface: string, text: string): "sent" | "closed
   return "sent";
 }
 
+// The last lines on a WezTerm pane's screen, for telling a Claude that is waiting at a
+// startup prompt (the workspace trust question, a login) from one that is working.
+export function paneScreen(surface: string, lines = 40): string | null {
+  const panes = wezPanes();
+  if (!panes) return null;
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return null;
+  try { return execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", String(p.pane), "--start-line", String(-lines)], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }); }
+  catch { return null; }
+}
+
+/** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. */
+export function promptOn(screen: string | null): { prompt: string; answer: string } | null {
+  if (!screen) return null;
+  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\r" }; // Down to "Yes", Enter
+  if (/Please run \/login|Select login method|Sign in to Claude/i.test(screen) && !/❯\s*$/m.test(screen.trimEnd())) return { prompt: "Needs a login", answer: "" };
+  if (/Do you want to proceed\?[\s\S]*❯\s*1\. Yes/.test(screen)) return { prompt: "Waiting for a permission answer", answer: "" };
+  return null;
+}
+
 // Press Escape in a WezTerm pane: Claude Code stops what it's doing and waits, keeping the
 // conversation, as if you'd pressed Esc in the terminal.
 export function interruptWezPane(surface: string): "sent" | "closed" | "no-wezterm" {

@@ -36,6 +36,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       if (a.do === "talk") onTalk(it.who, a.ticketId, a.segmentId);
       else if (a.do === "report" || a.do === "jira") setReport(a.url);
       else if (a.do === "resume") { await post("/api/resume", { ticket: a.ticketId, segment: a.segmentId }); onToast(`Reopening ${it.who}`); }
+      else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
       else if (a.do === "tell") {
         if (open !== it.id) { setOpen(it.id); setText(""); setBusy(""); return; }
@@ -85,7 +86,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className="ib-detail">{it.detail}</p>}
               {it.actions.length > 0 && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (

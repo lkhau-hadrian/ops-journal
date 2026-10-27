@@ -33,7 +33,8 @@ export type Seat = {
   task: string; // what it's on, in words
   live: boolean;
   state: "working" | "waiting" | "idle" | "off";
-  stuck: string | null; // why it can't go on by itself ("Logged out", "Echo loop")
+  stuck: string | null; // why it can't go on by itself ("Logged out", "Echo loop", "Waiting at the trust-this-folder question")
+  canAnswer?: boolean; // the stuck prompt can be answered from the app
   ask: string | null; // the question it ended on, when waiting
   doing: string;
   lastSaid: string;
@@ -280,7 +281,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const fill = (id: string, kind: SeatKind, parent: string | null, dept: string | null, title: string, task: string, report: Report | null, extra: Partial<Seat> = {}) => {
     const a = liveOf(id);
     const win = (segsOf.get(id) ?? []).find(({ g }) => g.ended_at === null && g.surface_id)?.g.surface_id ?? null;
-    return add({ id, kind, parent, dept, title, task, live: !!a?.live, state: stateOf(a), stuck: a?.live ? a.stuck : null, ask: a?.live ? a.ask : null, doing: a?.live ? a.doing : "", lastSaid: a?.lastSaid ?? "", report: brief(report), chat: chatOf(id, a), window: a?.live ? win : null, ...extra });
+    return add({ id, kind, parent, dept, title, task, live: !!a?.live, state: stateOf(a), stuck: a?.live ? a.stuck : null, canAnswer: !!(a?.live && a.prompt?.answer), ask: a?.live ? a.ask : null, doing: a?.live ? a.doing : "", lastSaid: a?.lastSaid ?? "", report: brief(report), chat: chatOf(id, a), window: a?.live ? win : null, ...extra });
   };
   const vpR = readReport("vp", "all");
   fill(YOU, "you", null, null, "You", "Every seat below reports up to you.", null);

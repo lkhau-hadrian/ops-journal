@@ -2,7 +2,8 @@ import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { getTicket, logEvent, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
 import { expireVanished } from "@/lib/segment";
-import { focusWezPane, interruptWezPane, isWezSurface, typeIntoWezPane } from "@/lib/surface";
+import { focusWezPane, interruptWezPane, isWezSurface, paneScreen, promptOn, typeIntoWezPane } from "@/lib/surface";
+import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "@/lib/harvest";
 export const dynamic = "force-dynamic";
 
@@ -55,9 +56,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   const t = getTicket(ticket);
   const s = t?.segments.find((x) => x.id === segment);
   if (!t || !s) return NextResponse.json({ error: "no such session" }, { status: 404 });
-  const b = (await req.json().catch(() => null)) as { text?: string; focus?: boolean; interrupt?: boolean } | null;
+  const b = (await req.json().catch(() => null)) as { text?: string; focus?: boolean; interrupt?: boolean; answerPrompt?: boolean } | null;
   const win = liveWindow(t.segments, s);
   if (!win) return NextResponse.json({ error: "this session isn't open in a window. Continue the conversation to reopen it, then send." }, { status: 409 });
+  // { answerPrompt: true } → the window is stopped at a startup prompt (the trust question):
+  // press the keys that answer it, as you would in the terminal. Refused if no prompt is up.
+  if (b?.answerPrompt) {
+    const p = promptOn(paneScreen(win));
+    if (!p) return NextResponse.json({ error: "it isn't at a prompt right now" }, { status: 409 });
+    if (!p.answer) return NextResponse.json({ error: `${p.prompt}: this one needs you in the terminal` }, { status: 409 });
+    const pane = win.split(":")[1];
+    for (const key of p.answer.split("\r").filter(Boolean)) execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", key], { timeout: 4000, stdio: "ignore" });
+    if (p.answer.endsWith("\r")) { await new Promise((f) => setTimeout(f, 300)); execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", "\r"], { timeout: 4000, stdio: "ignore" }); }
+    logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, prompt: p.prompt, answered: true } });
+    return NextResponse.json({ ok: true, answered: p.prompt });
+  }
   if (b?.interrupt) {
     const r = interruptWezPane(win);
     logEvent({ ts: now(), type: "session.interrupt", ticket_id: t.id, data: { segment_id: segment, window: win } });

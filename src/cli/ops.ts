@@ -386,6 +386,17 @@ function currentSessionRole(): string | null {
   return process.env.OPS_ROLE || null;
 }
 
+/**
+ * Where a lead (VP, director) or a manager opens: this repo's checkout, which Claude already
+ * trusts, not $HOME. Started in $HOME, Claude stopped at "Is this a project you trust?" and
+ * waited for a keypress nobody gave; the app saw no live session and opened another window
+ * each time (three frozen EntApps directors, 2026-10-26). The brief is passed on the command
+ * line, so the folder only has to be one Claude will run in.
+ */
+function leadHome(): string {
+  return path.resolve(import.meta.dirname, "../..");
+}
+
 /** The office ticket a director or the VP lives on; made the first time it's needed. */
 function officeTicket(level: "director" | "vp", scope: string): Ticket {
   const alias = level === "vp" ? "chain:vp" : `chain:director:${scope}`;
@@ -636,7 +647,7 @@ const cmds: Record<string, (a: Args) => void> = {
     // ticket's last worktree. A session started from the app never lands in the wrong repo
     // just because an earlier session ran somewhere else.
     const projRepo = t.project_id ? repoOf(t.project_id) : null;
-    const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? process.env.HOME!;
+    const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? leadHome(); // never $HOME: Claude stops at the trust question there
     const key = viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     const asManager = a.manager === true;
     if (asManager && !key) die("the manager works on a Jira ticket: ops launch <JIRA-KEY> --manager");
@@ -710,7 +721,7 @@ const cmds: Record<string, (a: Args) => void> = {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, chainBrief(level, scope!));
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, brief_file: file });
-    const home = process.env.HOME!;
+    const home = leadHome();
     const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
     const title = level === "vp" ? "VP" : `Director · ${DEPT_NAMES[scope!].name}`;
     const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
@@ -1136,7 +1147,9 @@ const cmds: Record<string, (a: Args) => void> = {
       focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       return out({ ok: true, ticket_id: t.id, focused: run.surface_id, already_open: true });
     }
-    const home = g.cwd && fs.existsSync(g.cwd) ? g.cwd : process.env.HOME!;
+    // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
+    // trusted checkout (see leadHome), so it never stops at the trust question again.
+    const home = g.cwd && fs.existsSync(g.cwd) && g.cwd !== process.env.HOME ? g.cwd : leadHome();
     const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const jkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     const gsub = subtaskOf(g, jkey);

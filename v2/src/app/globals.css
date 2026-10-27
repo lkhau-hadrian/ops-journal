@@ -705,6 +705,8 @@ main { min-height: calc(100vh - 56px); }
 .fm-lg.up { background: var(--sheet); }
 .fm-err { position: absolute; left: 50%; top: 54px; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 6px 12px; border-radius: 8px; font-size: 13px; }
 
+.fm-chat { flex: none; position: relative; width: min(520px, 40vw); min-height: 0; }
+.fm-chat .cvs { width: 100%; z-index: 1; box-shadow: none; }
 .fm-side { flex: none; width: 380px; display: flex; flex-direction: column; min-height: 0; background: var(--sheet); border-left: 1px solid var(--rule); }
 .fm-side-h { padding: 16px 18px 10px; border-bottom: 1px solid var(--rule-soft); }
 .fm-side-h h2 { font: 700 15px var(--f-display); }
@@ -737,6 +739,7 @@ main { min-height: calc(100vh - 56px); }
 @media (max-width: 900px) {
   .fm { flex-direction: column; }
   .fm-side { width: 100%; height: 42vh; border-left: 0; border-top: 1px solid var(--rule); }
+  .fm-chat { width: 100%; height: 60vh; }
   .fm-legend { display: none; }
 }
 

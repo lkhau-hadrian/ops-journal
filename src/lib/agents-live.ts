@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
-import { wezPanes, isWezSurface } from "./surface.ts";
+import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type AgentKind = "vp" | "director" | "manager" | "worker" | "reviewer";
@@ -23,7 +23,8 @@ export type LiveAgent = {
   live: boolean; // its window is open
   busy: boolean; // wrote to its transcript in the last 90s
   state: "working" | "waiting" | "idle" | "closed"; // waiting = it ended its turn on a real question for you
-  stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error"
+  stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error", "Waiting at the trust-this-folder question"
+  prompt?: { prompt: string; answer: string } | null; // a startup prompt its window is stopped at, with the keys that answer it
   ask: string | null; // the question it ended on, when it's waiting
   doing: string; // one line: what it's doing right now
   lastSaid: string; // its last words, a line
@@ -169,7 +170,11 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     // Ended its turn, but on what? Only a real question for Lannon counts as waiting; a
     // report filed, an echo or a status line is just idle. Stuck beats both.
     const ask = tail?.waiting ? askIn(tail.lastText) : null;
-    const stuck = !live ? null : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
+    // A live window with no transcript yet, or none for minutes, may be stopped at a prompt
+    // (the trust question, a login): read its screen rather than call it "starting up".
+    const quiet = live && (!tail?.lastAt || at - Date.parse(tail.lastAt) > 3 * 60_000);
+    const prompt = quiet && !tail?.waiting ? promptOn(paneScreen(g.surface_id!)) : null;
+    const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
     const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "manager" ? `${key} manager` : ag!.w.name;
     out.push({
@@ -178,7 +183,7 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
       parent: kind === "worker" || kind === "reviewer" ? key : null,
       live, busy,
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
-      stuck, ask,
+      stuck, ask, prompt,
       doing: !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
       lastSaid: tail?.lastSaid ?? "", lastAt: tail?.lastAt ?? null, started: from,
       metrics: { ...(tail?.m ?? { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 }), minutes: Math.round(((live ? at : Date.parse(g.ended_at ?? from)) - Date.parse(from)) / 60_000) },

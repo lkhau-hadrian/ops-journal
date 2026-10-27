@@ -5,7 +5,7 @@
 // its wire as a pulse: down the chain for an ask, an order or a hand-off, up for a report,
 // an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
 // back at speed so you can watch a status request fan out and the reports come back.
-// Click a card for what it's on and its last messages; Talk opens its chat beside the map.
+// Click a card for what it's on and its last messages; its chat opens beside the map.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
@@ -70,6 +70,12 @@ export function FlowMap() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const showWindows = side === "windows";
+  // Picking a card opens its chat beside the side panel; picking nothing closes it.
+  const pick = (id: string | null) => {
+    setSel(id);
+    const s = id ? flow?.seats.find((x) => x.id === id) : null;
+    setChat(s?.chat && s.kind !== "you" ? { title: s.title, kind: s.kind, task: s.task, chat: s.chat } : null);
+  };
 
   const since = useMemo(() => new Date(Date.now() - RANGES.find((r) => r.id === range)!.ms).toISOString(), [range]);
   const load = useCallback(async () => {
@@ -177,7 +183,7 @@ export function FlowMap() {
   };
   const up = () => {
     const d = drag.current; drag.current = null;
-    if (d && !d.moved && d.kind !== "size") { setSel(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
+    if (d && !d.moved && d.kind !== "size") { pick(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
   };
 
   // ── pulses: live arrivals, or a replay ────────────────────────────────────
@@ -355,21 +361,26 @@ export function FlowMap() {
         ]} />
       </div>
 
+      {chat && (
+        <div className="fm-chat">
+          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} />
+        </div>
+      )}
       <aside className="fm-side">
         <nav className="fm-tabs" aria-label="Side panel">
-          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); setSel(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
+          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
           <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
           <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
-          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); setSel(null); }}>Windows</button>
+          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); pick(null); }}>Windows</button>
         </nav>
         {showWindows ? (
-          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); setSel(id); }} />
+          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
         ) : side === "gantt" ? (
-          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { setSel(seat); }} />
+          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
         ) : picked ? (
-          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => setSel(null)} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
         ) : side === "inbox" ? (
-          <InboxPanel onSeat={(id) => { setSide("feed"); setSel(id); }} onTalk={(label, ticketId, segmentId) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId } })} onToast={setToast} />
+          <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId } })} onToast={setToast} />
         ) : (
           <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
         )}
@@ -391,11 +402,6 @@ export function FlowMap() {
         </ol>}
       </aside>
 
-      {chat && (
-        <div className="lead-panel">
-          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} />
-        </div>
-      )}
       {toast && <div className="fm-toast">{toast}</div>}
     </div>
   );
@@ -486,7 +492,7 @@ async function post(url: string, body?: unknown) {
 
 // Everything about one seat, and every control for it, in one place. Each button runs the
 // same `ops` command a terminal would, so the crew log reads the same whoever pressed it.
-function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
+function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
   const r = s.report;
   const parent = s.parent ? byId.get(s.parent) : null;
   const [busy, setBusy] = useState("");
@@ -523,11 +529,12 @@ function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { 
         );
       })()}
       <div className="fm-p-acts">
-        {sess && s.kind !== "you" && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {sess && s.kind !== "you" && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
         {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all"))}>Start it</button>}
         {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title}`, () => post(`/api/lead/director/${s.dept}`))}>Start it</button>}
         {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} manager`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a manager</button>}
         {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))} title="Press the keys that answer the startup prompt it's stopped at">Answer the prompt</button>}
         {s.live && sess && s.state === "working" && <button type="button" disabled={!!busy} onClick={() => void act(`Interrupted ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits">Interrupt</button>}
         {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
         {workerId && key && s.workerState === "needs-you" && <button type="button" className="fm-pri" onClick={() => setAnswer(answer === null ? "" : null)}>Answer</button>}
