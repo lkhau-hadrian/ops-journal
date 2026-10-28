@@ -54,6 +54,8 @@ export type Segment = {
   jira_subtask?: string;
   // The crew agent this session is (lib/crew.ts), when the window was opened by `ops agent`.
   worker_id?: string;
+  // The loop seat this window fills (lib/build-loop.ts): seat:<KEY>:builder or :reviewer.
+  seat_id?: string;
   // "manager": the ticket's manager window, opened with `ops launch <KEY> --manager`.
   // "director" / "vp": the reporting chain above managers (lib/chain.ts), on their office ticket.
   role?: "manager" | "director" | "vp";
