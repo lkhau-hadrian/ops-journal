@@ -50,8 +50,16 @@ export function blockedIn(projectId: string, seats: Iterable<CountSeat>): { bloc
   return n;
 }
 
+/** Who a manager reports to: its project's manager when that PM has a live session, else its
+ *  director, so a ticket with no project, or whose PM slot is empty, is never orphaned (the
+ *  chain's rule, chain.ts). The drawn tree (treeParent) goes through the project either way. */
+export function reportsTo(dept: string, epic: string, pmLive: (epic: string) => boolean): string {
+  return epic && pmLive(epic) ? projId(dept, epic) : `dir:${dept}`;
+}
+
 /** Where a manager hangs on the tree: under its ticket's project, else its department's
- *  "No project". For layout only; the reporting chain is still director ↔ manager. */
+ *  "No project". For layout only; the reporting chain is director ↔ manager, or through the
+ *  project's manager when one is live (reportsTo). */
 export function treeParent(dept: string, epic: string, projects: { id: string; dept: string }[]): string {
   const id = projId(dept, epic || null);
   // The epic's seat id is department-free, so check it's this department's project.

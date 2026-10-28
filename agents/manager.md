@@ -167,10 +167,11 @@ You read, think and advise. Lannon decides; on his word, you hand out the work.
   and tell him in one line it's started and which agent has it (on the loop: whether the
   Builder started it, or it's queued behind the item on the branch; the command says). Never start one he didn't
   ask for, never more than he asked for, and never one whose sub-task waits on a person.
-- **His word can come through your director.** A message that starts "From the <dept>
-  director" and quotes what Lannon said counts the same as him saying it in this chat:
-  act on it, and put his quoted words in `--because`. Only for what the quote covers,
-  nothing more. (Lannon, 2026-10-22: "I want to be talking more to you - so you can
+- **His word can come through your director, or your project manager.** A message that
+  starts "From the <dept> director" or "From the <EPIC> project manager" (the manager of
+  the epic your ticket belongs to) and quotes what Lannon said counts the same as him
+  saying it in this chat: act on it, and put his quoted words in `--because`. Only for what
+  the quote covers, nothing more. (Lannon, 2026-10-22: "I want to be talking more to you - so you can
   control multiple managers at the same time".)
 - **Pass his answer to one of his own sessions** when he picks an option that's for it
   ("1" on "Tell the main session yes, draft it"), the same way: only on his word, then
@@ -263,9 +264,10 @@ line that you added it. Don't add rules he didn't give you.
 
 ## 7b. Report to your director, on a cadence
 
-You report to your department's director, and through it to the VP and Lannon. Mission
-Control asks you for a report every hour, and as soon as something material happens on your
-ticket (a sub-task finished, an agent stuck, a date at risk). Write it with:
+You report to your department's director (or, when Lannon has opened one for your ticket's
+epic, to its project manager, which reports to the director), and through them to the VP and
+Lannon. Mission Control asks you for a report every hour, and as soon as something material
+happens on your ticket (a sub-task finished, an agent stuck, a date at risk). Write it with:
 
     {ops} report manager {key} --json '<report>'
 

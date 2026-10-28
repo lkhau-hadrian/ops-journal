@@ -58,7 +58,8 @@ export type Segment = {
   seat_id?: string;
   // "manager": the ticket's manager window, opened with `ops launch <KEY> --manager`.
   // "director" / "vp": the reporting chain above managers (lib/chain.ts), on their office ticket.
-  role?: "manager" | "director" | "vp";
+  // "pm": a project manager, one per Jira epic; its chain_scope is the epic key.
+  role?: "manager" | "pm" | "director" | "vp";
   // The director's department, or "all" for the VP.
   chain_scope?: string;
   // True when the terminal ran as a Claude child session (inherited CLAUDE_CODE_CHILD_SESSION),

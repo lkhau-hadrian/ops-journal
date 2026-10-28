@@ -250,3 +250,30 @@ test("loop lines: the seats are the senders and receivers (seat:<KEY>:builder), 
   assert.equal(parseLoopLine(K, "ENTAPPS-283 is next on the branch, from main."), null, "a state line isn't a message");
   assert.equal(parseLoopLine(K, "Agent 1 finished ENTAPPS-269: x"), null, "an old per-agent line isn't a loop line");
 });
+
+// ── a project manager sits in its epic's project seat ───────────────────────
+import { chainSeatOf } from "../flow-parse.ts";
+import { reportsTo } from "../flow-projects.ts";
+
+test("a project manager's segment is its epic's project seat, which lights up live; the project's managers report to it only while it has a session", () => {
+  assert.equal(chainSeatOf({ role: "pm", chain_scope: "ENTAPPS-292" }, null), "proj:ENTAPPS-292");
+  assert.equal(chainSeatOf({ role: "director", chain_scope: "legal" }, null), "dir:legal");
+  assert.equal(chainSeatOf({ role: "manager" }, "ENTAPPS-221"), "mgr:ENTAPPS-221");
+  assert.equal(chainSeatOf({ worker_id: "w_1" }, "ENTAPPS-221"), "agent:w_1");
+  assert.equal(chainSeatOf({}, "ENTAPPS-221"), null, "Lannon's own session is labelled elsewhere");
+  assert.equal(chainSeatOf({ role: "pm" }, null), null, "a PM with no epic is nowhere");
+  assert.equal(reportsTo("legal", "ENTAPPS-292", () => true), "proj:ENTAPPS-292");
+  assert.equal(reportsTo("legal", "ENTAPPS-292", () => false), "dir:legal", "no PM session: straight to the director");
+  assert.equal(reportsTo("legal", "", () => true), "dir:legal", "no project: straight to the director");
+  // The project seat's id is the one the tree already draws, so the PM takes the group's place.
+  assert.equal(projId("legal", "ENTAPPS-292"), chainSeatOf({ role: "pm", chain_scope: "ENTAPPS-292" }, null));
+});
+
+test("a project manager's words to a manager are an order from the project seat; ops chain pm is a read of its tickets", () => {
+  const order = parseLeadTurn("mgr:ENTAPPS-221", "proj:ENTAPPS-292", "From the ENTAPPS-292 project manager. Lannon said: retarget #84 to main before he merges")!;
+  assert.deepEqual([order.from, order.to, order.kind, order.text], ["proj:ENTAPPS-292", "mgr:ENTAPPS-221", "order", "Lannon said: retarget #84 to main before he merges"]);
+  const nudge = parseLeadTurn("proj:ENTAPPS-292", "dir:legal", "[From Mission Control · the reporting chain · not Lannon] Your project manager report is due (a task lead in your project reported). Refresh first")!;
+  assert.deepEqual([nudge.from, nudge.kind, nudge.text], ["dir:legal", "nudge", "Report due: a task lead in your project reported"]);
+  assert.deepEqual(parseLeadRead("bin/ops chain pm ENTAPPS-292 | head"), { level: "pm", epic: "ENTAPPS-292" });
+  assert.deepEqual(route("mgr:ENTAPPS-221", "proj:ENTAPPS-292", (id) => ({ "proj:ENTAPPS-292": "dir:legal", "mgr:ENTAPPS-221": "proj:ENTAPPS-292" })[id] ?? null), ["mgr:ENTAPPS-221", "proj:ENTAPPS-292"], "one wire, no detour through the director");
+});

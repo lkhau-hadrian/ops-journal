@@ -76,11 +76,11 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
   // 3 + 4: live seats that ended on a question, or are stuck.
   for (const a of agents) {
     if (!a.live) continue;
-    const seat = a.kind === "vp" ? "vp" : a.kind === "director" ? `dir:${a.scope}` : a.kind === "manager" ? `mgr:${a.scope}` : null;
+    const seat = a.kind === "vp" ? "vp" : a.kind === "director" ? `dir:${a.scope}` : a.kind === "pm" ? `proj:${a.scope}` : a.kind === "manager" ? `mgr:${a.scope}` : null;
     if (!seat) continue; // agents' questions come through the crew above
     const key = a.kind === "manager" ? a.scope : null;
     const who = a.name;
-    const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : null;
+    const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : a.kind === "pm" ? deptOf(a.scope) : null;
     const ticket = key ? titleOf(key) : null;
     if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.prompt ? "Its window is stopped at a startup question and hasn't started yet." : a.lastSaid, since: a.lastAt ?? a.started,
       actions: [...(a.prompt?.answer ? [{ do: "answer-prompt", label: "Answer the prompt", ticketId: a.ticketId, segmentId: a.id } as Action] : []), { do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });

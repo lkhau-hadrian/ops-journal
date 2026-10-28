@@ -15,7 +15,7 @@ const { beatRequests, hopsFor, startRequest, readRequest } = await import("../re
 const deptKeys = (d: string) => (d === "legal" ? ["ENTAPPS-1", "ENTAPPS-2"] : d === "people-ops" ? ["ENTAPPS-3"] : []);
 const DEPTS = ["legal", "people-ops"];
 const rep = (level: Report["level"], scope: string, at: string, headline = `${scope} fine`): Report => ({ level, scope, at, by: "agent", health: "on-track", headline, moved: [], next: [], blocked: [], needsLannon: [], due: null });
-const roll = (level: "director" | "vp", scope: string): Report => rep(level, scope, "2026-10-25T10:00:00.000Z", `rolled ${scope}`);
+const roll = (level: Exclude<Report["level"], "manager">, scope: string): Report => rep(level, scope, "2026-10-25T10:00:00.000Z", `rolled ${scope}`);
 
 test("the hops for a VP question: every manager, each director, then the VP", () => {
   const h = hopsFor("vp", "all", deptKeys, DEPTS);
@@ -69,4 +69,24 @@ test("a level that doesn't answer in time is rolled up so the request can go on"
   const b = beatRequests({ ...io, at: "2026-10-25T13:07:00.000Z" }, roll); // 7 minutes later, no manager report
   assert.deepEqual(b[0].asked, ["director legal"], "the director is asked anyway");
   assert.equal(readRequest(r.id)!.hops.find((h) => h.scope === "ENTAPPS-1")!.by, "rollup");
+});
+
+test("project managers are a hop of their own: between their tickets' managers and the director, rolled up when none is open", () => {
+  const epicOf = (k: string) => (k === "ENTAPPS-1" ? "ENTAPPS-292" : null);
+  assert.deepEqual(hopsFor("director", "legal", deptKeys, DEPTS, epicOf).map((x) => `${x.level}:${x.scope}`), ["manager:ENTAPPS-1", "manager:ENTAPPS-2", "pm:ENTAPPS-292", "director:legal"]);
+  assert.deepEqual(hopsFor("pm", "ENTAPPS-292", deptKeys, DEPTS, epicOf).map((x) => `${x.level}:${x.scope}`), ["manager:ENTAPPS-1", "pm:ENTAPPS-292"], "a PM's own question goes to its tickets, then to it");
+  assert.deepEqual(hopsFor("vp", "all", deptKeys, DEPTS).map((x) => x.level).filter((l) => l === "pm"), [], "no epics, no PM hops");
+  const told: string[] = [];
+  const windows: Record<string, string> = { "manager:ENTAPPS-1": "w1", "director:legal": "wl" }; // no PM open for 292
+  const io = { window: (l: string, s: string) => windows[`${l}:${s}`] ?? null, tell: (w: string, t: string) => { told.push(`${w}: ${t.slice(0, 80)}`); return true; }, ops: "ops", at: "2026-10-26T09:00:00.000Z" };
+  const r = startRequest("director", "legal", "is 292 on time?", deptKeys, DEPTS, epicOf);
+  const mine = (bs: ReturnType<typeof beatRequests>) => bs.find((x) => x.id === r.id)!;
+  assert.deepEqual(mine(beatRequests(io, roll)).asked, ["manager ENTAPPS-1"]); // ENTAPPS-2 rolled
+  writeReport(rep("manager", "ENTAPPS-1", "2026-10-26T09:01:00.000Z"));
+  const b = mine(beatRequests({ ...io, at: "2026-10-26T09:02:00.000Z" }, roll));
+  assert.deepEqual(b.asked, ["director legal"], "the PM slot has no window: rolled up on the spot, and the director is asked in the same beat");
+  const pm = readRequest(r.id)!.hops.find((h) => h.level === "pm")!;
+  assert.deepEqual([pm.by, pm.headline], ["rollup", "rolled ENTAPPS-292"]);
+  assert.match(told.at(-1)!, /^wl: \[From Mission Control · request rq_/);
+  assert.equal(readRequest(r.id)!.state, "answering");
 });

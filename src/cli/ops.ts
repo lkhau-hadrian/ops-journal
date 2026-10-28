@@ -145,7 +145,7 @@ function sessionBrief(t: Ticket, key: string | null, sub: string | null, general
   return L.join("\n");
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: "manager" | "director" | "vp"; chain_scope?: string } = {}) {
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   // Many sessions per ticket, one per window. Starting a ticket again in a window that's
   // already on it (or in the same conversation) just puts the badge back; starting it in a
@@ -375,17 +375,25 @@ function closeAgentWindow(surface: string | null | undefined, delaySec = 6) {
 }
 
 
-// ── the reporting chain: directors and the VP ───────────────────────────────
-// A department's director and the VP are sessions like a manager, each on a standing
-// "office" ticket in Mission Control, so windows, chat and memory work the same way.
+// ── the reporting chain: project managers, directors and the VP ─────────────
+// A project's manager (one per Jira epic, only when Lannon opens one), a department's
+// director and the VP are sessions like a manager, each on a standing "office" ticket in
+// Mission Control, so windows, chat and memory work the same way.
 
 const DEPT_NAMES: Record<string, { name: string; project: string }> = {
   legal: { name: "Legal", project: "legal" }, "people-ops": { name: "People Ops", project: "people ops" }, entapps: { name: "EntApps", project: "entapps" },
 };
 const DIRECTOR_MD = path.join(import.meta.dirname, "../../agents/director.md");
 const VP_MD = path.join(import.meta.dirname, "../../agents/vp.md");
+const PROJECT_MANAGER_MD = path.join(import.meta.dirname, "../../agents/project-manager.md");
+/** The levels above a manager that open in their own office window. */
+type Lead = "pm" | "director" | "vp";
+const leadMd = (level: Lead) => (level === "vp" ? VP_MD : level === "pm" ? PROJECT_MANAGER_MD : DIRECTOR_MD);
+const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
+/** A role as a sentence says it ("pm" is a project manager). */
+const roleWord = (role: string | null | undefined) => (role === "pm" ? "project manager" : role ?? null);
 
-/** The role of the session running this command, from the launch env (manager/director/vp). */
+/** The role of the session running this command, from the launch env (manager/pm/director/vp). */
 function currentSessionRole(): string | null {
   return process.env.OPS_ROLE || null;
 }
@@ -401,31 +409,80 @@ function leadHome(): string {
   return path.resolve(import.meta.dirname, "../..");
 }
 
-/** The office ticket a director or the VP lives on; made the first time it's needed. */
-function officeTicket(level: "director" | "vp", scope: string): Ticket {
-  const alias = level === "vp" ? "chain:vp" : `chain:director:${scope}`;
+/** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
+function officeTicket(level: Lead, scope: string): Ticket {
+  const alias = level === "vp" ? "chain:vp" : `chain:${level}:${scope}`;
   const found = listTickets().find((x) => x.aliases.includes(alias));
   if (found) return found;
-  const title = level === "vp" ? "VP · every department" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`;
-  return createTicket({ title, situation: `The ${level === "vp" ? "VP's" : `${DEPT_NAMES[scope]?.name} director's`} office: its sessions, chat and memory live here.`, project: level === "vp" ? undefined : DEPT_NAMES[scope]?.project, aliases: [alias] });
+  const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
+  const title = level === "vp" ? "VP · every department" : leadTitle(level, scope);
+  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : `${DEPT_NAMES[scope]?.name} director's`;
+  return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project: dept ? DEPT_NAMES[dept]?.project : undefined, aliases: [alias] });
 }
 
-/** Every Jira ticket in a department: the ones on its Gantt, from the tracker's own list. */
-function deptKeys(dept: string): string[] {
-  try {
-    const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
-    return (JSON.parse(raw) as { tasks: { key: string; statusCategory: string }[] }).tasks.map((t) => t.key);
-  } catch { return []; }
+/** A department's board as the tracker serves it: its tickets and its projects (epics), each
+ *  ticket with the epic Jira links it to (Epic Link, the field the Gantt groups by). Read once
+ *  per command. Empty when the app on :3010 can't be reached. */
+type BoardRow = { key: string; title: string; status: string; statusCategory: string; owner: string; epic: string; isEpic: boolean; planStart: string; planEnd: string };
+const boardCache = new Map<string, BoardRow[]>();
+const BOARD_URL = process.env.OPS_BOARD_URL || "http://localhost:3010"; // the app's tracker; tests point it at a closed port
+function boardRows(dept: string): BoardRow[] {
+  if (!boardCache.has(dept)) {
+    try {
+      const raw = execFileSync("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${dept}/board`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const b = JSON.parse(raw) as { tasks: BoardRow[]; epics?: BoardRow[] };
+      const rows = [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))];
+      boardCache.set(dept, rows.map((t) => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" })));
+    } catch { boardCache.set(dept, []); }
+  }
+  return boardCache.get(dept)!;
+}
+const allRows = () => Object.keys(DEPT_NAMES).flatMap((d) => boardRows(d).map((r) => ({ ...r, dept: d })));
+/** A ticket's project: the epic Jira links it to, or null. */
+function epicOf(key: string): string | null { return allRows().find((r) => r.key === key && !r.isEpic)?.epic || null; }
+/** The epic itself, as its department's board knows it. */
+function epicRow(epic: string) { return allRows().find((r) => r.key === epic && r.isEpic) ?? null; }
+/** A project's tickets, in the board's order. */
+function epicTickets(epic: string) { return allRows().filter((r) => r.epic === epic && !r.isEpic); }
+/** The department a project belongs to: the board that knows it (Legal, until another department has epics). */
+function epicDept(epic: string): string { return epicRow(epic)?.dept ?? epicTickets(epic)[0]?.dept ?? "legal"; }
+/** Whether some board knows the epic. True when no board can be reached: the key is trusted then. */
+function knownEpic(epic: string): boolean { return !allRows().length || !!epicRow(epic) || epicTickets(epic).length > 0; }
+/** The scopes (departments, epics) whose project manager or director has a live window right now. */
+function liveChainScopes(role: "pm" | "director"): Set<string> {
+  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
+  return new Set(listTickets().flatMap((t) => t.segments.filter((g) => g.role === role && g.chain_scope && g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!)).map((g) => g.chain_scope!)));
 }
 
-/** What a director or the VP reads: every report below it, then its own last one. */
-function chainPicture(level: "director" | "vp", scope: string): string {
+/** What a project manager, a director or the VP reads: every report below it, then its own last one. */
+function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
+  const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
   if (level === "director") {
-    const keys = deptKeys(scope);
-    L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${keys.length} tickets on its Gantt`, "");
-    for (const k of keys) L.push(renderReport(readReport("manager", k), k));
+    const rows = boardRows(scope).filter((r) => !r.isEpic);
+    L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${rows.length} tickets on its Gantt`, "");
+    if (!rows.length) L.push("(No tickets found: Mission Control's board on :3010 may be down. Try `ops chain` again in a minute.)");
+    // By project: the project manager's report first (when it has a session it stands for its
+    // tickets), then each ticket's own; tickets with no project last.
+    const live = liveChainScopes("pm");
+    const epics = [...new Set(rows.map((r) => r.epic).filter(Boolean))];
+    for (const e of epics) {
+      const er = epicRow(e);
+      L.push(`### Project ${e}${er ? ` · ${er.title}` : ""}${span(er)}${live.has(e) ? " · project manager live" : " · no project manager open"}`);
+      L.push(renderReport(readReport("pm", e), "  Its project manager"));
+      for (const r of rows.filter((x) => x.epic === e)) L.push(renderReport(readReport("manager", r.key), `  ${r.key}`));
+      L.push("");
+    }
+    const loose = rows.filter((r) => !r.epic);
+    if (loose.length && epics.length) L.push("### No project");
+    for (const r of loose) L.push(renderReport(readReport("manager", r.key), r.key));
     L.push("", renderReport(readReport("director", scope), "Your last report"));
+  } else if (level === "pm") {
+    const er = epicRow(scope), rows = epicTickets(scope);
+    L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
+    if (!rows.length) L.push("(No tickets found: either the epic has none linked in Jira yet, or Mission Control's board on :3010 is down. Try `ops chain pm` again in a minute.)");
+    for (const r of rows) L.push(renderReport(readReport("manager", r.key), `${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+    L.push("", renderReport(readReport("pm", scope), "Your last report"));
   } else {
     for (const d of Object.keys(DEPT_NAMES)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
     L.push(renderReport(readReport("vp", "all"), "Your last report"));
@@ -433,18 +490,43 @@ function chainPicture(level: "director" | "vp", scope: string): string {
   return L.join("\n");
 }
 
-function chainBrief(level: "director" | "vp", scope: string): string {
+function chainBrief(level: Lead, scope: string): string {
   const ops = opsBinPath();
-  const standing = fs.readFileSync(level === "vp" ? VP_MD : DIRECTOR_MD, "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", scope);
-  const rules = renderPlaybook(level === "vp" ? null : DEPT_NAMES[scope]?.project ?? null);
+  const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
+  const standing = fs.readFileSync(leadMd(level), "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", dept ?? "").replaceAll("{epic}", scope);
+  const rules = renderPlaybook(dept ? DEPT_NAMES[dept]?.project ?? null : null);
+  const epic = level === "pm" ? epicRow(scope) : null;
   return [
-    level === "vp" ? "You're the VP, opened from Mission Control. Your standing instructions follow." : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
+    level === "vp" ? "You're the VP, opened from Mission Control. Your standing instructions follow."
+      : level === "pm" ? `You're the project manager of ${scope}${epic ? ` (${epic.title})` : ""}, a ${DEPT_NAMES[dept!]?.name ?? dept} project, opened from Mission Control. Your standing instructions follow; every project manager has the same ones.`
+      : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
     "", standing.trim(), "", "---", "",
     rules || "Lannon's playbook has no rules for this scope yet.",
-    "", level === "vp" ? "Every department now:" : "Your department now:", "",
+    "", level === "vp" ? "Every department now:" : level === "pm" ? "Your project now:" : "Your department now:", "",
     chainPicture(level, scope),
     "", "Start with three lines: where things stand, what needs Lannon today, and the one thing you'd do next. Then wait for him.",
   ].join("\n");
+}
+
+/** Open (or bring forward) a lead's window: the VP, a department's director or a project's manager. */
+function openLead(level: Lead, scope: string, dry: boolean) {
+  if (level === "pm" && !knownEpic(scope)) die(`${scope} isn't a project any department's board knows (a project is a Jira epic the Gantt shows)`);
+  const t = officeTicket(level, scope);
+  const panes = wezPanes() ?? [];
+  const run = runningSegments(t).find((x) => x.role === level && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
+  if (run) return out({ ok: true, ticket_id: t.id, segment: run.id, already_open: true });
+  const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, chainBrief(level, scope));
+  if (dry) return out({ ok: true, dry: true, ticket_id: t.id, level, scope, brief_file: file });
+  const home = leadHome();
+  const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
+  const title = leadTitle(level, scope);
+  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+  const front = frontApp();
+  const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  if (front) refocus(front);
+  return out({ ok: true, ticket_id: t.id, pane_id: pane, level, scope });
 }
 
 // ── the crew: worker and reviewer agents ────────────────────────────────────
@@ -793,7 +875,9 @@ const cmds: Record<string, (a: Args) => void> = {
   // and what earlier sessions on it did. Sessions start here so they always have a home.
   // --dry prints what it would open without opening anything.
   launch(a) {
-    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general] [--dry]");
+    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--manager|--pm] [--dry]");
+    // ops launch <EPIC> --pm: a project manager for a Jira epic, in its own office window.
+    if (a.pm === true) { if (!JIRA_KEY.test(ref.toUpperCase())) die("a project is a Jira epic: ops launch <EPIC-KEY> --pm"); return openLead("pm", ref.toUpperCase(), a.dry === true); }
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
     const t = viaJira?.t ?? must(ref);
     const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
@@ -846,43 +930,31 @@ const cmds: Record<string, (a: Args) => void> = {
   // ops report <manager|director|vp> <KEY|dept|all> --json '<report>' — write a status report.
   report(a) {
     const level = a._[0] as Report["level"];
-    if (!["manager", "director", "vp"].includes(level)) die("usage: ops report <manager|director|vp> <scope> --json '<report>'");
-    const scope = level === "vp" ? "all" : (a._[1] ?? die("which ticket or department?"));
+    if (!["manager", "pm", "director", "vp"].includes(level)) die("usage: ops report <manager|pm|director|vp> <scope> --json '<report>'");
+    const scope = level === "vp" ? "all" : (a._[1] ?? die("which ticket, project or department?"));
     const input = (() => { try { return JSON.parse(str(a.json) ?? "{}"); } catch (e) { return die(`not JSON: ${(e as Error).message}`); } })() as Partial<Report>;
     const problems = validateChain(input);
     if (problems.length) die(`the report isn't ready:\n- ${problems.join("\n- ")}`);
-    const r: Report = { level, scope: level === "manager" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
+    const r: Report = { level, scope: level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
     writeReport(r);
     return out({ ok: true, saved: `${level} ${r.scope}`, at: r.at });
   },
-  // ops chain <director dept|vp> — what that level sees right now. Read-only.
+  // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
   chain(a) {
     const level = a._[0];
     if (level === "vp") return console.log(chainPicture("vp", "all"));
     if (level === "director" && a._[1] && DEPT_NAMES[a._[1]]) return console.log(chainPicture("director", a._[1]));
-    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain vp`);
+    if (level === "pm" && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(chainPicture("pm", a._[1].toUpperCase()));
+    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC> | ops chain vp`);
   },
-  // ops lead <director dept|vp> [--dry] — open (or bring forward) a director's or the VP's window.
+  // ops lead <director dept|pm EPIC|vp> [--dry] — open (or bring forward) a director's, a
+  // project manager's or the VP's window. `ops launch <EPIC> --pm` is the same for a project.
   lead(a) {
-    const level = a._[0] as "director" | "vp";
-    const scope = level === "vp" ? "all" : a._[1];
-    if (level !== "vp" && (level !== "director" || !scope || !DEPT_NAMES[scope])) die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead vp`);
-    const t = officeTicket(level, scope!);
-    const panes = wezPanes() ?? [];
-    const run = runningSegments(t).find((x) => x.role === level && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
-    if (run) return out({ ok: true, ticket_id: t.id, segment: run.id, already_open: true });
-    const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, chainBrief(level, scope!));
-    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, brief_file: file });
-    const home = leadHome();
-    const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
-    const title = level === "vp" ? "VP" : `Director · ${DEPT_NAMES[scope!].name}`;
-    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
-    const front = frontApp();
-    const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
-    if (front) refocus(front);
-    return out({ ok: true, ticket_id: t.id, pane_id: pane, level, scope });
+    const level = a._[0], scope = a._[1];
+    if (level === "vp") return openLead("vp", "all", a.dry === true);
+    if (level === "director" && scope && DEPT_NAMES[scope]) return openLead("director", scope, a.dry === true);
+    if (level === "pm" && scope && JIRA_KEY.test(scope.toUpperCase())) return openLead("pm", scope.toUpperCase(), a.dry === true);
+    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC> | ops lead vp`);
   },
   // ops tell <session> "<message>" --because "<Lannon's words>"
   // The manager passing Lannon's answer on to one of the ticket's own sessions (his, not an
@@ -894,10 +966,18 @@ const cmds: Record<string, (a: Args) => void> = {
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     const t = listTickets().find((x) => x.segments.some((g) => g.id === id)) ?? die(`no session ${id}`);
     const g = t.segments.find((x) => x.id === id)!;
-    if (g.role === "manager" || g.role === "director") {
-      // A director or the VP may message a manager or director below it, on Lannon's word.
+    if (g.role === "manager" || g.role === "pm" || g.role === "director") {
+      // On Lannon's word, a level may message the ones below it: the VP anyone, a director its
+      // project managers and managers, a project manager only the managers of its own epic's tickets.
       const sender = currentSessionRole();
-      if (!(sender === "vp" || (sender === "director" && g.role === "manager"))) die(`that's a ${g.role}; talk to it in its own chat`);
+      const tkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
+      const ok = sender === "vp" || (sender === "director" && g.role !== "director")
+        || (sender === "pm" && g.role === "manager" && !!tkey && epicOf(tkey) === process.env.OPS_CHAIN_SCOPE);
+      if (!ok) {
+        if (sender === "pm" && g.role === "manager" && !allRows().length) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
+        if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && epicOf(tkey) ? `in ${epicOf(tkey)}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
+        die(`that's a ${roleWord(g.role)}; talk to it in its own chat`);
+      }
     }
     if (g.role === "vp") die("that's the VP; talk to it in its own chat");
     if (g.worker_id) die("that's an agent; use `ops agent tell`");
@@ -916,7 +996,7 @@ const cmds: Record<string, (a: Args) => void> = {
       saveCrew(c);
     } else if (key) {
       const c = readCrew(key);
-      log(c, `The ${currentSessionRole() ?? "director"} told the manager: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
+      log(c, `The ${roleWord(currentSessionRole()) ?? "director"} told the manager: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
       saveCrew(c);
     }
     logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: id, by: "manager", because } });
@@ -1420,15 +1500,15 @@ const cmds: Record<string, (a: Args) => void> = {
     // A manager comes back as the manager: same conversation, same role, and a first message
     // with what moved on while it was closed, so it doesn't answer from a stale picture.
     const asManager = g.role === "manager" && !!jkey;
-    // A director or the VP comes back in its role too, with the chain as it stands now.
-    const asLead = (g.role === "director" || g.role === "vp") && !!g.chain_scope;
-    const label = asManager ? `${jkey} manager` : asLead ? (g.role === "vp" ? "VP" : `Director · ${DEPT_NAMES[g.chain_scope!]?.name ?? g.chain_scope}`) : gsub ?? jkey ?? t.id;
+    // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
+    const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
+    const label = asManager ? `${jkey} manager` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
     const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${asLead ? "" : jkey ?? ""} OPS_LAUNCH_SUB=${asManager || asLead ? "" : gsub ?? ""}${asManager ? " OPS_ROLE=manager" : asLead ? ` OPS_ROLE=${g.role} OPS_CHAIN_SCOPE=${g.chain_scope}` : ""}`;
     let first = "";
     if (asLead && a.dry !== true) {
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}-back.md`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, [`Mission Control reopened you as the ${label}. Your standing instructions may have changed: re-read ${g.role === "vp" ? VP_MD : DIRECTOR_MD}. Here's the chain now:`, "", chainPicture(g.role as "director" | "vp", g.chain_scope!), "", "Say in one line that you're back and the one thing that changed most, then wait for him."].join("\n"));
+      fs.writeFileSync(file, [`Mission Control reopened you as the ${label}. Your standing instructions may have changed: re-read ${leadMd(g.role as Lead)}. Here's the chain now:`, "", chainPicture(g.role as Lead, g.chain_scope!), "", "Say in one line that you're back and the one thing that changed most, then wait for him."].join("\n"));
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
     if (asManager && a.dry !== true) {
@@ -1468,7 +1548,7 @@ const cmds: Record<string, (a: Args) => void> = {
       }
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
         openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
-          role: !process.env.OPS_WORKER && ["manager", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as "manager" | "director" | "vp" : undefined,
+          role: !process.env.OPS_WORKER && ["manager", "pm", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as Segment["role"] : undefined,
           chain_scope: process.env.OPS_CHAIN_SCOPE || undefined });
       }
       brief(getTicket(launched.id)!, "started from Mission Control", "exact");
