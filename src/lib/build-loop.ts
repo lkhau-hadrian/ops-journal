@@ -220,7 +220,9 @@ const AGENT_TO_ITEM: Record<Worker["state"], ItemState> = {
  */
 export function fromWorkers(key: string, workers: Worker[], where?: { repo: string; worktree: string; base: string }): Loop {
   const first = workers.find((w) => w.role === "worker");
-  const l = newLoop(key, where ?? { repo: first?.repo ?? "", worktree: first?.worktree ?? "", base: first?.base ?? "" });
+  // No `where`: the ticket's own branch and worktree don't exist yet (the first hand on the loop makes
+  // them), so only the repo is known; an old agent's worktree is its own, not the loop's.
+  const l = newLoop(key, where ?? { repo: first?.repo ?? "", worktree: "", base: "" });
   if (!workers.length) return l;
   const bySub = new Map<string, Worker[]>();
   for (const w of workers) (bySub.get(w.subtask) ?? bySub.set(w.subtask, []).get(w.subtask)!).push(w);
@@ -230,7 +232,7 @@ export function fromWorkers(key: string, workers: Worker[], where?: { repo: stri
     const item: Item = {
       key: sub, legacy: true, state: builders.length ? AGENT_TO_ITEM[last.state] : "closed",
       queued: ws[0].started, started: builders[0]?.started, updated: last.updated,
-      rounds: reviewers.map((r, n) => ({ n: n + 1, at: r.updated, verdict: (r.state === "finished" && builders.some((b) => b.state === "approved" || b.state === "merged") && n === reviewers.length - 1 ? "approved" : "changes") as Round["verdict"], ...(r.notes ? { notes: r.notes } : {}) })),
+      rounds: reviewers.map((r, n) => ({ n: n + 1, at: r.updated, verdict: legacyVerdict(r, n === reviewers.length - 1 && builders.some((b) => b.state === "approved" || b.state === "merged")), ...(r.notes ? { notes: r.notes } : {}) })),
       ...(last.summary ? { summary: last.summary } : {}), ...(last.tests ? { tests: last.tests } : {}), ...(last.question ? { question: last.question } : {}),
       ...(last.verdict ? { verdict: last.verdict } : {}), ...(last.report ? { report: last.report } : {}), ...(last.pr ? { pr: last.pr } : {}),
     };
@@ -248,6 +250,14 @@ export function fromWorkers(key: string, workers: Worker[], where?: { repo: stri
   // each keeps its own state (pr-open until GitHub settles it; an old agent's state while it
   // holds the work). The watcher settles pr-open legacy items without touching the worktree.
   return l;
+}
+
+/** An old reviewer's verdict: its notes say it when they start "Approve"/"Changes" (the old command's wording); else approved only for the last round of work that went on to ship. */
+function legacyVerdict(r: Worker, lastAndShipped: boolean): Round["verdict"] {
+  const first = (r.notes ?? "").trim().split(/[\s.:,]/)[0].toLowerCase();
+  if (first.startsWith("approve")) return "approved";
+  if (first.startsWith("change")) return "changes";
+  return r.state === "finished" && lastAndShipped ? "approved" : "changes";
 }
 
 /** The loop a crew file holds, or one folded from its old records. */
@@ -284,23 +294,34 @@ export function stageOf(state: ItemState): Stage | null {
 
 /** A seat as the map shows it: its window and session read together (agents-live), not the card. */
 export type SeatState = "live" | "idle" | "waiting" | "dead-auth" | "off";
-export type SeatView = { role: SeatRole; state: SeatState; item: string | null; lastSaid: string; since: string | null; session: string | null };
+export type SeatView = {
+  role: SeatRole; state: SeatState; item: string | null; lastSaid: string; since: string | null; session: string | null;
+  /** On the old path, the seat is the newest agent record: its name ("Agent 14") and the chat to open. */
+  agent?: string | null; chat?: { ticketId: string; segmentId: string } | null;
+};
 
 /** The loop in one line per part, for a task lead's card: enough to draw the widget without another call. */
 export type LoopSummary = {
   branch: string;
-  current: { key: string; state: ItemState; stage: Stage | null; round: number; pr: { number: number; url: string } | null } | null;
+  /** True once the ticket is on the loop (its crew file has one); false while its old agents still run the old path. */
+  onLoop: boolean;
+  /** The item on the ring: the loop's branch holder, or on the old path the legacy item an old agent still holds. */
+  current: { key: string; state: ItemState; stage: Stage | null; round: number; lastVerdict: Round["verdict"] | null; pr: { number: number; url: string } | null; legacy?: boolean } | null;
   queued: string[]; // keys, in order
   merged: number;
   closed: number;
   seats: Record<SeatRole, SeatView>;
 };
 
-export function summarize(l: Loop, seats: Record<SeatRole, SeatView>): LoopSummary {
-  const c = current(l);
+/** The item the ring shows: the loop's branch holder, else the legacy item an old agent holds, else a legacy PR still open. */
+export const onRing = (l: Loop) => current(l) ?? legacyInFlight(l) ?? l.items.find((i) => i.legacy && i.state === "pr-open");
+
+export function summarize(l: Loop, seats: Record<SeatRole, SeatView>, onLoop = true): LoopSummary {
+  const c = onRing(l);
   return {
     branch: l.branch,
-    current: c ? { key: c.key, state: c.state, stage: stageOf(c.state), round: c.rounds.length, pr: c.pr ? { number: c.pr.number, url: c.pr.url } : null } : null,
+    onLoop,
+    current: c ? { key: c.key, state: c.state, stage: stageOf(c.state), round: c.rounds.length, lastVerdict: c.rounds.at(-1)?.verdict ?? null, pr: c.pr ? { number: c.pr.number, url: c.pr.url } : null, ...(c.legacy ? { legacy: true } : {}) } : null,
     queued: queued(l).map((i) => i.key),
     merged: l.items.filter((i) => i.state === "merged").length,
     closed: l.items.filter((i) => i.state === "closed").length,

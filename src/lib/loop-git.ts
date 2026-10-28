@@ -105,6 +105,19 @@ export function prState(slug: string, number: number): { state: "open" | "merged
   } catch { return null; }
 }
 
+/** A PR's checks, the way repo.ts reads them for the changelog: success, failure, pending, or null when it has none. */
+export function prChecks(slug: string, number: number): "success" | "failure" | "pending" | null {
+  try {
+    const raw = execFileSync("gh", ["pr", "view", String(number), "--repo", slug, "--json", "statusCheckRollup"], { encoding: "utf8", timeout: 30_000 });
+    const checks = (JSON.parse(raw) as { statusCheckRollup?: { conclusion?: string; state?: string }[] }).statusCheckRollup ?? [];
+    if (!checks.length) return null;
+    const c = checks.map((x) => (x.conclusion ?? x.state ?? "").toUpperCase());
+    if (c.some((x) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED"].includes(x))) return "failure";
+    if (c.every((x) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(x))) return "success";
+    return "pending";
+  } catch { return null; }
+}
+
 /** The worktree goes only once its PR has merged; --force because an agent's build output (node_modules, dist) stops a plain remove. */
 export function removeWorktree(top: string, worktree: string) {
   try { git(top, "worktree", "remove", "--force", worktree); } catch {}

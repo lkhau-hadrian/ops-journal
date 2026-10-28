@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
-import type { LoopSummary } from "@/lib/build-loop";
+import type { LoopSummary, SeatView } from "@/lib/build-loop";
 import { readLoops } from "@/lib/loop-read";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
@@ -24,9 +24,9 @@ import { DEPTS } from "./depts";
 import { blockedIn, projectsOf, treeParent } from "./flow-projects";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
-import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, type Dir, type Kind, type Parsed } from "./flow-parse";
+import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind, type Parsed } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "worker" | "reviewer" | "session";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -49,7 +49,8 @@ export type Seat = {
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
-  loop?: LoopSummary; // a task lead on the build loop: its two seats and the item on the ring, drawn as one widget
+  loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
+  seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -127,6 +128,13 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
     }
   }
   return f.out;
+}
+
+/** An old per-agent seat id (agent:<worker id>) as the loop seat that agent filled; anything else unchanged. */
+function toSeat(c: { key: string; workers: Worker[] }, id: string): string {
+  if (!id.startsWith("agent:")) return id;
+  const w = c.workers.find((x) => x.id === id.slice(6));
+  return w ? `seat:${c.key}:${w.role === "reviewer" ? "reviewer" : "builder"}` : id;
 }
 
 // ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
@@ -235,10 +243,10 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const workers = new Map<string, { w: Worker; key: string }>();
   const raws: Raw[] = [];
   const crewDir = path.join(OPS_HOME, "crew");
-  const loopTickets = new Set<string>();
+  const loopTickets = new Set<string>(); // every ticket with crew records: all draw as the two-seat widget
   for (const f of fs.existsSync(crewDir) ? fs.readdirSync(crewDir).filter((x) => x.endsWith(".json")) : []) {
     const c = readCrew(f.replace(/\.json$/, ""));
-    if (c.loop) loopTickets.add(c.key);
+    if (c.loop || c.workers.length) loopTickets.add(c.key);
     for (const w of c.workers) workers.set(w.id, { w, key: c.key });
     const byName = (n: string) => {
       // Names repeat after a worker finishes; pick the one alive at that line's time.
@@ -247,9 +255,13 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     };
     for (const line of c.log) {
       if (line.ts < since) continue;
+      // A loop ticket's lines are between its task lead and its seats (drawn along the ring); the old per-agent lines name agents.
+      const p = c.loop ? parseLoopLine(c.key, line.text) : null;
+      if (p) { raws.push({ ...p, ts: line.ts }); continue; }
       const named = (n: string) => (line.worker && c.workers.find((w) => w.id === line.worker)?.name === n ? line.worker : byName(n));
-      const p = parseCrewLine(c.key, line.text, named);
-      if (p) raws.push({ ...p, ts: line.ts });
+      const q = parseCrewLine(c.key, line.text, named);
+      // An old agent's line lands on the seat it filled (worker → Builder, reviewer → Reviewer), the leaf that's on the map now.
+      if (q) raws.push({ ...q, from: toSeat(c, q.from), to: toSeat(c, q.to), ts: line.ts });
     }
   }
 
@@ -337,22 +349,31 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
   const subOf = (key: string) => { for (const l of subs.values()) for (const x of l) if (x.key === key) return { key: x.key, title: x.title, status: x.status }; return null; };
 
-  // The loop, one summary per task lead on it (its seats' states come from their windows and sessions).
+  // The two seats of every task lead with crew records, as two leaves under it: Builder left,
+  // Reviewer right, always exactly two, so no ticket ever grows a train of agent cards again
+  // (ENTAPPS-221 drew sixteen, 28 Oct). On the loop they are the loop's seats; on the old path
+  // the newest worker and reviewer records stand in them, each with its real window/session
+  // state and its chat (Agent 14 is one click away). The old commands still run the old path.
   const loops = readLoops([...loopTickets], agents);
-  for (const [key, { summary }] of loops) { const m = seats.get(mgrId(key)); if (m) m.loop = summary; }
-
-  // Agents: running, still holding work, or spoke in the window. A loop ticket's old agents are
-  // history on its seats, not cards.
-  for (const [id, { w, key }] of workers) {
-    if (loopTickets.has(key)) continue;
-    const seat = agentId(id);
-    const a = liveOf(seat);
-    const holding = ["working", "needs-you", "review", "changes", "approved"].includes(w.state);
-    if (!a?.live && !holding && !spoke.has(seat)) continue;
-    const mgr = mgrId(key);
-    if (!seats.has(mgr)) continue;
-    const of = w.role === "reviewer" ? `Reviewing ${workers.get(w.for ?? "")?.w.name ?? "a worker"} on ${w.subtask}` : `${w.subtask}${w.summary ? `: ${w.summary.split(/(?<=\.)\s/)[0]}` : ""}`;
-    fill(seat, w.role, mgr, seats.get(mgr)!.dept, w.name, of, null, { workerState: w.state, subtask: subOf(w.subtask) ?? { key: w.subtask, title: w.subtask, status: "todo" } });
+  for (const [key, { summary }] of loops) {
+    const mgr = seats.get(mgrId(key));
+    if (!mgr) continue;
+    mgr.loop = summary;
+    for (const role of ["builder", "reviewer"] as const) {
+      const v = summary.seats[role];
+      const id = `seat:${key}:${role}`;
+      const cur = summary.current;
+      // The Builder names the item on the ring and its stage; the Reviewer names the same item and
+      // where the review stands (reviewing now, or its last verdict), so both leaves read the one item.
+      const onIt = cur?.key ?? v.item ?? null;
+      const stageWord = cur?.stage ? { build: "Build", review: "Review", fix: "Fix", pr: "PR" }[cur.stage] : null;
+      const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
+      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
+      const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
+      add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
+        stuck: v.state === "dead-auth" ? "Logged out" : null, ask: null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
+        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null });
+    }
   }
 
   // Your own sessions: the ones the chain messaged, or running.

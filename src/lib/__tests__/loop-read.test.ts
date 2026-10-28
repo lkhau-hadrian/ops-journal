@@ -33,8 +33,8 @@ test("the summary: the current item with its stage and round, the queue in order
   done(l, "A-1", {}); review(l, "A-1", "changes", "n"); done(l, "A-1", {}); review(l, "A-1", "approved", undefined); openPr(l, "A-1", { number: 7, url: "u" });
   const seat = (role: "builder" | "reviewer", state: SeatView["state"]): SeatView => ({ role, state, item: null, lastSaid: "", since: null, session: null });
   const s = summarize(l, { builder: seat("builder", "idle"), reviewer: seat("reviewer", "off") });
-  assert.deepEqual(s.current, { key: "A-1", state: "pr-open", stage: "pr", round: 2, pr: { number: 7, url: "u" } });
-  assert.deepEqual([s.queued, s.merged, s.closed, s.branch], [["A-2", "A-3"], 0, 0, "agent/k"]);
+  assert.deepEqual(s.current, { key: "A-1", state: "pr-open", stage: "pr", round: 2, lastVerdict: "approved", pr: { number: 7, url: "u" } });
+  assert.deepEqual([s.queued, s.merged, s.closed, s.branch, s.onLoop], [["A-2", "A-3"], 0, 0, "agent/k", true]);
   l.items[0].state = "merged"; l.items[1].state = "building"; l.items[2].state = "closed";
   const s2 = summarize(l, s.seats);
   assert.deepEqual([s2.current?.key, s2.current?.stage, s2.queued, s2.merged, s2.closed], ["A-2", "build", [], 1, 1]);

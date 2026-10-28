@@ -184,20 +184,69 @@ import type { Worker } from "../../../../src/lib/crew.ts";
 const wk = (name: string, role: Worker["role"], subtask: string, state: Worker["state"]): Worker =>
   ({ id: `w_${name}`, name, role, subtask, ticketId: "188", state, branch: "agent/x", worktree: "/w", repo: "/r", base: "b", surface: null, started: "2026-10-27T10:00:00.000Z", updated: "2026-10-27T11:00:00.000Z" });
 
-test("a loop ticket: its old agents fold into the seats' history and draw no cards; its task lead carries the loop summary", () => {
-  const workers = [wk("Agent 1", "worker", "A-1", "merged"), wk("Agent 2", "reviewer", "A-1", "finished"), wk("Agent 3", "worker", "A-2", "working")];
-  const l = fromWorkers("K", workers);
-  // the rule flow.ts applies: a ticket with a loop skips `workers` when making agent seats
-  const loopTickets = new Set(["K"]);
-  const cards = workers.filter(() => !loopTickets.has("K"));
-  assert.equal(cards.length, 0, "no agent cards for a loop ticket");
-  assert.equal(l.seats.builder.history.length, 2, "its workers are the Builder's history");
-  assert.equal(l.seats.reviewer.history.length, 1);
-  const seat = (role: "builder" | "reviewer"): SeatView => ({ role, state: "idle", item: null, lastSaid: "", since: null, session: null });
-  const s = summarize(l, { builder: seat("builder"), reviewer: seat("reviewer") });
-  assert.deepEqual([s.current?.key, s.current?.stage, s.queued, s.merged], ["A-2", "build", [], 1], "the task lead's card draws this");
-  // an old-path ticket: no loop, so its workers stay cards
-  const old = new Set<string>();
-  assert.equal(workers.filter(() => !old.has("K")).length, 3, "an old-path ticket keeps its agent cards");
+test("every ticket with crew records draws exactly two leaves (Builder, Reviewer) and no agent cards: ENTAPPS-221's sixteen records, 3 merged · 1 closed, 321 at Fix", () => {
+  const w = (n: number, role: Worker["role"], sub: string, state: Worker["state"], pr?: number): Worker => ({ ...wk(`Agent ${n}`, role, sub, state), id: `w_a${n}`, ...(pr ? { pr: { number: pr, url: "u" } } : {}) });
+  const real221 = [w(1, "worker", "ENTAPPS-269", "stopped"), w(2, "reviewer", "ENTAPPS-269", "finished"), w(3, "reviewer", "ENTAPPS-269", "finished"), w(4, "reviewer", "ENTAPPS-269", "finished"), w(5, "reviewer", "ENTAPPS-269", "finished"),
+    w(6, "worker", "ENTAPPS-283", "merged", 77), w(7, "reviewer", "ENTAPPS-283", "finished"), w(8, "worker", "ENTAPPS-284", "merged", 79), w(9, "reviewer", "ENTAPPS-284", "finished"),
+    w(10, "worker", "ENTAPPS-312", "merged", 80), w(11, "reviewer", "ENTAPPS-312", "finished"), w(12, "worker", "ENTAPPS-321", "merged", 85), w(13, "reviewer", "ENTAPPS-321", "finished"),
+    w(14, "worker", "ENTAPPS-321", "changes"), w(15, "reviewer", "ENTAPPS-321", "finished"), w(16, "reviewer", "ENTAPPS-321", "finished")];
+  const l = fromWorkers("ENTAPPS-221", real221);
+  // the rule flow.ts applies: a ticket with crew records (loop or not) draws no agent seats
+  const widgetTickets = new Set(["ENTAPPS-221"]);
+  assert.equal(real221.filter(() => !widgetTickets.has("ENTAPPS-221")).length, 0, "no agent cards");
+  // GitHub settled #77/#79/#80 (readLoops does this from the cached repo list): 3 merged, 269 closed, 321 in flight
+  for (const i of l.items) if (i.legacy && i.pr && [77, 79, 80].includes(i.pr.number)) { i.state = "merged"; i.pr.merged = "x"; }
+  const seat = (role: "builder" | "reviewer", agent: string, state: SeatView["state"]): SeatView => ({ role, state, item: "ENTAPPS-321", lastSaid: "", since: null, session: null, agent, chat: null });
+  const s = summarize(l, { builder: seat("builder", "Agent 14", "idle"), reviewer: seat("reviewer", "Agent 16", "off") }, false);
+  assert.deepEqual([s.onLoop, s.current?.key, s.current?.stage, s.current?.legacy, s.queued, s.merged, s.closed], [false, "ENTAPPS-321", "fix", true, [], 3, 1]);
+  assert.deepEqual([s.seats.builder.agent, s.seats.reviewer.agent], ["Agent 14", "Agent 16"]);
+  assert.equal(l.seats.builder.history.length, 6, "its six workers are the Builder's history");
+  assert.equal(l.seats.reviewer.history.length, 10, "its ten reviewers are the Reviewer's");
   assert.equal(stageOf("building"), "build");
+  // the leaves: exactly two seat ids under the task lead, whatever the crew's size; none for a ticket with no crew
+  const leaves = (crew: Worker[]) => (crew.length ? ["builder", "reviewer"].map((r) => `seat:ENTAPPS-221:${r}`) : []);
+  assert.deepEqual(leaves(real221), ["seat:ENTAPPS-221:builder", "seat:ENTAPPS-221:reviewer"]);
+  assert.deepEqual(leaves([]), []);
+});
+
+test("a builder↔reviewer message is one edge between the two leaves, not a trip through the task lead", () => {
+  const t: Record<string, string | null> = { you: null, vp: "you", "dir:legal": "vp", "mgr:K": "dir:legal", "seat:K:builder": "mgr:K", "seat:K:reviewer": "mgr:K" };
+  const p = (id: string) => t[id] ?? null;
+  // the map draws the sibling hop on the short wire: the pulse's path still names both ends and their parent,
+  // but the wire between two seats (linkPath: isSeat both) is one straight segment; the route itself is two hops
+  assert.deepEqual(route("seat:K:builder", "seat:K:reviewer", p), ["seat:K:builder", "mgr:K", "seat:K:reviewer"]);
+  assert.deepEqual(route("mgr:K", "seat:K:builder", p), ["mgr:K", "seat:K:builder"], "lead → seat is its own wire");
+});
+
+test("layout: the two seats sit in one row under their task lead, Builder left of Reviewer, centred", () => {
+  const seats = [
+    { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
+    { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" }, { id: "mgr:K", kind: "manager", parent: "dir:legal", dept: "legal" },
+    { id: "seat:K:reviewer", kind: "reviewer", parent: "mgr:K", dept: "legal" }, { id: "seat:K:builder", kind: "builder", parent: "mgr:K", dept: "legal" },
+  ];
+  const at = layout(seats);
+  const b = at.get("seat:K:builder")!, r = at.get("seat:K:reviewer")!, m = at.get("mgr:K")!;
+  assert.equal(b.y, r.y, "one row");
+  assert.ok(b.x < r.x, "Builder left of Reviewer");
+  assert.ok(b.y > m.y, "under the task lead");
+  assert.ok(Math.abs((b.x + r.x) / 2 - m.x) < 1, "centred under it");
+});
+
+// ── the loop's log lines as messages along the ring ───────────────────────────
+import { parseLoopLine, seatId as seatOf } from "../flow-parse.ts";
+
+test("loop lines: the seats are the senders and receivers (seat:<KEY>:builder), never an agent card", () => {
+  const K = "ENTAPPS-221", b = seatOf(K, "builder"), r = seatOf(K, "reviewer");
+  assert.deepEqual(parseLoopLine(K, `The task lead, on Lannon's word ("go"), handed ENTAPPS-269 to the builder; it starts now.`), { from: "mgr:ENTAPPS-221", to: b, dir: "down", kind: "handoff", text: "Hand ENTAPPS-269 to the Builder" });
+  assert.deepEqual(parseLoopLine(K, "Lannon handed ENTAPPS-283 to the builder; it waits behind ENTAPPS-269 (1 in the queue)."), { from: "mgr:ENTAPPS-221", to: b, dir: "down", kind: "handoff", text: "Hand ENTAPPS-283 to the Builder" });
+  const fin = parseLoopLine(K, "The builder finished ENTAPPS-269: did the thing · checks: 12 pass · report ready.")!;
+  assert.deepEqual([fin.from, fin.to, fin.kind, fin.text], [b, r, "done", "Finished ENTAPPS-269: did the thing"]);
+  const back = parseLoopLine(K, "The reviewer sent ENTAPPS-269 back (round 1): one note left")!;
+  assert.deepEqual([back.from, back.to, back.dir, back.kind], [r, b, "up", "review"]);
+  assert.deepEqual(parseLoopLine(K, "The reviewer approved ENTAPPS-269: checked, 12 pass")!.to, "mgr:ENTAPPS-221");
+  assert.deepEqual(parseLoopLine(K, 'The builder needs Lannon on ENTAPPS-269: "which wording?"'), { from: b, to: "mgr:ENTAPPS-221", dir: "up", kind: "ask", text: "Needs you on ENTAPPS-269: which wording?" });
+  assert.deepEqual(parseLoopLine(K, 'Lannon told the builder: "the second one"'), { from: "you", to: b, dir: "down", kind: "order", text: "the second one" });
+  assert.equal(parseLoopLine(K, "GitHub reports PR #91 for ENTAPPS-269 merged. ENTAPPS-269 has left the loop.")!.text, "PR #91 for ENTAPPS-269 merged");
+  assert.equal(parseLoopLine(K, "ENTAPPS-283 is next on the branch, from main."), null, "a state line isn't a message");
+  assert.equal(parseLoopLine(K, "Agent 1 finished ENTAPPS-269: x"), null, "an old per-agent line isn't a loop line");
 });

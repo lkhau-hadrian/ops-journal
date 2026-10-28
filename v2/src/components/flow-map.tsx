@@ -8,13 +8,12 @@
 // Click a card for what it's on and its last messages; its chat opens beside the map.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
-import { cardOf, layout, linkPath, route, LOOP_H, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
+import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
 import { GanttTab, timing } from "./gantt-tab";
-import { LoopWidget } from "./loop-widget";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -23,7 +22,7 @@ const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#0
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project", manager: "Manager", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
@@ -36,6 +35,7 @@ const colorOf = (s: Seat | undefined) => (s?.dept ? DEPT_COLOR[s.dept] ?? "var(-
 // A seat's name in a sentence: a manager by its ticket's title (short), never by its number.
 const nameOf = (s: Seat | undefined) => {
   if (!s) return "?";
+  if (s.kind === "builder" || s.kind === "reviewer") return `${s.parent?.slice(4) ?? ""} ${LEVEL[s.kind]}${s.seat?.agent ? ` (${s.seat.agent})` : ""}`;
   if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} manager`; }
   return s.title;
 };
@@ -53,12 +53,12 @@ export function FlowMap() {
   const [resized, setResized] = useState<Record<string, Size>>(() => { try { return JSON.parse(localStorage.getItem(SIZES) ?? "{}"); } catch { return {}; } });
   useEffect(() => { try { localStorage.setItem(SIZES, JSON.stringify(resized)); } catch { /* storage blocked */ } }, [resized]);
   const sizeOf = useCallback((id: string, kind: string): Size => {
-    const r = resized[id]; if (r) return r;
     const c = cardOf(kind);
-    // A task lead on the build loop carries its widget: taller by default until measured.
-    const loop = kind === "manager" && flow?.seats.find((s) => s.id === id)?.loop ? LOOP_H : 0;
-    return { w: c.w, h: Math.max(c.h + loop, measured[id] ?? 0) };
-  }, [resized, measured, flow]);
+    // A hand-sized card keeps its width; its height never clips its words (the saved size may
+    // predate a line the card gained, like a task lead's loop summary).
+    const r = resized[id]; if (r) return { w: r.w, h: Math.max(r.h, measured[id] ?? 0) };
+    return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
+  }, [resized, measured]);
   const [sel, setSel] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
   const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string } } | null>(null);
@@ -275,6 +275,8 @@ export function FlowMap() {
   const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
   const picked = sel ? byId.get(sel) ?? null : null;
   const edges = seats.filter((s) => s.parent && byId.has(s.parent));
+  // Builder → Reviewer: one light stub per task lead, between its two leaves.
+  const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
 
   return (
     <div className="fm">
@@ -300,6 +302,11 @@ export function FlowMap() {
                 </g>
               );
             })}
+            {stubs.map(({ b, r }) => {
+              const d = linkPath(pos(b.id), sizeOf(b.id, b.kind), b.kind, pos(r.id), sizeOf(r.id, r.kind), r.kind);
+              const busy = lastMsgBetween.has(edgeKey(b.id, r.id)) || lastMsgBetween.has(edgeKey(r.id, b.id));
+              return <path key={`${b.id}~${r.id}`} d={d} className={`fm-wire stub${busy ? " used" : ""}`} style={{ "--c": colorOf(b) } as React.CSSProperties} />;
+            })}
             {pulses.map((p) => <PulseDot key={p.id} p={p} pos={pos} sizeOf={sizeOf} byId={byId} />)}
           </g>
         </svg>
@@ -310,12 +317,12 @@ export function FlowMap() {
             const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
             const dim = !!litPath && !litPath.has(s.id);
             return (
-              <div key={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+              <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
                 onPointerDown={(e) => down(e, s.id)}
                 onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { fold(s.id); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
                 title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its managers" : "Double-click to fold its managers away") : undefined}>
-                <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={!!resized[s.id]}>
+                <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={false}>
                   <Card s={s} folded={folded.has(s.id)} />
                 </Measured>
                 <span className="fm-grip" onPointerDown={(e) => sizeDown(e, s.id, s.kind)} aria-label="Resize" title="Drag to resize · double-click the card to snap back" />
@@ -448,7 +455,8 @@ function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h:
 // sub-task it holds.
 function Card({ s, folded }: { s: Seat; folded: boolean }) {
   if (s.kind === "project" && s.project) return <ProjectCard s={s} folded={folded} />;
-  const crew = s.kind === "worker" || s.kind === "reviewer" || s.kind === "session";
+  if ((s.kind === "builder" || s.kind === "reviewer") && s.seat) return <SeatCard s={s} />;
+  const crew = s.kind === "worker" || s.kind === "session";
   const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
   const done = subs.filter((x) => x.status === "done").length;
   return (
@@ -473,15 +481,15 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
           <div className={`fm-c-task${crew ? " one" : ""}`}>{s.task}</div>
         </>
       )}
-      {s.kind === "manager" && s.loop && <LoopWidget loop={s.loop} />}
+      {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
       {s.kind === "manager" && subs.length > 0 && (
         <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
           {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}
           <span>{done}/{subs.length}</span>
         </div>
       )}
-      {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
-      {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
+      {s.kind !== "manager" && s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
+      {s.kind !== "manager" && s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>
   );
 }
@@ -540,6 +548,27 @@ function ProjectPanel({ s, byId, folded, onFold, onClose, onPick, onGantt }: { s
     </div>
   );
 }
+
+// A seat, a leaf under its task lead: BUILDER or REVIEWER, its state (from its window and
+// session, never from the card), the item it's on with its stage, who fills it, and for how
+// long. Click → its chat (the card's pick opens it, like any card).
+const SEAT_WORD: Record<NonNullable<Seat["seat"]>["state"], string> = { live: "● working", waiting: "◐ asking you", idle: "○ idle", "dead-auth": "⚠ logged out", off: "○ off" };
+function SeatCard({ s }: { s: Seat }) {
+  const v = s.seat!;
+  const since = v.since ? agoShort(v.since) : null;
+  const [key, ...rest] = s.task.split(" · ");
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
+        <span className={`fm-c-st s-${v.state === "dead-auth" ? "stuck" : s.state}`}>{SEAT_WORD[v.state]}</span>
+      </div>
+      <div className="fm-c-item">{s.subtask ? <><span className="mono">{key}</span>{rest.length > 0 && <span className="fm-c-stage">{rest.join(" · ")}</span>}</> : <span className="fm-c-free">{s.task}</span>}</div>
+      <div className="fm-c-who">{v.agent ?? (v.session ? "its session" : "no session yet")}{since ? ` · ${since}` : ""}</div>
+    </>
+  );
+}
+const agoShort = (iso: string) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 
 // The ticket's timing in two words, on the card: late is bold, due soon plain.
 function DueBadge({ t }: { t: Ticket }) {
@@ -614,7 +643,8 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
         {workerId && key && s.workerState === "approved" && s.kind === "worker" && <><button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Pull request opened", () => post(`/api/crew/${key}`, { action: "merge", agent: workerId }))}>Open a pull request</button><button type="button" disabled={!!busy} onClick={() => void act("Merged locally", () => post(`/api/crew/${key}`, { action: "merge-local", agent: workerId }))}>Merge locally</button></>}
         {workerId && key && s.live && s.workerState && ["working", "needs-you", "review", "changes", "approved"].includes(s.workerState) && <button type="button" disabled={!!busy} onClick={() => void act(`Stopped ${s.title}`, () => post(`/api/crew/${key}`, { action: "stop", agent: workerId }))} title="Closes its window; its branch keeps whatever it committed">Stop</button>}
         {s.ticket && <a href={s.ticket.url} target="_blank" rel="noreferrer">Jira ↗</a>}
-        {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}`}>Its map →</a>}
+        {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}${s.loop ? "?tab=loop" : ""}`}>{s.loop ? "Its workspace →" : "Its map →"}</a>}
+        {(s.kind === "builder" || s.kind === "reviewer") && parent?.dept && <a href={`/t/${parent.dept}/${parent.title}?tab=loop`}>The ticket’s workspace →</a>}
         {s.kind === "director" && s.dept && <a href={s.dept === "legal" ? "/" : `/d/${s.dept}`}>Its Gantt →</a>}
       </div>
       {answer !== null && workerId && key && (
@@ -665,8 +695,9 @@ function PulseDot({ p, pos, sizeOf, byId }: { p: Pulse; pos: (id: string) => Pt;
   const a = p.path[h], b = p.path[h + 1];
   const A = byId.get(a), B = byId.get(b);
   if (!A || !B) return null;
-  // Walk the same curve the wire draws: parent → child, reversed when travelling up.
-  const parentFirst = B.parent === a;
+  // Walk the same curve the wire draws: parent → child, reversed when travelling up. Between
+  // the two seats (siblings) the wire is the short horizontal one, drawn Builder → Reviewer.
+  const parentFirst = B.parent === a || (A.parent === B.parent && A.kind === "builder");
   const [P, C] = parentFirst ? [A, B] : [B, A];
   const d = linkPath(pos(P.id), sizeOf(P.id, P.kind), P.kind, pos(C.id), sizeOf(C.id, C.kind), C.kind);
   const pt = onCurve(d, parentFirst ? u : 1 - u);
