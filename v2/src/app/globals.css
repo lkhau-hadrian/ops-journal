@@ -952,3 +952,30 @@ main { min-height: calc(100vh - 56px); }
 .fm-p-when:hover { border-color: var(--c); }
 .fm-p-when.late span { text-decoration: underline; text-decoration-color: var(--c); text-underline-offset: 3px; }
 .fm-p-when em { font: 600 11.5px var(--f-body); font-style: normal; color: var(--now); white-space: nowrap; }
+
+/* the build loop under a task lead: two seats, a four-station ring, the queue, merged count. Console: 1px rules, no radii */
+.lw { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule-soft); display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--ink-2); }
+.lw .mono { font-family: var(--f-mono); font-size: 10.5px; }
+.lw .quiet { color: var(--ink-3); }
+.lw-seats { display: flex; gap: 4px; }
+.lw-seat { flex: 1; display: flex; align-items: center; gap: 5px; padding: 3px 6px; border: 1px solid var(--rule); background: var(--sheet); min-width: 0; }
+.lw-seat i { width: 7px; height: 7px; background: var(--rule); flex: none; }
+.lw-seat.s-live i { background: var(--ink); }
+.lw-seat.s-waiting i { background: var(--ink); outline: 2px solid var(--ink); outline-offset: 1px; }
+.lw-seat.s-dead-auth i { background: #c0392b; }
+.lw-seat b { font-weight: 700; color: var(--ink); }
+.lw-seat-st { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-seat.s-dead-auth .lw-seat-st { color: #c0392b; font-weight: 600; }
+.lw-row { display: flex; gap: 8px; align-items: center; }
+.lw-ring { flex: none; }
+.lw-track { fill: none; stroke: var(--rule); stroke-width: 1; }
+.lw-st { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
+.lw-st.lit { fill: var(--ink); stroke: var(--ink); }
+.lw-mark { fill: var(--ink); stroke: var(--sheet); stroke-width: 1.5; transition: cx .6s ease, cy .6s ease, opacity .6s; }
+.lw-mark.gone { opacity: 0; }
+.lw-side { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lw-cur b { color: var(--ink); }
+.lw-cur span { color: var(--ink-2); }
+.lw-queue { display: flex; gap: 4px; flex-wrap: wrap; }
+.lw-queue .mono { padding: 0 4px; border: 1px solid var(--rule-soft); color: var(--ink-3); }
+.lw-merged { color: var(--ink-3); }

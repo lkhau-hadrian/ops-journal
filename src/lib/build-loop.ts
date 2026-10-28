@@ -256,3 +256,44 @@ export function render(l: Loop): string {
   if (gone.length) L.push(`  left the loop: ${gone.filter((i) => i.state === "merged").length} merged, ${gone.filter((i) => i.state === "closed").length} closed`);
   return L.join("\n");
 }
+
+// ── what the map and the workspace show ──────────────────────────────────────
+
+/** The ring's four stations. An item's state puts its marker on one; merged/closed have left the ring. */
+export type Stage = "build" | "review" | "fix" | "pr";
+export const STAGES: { id: Stage; label: string }[] = [{ id: "build", label: "Build" }, { id: "review", label: "Review" }, { id: "fix", label: "Fix" }, { id: "pr", label: "PR" }];
+export function stageOf(state: ItemState): Stage | null {
+  switch (state) {
+    case "building": return "build";
+    case "in review": return "review";
+    case "changes": return "fix";
+    case "pr-open": return "pr";
+    default: return null; // queued hasn't entered; merged and closed have left
+  }
+}
+
+/** A seat as the map shows it: its window and session read together (agents-live), not the card. */
+export type SeatState = "live" | "idle" | "waiting" | "dead-auth" | "off";
+export type SeatView = { role: SeatRole; state: SeatState; item: string | null; lastSaid: string; since: string | null; session: string | null };
+
+/** The loop in one line per part, for a task lead's card: enough to draw the widget without another call. */
+export type LoopSummary = {
+  branch: string;
+  current: { key: string; state: ItemState; stage: Stage | null; round: number; pr: { number: number; url: string } | null } | null;
+  queued: string[]; // keys, in order
+  merged: number;
+  closed: number;
+  seats: Record<SeatRole, SeatView>;
+};
+
+export function summarize(l: Loop, seats: Record<SeatRole, SeatView>): LoopSummary {
+  const c = current(l);
+  return {
+    branch: l.branch,
+    current: c ? { key: c.key, state: c.state, stage: stageOf(c.state), round: c.rounds.length, pr: c.pr ? { number: c.pr.number, url: c.pr.url } : null } : null,
+    queued: queued(l).map((i) => i.key),
+    merged: l.items.filter((i) => i.state === "merged").length,
+    closed: l.items.filter((i) => i.state === "closed").length,
+    seats,
+  };
+}

@@ -16,6 +16,8 @@ export const CARD: Record<string, Size> = {
   worker: { w: 224, h: 72 }, reviewer: { w: 224, h: 72 }, session: { w: 224, h: 72 },
 };
 export const cardOf = (kind: string) => CARD[kind] ?? CARD.manager;
+/** A task lead on the build loop draws its two seats and ring under its text. */
+export const LOOP_H = 92;
 export const MIN_CARD: Size = { w: 160, h: 56 };
 export const MAX_CARD: Size = { w: 720, h: 600 };
 const isCrew = (k: string) => k === "worker" || k === "reviewer" || k === "session";

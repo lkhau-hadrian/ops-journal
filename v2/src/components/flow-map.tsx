@@ -8,12 +8,13 @@
 // Click a card for what it's on and its last messages; its chat opens beside the map.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
-import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
+import { cardOf, layout, linkPath, route, LOOP_H, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
 import { GanttTab, timing } from "./gantt-tab";
+import { LoopWidget } from "./loop-widget";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -54,8 +55,10 @@ export function FlowMap() {
   const sizeOf = useCallback((id: string, kind: string): Size => {
     const r = resized[id]; if (r) return r;
     const c = cardOf(kind);
-    return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
-  }, [resized, measured]);
+    // A task lead on the build loop carries its widget: taller by default until measured.
+    const loop = kind === "manager" && flow?.seats.find((s) => s.id === id)?.loop ? LOOP_H : 0;
+    return { w: c.w, h: Math.max(c.h + loop, measured[id] ?? 0) };
+  }, [resized, measured, flow]);
   const [sel, setSel] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
   const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string } } | null>(null);
@@ -470,6 +473,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
           <div className={`fm-c-task${crew ? " one" : ""}`}>{s.task}</div>
         </>
       )}
+      {s.kind === "manager" && s.loop && <LoopWidget loop={s.loop} />}
       {s.kind === "manager" && subs.length > 0 && (
         <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
           {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}

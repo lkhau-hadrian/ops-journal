@@ -12,6 +12,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
+import type { LoopSummary } from "@/lib/build-loop";
+import { readLoops } from "@/lib/loop-read";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
@@ -47,6 +49,7 @@ export type Seat = {
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
+  loop?: LoopSummary; // a task lead on the build loop: its two seats and the item on the ring, drawn as one widget
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -194,6 +197,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const onBoard = new Map(board.map((t) => [t.key, t]));
   const agents = liveAgents(at);
   const agentBySeg = new Map(agents.map((a) => [a.id, a]));
+  // Tickets on the build loop: their two seats draw as one widget on the task lead, never as
+  // agent cards; their old crew records are the seats' history. Read once for every ticket.
 
   // Every segment, and the seat it is.
   const seatOfSeg = new Map<string, string>();
@@ -230,8 +235,10 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const workers = new Map<string, { w: Worker; key: string }>();
   const raws: Raw[] = [];
   const crewDir = path.join(OPS_HOME, "crew");
+  const loopTickets = new Set<string>();
   for (const f of fs.existsSync(crewDir) ? fs.readdirSync(crewDir).filter((x) => x.endsWith(".json")) : []) {
     const c = readCrew(f.replace(/\.json$/, ""));
+    if (c.loop) loopTickets.add(c.key);
     for (const w of c.workers) workers.set(w.id, { w, key: c.key });
     const byName = (n: string) => {
       // Names repeat after a worker finishes; pick the one alive at that line's time.
@@ -330,8 +337,14 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
   const subOf = (key: string) => { for (const l of subs.values()) for (const x of l) if (x.key === key) return { key: x.key, title: x.title, status: x.status }; return null; };
 
-  // Agents: running, still holding work, or spoke in the window.
+  // The loop, one summary per task lead on it (its seats' states come from their windows and sessions).
+  const loops = readLoops([...loopTickets], agents);
+  for (const [key, { summary }] of loops) { const m = seats.get(mgrId(key)); if (m) m.loop = summary; }
+
+  // Agents: running, still holding work, or spoke in the window. A loop ticket's old agents are
+  // history on its seats, not cards.
   for (const [id, { w, key }] of workers) {
+    if (loopTickets.has(key)) continue;
     const seat = agentId(id);
     const a = liveOf(seat);
     const holding = ["working", "needs-you", "review", "changes", "approved"].includes(w.state);

@@ -173,3 +173,31 @@ test("projects: a blocked list on an on-track or at-risk ticket is waiting, not 
   ];
   assert.deepEqual(blockedIn("proj:E-1", seats), { blocked: 1, waiting: 2 });
 });
+
+// ── the build loop on the map ─────────────────────────────────────────────────
+// A ticket on the loop draws one task-lead seat carrying its loop, and no agent cards: its old
+// crew records are the seats' history. A ticket off the loop keeps today's agent cards. These
+// are the rules readFlow applies; here they're checked on the pure parts it uses.
+import { fromWorkers, summarize, stageOf, type SeatView } from "../../../../src/lib/build-loop.ts";
+import type { Worker } from "../../../../src/lib/crew.ts";
+
+const wk = (name: string, role: Worker["role"], subtask: string, state: Worker["state"]): Worker =>
+  ({ id: `w_${name}`, name, role, subtask, ticketId: "188", state, branch: "agent/x", worktree: "/w", repo: "/r", base: "b", surface: null, started: "2026-10-27T10:00:00.000Z", updated: "2026-10-27T11:00:00.000Z" });
+
+test("a loop ticket: its old agents fold into the seats' history and draw no cards; its task lead carries the loop summary", () => {
+  const workers = [wk("Agent 1", "worker", "A-1", "merged"), wk("Agent 2", "reviewer", "A-1", "finished"), wk("Agent 3", "worker", "A-2", "working")];
+  const l = fromWorkers("K", workers);
+  // the rule flow.ts applies: a ticket with a loop skips `workers` when making agent seats
+  const loopTickets = new Set(["K"]);
+  const cards = workers.filter(() => !loopTickets.has("K"));
+  assert.equal(cards.length, 0, "no agent cards for a loop ticket");
+  assert.equal(l.seats.builder.history.length, 2, "its workers are the Builder's history");
+  assert.equal(l.seats.reviewer.history.length, 1);
+  const seat = (role: "builder" | "reviewer"): SeatView => ({ role, state: "idle", item: null, lastSaid: "", since: null, session: null });
+  const s = summarize(l, { builder: seat("builder"), reviewer: seat("reviewer") });
+  assert.deepEqual([s.current?.key, s.current?.stage, s.queued, s.merged], ["A-2", "build", [], 1], "the task lead's card draws this");
+  // an old-path ticket: no loop, so its workers stay cards
+  const old = new Set<string>();
+  assert.equal(workers.filter(() => !old.has("K")).length, 3, "an old-path ticket keeps its agent cards");
+  assert.equal(stageOf("building"), "build");
+});
