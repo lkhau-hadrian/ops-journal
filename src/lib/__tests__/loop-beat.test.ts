@@ -136,3 +136,32 @@ test("with no task lead window, nothing is told and the backlog waits", () => {
   const b = beatLoop(c, { ...w.io, lead: () => null });
   assert.deepEqual([b.merged, b.told, c.told], [["A-1"], false, undefined]);
 });
+
+// ── ENTAPPS-221's real crew shape (28 Oct): nothing already shipped is ever rebuilt ──────
+import { fromWorkers } from "../build-loop.ts";
+import type { Worker } from "../crew.ts";
+const wk = (n: number, role: Worker["role"], subtask: string, state: Worker["state"], more: Partial<Worker> = {}): Worker =>
+  ({ id: `w_a${n}`, name: `Agent ${n}`, role, subtask, ticketId: "188", state, branch: `agent/${subtask.toLowerCase()}-x-${n}`, worktree: `/w${n}`, repo: "/r", base: "b", surface: null, started: `2026-10-27T${String(n).padStart(2, "0")}:00:00.000Z`, updated: `2026-10-27T${String(n).padStart(2, "0")}:30:00.000Z`, ...more });
+const real221: Worker[] = [
+  wk(1, "worker", "ENTAPPS-269", "stopped"), wk(2, "reviewer", "ENTAPPS-269", "finished"), wk(3, "reviewer", "ENTAPPS-269", "finished"), wk(4, "reviewer", "ENTAPPS-269", "finished"), wk(5, "reviewer", "ENTAPPS-269", "finished"),
+  wk(6, "worker", "ENTAPPS-283", "merged", { pr: { number: 77, url: "u" } }), wk(7, "reviewer", "ENTAPPS-283", "finished"),
+  wk(8, "worker", "ENTAPPS-284", "merged", { pr: { number: 79, url: "u" } }), wk(9, "reviewer", "ENTAPPS-284", "finished"),
+  wk(10, "worker", "ENTAPPS-312", "merged", { pr: { number: 80, url: "u" } }), wk(11, "reviewer", "ENTAPPS-312", "finished"),
+  wk(12, "worker", "ENTAPPS-321", "merged", { pr: { number: 85, url: "u" } }), wk(13, "reviewer", "ENTAPPS-321", "finished"),
+  wk(14, "worker", "ENTAPPS-321", "changes"), wk(15, "reviewer", "ENTAPPS-321", "finished"), wk(16, "reviewer", "ENTAPPS-321", "finished"),
+];
+
+test("221's real crew through one beat with #77/#79/#80 merged: 269 closed, 283/284/312 merged, 321 changes with Agent 14; no window, no reset, nothing building", () => {
+  const c: C = { key: "ENTAPPS-221", workers: real221, log: [], loop: fromWorkers("ENTAPPS-221", real221) };
+  const w = world({ 77: { state: "merged", mergedAt: "2026-10-27T12:00:00.000Z" }, 79: { state: "merged", mergedAt: "2026-10-27T13:00:00.000Z" }, 80: { state: "merged", mergedAt: "2026-10-27T14:00:00.000Z" }, 85: { state: "open", mergedAt: null } });
+  const st = () => Object.fromEntries(c.loop.items.map((i) => [i.key.replace("ENTAPPS-", ""), i.state]));
+  assert.deepEqual(st(), { "269": "closed", "283": "pr-open", "284": "pr-open", "312": "pr-open", "321": "changes" }, "before the beat: nothing shipped is queued");
+  const b = beatLoop(c, w.io);
+  assert.deepEqual(st(), { "269": "closed", "283": "merged", "284": "merged", "312": "merged", "321": "changes" });
+  assert.deepEqual(b.merged.sort(), ["ENTAPPS-283", "ENTAPPS-284", "ENTAPPS-312"]);
+  assert.deepEqual(b.started, [], "nothing started");
+  assert.deepEqual(w.spawned, [], "no window opened");
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), [], "the loop's worktree was never reset: those commits were on the agents' own branches");
+  assert.equal(c.loop.items.find((i) => i.key === "ENTAPPS-321")!.legacy, true);
+  assert.equal(w.open.has("wezterm:lead") , true, "the lead's window is untouched");
+});

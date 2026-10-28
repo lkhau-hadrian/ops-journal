@@ -84,6 +84,9 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
  */
 export function freeBranch(c: Crew & { loop: Loop }, item: Item, merged: boolean, reset: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }, io: Io, at = io.now?.() ?? new Date().toISOString()): { next: Item | null } {
   const l = c.loop;
+  // A legacy item leaving (an old agent's PR settled by GitHub) frees nothing: it never held the
+  // loop's branch, and its Reviewer window, if any, is an old agent's. Nothing starts from it.
+  if (item.legacy) return { next: null };
   const r = reset(item.key, merged); // the branch is free now: back to main before anything starts
   if (r.tag) log(c, `${merged ? "Leftovers on the branch" : `${item.key}'s commits`} were kept under tag ${r.tag}.`, null, item.key);
   const next = startNext(l, at);

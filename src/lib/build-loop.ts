@@ -87,10 +87,15 @@ export function newLoop(key: string, where: { repo: string; worktree: string; ba
   return { branch: loopBranch(key), worktree: where.worktree, repo: where.repo, base: where.base, seats: { builder: seat("builder"), reviewer: seat("reviewer") }, items: [] };
 }
 
+/** Whether an item holds the loop's branch. A legacy item never does: its commits are on its
+ *  own old branch, so settling it never touches the loop's worktree. */
+export const holdsBranch = (i: Item) => !i.legacy && HOLDS_BRANCH.includes(i.state);
 /** The item on the branch now, if any. */
-export const current = (l: Loop) => l.items.find((i) => HOLDS_BRANCH.includes(i.state));
-/** The items still waiting their turn, in order. */
-export const queued = (l: Loop) => l.items.filter((i) => i.state === "queued");
+export const current = (l: Loop) => l.items.find(holdsBranch);
+/** The items still waiting their turn, in order. Legacy items are never queued (they're never rebuilt). */
+export const queued = (l: Loop) => l.items.filter((i) => i.state === "queued" && !i.legacy);
+/** The legacy item an old agent still holds (working, review, changes), if any: the ticket stays on the old path while it does. */
+export const legacyInFlight = (l: Loop) => l.items.find((i) => i.legacy && ["building", "in review", "changes"].includes(i.state));
 /** The items that left the loop. */
 export const left = (l: Loop) => l.items.filter((i) => !IN_LOOP.includes(i.state));
 export const find = (l: Loop, key: string) => l.items.find((i) => i.key.toLowerCase() === key.toLowerCase());
@@ -103,7 +108,7 @@ export function enqueue(l: Loop, key: string, because?: string, at = now()): Ite
   const have = find(l, key);
   if (have && IN_LOOP.includes(have.state)) refuse(`${key} is already in the loop (${have.state})`);
   if (have) refuse(`${key} already went through the loop (${have.state}); hand the follow-on as a new sub-task`);
-  const item: Item = { key, state: current(l) ? "queued" : "building", queued: at, updated: at, rounds: [], ...(because ? { because } : {}) };
+  const item: Item = { key, state: current(l) || legacyInFlight(l) ? "queued" : "building", queued: at, updated: at, rounds: [], ...(because ? { because } : {}) };
   if (item.state === "building") item.started = at;
   l.items.push(item);
   return item;
@@ -111,6 +116,8 @@ export function enqueue(l: Loop, key: string, because?: string, at = now()): Ite
 
 /** Why a sub-task can't start on the branch now, or null if it can: the current item names what's in the way. */
 export function startRefusal(l: Loop, key: string): string | null {
+  const old = legacyInFlight(l);
+  if (old && old.key !== key) return `${old.key} is still held by an old agent on its own branch (${old.state}); ${key} waits until it finishes or is stopped`;
   const c = current(l);
   if (!c || c.key === key) return null;
   return c.state === "pr-open"
@@ -153,7 +160,7 @@ export function merged(l: Loop, key: string, at = now()): { item: Item; next: It
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (i.state !== "pr-open") refuse(`${key} is ${i.state}; only an open PR can merge`);
   i.state = "merged"; i.updated = at; if (i.pr) i.pr.merged = at;
-  return { item: i, next: startNext(l, at) };
+  return { item: i, next: i.legacy ? null : startNext(l, at) }; // a legacy merge frees nothing: its branch was never the loop's
 }
 
 /** Nothing to merge (already done elsewhere): the item leaves the loop with its report as the record. */
@@ -167,8 +174,8 @@ export function close(l: Loop, key: string, at = now()): { item: Item; next: Ite
 
 /** Starts the first queued item if nothing holds the branch. */
 export function startNext(l: Loop, at = now()): Item | null {
-  if (current(l)) return null;
-  const n = queued(l)[0];
+  if (current(l) || legacyInFlight(l)) return null; // an old agent's work on its own branch must finish first
+  const n = queued(l)[0]; // never a legacy item
   if (!n) return null;
   n.state = "building"; n.started = at; n.updated = at;
   return n;
@@ -202,9 +209,14 @@ const AGENT_TO_ITEM: Record<Worker["state"], ItemState> = {
  * The per-agent crew records (Agent 1 … Agent 14) folded into two seats: every worker's
  * sub-task is an item that went through the builder seat, every reviewer a round on it.
  * A sub-task handled by several agents (a stopped worker, then a fresh one) is one item,
- * its state the latest worker's. Marked legacy; nothing on disk changes. An item still in
- * flight (working, review, changes, approved) keeps holding its old branch: the new loop
- * takes over for the next hand-off, when the ticket's single branch is made.
+ * its state the latest worker's. Marked legacy; nothing on disk changes.
+ *
+ * Legacy rules (28 Oct: the first fold demoted ENTAPPS-284, shipped as #79, to queued, and
+ * one beat would have rebuilt it): a legacy item with a PR is never queued and never rebuilt,
+ * it's pr-open until GitHub says merged or closed; a legacy item never holds the loop's
+ * branch (holdsBranch), its commits are on its own old branch; one whose last worker stopped
+ * or finished with no PR is closed (history); one an old agent still holds keeps that agent's
+ * state, and the ticket stays on the old path while it does (legacyInFlight, oldPathHolds).
  */
 export function fromWorkers(key: string, workers: Worker[], where?: { repo: string; worktree: string; base: string }): Loop {
   const first = workers.find((w) => w.role === "worker");
@@ -225,18 +237,16 @@ export function fromWorkers(key: string, workers: Worker[], where?: { repo: stri
     // An old merged record meant "PR open" as much as "merged" (the worktree went when the PR
     // opened). Without a merged date it can't be told apart here; the watcher settles it.
     if (item.state === "merged" && item.pr && !item.pr.merged) item.state = "pr-open";
+    // Nothing to merge and nobody on it: history, not work to redo.
+    if (item.state === "merged" && !item.pr) item.state = "closed";
     l.items.push(item);
     for (const b of builders) l.seats.builder.history.push({ item: sub, at: b.started, what: `${b.name} built it (${b.state}) on ${b.branch}`, agent: b.id });
     for (const r of reviewers) l.seats.reviewer.history.push({ item: sub, at: r.started, what: `${r.name} reviewed it (${r.state})`, agent: r.id });
   }
   l.items.sort((a, b) => a.queued.localeCompare(b.queued));
-  // Several legacy items may be "in flight" at once (two old agents on two branches). The
-  // loop holds one; the rest queue behind it, oldest first, keeping their old states' facts.
-  let holder = false;
-  for (const i of l.items) {
-    if (!HOLDS_BRANCH.includes(i.state)) continue;
-    if (holder) i.state = "queued"; else holder = true;
-  }
+  // Legacy items never hold the loop's branch and are never queued, so none is demoted here:
+  // each keeps its own state (pr-open until GitHub settles it; an old agent's state while it
+  // holds the work). The watcher settles pr-open legacy items without touching the worktree.
   return l;
 }
 

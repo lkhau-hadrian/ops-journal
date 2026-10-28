@@ -2,7 +2,7 @@
 // old per-agent crew records read as the seats' history.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approved, close, current, done, enqueue, fromWorkers, left, merged, newLoop, openPr, prBaseRefusal, queued, Refused, reorder, review, startRefusal } from "../build-loop.ts";
+import { approved, close, current, done, enqueue, fromWorkers, left, legacyInFlight, merged, newLoop, openPr, prBaseRefusal, queued, Refused, reorder, review, startNext, startRefusal } from "../build-loop.ts";
 import type { Worker } from "../crew.ts";
 
 const where = { repo: "/repos/litt", worktree: "/repos/litt-entapps-221", base: "abc" };
@@ -98,10 +98,14 @@ test("old crew files read as the two seats' history: one item per sub-task, roun
   const l = fromWorkers("ENTAPPS-221", legacy221);
   assert.deepEqual(l.items.map((i) => [i.key, i.state, i.legacy]), [
     ["ENTAPPS-269", "closed", true], // its last builder stopped
-    ["ENTAPPS-283", "pr-open", true], // an old "merged" with a PR and no merged date: the watcher settles it
-    ["ENTAPPS-284", "queued", true], // the same, but only one item may hold the branch: it queues behind 283
-    ["ENTAPPS-321", "queued", true], // Agent 14 is still working, but likewise queues (its old branch keeps its commits)
+    ["ENTAPPS-283", "pr-open", true], // an old "merged" with a PR and no merged date: the watcher settles it, never rebuilds it
+    ["ENTAPPS-284", "pr-open", true], // the same: a legacy item with a PR is never queued
+    ["ENTAPPS-321", "building", true], // Agent 14 still holds it, on its own branch: the ticket stays on the old path
   ]);
+  assert.equal(current(l), undefined, "no legacy item holds the loop's branch");
+  assert.deepEqual(queued(l), [], "legacy items are never queued");
+  assert.equal(legacyInFlight(l)?.key, "ENTAPPS-321");
+  assert.equal(startNext(l), null, "nothing starts while an old agent holds work");
   assert.deepEqual(l.items.find((i) => i.key === "ENTAPPS-269")!.rounds.map((r) => [r.verdict, r.notes]), [["changes", "round 1 notes"], ["changes", undefined]]);
   assert.equal(l.items.find((i) => i.key === "ENTAPPS-283")!.pr?.number, 77);
   assert.equal(l.seats.builder.history.length, 5, "every worker is a line of the builder's history");

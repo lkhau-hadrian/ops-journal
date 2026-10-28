@@ -34,7 +34,8 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const s = io.prState(i.pr!.number);
     if (!s) continue; // GitHub unreachable: ask again next beat
     // Both ways out share one tail (freeBranch): reset while free → next item → wake Builder → close Reviewer.
-    const reset = (sub: string, wasMerged: boolean) => io.reset(sub, wasMerged, current(l)?.key ?? null);
+    // A legacy item's commits are on its own old branch: settling it never resets the loop's worktree.
+    const reset = (sub: string, wasMerged: boolean) => (i.legacy ? { tag: null, leftovers: false } : io.reset(sub, wasMerged, current(l)?.key ?? null));
     if (s.state === "merged") {
       const r = afterMerge(c, i.key, s.mergedAt ?? at, reset, io);
       merged.push(i.key);
