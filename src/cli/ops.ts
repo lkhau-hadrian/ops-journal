@@ -27,7 +27,7 @@ import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, va
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
 import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
 import * as loop from "../lib/loop-cli.ts";
-import { baseOnMain, ensureWorktree, pushBranch, repoSlug } from "../lib/loop-git.ts";
+import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
@@ -470,6 +470,18 @@ function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
 
+/**
+ * Reopens a seat's own Claude conversation (claude --resume <session>) in a new window, the
+ * way `ops resume` does for a session: same cwd, same env, so the SessionStart hook binds it
+ * to the same seat. Null when that conversation has no transcript any more.
+ */
+function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
+  if (!findTranscript(session)) return null;
+  const vars = Object.entries({ OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: t.id, OPS_ROLE: "", ...env }).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+  const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
+  return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+}
+
 const typeInto = (surface: string, text: string) => typeIntoWezPane(surface, text) === "sent";
 
 function workerBrief(t: Ticket, key: string, w: Worker): string {
@@ -673,6 +685,9 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
   const cwd = (() => { const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null; const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : ""; return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree; })();
   return {
     spawn: (role, brief, title) => `wezterm:${spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id })}`,
+    // The Builder comes back to its own conversation (it knows the branch and the earlier items);
+    // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
+    resume: (role, session, title) => { const p = resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }); return p ? `wezterm:${p}` : null; },
     tell: (surface, text) => typeInto(surface, text),
     alive: (surface) => !!surface && (wezPanes() ?? []).some((p) => p.surface === surface),
     close: (surface) => closeAgentWindow(surface),
@@ -693,6 +708,9 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
   };
 }
+
+/** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
+const loopReset = (l: Loop, key: string) => (sub: string, merged: boolean) => resetToMain(l.worktree, key, sub, merged, loopCurrent(l)?.key ?? null);
 
 /** The PR's title and body from the item's delivery report, the same shape the old path wrote. */
 function loopPrText(l: Loop, item: Item): { title: string; body: string } {
@@ -1013,7 +1031,7 @@ const cmds: Record<string, (a: Args) => void> = {
             const sj = jiraGet<{ fields: { summary: string } }>(`/issue/${subtask}`, { fields: "summary" });
             const dir = publishReport(input, { key: x.key, subtask, subtaskTitle: sj?.fields.summary ?? subtask, agent: "Builder", branch: l.branch, commits: commitList, diffstat, at: now() }, path.dirname(path.resolve(file)), `${subtask.toLowerCase()}-${Date.now().toString(36)}`);
             const checks = (input.checks ?? []).map((ch) => `${ch.name}: ${ch.result}`).join("; ");
-            const r = run(() => loop.done(c, subtask, { summary: input.summary, tests: checks, report: dir, outcome: input.outcome }, io));
+            const r = run(() => loop.done(c, subtask, { summary: input.summary, tests: checks, report: dir, outcome: input.outcome }, io, loopReset(l, x.key)));
             save();
             return out(r.closed
               ? { ok: true, closed: true, report: `${dir}/index.html`, note: "Thanks. Your report is on the sub-task." }
@@ -1040,7 +1058,7 @@ const cmds: Record<string, (a: Args) => void> = {
             return out({ ok: true, already: r.already ?? false, pr: r.pr, branch: l.branch, note: "The branch and worktree stay until GitHub reports the merge; fixes land on the same PR." });
           }
           case "close": {
-            const r = run(() => loop.close(c, subtask, byLead, io)); save();
+            const r = run(() => loop.close(c, subtask, byLead, io, loopReset(l, x.key))); save();
             return out({ ok: true, closed: r.item.key, next: r.next?.key ?? null });
           }
           case "tell": {
@@ -1440,6 +1458,14 @@ const cmds: Record<string, (a: Args) => void> = {
     if (launched) {
       const sid = currentSessionId();
       if (!sid) { out({ ok: true, bound: null, reason: "no Claude session id yet" }); return; }
+      // A loop seat's window: the seat remembers this conversation, so the next wake resumes it
+      // (newest segment with its seat_id, written here so wake needn't search).
+      const seatId = process.env.OPS_SEAT;
+      if (seatId && process.env.OPS_LAUNCH_JIRA) {
+        const c = readCrew(process.env.OPS_LAUNCH_JIRA.toUpperCase());
+        const seat = c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId);
+        if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
+      }
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
         openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
           role: !process.env.OPS_WORKER && ["manager", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as "manager" | "director" | "vp" : undefined,

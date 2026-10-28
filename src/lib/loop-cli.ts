@@ -11,13 +11,15 @@
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
-import { approved as isApproved, close as closeItem, current, done as doneItem, enqueue, find, openPr, prBaseRefusal, queued, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 
 /** The outside world, as the commands need it. */
 export type Io = {
   /** Opens a Claude window for a seat with its brief; returns the surface (wezterm:<pane>). */
   spawn: (role: SeatRole, brief: string, title: string) => string;
+  /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone. */
+  resume?: (role: SeatRole, session: string, title: string) => string | null;
   /** Types into a seat's open window; false if it's gone. */
   tell: (surface: string, text: string) => boolean;
   /** Whether a window is still open. */
@@ -45,17 +47,50 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
   if (by.lead && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
 }
 
-/** Wakes a seat on an item: its open window hears the note, or a new window opens with its brief and the note. Returns the surface. */
+/**
+ * Wakes a seat on an item. Its open window hears the note. Otherwise the seat's own Claude
+ * conversation is reopened (claude --resume): the Builder always resumes, so it keeps the
+ * branch and the earlier items in mind instead of starting cold, the failure the loop fixes.
+ * Only the very first wake, or a session that no longer exists, spawns fresh with the brief;
+ * the note is typed in after. The Reviewer is fresh per item on purpose: afterMerge closes
+ * it and clears its session, so each item's review is a real second look. Returns the surface.
+ */
 export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string): string {
   const seat = c.loop.seats[role];
+  const at = io.now?.() ?? new Date().toISOString();
   if (io.alive(seat.surface)) {
     if (note && !io.tell(seat.surface!, note)) refuse(`couldn't type into the ${role}'s window`);
     return seat.surface!;
   }
-  const surface = io.spawn(role, io.brief(role, item, note), `${c.key} · ${role} · ${item.key}`);
+  const title = `${c.key} · ${role} · ${item.key}`;
+  const resumed = seat.session && io.resume ? io.resume(role, seat.session, title) : null;
+  if (resumed) {
+    seat.surface = resumed;
+    seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
+    if (note && !io.tell(resumed, note)) refuse(`couldn't type into the ${role}'s window`);
+    return resumed;
+  }
+  if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
+  const surface = io.spawn(role, io.brief(role, item, note), title);
   seat.surface = surface;
-  seat.history.push({ item: item.key, at: io.now?.() ?? new Date().toISOString(), what: `${role} window opened for ${item.key}` });
+  seat.history.push({ item: item.key, at, what: `${role} window opened for ${item.key}` });
   return surface;
+}
+
+/**
+ * The branch has just freed (its item merged, or left without merging): reset it to main,
+ * start the next queued item on the Builder, and close the Reviewer (its rounds are over;
+ * the next item's review starts fresh, see wake). The one tail for both ways an item leaves.
+ */
+export function freeBranch(c: Crew & { loop: Loop }, item: Item, merged: boolean, reset: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }, io: Io, at = io.now?.() ?? new Date().toISOString()): { next: Item | null } {
+  const l = c.loop;
+  const r = reset(item.key, merged); // the branch is free now: back to main before anything starts
+  if (r.tag) log(c, `${merged ? "Leftovers on the branch" : `${item.key}'s commits`} were kept under tag ${r.tag}.`, null, item.key);
+  const next = startNext(l, at);
+  if (next) { log(c, `${next.key} is next on the branch, from main.`, null, next.key); wake(c, "builder", next, io); }
+  io.close(l.seats.reviewer.surface);
+  l.seats.reviewer.surface = null; l.seats.reviewer.session = undefined;
+  return { next };
 }
 
 /** `ops agent hand <SUB-TASK>`: queue the item; the builder starts it if the branch is free. */
@@ -70,17 +105,17 @@ export function hand(c: Crew & { loop: Loop }, subtask: string, by: { lead: bool
 }
 
 /** `ops agent done <SUB-TASK>`: the builder says it's done; the item goes to review and the reviewer wakes. */
-export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary: string; tests: string; report: string; outcome: "shipped" | "partial" | "already-done" | "blocked" }, io: Io): { item: Item; closed: boolean } {
+export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary: string; tests: string; report: string; outcome: "shipped" | "partial" | "already-done" | "blocked" }, io: Io, reset?: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }): { item: Item; closed: boolean } {
   const l = c.loop;
   if (what.outcome === "already-done" || what.outcome === "blocked") {
     // Nothing to review or merge: the report is the record. The branch frees (the watcher resets it) and the next item starts.
     const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
-    Object.assign(i, { summary: what.summary, tests: what.tests, report: what.report });
-    const { next } = closeItem(l, subtask);
+    if (!HOLDS_BRANCH.includes(i.state)) refuse(`${subtask} is ${i.state}; only the item on the branch can be closed by its builder`);
+    Object.assign(i, { summary: what.summary, tests: what.tests, report: what.report, state: "closed", updated: io.now?.() ?? new Date().toISOString() });
     log(c, `The builder closed ${subtask}: ${what.outcome === "already-done" ? "it was already done" : "it's blocked"}. ${what.summary.slice(0, 200)} Its report is the record.`, null, subtask);
     io.ping({ kind: what.outcome === "blocked" ? "stuck" : "complete", subtask, title: `${subtask} ${what.outcome === "blocked" ? "is blocked" : "complete"} · report ready`, body: what.summary.slice(0, 400) });
     io.nudge(`The builder closed ${subtask} (${what.outcome}). Its report: ${what.report}/index.html.`, subtask);
-    if (next) { log(c, `${next.key} is next on the branch.`, null, next.key); wake(c, "builder", next, io); }
+    freeBranch(c, i, false, reset ?? (() => ({ tag: null, leftovers: false })), io);
     return { item: i, closed: true };
   }
   const i = doneItem(l, subtask, { summary: what.summary.slice(0, 600), tests: what.tests.slice(0, 400), report: what.report });
@@ -129,12 +164,16 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
 }
 
 /** `ops agent close <SUB-TASK>`: nothing to merge; the item leaves, the branch frees (the watcher resets it), the next item starts. */
-export function close(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, io: Io): { item: Item; next: Item | null } {
+export function close(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, io: Io, reset?: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }): { item: Item; next: Item | null } {
   requireWord(by, "closes an item");
-  const r = closeItem(c.loop, subtask);
+  const i = find(c.loop, subtask) ?? refuse(`${subtask} isn't in the loop`);
+  if (!IN_LOOP.includes(i.state)) refuse(`${subtask} already left the loop (${i.state})`);
+  const held = HOLDS_BRANCH.includes(i.state);
+  i.state = "closed"; i.updated = io.now?.() ?? new Date().toISOString();
   log(c, `${who(by)} closed ${subtask} as done without a merge.`, null, subtask);
-  if (r.next) { log(c, `${r.next.key} is next on the branch.`, null, r.next.key); wake(c, "builder", r.next, io); }
-  return r;
+  // A queued item leaving changes nothing on the branch; one that held it frees it.
+  if (!held) return { item: i, next: null };
+  return { item: i, ...freeBranch(c, i, false, reset ?? (() => ({ tag: null, leftovers: false })), io) };
 }
 
 /** `ops agent ask <SUB-TASK> "<question>"`: the builder needs Lannon; the item notes it, he sees it in his inbox. */
@@ -163,18 +202,21 @@ export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io:
  * between the two (loop-git.resetToMain), with the branch free: this function is given the
  * reset to run at exactly that point.
  */
-export function afterMerge(c: Crew & { loop: Loop }, subtask: string, mergedAt: string, reset: () => { tag: string | null; leftovers: boolean }, io: Io): { next: Item | null } {
-  const l = c.loop;
-  const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
+export function afterMerge(c: Crew & { loop: Loop }, subtask: string, mergedAt: string, reset: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }, io: Io): { next: Item | null } {
+  const i = find(c.loop, subtask) ?? refuse(`${subtask} isn't in the loop`);
   if (i.state !== "pr-open") refuse(`${subtask} is ${i.state}; only an open PR merges`);
   i.state = "merged"; i.updated = mergedAt; if (i.pr) i.pr.merged = mergedAt;
   log(c, `GitHub reports PR #${i.pr?.number ?? "?"} for ${subtask} merged. ${subtask} has left the loop.`, null, subtask);
-  const r = reset(); // the branch is free now: back to main before anything starts
-  if (r.tag) log(c, `Leftovers on the branch were kept under tag ${r.tag}.`, null, subtask);
-  const next = startNext(l, mergedAt);
-  if (next) { log(c, `${next.key} is next on the branch, from main.`, null, next.key); wake(c, "builder", next, io); }
-  io.close(l.seats.reviewer.surface); // its rounds are over; the next item's review opens a fresh window
-  return { next };
+  return freeBranch(c, i, true, reset, io, mergedAt);
+}
+
+/** The watcher's step when GitHub closed an item's PR without merging: the item leaves, its commits are kept by the reset's tag, and the branch frees the same way. */
+export function afterClosed(c: Crew & { loop: Loop }, subtask: string, at: string, reset: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }, io: Io): { next: Item | null } {
+  const i = find(c.loop, subtask) ?? refuse(`${subtask} isn't in the loop`);
+  if (i.state !== "pr-open") refuse(`${subtask} is ${i.state}; only an open PR closes on GitHub`);
+  i.state = "closed"; i.updated = at;
+  log(c, `PR #${i.pr?.number ?? "?"} for ${subtask} was closed on GitHub without merging. ${subtask} has left the loop.`, null, subtask);
+  return freeBranch(c, i, false, reset, io, at);
 }
 
 /** The old per-agent path is still in use on this ticket: an agent of its holds work on its own branch. */

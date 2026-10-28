@@ -189,6 +189,7 @@ function tick() {
       for (const l of b.lines) console.log(`[crew ${b.key}] ${l}`);
       if (b.told) console.log(`[crew ${b.key}] manager told`);
       if (b.closed.length) console.log(`[crew ${b.key}] closed windows: ${b.closed.join(", ")}`);
+      if (b.loop?.merged.length) console.log(`[loop ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`);
     }
   } catch (e) { console.error("crew beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.

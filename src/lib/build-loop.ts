@@ -14,7 +14,9 @@
 //
 // This replaces fresh agents per sub-task (ENTAPPS-221: 14 agents for 5 sub-tasks, 27 Oct);
 // the old crew records are read as the seats' history, nothing on disk is rewritten.
-// Stored in the ticket's crew file (~/.ops/crew/<KEY>.json) as `loop`. Pure rules here.
+// Stored in the ticket's crew file (~/.ops/crew/<KEY>.json) as `loop`, read and written only
+// through crew.ts's readCrew/saveCrew, by the CLI and the heartbeat alike. One writer per
+// fact: only loop-beat marks an item merged (it asks GitHub); the CLI never does. Pure rules here.
 // (src/lib/loop.ts is V1's ticket loop step, unrelated.)
 import type { Crew, Worker } from "./crew.ts";
 // Client-safe: no node imports here. The map widget and the workspace grid import this module.
