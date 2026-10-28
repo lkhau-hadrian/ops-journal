@@ -13,12 +13,15 @@ export type Size = { w: number; h: number };
 /** Default card sizes by kind; a card may be taller (its text) or any size (dragged). */
 export const CARD: Record<string, Size> = {
   you: { w: 260, h: 64 }, vp: { w: 400, h: 112 }, director: { w: 320, h: 112 }, project: { w: 280, h: 100 }, manager: { w: 260, h: 126 },
-  worker: { w: 224, h: 72 }, reviewer: { w: 224, h: 72 }, session: { w: 224, h: 72 },
+  builder: { w: 216, h: 86 }, reviewer: { w: 216, h: 86 }, worker: { w: 224, h: 72 }, session: { w: 224, h: 72 },
 };
 export const cardOf = (kind: string) => CARD[kind] ?? CARD.manager;
 export const MIN_CARD: Size = { w: 160, h: 56 };
 export const MAX_CARD: Size = { w: 720, h: 600 };
-const isCrew = (k: string) => k === "worker" || k === "reviewer" || k === "session";
+const isCrew = (k: string) => k === "worker" || k === "session";
+/** The two seats of a task lead: Builder, then Reviewer, one fixed row under it. */
+const isSeat = (k: string) => k === "builder" || k === "reviewer";
+const SEAT_GAP = 10, SEAT_DROP = 28;
 
 const TRUNK = 56, PROJ_GAP = 40, PROJ_DROP = 44, ROW_GAP = 36, CREW_GAP = 14, CREW_STEP_GAP = 10, DEPT_GAP = 120, CREW_IN = 22;
 const ROW = { you: 0, vp: 160, dir: 360, mgr: 520 };
@@ -45,7 +48,8 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
     ...(loose.length ? [{ head: null, groups: [{ head: null, mgrs: loose }], split: false }] : []),
   ];
   // A manager slot is as wide as its widest manager, so resized cards don't overlap.
-  const slotW = (ms: LSeat[]) => Math.max(cardOf("manager").w, ...ms.map((m) => Math.max(sizeOf(m.id, m.kind).w, ...kids(m.id).map((k) => CREW_IN + sizeOf(k.id, k.kind).w))));
+  const seatRowW = (m: LSeat) => { const ss = kids(m.id).filter((k) => isSeat(k.kind)); return ss.length ? ss.reduce((a, k) => a + sizeOf(k.id, k.kind).w, 0) + SEAT_GAP * (ss.length - 1) : 0; };
+  const slotW = (ms: LSeat[]) => Math.max(cardOf("manager").w, ...ms.map((m) => Math.max(sizeOf(m.id, m.kind).w, seatRowW(m), ...kids(m.id).filter((k) => !isSeat(k.kind)).map((k) => CREW_IN + sizeOf(k.id, k.kind).w))));
   // Under a project, two wide only once it's long; straight under a director, as soon as there are two.
   const wide = (g: Group, split: boolean) => (split ? g.mgrs.length > 4 : g.mgrs.length > 1);
   const groupW = (g: Group, split: boolean) => Math.max(g.head ? sizeOf(g.head.id, g.head.kind).w : 0, wide(g, split) ? 2 * slotW(g.mgrs) + TRUNK : slotW(g.mgrs));
@@ -71,9 +75,18 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
           const M = sizeOf(m.id, m.kind);
           const slotX = !two ? gmid : j === 0 ? gmid - TRUNK / 2 - W / 2 : gmid + TRUNK / 2 + W / 2;
           at.set(m.id, { x: slotX, y: y + M.h / 2 });
-          // Crew stack under the manager, left-aligned a little in from its left edge.
+          // The two seats, one row centred under the task lead: Builder left, Reviewer right.
+          const ss = kids(m.id).filter((k) => isSeat(k.kind)).sort((p, q) => (p.kind === "builder" ? -1 : 1) - (q.kind === "builder" ? -1 : 1));
           let cy = y + M.h + CREW_GAP;
-          for (const k of kids(m.id)) {
+          if (ss.length) {
+            const rw = seatRowW(m);
+            let sx = slotX - rw / 2;
+            const sh = Math.max(...ss.map((k) => sizeOf(k.id, k.kind).h));
+            for (const k of ss) { const K = sizeOf(k.id, k.kind); at.set(k.id, { x: sx + K.w / 2, y: y + M.h + SEAT_DROP + K.h / 2 }); sx += K.w + SEAT_GAP; }
+            cy = y + M.h + SEAT_DROP + sh + CREW_GAP;
+          }
+          // Any other crew (your own sessions) stack under that, left-aligned a little in from the left edge.
+          for (const k of kids(m.id).filter((k) => !isSeat(k.kind))) {
             const K = sizeOf(k.id, k.kind);
             at.set(k.id, { x: slotX - W / 2 + CREW_IN + K.w / 2, y: cy + K.h / 2 });
             cy += K.h + CREW_STEP_GAP;
@@ -99,6 +112,17 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
  *  Anything else (dragged level or above): an S between the nearest sides. */
 export function linkPath(a: Pt, A: Size, ak: string, b: Pt, B: Size, bk: string): string {
   const below = b.y - B.h / 2 > a.y + A.h / 2 + 8;
+  // Builder ↔ Reviewer: a short horizontal stub between the two seat cards.
+  if (isSeat(ak) && isSeat(bk)) {
+    const right = b.x > a.x, x1 = a.x + (right ? A.w / 2 : -A.w / 2), x2 = b.x + (right ? -B.w / 2 : B.w / 2);
+    return `M${x1},${a.y} L${x2},${b.y}`;
+  }
+  // A task lead's two seats: both wires leave one point on the lead's bottom edge and fork,
+  // down a short trunk then out and down into each seat's top ("branch out from underneath").
+  if (isSeat(bk) && below) {
+    const x1 = a.x, y1 = a.y + A.h / 2, y2 = b.y - B.h / 2, fork = y1 + (y2 - y1) * 0.45;
+    return `M${x1},${y1} L${x1},${fork} C${x1},${fork + (y2 - fork) * 0.6} ${b.x},${fork + (y2 - fork) * 0.4} ${b.x},${y2}`;
+  }
   if (isCrew(bk) && below && b.x - B.w / 2 > a.x - A.w / 2 - 4 && b.x - B.w / 2 < a.x + A.w / 2) {
     const x1 = a.x - A.w / 2 + CREW_IN / 2, y1 = a.y + A.h / 2, x2 = b.x - B.w / 2, r = Math.min(10, Math.abs(x2 - x1));
     return `M${x1},${y1} L${x1},${b.y - r} Q${x1},${b.y} ${x1 + r},${b.y} L${x2},${b.y}`;

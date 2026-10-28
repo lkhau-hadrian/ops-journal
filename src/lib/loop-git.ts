@@ -1,0 +1,124 @@
+// What the build loop needs from git and GitHub: the ticket's one worktree, where its
+// branch stands against main, and whether its PR has merged. Thin and synchronous, like the
+// rest of the CLI; every call names the worktree it works in. Server only.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { loopBranch } from "./build-loop.ts";
+
+export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+/** The ticket's worktree, next to the repo's other worktrees: ~/repos/<repo>-<key>. */
+export const loopWorktree = (top: string, key: string) => path.join(process.env.HOME!, "repos", `${path.basename(top)}-${key.toLowerCase()}`);
+
+/**
+ * The ticket's branch and worktree, made once from the latest main on GitHub and kept for
+ * the life of the ticket. Falls back to local HEAD when offline. Returns where it is and
+ * the commit it started from.
+ */
+export function ensureWorktree(top: string, key: string): { branch: string; worktree: string; base: string; made: boolean } {
+  const branch = loopBranch(key), worktree = loopWorktree(top, key);
+  if (fs.existsSync(worktree)) {
+    const on = (() => { try { return git(worktree, "rev-parse", "--abbrev-ref", "HEAD"); } catch { return ""; } })();
+    if (on !== branch) throw new Error(`${worktree} is on ${on || "no branch"}, not ${branch}. Check it out there first: git -C ${worktree} switch ${branch}`);
+    return { branch, worktree, base: mergeBase(worktree), made: false };
+  }
+  let base = "";
+  try { git(top, "fetch", "--quiet", "origin", "main"); base = git(top, "rev-parse", "origin/main"); }
+  catch { base = git(top, "rev-parse", "HEAD"); }
+  const exists = (() => { try { git(top, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`); return true; } catch { return false; } })();
+  if (exists) git(top, "worktree", "add", worktree, branch); // the branch outlived an old worktree: pick it up where it was
+  else git(top, "worktree", "add", "-b", branch, worktree, base);
+  return { branch, worktree, base: exists ? mergeBase(worktree) : base, made: true };
+}
+
+/** Where the branch forked from main: the review diff starts here. */
+export function mergeBase(worktree: string): string {
+  try { return git(worktree, "merge-base", "origin/main", "HEAD"); } catch { return git(worktree, "rev-parse", "HEAD"); }
+}
+
+/**
+ * Whether the branch's base is on main, so a PR against main carries only this branch's
+ * work. If not, the branch sits on an unmerged PR (a stacked PR): the name of what it's
+ * based on, when it can be told. The check is against origin/main, fetched first.
+ */
+export function baseOnMain(worktree: string, base: string): { ok: boolean; basedOn: { branch: string; pr?: number } | null } {
+  try { git(worktree, "fetch", "--quiet", "origin", "main"); } catch {}
+  let ok = false;
+  try { git(worktree, "merge-base", "--is-ancestor", base, "origin/main"); ok = true; } catch {}
+  if (ok) return { ok, basedOn: null };
+  let branch = "";
+  try { branch = git(worktree, "branch", "--remotes", "--contains", base, "--format=%(refname:short)").split("\n").map((s) => s.trim()).filter((s) => s && !s.endsWith("/main"))[0] ?? ""; } catch {}
+  return { ok, basedOn: branch ? { branch: branch.replace(/^origin\//, "") } : null };
+}
+
+/**
+ * Puts the ticket's branch back on main once its item has left the loop. LITT merges every
+ * PR as a squash commit (#80, #81, #83 each have one parent), so after a merge agent/<KEY>
+ * still holds the item's own commits, which aren't on main: left there, the next item's PR
+ * would show the previous item's diff again, and prBaseRefusal would fire on the ticket's own
+ * branch. So the branch is reset to origin/main before the next item starts. After a squash
+ * the commits beyond origin/main are the merged work itself, already on main as one commit,
+ * so they just go. Anything that isn't on main is kept under a tag first, ops/<KEY>/<SUB>/
+ * <yyyymmdd>: a closed item's commits, and whatever was left uncommitted in the worktree (a
+ * closed item, or a builder that stopped mid-edit), which a hard reset would otherwise
+ * destroy; that's committed as "wip(<SUB>): leftovers before reset" so the tag holds it.
+ * Only when the branch is free: `held` names the item still on it (building, changes), and
+ * the reset is refused then. Returns the tag, if one was made.
+ */
+export function resetToMain(worktree: string, key: string, sub: string, merged: boolean, held: string | null = null, at = new Date()): { tag: string | null; dropped: number; leftovers: boolean } {
+  if (held) throw new Error(`${held} is still on the branch; the branch is reset only once it's free`);
+  git(worktree, "fetch", "--quiet", "origin", "main");
+  const dirty = git(worktree, "status", "--porcelain");
+  if (dirty) {
+    git(worktree, "add", "-A");
+    git(worktree, "-c", "user.name=Mission Control", "-c", "user.email=ops@mission-control.local", "commit", "-q", "-m", `wip(${sub}): leftovers before reset`);
+  }
+  const beyond = Number(git(worktree, "rev-list", "--count", "origin/main..HEAD"));
+  let tag: string | null = null;
+  // After a merge, only leftovers need keeping; the item's own commits are on main as the squash.
+  if ((!merged && beyond > 0) || dirty) {
+    tag = `ops/${key}/${sub}/${at.toISOString().slice(0, 10).replace(/-/g, "")}`;
+    try { git(worktree, "tag", tag); } catch { tag = `${tag}-${Date.now().toString(36)}`; git(worktree, "tag", tag); }
+  }
+  git(worktree, "reset", "--hard", "origin/main");
+  return { tag, dropped: beyond, leftovers: !!dirty };
+}
+
+/**
+ * Pushes the ticket's branch for a PR. --force-with-lease, because the remote agent/<KEY>
+ * still carries the previous item's pre-squash commits (delete_branch_on_merge is off; the
+ * branch is never deleted), and the lease refuses if someone else pushed in the meantime.
+ */
+export function pushBranch(worktree: string, branch: string) {
+  execFileSync("git", ["-C", worktree, "push", "--force-with-lease", "-u", "origin", branch], { stdio: "ignore", timeout: 120_000 });
+}
+
+export const repoSlug = (worktree: string) => { try { return git(worktree, "remote", "get-url", "origin").replace(/^.*github\.com[:/]/, "").replace(/\.git$/, ""); } catch { return ""; } };
+
+/** GitHub's word on a PR: merged (with when), still open, or closed without merging. */
+export function prState(slug: string, number: number): { state: "open" | "merged" | "closed"; mergedAt: string | null } | null {
+  try {
+    const raw = execFileSync("gh", ["pr", "view", String(number), "--repo", slug, "--json", "state,mergedAt"], { encoding: "utf8", timeout: 30_000 });
+    const j = JSON.parse(raw) as { state: string; mergedAt: string | null };
+    return { state: j.state === "MERGED" ? "merged" : j.state === "OPEN" ? "open" : "closed", mergedAt: j.mergedAt };
+  } catch { return null; }
+}
+
+/** A PR's checks, the way repo.ts reads them for the changelog: success, failure, pending, or null when it has none. */
+export function prChecks(slug: string, number: number): "success" | "failure" | "pending" | null {
+  try {
+    const raw = execFileSync("gh", ["pr", "view", String(number), "--repo", slug, "--json", "statusCheckRollup"], { encoding: "utf8", timeout: 30_000 });
+    const checks = (JSON.parse(raw) as { statusCheckRollup?: { conclusion?: string; state?: string }[] }).statusCheckRollup ?? [];
+    if (!checks.length) return null;
+    const c = checks.map((x) => (x.conclusion ?? x.state ?? "").toUpperCase());
+    if (c.some((x) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED"].includes(x))) return "failure";
+    if (c.every((x) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(x))) return "success";
+    return "pending";
+  } catch { return null; }
+}
+
+/** The worktree goes only once its PR has merged; --force because an agent's build output (node_modules, dist) stops a plain remove. */
+export function removeWorktree(top: string, worktree: string) {
+  try { git(top, "worktree", "remove", "--force", worktree); } catch {}
+}

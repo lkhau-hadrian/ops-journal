@@ -1,0 +1,167 @@
+// The loop's watcher: GitHub says merged → the item leaves → the branch resets while free →
+// the next item starts → the Builder wakes; a closed window is noted; the task lead hears
+// what's new once. GitHub, git and the windows are stood in for.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { beatLoop, branchFree, type LoopIo } from "../loop-beat.ts";
+import { done, hand, merge, review } from "../loop-cli.ts";
+import { newLoop, type Loop } from "../build-loop.ts";
+import type { Crew } from "../crew.ts";
+
+type C = Crew & { loop: Loop };
+const fresh = (): C => ({ key: "ENTAPPS-221", workers: [], log: [], loop: newLoop("ENTAPPS-221", { repo: "/repos/litt", worktree: "/repos/litt-entapps-221", base: "abc" }) });
+
+function world(prs: Record<number, { state: "open" | "merged" | "closed"; mergedAt: string | null } | null> = {}) {
+  const open = new Set<string>(); let n = 0;
+  const events: string[] = [], told: string[] = [], spawned: string[] = [];
+  const io: LoopIo = {
+    spawn: (role, _b, title) => { const s = `wezterm:${++n}`; open.add(s); spawned.push(`${role}: ${title}`); return s; },
+    tell: (s, text) => { if (!open.has(s)) return false; told.push(text); return true; },
+    alive: (s) => !!s && open.has(s),
+    close: (s) => { if (s) open.delete(s); },
+    brief: (role, item) => `${role} brief ${item.key}`,
+    openPr: () => ({ number: 91, url: "u" }),
+    baseOnMain: () => ({ ok: true, basedOn: null }),
+    ping: (p) => events.push(`ping ${p.kind} ${p.subtask}`),
+    nudge: (w) => events.push(`nudge: ${w.slice(0, 60)}`),
+    prState: (num) => prs[num] ?? null,
+    reset: (sub, merged, held) => { events.push(`reset ${sub} merged=${merged} held=${held}`); return { tag: merged ? null : `ops/ENTAPPS-221/${sub}/20261027`, leftovers: false }; },
+    progress: () => null,
+    lead: () => "wezterm:lead",
+    at: "2026-10-27T14:00:00.000Z",
+  };
+  open.add("wezterm:lead");
+  return { io, open, events, told, spawned, prs };
+}
+
+/** A-1 through to pr-open on PR #91, A-2 queued behind it. */
+function toPrOpen(c: C, io: LoopIo) {
+  hand(c, "A-1", { lead: false }, io); hand(c, "A-2", { lead: false }, io);
+  done(c, "A-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, io);
+  review(c, "A-1", "approve", "ok", io);
+  merge(c, "A-1", { lead: false }, { title: "t", body: "b" }, io);
+}
+
+test("an open PR: nothing happens; GitHub unreachable: nothing happens, ask again next beat", () => {
+  const c = fresh(); const w = world({ 91: { state: "open", mergedAt: null } });
+  toPrOpen(c, w.io);
+  c.told = "2026-10-27T13:59:00.000Z"; for (const e of c.log) e.ts = "2026-10-27T13:00:00.000Z";
+  const b = beatLoop(c, w.io);
+  assert.deepEqual([b.merged, b.started, c.loop.items[0].state, c.loop.items[1].state], [[], [], "pr-open", "queued"]);
+  assert.equal(w.events.filter((e) => e.startsWith("reset")).length, 0);
+  w.prs[91] = null;
+  assert.deepEqual(beatLoop(c, w.io).merged, []);
+  assert.equal(branchFree(c.loop), false);
+});
+
+test("GitHub says merged: item merged → reset with the branch free → A-2 starts from main → the Builder wakes → the Reviewer's window closes", () => {
+  const c = fresh(); const w = world({ 91: { state: "merged", mergedAt: "2026-10-27T13:45:00.000Z" } });
+  toPrOpen(c, w.io);
+  const reviewerWin = c.loop.seats.reviewer.surface!;
+  const b = beatLoop(c, w.io);
+  assert.deepEqual([b.merged, b.started], [["A-1"], ["A-2"]]);
+  assert.deepEqual([c.loop.items[0].state, c.loop.items[0].pr?.merged, c.loop.items[1].state], ["merged", "2026-10-27T13:45:00.000Z", "building"]);
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset A-1 merged=true held=null"], "the reset ran once, with the branch free");
+  assert.equal(w.open.has(reviewerWin), false);
+  assert.equal(w.open.has(c.loop.seats.builder.surface!), true, "the Builder's window stays and is told about A-2");
+  assert.match(c.log.map((e) => e.text).join("\n"), /PR #91 for A-1 merged[\s\S]*A-2 is next on the branch, from main/);
+  // told once, with the merge and the next item, and not again when nothing new happens
+  assert.equal(b.told, true);
+  assert.match(w.told.at(-1)!, /^Loop update for ENTAPPS-221 [^]*merged[^]*A-2 is next/);
+  assert.equal(beatLoop(c, { ...w.io, at: "2026-10-27T14:10:00.000Z" }).told, false);
+});
+
+test("a PR closed on GitHub without merging takes the same tail as a merge: item closed, commits tagged by the reset, next item building, the Builder woke, the Reviewer's window closed", () => {
+  const c = fresh(); const w = world({ 91: { state: "closed", mergedAt: null } });
+  toPrOpen(c, w.io);
+  const reviewerWin = c.loop.seats.reviewer.surface!;
+  const toldBefore = w.told.length;
+  const b = beatLoop(c, w.io);
+  assert.deepEqual([b.merged, b.started, c.loop.items[0].state, c.loop.items[1].state], [[], ["A-2"], "closed", "building"]);
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset A-1 merged=false held=null"]);
+  assert.match(c.log.map((e) => e.text).join("\n"), /closed on GitHub without merging[^]*A-1's commits were kept under tag ops\/ENTAPPS-221\/A-1\/20261027[^]*A-2 is next on the branch, from main/);
+  assert.equal(w.open.has(reviewerWin), false, "the Reviewer's window closed");
+  assert.equal(c.loop.seats.reviewer.session, undefined, "and its session is dropped: the next item's review is a real second look");
+  assert.ok(w.told.slice(toldBefore).some((t) => t === "builder brief A-2" || /A-2/.test(t)) || w.spawned.some((s) => /A-2/.test(s)) || w.open.has(c.loop.seats.builder.surface!), "the Builder woke on A-2");
+});
+
+test("a seat resumes its own conversation when its window is gone; only a seat with no session (or a gone one) starts fresh with a brief", () => {
+  const c = fresh(); const w = world();
+  const resumed: string[] = [];
+  const io: LoopIo = { ...w.io, resume: (role, session, title) => (session === "gone" ? null : (resumed.push(`${role} ${session} ${title}`), w.open.add("wezterm:resumed"), "wezterm:resumed")) };
+  hand(c, "A-1", { lead: false }, io);
+  assert.deepEqual([w.spawned.length, resumed.length], [1, 0], "first wake: no session yet, so a fresh brief");
+  // the SessionStart hook bound the Builder's window: its session is known now
+  c.loop.seats.builder.session = "sess-builder-1";
+  w.open.delete(c.loop.seats.builder.surface!); // the window closes mid-item
+  beatLoop(c, io);
+  assert.equal(c.loop.seats.builder.surface, null);
+  done(c, "A-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, io);
+  review(c, "A-1", "changes", "a note", io);
+  assert.deepEqual([resumed, w.spawned.length, c.loop.seats.builder.surface], [["builder sess-builder-1 ENTAPPS-221 · builder · A-1"], 2, "wezterm:resumed"], "the same conversation came back: no new builder brief (the one new spawn is the Reviewer's)");
+  assert.equal(c.loop.seats.builder.session, "sess-builder-1");
+  assert.match(c.loop.seats.builder.history.at(-1)!.what, /resumed its conversation for A-1/);
+  // a session that no longer exists: fresh brief, and the stale id is dropped
+  c.loop.seats.builder.session = "gone"; w.open.delete("wezterm:resumed");
+  done(c, "A-1", { summary: "s2", tests: "t", report: "/r2", outcome: "shipped" }, io);
+  review(c, "A-1", "changes", "another note", io);
+  assert.deepEqual([c.loop.seats.builder.session, w.spawned.length], [undefined, 3]);
+});
+
+test("a seat whose window closed mid-item: noted in the log, the item stays on the branch, the seat wakes on the next command", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  w.open.delete(c.loop.seats.builder.surface!);
+  const b = beatLoop(c, w.io);
+  assert.match(b.lines[0], /The builder's window closed while A-1 was building\. Its work is on the branch/);
+  assert.deepEqual([c.loop.items[0].state, c.loop.seats.builder.surface], ["building", null]);
+  // the next hand-off or wake opens a fresh window for the same seat
+  done(c, "A-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, w.io);
+  review(c, "A-1", "changes", "note", w.io);
+  assert.equal(c.loop.seats.builder.surface, "wezterm:3", "a new window for the same Builder seat, with the notes");
+});
+
+test("progress: a line for the item being built, from the branch, since the item's last log line", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const seen: string[] = [];
+  const b = beatLoop(c, { ...w.io, progress: (item, since) => { seen.push(`${item.key} since ${since}`); return 'Builder on A-1: 2 new commits ("add", "test"); last said: "running tests"'; } });
+  assert.match(b.lines[0], /Builder on A-1: 2 new commits/);
+  assert.match(seen[0], /^A-1 since 2026-/);
+});
+
+test("with no task lead window, nothing is told and the backlog waits", () => {
+  const c = fresh(); const w = world({ 91: { state: "merged", mergedAt: "x" } });
+  toPrOpen(c, w.io);
+  const b = beatLoop(c, { ...w.io, lead: () => null });
+  assert.deepEqual([b.merged, b.told, c.told], [["A-1"], false, undefined]);
+});
+
+// ── ENTAPPS-221's real crew shape (28 Oct): nothing already shipped is ever rebuilt ──────
+import { fromWorkers } from "../build-loop.ts";
+import type { Worker } from "../crew.ts";
+const wk = (n: number, role: Worker["role"], subtask: string, state: Worker["state"], more: Partial<Worker> = {}): Worker =>
+  ({ id: `w_a${n}`, name: `Agent ${n}`, role, subtask, ticketId: "188", state, branch: `agent/${subtask.toLowerCase()}-x-${n}`, worktree: `/w${n}`, repo: "/r", base: "b", surface: null, started: `2026-10-27T${String(n).padStart(2, "0")}:00:00.000Z`, updated: `2026-10-27T${String(n).padStart(2, "0")}:30:00.000Z`, ...more });
+const real221: Worker[] = [
+  wk(1, "worker", "ENTAPPS-269", "stopped"), wk(2, "reviewer", "ENTAPPS-269", "finished"), wk(3, "reviewer", "ENTAPPS-269", "finished"), wk(4, "reviewer", "ENTAPPS-269", "finished"), wk(5, "reviewer", "ENTAPPS-269", "finished"),
+  wk(6, "worker", "ENTAPPS-283", "merged", { pr: { number: 77, url: "u" } }), wk(7, "reviewer", "ENTAPPS-283", "finished"),
+  wk(8, "worker", "ENTAPPS-284", "merged", { pr: { number: 79, url: "u" } }), wk(9, "reviewer", "ENTAPPS-284", "finished"),
+  wk(10, "worker", "ENTAPPS-312", "merged", { pr: { number: 80, url: "u" } }), wk(11, "reviewer", "ENTAPPS-312", "finished"),
+  wk(12, "worker", "ENTAPPS-321", "merged", { pr: { number: 85, url: "u" } }), wk(13, "reviewer", "ENTAPPS-321", "finished"),
+  wk(14, "worker", "ENTAPPS-321", "changes"), wk(15, "reviewer", "ENTAPPS-321", "finished"), wk(16, "reviewer", "ENTAPPS-321", "finished"),
+];
+
+test("221's real crew through one beat with #77/#79/#80 merged: 269 closed, 283/284/312 merged, 321 changes with Agent 14; no window, no reset, nothing building", () => {
+  const c: C = { key: "ENTAPPS-221", workers: real221, log: [], loop: fromWorkers("ENTAPPS-221", real221) };
+  const w = world({ 77: { state: "merged", mergedAt: "2026-10-27T12:00:00.000Z" }, 79: { state: "merged", mergedAt: "2026-10-27T13:00:00.000Z" }, 80: { state: "merged", mergedAt: "2026-10-27T14:00:00.000Z" }, 85: { state: "open", mergedAt: null } });
+  const st = () => Object.fromEntries(c.loop.items.map((i) => [i.key.replace("ENTAPPS-", ""), i.state]));
+  assert.deepEqual(st(), { "269": "closed", "283": "pr-open", "284": "pr-open", "312": "pr-open", "321": "changes" }, "before the beat: nothing shipped is queued");
+  const b = beatLoop(c, w.io);
+  assert.deepEqual(st(), { "269": "closed", "283": "merged", "284": "merged", "312": "merged", "321": "changes" });
+  assert.deepEqual(b.merged.sort(), ["ENTAPPS-283", "ENTAPPS-284", "ENTAPPS-312"]);
+  assert.deepEqual(b.started, [], "nothing started");
+  assert.deepEqual(w.spawned, [], "no window opened");
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), [], "the loop's worktree was never reset: those commits were on the agents' own branches");
+  assert.equal(c.loop.items.find((i) => i.key === "ENTAPPS-321")!.legacy, true);
+  assert.equal(w.open.has("wezterm:lead") , true, "the lead's window is untouched");
+});

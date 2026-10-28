@@ -59,10 +59,20 @@ Other sessions and agents work at the same time, on this ticket and others.
 
 ## 4b. Your crew
 
-Lannon can hand a sub-task to a worker agent from the map. Each worker works on its own
-copy of the code (a worktree, its own `agent/...` branch), never pushes, and stops at
-review. When it says it's done, a reviewer agent checks it; on approval you get asked for
-a verdict, and Lannon merges.
+**Tickets on the build loop (every new ticket):** your crew is two seats, a **Builder** and
+a **Reviewer**, that stay for the life of the ticket. The ticket has one branch
+(`agent/<key>`) and one worktree; sub-tasks are items that move through one loop: queued →
+building → in review → changes → PR open → merged. One item is on the branch at a time; the
+rest queue in Jira rank order. When the Reviewer sends an item back, the same Builder fixes
+it on the same branch; once a PR is open the branch and worktree stay until GitHub reports
+the merge, so review fixes land on the same PR. Only then does the next item start, from a
+branch reset to main. `{ops} agent list {key}` shows the loop. The windows on screen are at
+most two: the Builder's and the Reviewer's.
+
+**Tickets still on the old per-agent path** (an agent of theirs holds work on its own
+branch): each worker has its own worktree and `agent/...` branch, never pushes, and stops at
+review; a reviewer agent checks it; on approval you get asked for a verdict, and Lannon
+merges. Such a ticket moves to the loop once those agents finish or stop.
 
 - Mission Control's heartbeat brings you crew updates ("Crew update for … from Mission
   Control's heartbeat, not Lannon"). Keep track of them. Don't reply to one unless
@@ -154,7 +164,8 @@ You read, think and advise. Lannon decides; on his word, you hand out the work.
 
       {ops} agent hand <SUB-TASK> --by manager --because "<his words, quoted>"
 
-  and tell him in one line it's started and which agent has it. Never start one he didn't
+  and tell him in one line it's started and which agent has it (on the loop: whether the
+  Builder started it, or it's queued behind the item on the branch; the command says). Never start one he didn't
   ask for, never more than he asked for, and never one whose sub-task waits on a person.
 - **His word can come through your director.** A message that starts "From the <dept>
   director" and quotes what Lannon said counts the same as him saying it in this chat:
@@ -202,12 +213,23 @@ You read, think and advise. Lannon decides; on his word, you hand out the work.
 
   The PR carries the report: summary, changes, before/after screenshots, checks. A local
   merge refuses if another session is working in that checkout; offer the PR then.
+  On the loop, name the sub-task instead of an agent (`{ops} agent merge <SUB-TASK> --by
+  manager --because "…"`); there is no local merge there. The PR is always against main:
+  the command refuses a branch that sits on an unmerged PR, and says what to do. After the
+  PR opens, the item stays on the branch until GitHub reports the merge; Mission Control
+  then tells you it merged and the next item started. To record a sub-task that needs no
+  merge (already done elsewhere): `{ops} agent close <SUB-TASK> --by manager --because "…"`.
 - **Put a worker back on its own branch** when he wants more on code that isn't merged
   yet. Never hand that out as a fresh sub-task: a new worker starts from main and can't see
   the work. Only on his word, the same way:
 
       {ops} agent resume <agent> "<his instructions>" --by manager --because "<his words, quoted>"
       {ops} agent hand <SUB-TASK> --on <agent> --by manager --because "<his words, quoted>"
+
+  On the loop neither is needed: there is one branch, and the Builder keeps it. A follow-on
+  to an item still on the branch is `{ops} agent wake <SUB-TASK> builder "<his
+  instructions>"`; a new piece of work is a new sub-task, handed out as usual, which queues
+  behind the item on the branch.
 
   `resume` is a follow-on to the same sub-task (a rename, a rebase, a fix after approval):
   the same agent picks up in its worktree with what it did so far, and its work goes back

@@ -25,6 +25,9 @@ import { publishReport, updateReport, validateReport, type ReportInput } from ".
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
+import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
+import * as loop from "../lib/loop-cli.ts";
+import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
@@ -142,7 +145,7 @@ function sessionBrief(t: Ticket, key: string | null, sub: string | null, general
   return L.join("\n");
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; role?: "manager" | "director" | "vp"; chain_scope?: string } = {}) {
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: "manager" | "director" | "vp"; chain_scope?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   // Many sessions per ticket, one per window. Starting a ticket again in a window that's
   // already on it (or in the same conversation) just puts the badge back; starting it in a
@@ -173,6 +176,7 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key
     ...(opts.jira_key ? { jira_key: opts.jira_key } : null),
     ...(opts.jira_subtask ? { jira_subtask: opts.jira_subtask } : null),
     ...(opts.worker_id ? { worker_id: opts.worker_id } : null),
+    ...(opts.seat_id ? { seat_id: opts.seat_id } : null),
     ...(opts.role ? { role: opts.role } : null),
     ...(opts.chain_scope ? { chain_scope: opts.chain_scope } : null),
   };
@@ -466,6 +470,18 @@ function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
 
+/**
+ * Reopens a seat's own Claude conversation (claude --resume <session>) in a new window, the
+ * way `ops resume` does for a session: same cwd, same env, so the SessionStart hook binds it
+ * to the same seat. Null when that conversation has no transcript any more.
+ */
+function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
+  if (!findTranscript(session)) return null;
+  const vars = Object.entries({ OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: t.id, OPS_ROLE: "", ...env }).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+  const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
+  return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+}
+
 const typeInto = (surface: string, text: string) => typeIntoWezPane(surface, text) === "sent";
 
 function workerBrief(t: Ticket, key: string, w: Worker): string {
@@ -608,6 +624,144 @@ function resumeNote(w: Worker, instructions: string, who: string): string {
     "",
     `New work means a new review. When it's done, tested and committed, write a fresh report and run the same done command: ${me} done ${w.id} --report ~/.ops/drafts/${w.id}/report.json`,
   ].join("\n");
+}
+
+// ── the two-seat loop: briefs and the outside world for loop-cli ────────────
+// A ticket is on the loop once its crew file has one (`ops agent loop <KEY>` makes it, or the
+// first hand on a ticket with no old agents in flight). Tickets with old agents still holding
+// work (ENTAPPS-221's Agent 14) stay on the per-agent path above until those finish.
+
+function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): string {
+  const base = sessionBrief(t, key, item.key, false).split("\n");
+  base.pop();
+  const me = `${opsBinPath()} agent`;
+  const round = item.rounds.length;
+  return [
+    ...base,
+    "",
+    `You are the Builder for ${key}: the one seat that writes code on this ticket. Lannon queued sub-task ${item.key} for you${item.because ? ` (his words: "${item.because}")` : ""}. Work on it on your own; he checks in through Mission Control.`,
+    `- Your worktree is ${l.worktree}, on branch ${l.branch}: the ticket's one branch, which you keep from sub-task to sub-task. Work only here. Never touch other checkouts.`,
+    "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
+    "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
+    "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
+    ...(round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
+    ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
+    "",
+    "Report through Mission Control with these commands (run them with Bash):",
+    `- Stuck, or need a decision only Lannon can make:  ${me} ask ${item.key} "<your question, one or two lines>"   then wait for his answer here.`,
+    `- Finished, tested and committed:  ${me} done ${item.key} --report ~/.ops/drafts/${key}/${item.key}/report.json`,
+    "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in this window: fix them, commit, update the report, run done again.",
+    ...(note ? ["", note] : []),
+    "",
+    "Start now: say in two lines what you'll do, then do it.",
+  ].join("\n");
+}
+
+function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): string {
+  const me = `${opsBinPath()} agent`;
+  return [
+    `You are the Reviewer for ${key}: the one seat that checks the Builder's work on this ticket, and never writes code. The Builder says it finished sub-task ${item.key}${item.rounds.length ? ` (round ${item.rounds.length + 1}: you sent it back before)` : ""} and asks for a review.`,
+    "",
+    `Its report (read it; it's what Lannon will read): ${item.report ? `${item.report}/index.html` : "(none)"}`,
+    `Its summary: ${item.summary ?? "(none)"}`, `What it says it tested: ${item.tests ?? "(none)"}`,
+    "",
+    `Its work is on branch ${l.branch} in ${l.worktree}, starting from ${l.base.slice(0, 10)}.`,
+    `See it with: git -C ${l.worktree} log --oneline ${l.base}..HEAD   and   git -C ${l.worktree} diff ${l.base}...HEAD`,
+    "",
+    "Your job is to find problems, not to approve. Read the repo's CLAUDE.md and any docs it points to. Check that it does what the sub-task asks and nothing it doesn't; that it fits the code around it; that the tests it claims really pass (run them yourself); and that its report is true, screenshots included.",
+    "Read only. Don't edit, commit, push or post anything.",
+    ...(note ? ["", note] : []),
+    "",
+    "Give your verdict with one of:",
+    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"`,
+    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"`,
+    "",
+    "Start now.",
+  ].join("\n");
+}
+
+/** The real world for loop-cli on one ticket: WezTerm windows, GitHub, the inbox, the task lead. */
+function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
+  const cwd = (() => { const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null; const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : ""; return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree; })();
+  return {
+    spawn: (role, brief, title) => `wezterm:${spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id })}`,
+    // The Builder comes back to its own conversation (it knows the branch and the earlier items);
+    // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
+    resume: (role, session, title) => { const p = resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }); return p ? `wezterm:${p}` : null; },
+    tell: (surface, text) => typeInto(surface, text),
+    alive: (surface) => !!surface && (wezPanes() ?? []).some((p) => p.surface === surface),
+    close: (surface) => closeAgentWindow(surface),
+    brief: (role, item, note) => (role === "builder" ? builderBrief(t, key, l, item, note) : reviewerBriefLoop(key, l, item, note)),
+    openPr: (title, body) => {
+      const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
+      try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
+      const bodyFile = path.join(OPS_HOME, "briefs", `pr-${key}-${Date.now().toString(36)}.md`);
+      fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
+      fs.writeFileSync(bodyFile, body);
+      let url = "";
+      try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", l.branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
+      catch (e) { die(`pushed ${l.branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
+      return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+    },
+    baseOnMain: () => baseOnMain(l.worktree, l.base),
+    ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: p.subtask, title: p.title, body: p.body }),
+    nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
+  };
+}
+
+/** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
+const loopReset = (l: Loop, key: string) => (sub: string, merged: boolean) => resetToMain(l.worktree, key, sub, merged, loopCurrent(l)?.key ?? null);
+
+/** The PR's title and body from the item's delivery report, the same shape the old path wrote. */
+function loopPrText(l: Loop, item: Item): { title: string; body: string } {
+  const input = item.report && fs.existsSync(path.join(item.report, "report.json")) ? (JSON.parse(fs.readFileSync(path.join(item.report, "report.json"), "utf8")) as { input: ReportInput }).input : null;
+  const slug = repoSlug(l.worktree);
+  const sha = (() => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return ""; } })();
+  const img = (f: string) => `![](https://github.com/${slug}/blob/${sha}/docs/pr-assets/${item.key.toLowerCase()}/${path.basename(f)}?raw=true)`;
+  const pairs = (input?.before_after ?? []).map((p) => `| ${img(p.before.file)} | ${img(p.after.file)} |\n| ${p.before.caption} | ${p.after.caption} |`).join("\n");
+  const body = [
+    "## What", "", input?.summary ?? item.summary ?? "", "",
+    ...(input?.why ? [input.why, ""] : []),
+    ...(input?.changes?.length ? ["## Changes", "", ...input.changes.map((c) => `- ${c.where ? `\`${c.where}\`: ` : ""}${c.what}`), ""] : []),
+    ...(pairs ? ["## Before and after", "", "| Before | After |", "|---|---|", pairs, ""] : []),
+    ...((input?.shots ?? []).length ? ["## Screenshots", "", ...input!.shots!.map((x) => `${img(x.file)}\n${x.caption}\n`)] : []),
+    ...(input?.checks?.length ? ["## Tests", "", ...input.checks.map((c) => `- ${c.passed ? "✓" : "✗"} ${c.name}: ${c.result}`), "", `Reviewed by the ticket's Reviewer seat (${item.rounds.length} round${item.rounds.length === 1 ? "" : "s"})${item.verdict ? `; task lead's verdict: ${item.verdict.ready ? "ready" : "not ready"}, ${item.verdict.why}` : ""}.`, ""] : []),
+    ...(input?.notes?.length ? ["## Not in this PR / notes", "", ...input.notes.map((n) => `- ${n}`), ""] : []),
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n");
+  return { title: `[${item.key}] ${(input?.title ?? item.summary ?? item.key).replace(/\s+/g, " ").slice(0, 90)}`, body };
+}
+
+/** The screenshots from the item's report go on the branch, so the PR body can show them. */
+function commitPrAssets(l: Loop, item: Item) {
+  if (!item.report || !fs.existsSync(path.join(item.report, "report.json")) || !fs.existsSync(l.worktree)) return;
+  const input = (JSON.parse(fs.readFileSync(path.join(item.report, "report.json"), "utf8")) as { input: ReportInput }).input;
+  const shots = [...(input.before_after ?? []).flatMap((p) => [p.before, p.after]), ...(input.shots ?? [])];
+  if (!shots.length) return;
+  const assets = path.join(l.worktree, "docs", "pr-assets", item.key.toLowerCase());
+  fs.mkdirSync(assets, { recursive: true });
+  for (const x of shots) { const src = path.join(item.report, path.basename(x.file)); if (fs.existsSync(src)) fs.copyFileSync(src, path.join(assets, path.basename(x.file))); }
+  try { git(l.worktree, "add", assets); git(l.worktree, "commit", "-q", "-m", `[${item.key}] docs: before/after screenshots for the PR\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`); } catch {}
+}
+
+/** The ticket's loop, made on first use from the project's repo: one branch and one worktree for the ticket. */
+function loopFor(t: Ticket, key: string, crew: Crew, dry: boolean): Loop {
+  if (crew.loop) return crew.loop;
+  const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null;
+  const repo = projRepo && fs.existsSync(projRepo) ? projRepo : die(`ticket ${t.id}'s project has no repo to make a worktree from`);
+  const top = git(repo, "rev-parse", "--show-toplevel");
+  if (dry) return fromWorkers(key, crew.workers, { repo: top, worktree: `${process.env.HOME}/repos/${path.basename(top)}-${key.toLowerCase()}`, base: "(made on first hand)" });
+  const wt = (() => { try { return ensureWorktree(top, key); } catch (e) { return die((e as Error).message); } })();
+  const l = fromWorkers(key, crew.workers, { repo: top, worktree: wt.worktree, base: wt.base });
+  crew.loop = l;
+  log(crew, `The ticket's build loop started: branch ${l.branch}, worktree ${l.worktree}${crew.workers.length ? `; ${crew.workers.length} earlier agent record${crew.workers.length === 1 ? "" : "s"} read as the seats' history` : ""}.`);
+  return l;
+}
+
+/** Why a ticket can't move to the loop yet: an old agent still holds work on its own branch. */
+function oldPathHolds(crew: Crew): string | null {
+  const live = crew.workers.filter((w) => w.role === "worker" && ["working", "needs-you", "review", "changes", "approved"].includes(w.state));
+  return live.length ? `${live.map((w) => `${w.name} (${w.subtask}, ${w.state})`).join(", ")} still ${live.length === 1 ? "holds" : "hold"} work on the old per-agent path; finish or stop ${live.length === 1 ? "it" : "them"} first` : null;
 }
 
 const cmds: Record<string, (a: Args) => void> = {
@@ -815,6 +969,116 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops agent list <JIRA-KEY>                       the crew and its log
   agent(a) {
     const sub = a._.shift();
+    // ── the two-seat loop ──────────────────────────────────────────────────────
+    // A ticket on the loop (its crew file has one) takes every command here; the per-agent
+    // path below is untouched for tickets whose old agents still hold work.
+    {
+      const sel = (ref: string | undefined): { t: Ticket; key: string; crew: Crew; subtask: string | null } | null => {
+        if (!ref) return null;
+        const up = ref.toUpperCase();
+        if (!JIRA_KEY.test(up)) return null;
+        const j = resolveJira(up);
+        if (!j) return null;
+        return { t: j.t, key: j.jira_key, crew: readCrew(j.jira_key), subtask: j.jira_subtask ?? null };
+      };
+      const byLead = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
+      const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof loop.Refused || (e as Error).constructor?.name === "Refused") die((e as Error).message); throw e; } };
+      // ops agent loop <KEY> [--dry]: put the ticket on the loop (its one branch and worktree), or show it.
+      if (sub === "loop") {
+        const x = sel(a._[0]) ?? die("usage: ops agent loop <JIRA-KEY> [--dry]");
+        const hold = x.crew.loop ? null : oldPathHolds(x.crew);
+        if (hold) die(hold);
+        const l = loopFor(x.t, x.key, x.crew, a.dry === true);
+        if (a.dry !== true) saveCrew(x.crew);
+        console.error(renderLoop(l));
+        return out({ ok: true, dry: a.dry === true, key: x.key, loop: l });
+      }
+      const x = sel(a._[0]);
+      if (x && (x.crew.loop || (sub === "hand" && !str(a.on) && !oldPathHolds(x.crew)))) {
+        const dry = a.dry === true;
+        const l = loopFor(x.t, x.key, x.crew, dry);
+        const c = x.crew as Crew & { loop: Loop };
+        const io = loopIo(x.t, x.key, l);
+        const subtask = x.subtask ?? die(`${x.key} is a ticket, not a sub-task: name the sub-task`);
+        const save = () => { if (!dry) saveCrew(c); };
+        switch (sub) {
+          case "hand": {
+            if (dry) return out({ ok: true, dry: true, key: x.key, subtask, loop: renderLoop(l), would: loopCurrent(l) ? `queue behind ${loopCurrent(l)!.key}` : "start the builder now" });
+            const r = run(() => loop.hand(c, subtask, byLead, io));
+            save();
+            return out({ ok: true, key: x.key, item: r.item, started: r.started, builder: l.seats.builder.surface });
+          }
+          case "ask": {
+            const q = a._.slice(1).join(" ").trim() || die(`usage: ops agent ask ${subtask} "<question>"`);
+            run(() => loop.ask(c, subtask, q, io)); save();
+            return out({ ok: true, waiting: true, note: "Lannon sees this on the map. Wait for his answer in this window." });
+          }
+          case "done": {
+            const file = str(a.report) ?? die('done needs your report: --report <path to report.json> (see "Your report" in your brief)');
+            const input = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(file), "utf8")) as ReportInput; } catch (e) { return die(`can't read ${file}: ${(e as Error).message}`); } })();
+            const problems = validateReport(input, path.dirname(path.resolve(file)));
+            if (problems.length) die(`your report isn't ready:\n- ${problems.join("\n- ")}`);
+            const nothingToDo = input.outcome === "already-done" || input.outcome === "blocked";
+            let commitList: { sha: string; subject: string }[] = [], diffstat = "";
+            try {
+              const raw = git(l.worktree, "log", "--format=%H%x09%s", `${l.base}..HEAD`);
+              commitList = raw ? raw.split("\n").map((ln) => { const [sha, ...rest] = ln.split("\t"); return { sha, subject: rest.join("\t") }; }) : [];
+              diffstat = git(l.worktree, "diff", "--shortstat", `${l.base}...HEAD`);
+            } catch {}
+            if (!nothingToDo && !commitList.length) die("nothing committed on the branch yet: commit your work, then run done again (if the sub-task was already done, say outcome \"already-done\")");
+            let dirty = ""; try { dirty = git(l.worktree, "status", "--porcelain"); } catch {}
+            if (dirty) die(`uncommitted changes in the worktree:\n${dirty}\ncommit them (or drop them), then run done again`);
+            const sj = jiraGet<{ fields: { summary: string } }>(`/issue/${subtask}`, { fields: "summary" });
+            const dir = publishReport(input, { key: x.key, subtask, subtaskTitle: sj?.fields.summary ?? subtask, agent: "Builder", branch: l.branch, commits: commitList, diffstat, at: now() }, path.dirname(path.resolve(file)), `${subtask.toLowerCase()}-${Date.now().toString(36)}`);
+            const checks = (input.checks ?? []).map((ch) => `${ch.name}: ${ch.result}`).join("; ");
+            const r = run(() => loop.done(c, subtask, { summary: input.summary, tests: checks, report: dir, outcome: input.outcome }, io, loopReset(l, x.key)));
+            save();
+            return out(r.closed
+              ? { ok: true, closed: true, report: `${dir}/index.html`, note: "Thanks. Your report is on the sub-task." }
+              : { ok: true, in_review: true, report: `${dir}/index.html`, note: "The Reviewer is looking. Wait here: if it sends notes, they arrive in this window." });
+          }
+          case "review": {
+            const verdict = a._[1] === "approve" ? "approve" : a._[1] === "changes" ? "changes" : die("say approve or changes");
+            const notes = (str(a.notes) ?? "").slice(0, 1200);
+            const i = run(() => loop.review(c, subtask, verdict, notes, io));
+            if (verdict === "approve" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "approve", notes } });
+            if (verdict === "changes" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "changes", notes } });
+            save();
+            return out(verdict === "approve"
+              ? { ok: true, approved: true, note: "Approved. The task lead opens the PR on Lannon's word. This window stays for the next round or item." }
+              : { ok: true, sent_back: true, note: "Sent back. Stay here: when the Builder resubmits, the next round comes to you." });
+          }
+          case "merge": {
+            if (a.local === true) die("the loop opens pull requests only; a local merge isn't on this path");
+            const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
+            if (dry) { const b = baseOnMain(l.worktree, l.base); return out({ ok: true, dry: true, pr: true, branch: l.branch, repo: repoSlug(l.worktree), base_on_main: b.ok, state: i.state }); }
+            commitPrAssets(l, i);
+            const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), io));
+            save();
+            return out({ ok: true, already: r.already ?? false, pr: r.pr, branch: l.branch, note: "The branch and worktree stay until GitHub reports the merge; fixes land on the same PR." });
+          }
+          case "close": {
+            const r = run(() => loop.close(c, subtask, byLead, io, loopReset(l, x.key))); save();
+            return out({ ok: true, closed: r.item.key, next: r.next?.key ?? null });
+          }
+          case "tell": {
+            const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
+            const text = a._.slice(2).join(" ").trim() || die(`usage: ops agent tell ${subtask} <builder|reviewer> "<message>"`);
+            run(() => loop.tell(c, role, text, io)); save();
+            return out({ ok: true, seat: role, sent: text });
+          }
+          case "wake": {
+            const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
+            const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
+            const note = a._.slice(2).join(" ").trim() || undefined;
+            const surface = run(() => loop.wake(c, role, i, io, note)); save();
+            return out({ ok: true, seat: role, surface });
+          }
+          case "list": return out({ key: x.key, loop: l, picture: renderLoop(l) });
+          default: die(`unknown: ops agent ${sub} on the loop. commands: loop, hand, ask, done, review, merge, close, tell, wake, list`);
+        }
+      }
+    }
     if (sub === "hand") {
       const ref = (a._[0] ?? die("usage: ops agent hand <SUB-TASK> [--on <agent>] [--by manager --because \"<Lannon's words>\"] [--dry]")).toUpperCase();
       // Who asked: Lannon from the map, or the manager on his word in its chat (quoted).
@@ -1133,7 +1397,7 @@ const cmds: Record<string, (a: Args) => void> = {
         return finish(`merged ${w.name}'s ${w.subtask} work into ${into}, not pushed`, { merged: w.branch, into, pushed: false });
       }
     }
-    die(`unknown: ops agent ${sub}. commands: hand, resume, tell, stop, merge, ask, done, review, list`);
+    die(`unknown: ops agent ${sub}. commands: hand, resume, tell, stop, merge, ask, done, review, list (and on the loop: loop, close, wake)`);
   },
   // ops resume <ticket> <segment> [--dry] — the app's "Continue this conversation".
   // Reopens that exact Claude conversation (claude --resume <session id>) in a new badged
@@ -1194,8 +1458,16 @@ const cmds: Record<string, (a: Args) => void> = {
     if (launched) {
       const sid = currentSessionId();
       if (!sid) { out({ ok: true, bound: null, reason: "no Claude session id yet" }); return; }
+      // A loop seat's window: the seat remembers this conversation, so the next wake resumes it
+      // (newest segment with its seat_id, written here so wake needn't search).
+      const seatId = process.env.OPS_SEAT;
+      if (seatId && process.env.OPS_LAUNCH_JIRA) {
+        const c = readCrew(process.env.OPS_LAUNCH_JIRA.toUpperCase());
+        const seat = c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId);
+        if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
+      }
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
-        openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined,
+        openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
           role: !process.env.OPS_WORKER && ["manager", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as "manager" | "director" | "vp" : undefined,
           chain_scope: process.env.OPS_CHAIN_SCOPE || undefined });
       }

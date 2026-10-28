@@ -17,6 +17,28 @@ export const mgrId = (key: string) => `mgr:${key}`;
  *  role "project" and jira_key = the epic) with no change to the tree. */
 export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epic}` : `proj:none:${dept}`);
 export const agentId = (workerId: string) => `agent:${workerId}`;
+/** A build-loop seat: the Builder or Reviewer of a ticket (build-loop.ts's seatId). */
+export const seatId = (key: string, role: "builder" | "reviewer") => `seat:${key}:${role}`;
+
+/**
+ * A line the build loop wrote (loop-cli.ts), as a message between the task lead and one of
+ * its two seats, or between the seats. The sender is the seat id, so the map draws it along
+ * the ring between the two chips, never as a card. Null for a line that isn't a message.
+ */
+export function parseLoopLine(key: string, text: string): Parsed | null {
+  const mgr = mgrId(key), b = seatId(key, "builder"), r = seatId(key, "reviewer");
+  let m: RegExpMatchArray | null;
+  if ((m = text.match(/^(?:Lannon|The task lead, on Lannon's word \("[^"]*"\),) handed (\S+) to the builder/))) return { from: mgr, to: b, dir: "down", kind: "handoff", text: `Hand ${m[1]} to the Builder` };
+  if ((m = text.match(/^The builder finished (\S+?):\s*([\s\S]*)/))) return { from: b, to: r, dir: "down", kind: "done", text: `Finished ${m[1]}: ${m[2].split(" · ")[0].slice(0, 160)}` };
+  if ((m = text.match(/^The builder closed (\S+?):\s*([\s\S]*)/))) return { from: b, to: mgr, dir: "up", kind: "done", text: `${m[1]} closed: ${m[2].slice(0, 160)}` };
+  if ((m = text.match(/^The reviewer sent (\S+) back \(round (\d+)\):\s*([\s\S]*)/))) return { from: r, to: b, dir: "up", kind: "review", text: `Sent ${m[1]} back (round ${m[2]}): ${m[3].slice(0, 160)}` };
+  if ((m = text.match(/^The reviewer approved (\S+?):\s*([\s\S]*)/))) return { from: r, to: mgr, dir: "up", kind: "review", text: `Approved ${m[1]}: ${m[2].slice(0, 160)}` };
+  if ((m = text.match(/^The builder needs Lannon on (\S+?):\s*"?([\s\S]*?)"?$/))) return { from: b, to: mgr, dir: "up", kind: "ask", text: `Needs you on ${m[1]}: ${m[2].slice(0, 160)}` };
+  if ((m = text.match(/^Lannon told the (builder|reviewer):\s*"?([\s\S]*?)"?$/))) return { from: YOU, to: seatId(key, m[1] as "builder" | "reviewer"), dir: "down", kind: "order", text: m[2].slice(0, 160) };
+  if ((m = text.match(/^(?:Lannon|The task lead, on Lannon's word \("[^"]*"\),) opened PR #(\d+) for (\S+)/))) return { from: mgr, to: YOU, dir: "up", kind: "action", text: `Opened PR #${m[1]} for ${m[2]}` };
+  if ((m = text.match(/^GitHub reports PR #(\d+) for (\S+) merged/))) return { from: mgr, to: YOU, dir: "up", kind: "action", text: `PR #${m[1]} for ${m[2]} merged` };
+  return null;
+}
 
 const DEPT_BY_NAME: Record<string, string> = { legal: "legal", "people ops": "people-ops", entapps: "entapps" };
 
