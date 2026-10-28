@@ -17,7 +17,8 @@
 // Stored in the ticket's crew file (~/.ops/crew/<KEY>.json) as `loop`. Pure rules here.
 // (src/lib/loop.ts is V1's ticket loop step, unrelated.)
 import type { Crew, Worker } from "./crew.ts";
-import { now } from "./store.ts";
+// Client-safe: no node imports here. The map widget and the workspace grid import this module.
+const now = () => new Date().toISOString();
 
 export type SeatRole = "builder" | "reviewer";
 export type ItemState =
