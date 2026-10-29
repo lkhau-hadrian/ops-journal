@@ -23,6 +23,7 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbook.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
+import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
@@ -446,7 +447,7 @@ function officeTicket(level: Lead, scope: string): Ticket {
 /** A department's board as the tracker serves it: its tickets and its projects (epics), each
  *  ticket with the epic Jira links it to (Epic Link, the field the Gantt groups by). Read once
  *  per command. Empty when the app on :3010 can't be reached. */
-type BoardRow = { key: string; title: string; status: string; statusCategory: string; owner: string; epic: string; isEpic: boolean; planStart: string; planEnd: string };
+type BoardRow = { key: string; title: string; status: string; statusCategory: string; owner: string; epic: string; isEpic: boolean; planStart: string; planEnd: string; blockedBy: string[] };
 const boardCache = new Map<string, BoardRow[]>();
 const BOARD_URL = process.env.OPS_BOARD_URL || "http://localhost:3010"; // the app's tracker; tests point it at a closed port
 function boardRows(dept: string): BoardRow[] {
@@ -455,7 +456,7 @@ function boardRows(dept: string): BoardRow[] {
       const raw = execFileSync("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${dept}/board`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
       const b = JSON.parse(raw) as { tasks: BoardRow[]; epics?: BoardRow[] };
       const rows = [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))];
-      boardCache.set(dept, rows.map((t) => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" })));
+      boardCache.set(dept, rows.map((t) => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, blockedBy: t.blockedBy ?? [], planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" })));
     } catch { boardCache.set(dept, []); }
   }
   return boardCache.get(dept)!;
@@ -504,7 +505,16 @@ function chainPicture(level: Lead, scope: string): string {
     const er = epicRow(scope), rows = epicTickets(scope);
     L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
     if (!rows.length) L.push("(No tickets found: either the epic has none linked in Jira yet, or Mission Control's board on :3010 is down. Try `ops chain pm` again in a minute.)");
-    for (const r of rows) L.push(renderReport(readReport("manager", r.key), `${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+    // In the project's order: Jira's Blocks links between its tickets, else planned dates.
+    const ord = orderOf(rows.map((r) => ({ key: r.key, blockedBy: r.blockedBy, planStart: r.planStart || null, planEnd: r.planEnd || null, done: r.statusCategory === "done" })));
+    L.push(ord.by === "links" ? "Order: from the tickets' Blocks links in Jira." : "Order: by planned date only; no Blocks links between these tickets in Jira yet (propose them to Lannon, then `ops jira order`).", "");
+    if (ord.loops.length) L.push(`⚠ These links go in a circle, fix them in Jira: ${ord.loops.join(", ")}`, "");
+    const stepOf = (k: string) => ord.steps.get(k);
+    for (const r of [...rows].sort((x, y) => (stepOf(x.key)?.step ?? 99) - (stepOf(y.key)?.step ?? 99))) {
+      const st = stepOf(r.key);
+      const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
+      L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+    }
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
   } else {
     for (const d of Object.keys(DEPT_NAMES)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
@@ -1816,7 +1826,25 @@ const cmds: Record<string, (a: Args) => void> = {
       const c = readCrew(parent); log(c, `The task lead moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
       return out({ ok: true, moved: sub, from: was, to, parent });
     }
-    die("usage: ops jira whoami | ops jira move <SUB-TASK> <todo|inprogress|done> --because \"…\"");
+    // ops jira order <FIRST> <THEN> --because "<Lannon's words>"
+    // "then" waits on "first": a Jira Blocks link between two tickets of one project. A project
+    // manager orders its own epic's tickets only, and only on Lannon's word (its plan, approved).
+    if (a._[0] === "order") {
+      const first = (a._[1] ?? die('usage: ops jira order <FIRST-KEY> <THEN-KEY> --because "<Lannon\'s words>"')).toUpperCase();
+      const then = (a._[2] ?? die("which ticket waits on it?")).toUpperCase();
+      const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
+      const e1 = epicOf(first), e2 = epicOf(then);
+      if (!e1 || e1 !== e2) die(`${first} and ${then} aren't in the same project${e1 || e2 ? ` (${first} is in ${e1 ?? "none"}, ${then} in ${e2 ?? "none"})` : ""}`);
+      if (currentSessionRole() === "pm" && process.env.OPS_CHAIN_SCOPE !== e1) die(`${first} and ${then} are in ${e1}, not your project ${process.env.OPS_CHAIN_SCOPE}`);
+      const dept = epicDept(e1!);
+      const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "POST", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ first, then }), `${BOARD_URL}/api/pm/${dept}/order`], { encoding: "utf8" });
+      const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
+      if (code !== 200) die(`Jira didn't link them (${code}): ${body.slice(0, 200)}`);
+      const r = JSON.parse(body) as { linked: boolean };
+      logEvent({ ts: now(), type: "session.message", data: { order: { first, then }, by: currentSessionRole() ?? "lannon", because } });
+      return out({ ok: true, linked: r.linked, order: `${then} waits on ${first}`, project: e1, note: r.linked ? "linked in Jira; the map shows the new order within a minute" : "already linked" });
+    }
+    die("usage: ops jira whoami | ops jira move <SUB-TASK> <todo|inprogress|done> --because \"…\" | ops jira order <FIRST> <THEN> --because \"…\"");
   },
   doctor() {
     // everything a fresh machine needs, checked in one place

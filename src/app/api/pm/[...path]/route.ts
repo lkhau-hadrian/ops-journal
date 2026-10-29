@@ -55,6 +55,23 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   if (m === "GET" && a === "people" && parts.length === 1) {
     try { return json(200, { people: await svc.people() }, { "Cache-Control": "private, max-age=300" }); } catch { return fail(502, "Jira didn't return the people list"); }
   }
+  // POST /order { first, then }: "then" waits on "first" in its project (a Jira Blocks link).
+  if (m === "POST" && a === "order" && parts.length === 1) {
+    if (process.env.OPS_PREVIEW === "1") return fail(403, "Preview: actions are off");
+    const r = await body<{ first?: string; then?: string }>(req);
+    if (r instanceof Response) return r;
+    const first = (r.first ?? "").trim().toUpperCase(), then = (r.then ?? "").trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(first) || !/^[A-Z][A-Z0-9]+-\d+$/.test(then)) return fail(400, "first and then must be Jira keys");
+    try {
+      const res = await svc.order(first, then);
+      log("ordered", { first, then, linked: res.linked });
+      return json(200, { ok: true, linked: res.linked, first, then });
+    } catch (e) {
+      if (e instanceof Refused) return fail(400, strip(e, "update") || "can't order those two");
+      log("order failed", { first, then, err: String(e) });
+      return fail(502, "Jira didn't save the link");
+    }
+  }
   // POST /tasks
   if (m === "POST" && a === "tasks" && parts.length === 1) {
     const r = await body<Parameters<Service["create"]>[1]>(req);

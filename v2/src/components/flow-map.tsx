@@ -480,6 +480,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
         <>
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
           <div className="fm-c-key">{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          {s.order && <StepLine o={s.order} />}
         </>
       ) : crew && s.subtask ? (
         <>
@@ -530,6 +531,18 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
   );
 }
 
+// Where a ticket falls in its project's order: its step (tickets that can run side by side
+// share one), what it waits on, and whether it can start now. From Jira's Blocks links; a
+// project with none is ordered by planned date, and the line says so.
+function StepLine({ o }: { o: NonNullable<Seat["order"]> }) {
+  const words = o.by === "dates" ? "by planned date" : o.ready ? "can start now" : `after ${o.waitsOn.join(", ")}`;
+  return (
+    <div className={`fm-c-step${o.ready && o.by === "links" ? " ready" : ""}${o.by === "dates" ? " guess" : ""}`} title={o.by === "dates" ? "No Blocks links in Jira for this project yet, so this is its planned-date order" : o.unblocks.length ? `Unblocks ${o.unblocks.join(", ")}` : "Nothing waits on it"}>
+      <i className="fm-step">{o.step}</i>{words}
+    </div>
+  );
+}
+
 // Who a ticket belongs to: its Jira assignee, as initials on that person's colour (the same
 // colour on every card). An unassigned ticket shows an empty dashed circle, so it stands out.
 function Owner({ name, size }: { name: string; size?: "s" }) {
@@ -561,7 +574,8 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
   const r = s.report;
   const [busy, setBusy] = useState("");
   const rank = (m: Seat) => (m.report?.health === "blocked" ? 0 : m.state === "waiting" ? 1 : (m.ticket?.lateDays ?? 0) > 0 ? 2 : (m.report?.blocked?.length ?? 0) > 0 ? 3 : m.live ? 4 : 5);
-  const mgrs = [...byId.values()].filter((m) => m.parent === s.id && m.kind === "manager").sort((a, b) => rank(a) - rank(b));
+  // In the project's order (its Blocks links, else planned dates); within a step, worst first.
+  const mgrs = [...byId.values()].filter((m) => m.parent === s.id && m.kind === "manager").sort((a, b) => (a.order?.step ?? 99) - (b.order?.step ?? 99) || rank(a) - rank(b));
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
     try { await fn(); toast(label); } catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
@@ -575,6 +589,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
       <h2>{p.epic ? s.title : "Tickets with no project"}</h2>
       <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
       <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
+      {p.epic && p.open > 0 && <p className={`fm-p-order${p.orderBy === "dates" ? " guess" : ""}`}>{p.orderBy === "links" ? "In order: from the tickets' Blocks links in Jira" : "In planned-date order: no Blocks links between its tickets in Jira yet"}{p.loops?.length ? ` · ⚠ links go in a circle: ${p.loops.join(", ")}` : ""}</p>}
       {p.epic && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{!s.live && !sess ? " · start it to talk to this project" : ""}</p>}
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       <div className="fm-p-acts">
@@ -599,8 +614,8 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         <ul className="fm-p-mgrs">
           {mgrs.map((m) => (
             <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
-              <b>{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
-              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
+              <b>{m.order && <i className={`fm-step s${m.order.ready ? " ready" : ""}`}>{m.order.step}</i>}{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
+              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""}{m.order?.waitsOn.length ? ` · after ${m.order.waitsOn.join(", ")}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
             </button></li>
           ))}
           {!mgrs.length && <li className="quiet">No open tickets in it.</li>}

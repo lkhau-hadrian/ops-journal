@@ -23,6 +23,7 @@ import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
 import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
+import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
@@ -50,6 +51,8 @@ export type Seat = {
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
+  /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
+  order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
 };
@@ -140,7 +143,7 @@ function toSeat(c: { key: string; workers: Worker[] }, id: string): string {
 // ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
 // `epic` is the same Epic Link the Gantt groups by, so the tree and the Gantt can't disagree.
 // `isEpic` marks the epics themselves: they become project seats, not managers.
-type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string };
+type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string; blockedBy: string[] };
 const DAY = 86_400_000;
 const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
 export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof liveDepts>>): Promise<BoardTicket[]> {
@@ -153,7 +156,7 @@ export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof 
     for (const t of [...(b?.tasks ?? []), ...extra]) {
       const done = t.statusCategory === "done";
       const end = t.planEnd || t.end || null;
-      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "",
+      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "", blockedBy: t.blockedBy ?? [],
         planStart: t.planStart || null, planEnd: t.planEnd || null, actualStart: t.actualStart || null, actualEnd: t.actualEnd || null,
         lateDays: done || !end ? 0 : Math.max(0, Math.round((today - dayOf(end)) / DAY)), scheduled: !!t.scheduled });
     }
@@ -352,6 +355,16 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const dept = t?.dept ?? deptOf.get(key) ?? null;
     fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
       { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
+  }
+  // The order each project's tickets are done in: Jira's Blocks links between them, else their
+  // planned dates. Every task lead gets its step; "No project" has no order.
+  for (const p of projects) {
+    if (!p.project.epic) continue;
+    const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
+    const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd ?? t.due, done: t.done })));
+    p.project.orderBy = o.by;
+    p.project.loops = o.loops;
+    for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
   }
   // A project's worst state: how many of its open tickets are blocked, and how many are
   // waiting on something (late is counted from the board in projectsOf, open tickets only too).
