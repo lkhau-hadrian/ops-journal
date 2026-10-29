@@ -859,15 +859,13 @@ main { min-height: calc(100vh - 56px); }
 
 /* the title is what a card says; the key is the small print */
 .fm-c-name.wrap { white-space: normal; display: block; font-size: 14px; line-height: 1.3; }
-/* a ticket's step in its project's order: a square badge, so it never reads as a person's circle */
-.fm-step { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; margin-right: 6px; border: 1.5px solid var(--ink-2); color: var(--ink);
-  font: 800 10.5px/1 var(--f-body); font-style: normal; background: var(--sheet); }
-.fm-step.s { min-width: 17px; height: 17px; font-size: 10px; vertical-align: -3px; }
-.fm-step.ready { border-color: var(--ok); color: var(--ok); }
-.fm-c-step { display: flex; align-items: center; margin-top: 6px; font: 600 11.5px var(--f-body); color: var(--ink-2); }
-.fm-c-step.ready { color: var(--ok); }
-.fm-c-step.ready .fm-step { border-color: var(--ok); color: var(--ok); }
-.fm-c-step.guess, .fm-c-step.guess .fm-step { color: var(--ink-3); border-style: dashed; border-color: var(--ink-3); }
+/* a ticket's step in its project's order: a small number before its key, quiet unless it's real */
+.fm-step { display: inline-grid; place-items: center; flex: none; min-width: 15px; height: 15px; padding: 0 3px; margin-right: 6px; border-radius: 3px;
+  background: var(--sheet-2); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--rule); font: 700 9.5px/1 var(--f-body); font-style: normal; align-self: center; }
+.fm-step.ready { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
+.fm-step.guess { background: none; color: var(--ink-3); }
+.fm-c-after { margin-top: 3px; font: 600 11px var(--f-body); color: var(--ink-2); }
+.fm-p-mgrs b .fm-step { vertical-align: 1px; }
 .fm-p-order { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
 .fm-p-order.guess { color: var(--ink-3); }
 /* who a ticket belongs to: its Jira assignee's initials on that person's colour */
