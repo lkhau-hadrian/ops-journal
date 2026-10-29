@@ -479,8 +479,8 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       {s.kind === "manager" ? (
         <>
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
-          <div className="fm-c-key">{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
-          {s.order && <StepLine o={s.order} />}
+          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}
         </>
       ) : crew && s.subtask ? (
         <>
@@ -531,16 +531,14 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
   );
 }
 
-// Where a ticket falls in its project's order: its step (tickets that can run side by side
-// share one), what it waits on, and whether it can start now. From Jira's Blocks links; a
-// project with none is ordered by planned date, and the line says so.
-function StepLine({ o }: { o: NonNullable<Seat["order"]> }) {
-  const words = o.by === "dates" ? "by planned date" : o.ready ? "can start now" : `after ${o.waitsOn.join(", ")}`;
-  return (
-    <div className={`fm-c-step${o.ready && o.by === "links" ? " ready" : ""}${o.by === "dates" ? " guess" : ""}`} title={o.by === "dates" ? "No Blocks links in Jira for this project yet, so this is its planned-date order" : o.unblocks.length ? `Unblocks ${o.unblocks.join(", ")}` : "Nothing waits on it"}>
-      <i className="fm-step">{o.step}</i>{words}
-    </div>
-  );
+// Where a ticket falls in its project's order: a small step number before its key (tickets
+// that can run side by side share one). From Jira's Blocks links: green when it can start
+// now; muted when the project has no links yet and the number is only its planned-date order.
+// The detail (what it waits on, what it unblocks) is in the tooltip and the project's panel.
+function Step({ o }: { o: NonNullable<Seat["order"]> }) {
+  const tip = o.by === "dates" ? `Step ${o.step} by planned date: no Blocks links between this project's tickets in Jira yet`
+    : `Step ${o.step}${o.ready ? ": can start now" : `: after ${o.waitsOn.join(", ")}`}${o.unblocks.length ? ` · unblocks ${o.unblocks.join(", ")}` : ""}`;
+  return <i className={`fm-step${o.by === "dates" ? " guess" : o.ready ? " ready" : ""}`} title={tip}>{o.step}</i>;
 }
 
 // Who a ticket belongs to: its Jira assignee, as initials on that person's colour (the same
@@ -614,7 +612,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         <ul className="fm-p-mgrs">
           {mgrs.map((m) => (
             <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
-              <b>{m.order && <i className={`fm-step s${m.order.ready ? " ready" : ""}`}>{m.order.step}</i>}{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
+              <b>{m.order && <Step o={m.order} />}{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
               <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""}{m.order?.waitsOn.length ? ` · after ${m.order.waitsOn.join(", ")}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
             </button></li>
           ))}
