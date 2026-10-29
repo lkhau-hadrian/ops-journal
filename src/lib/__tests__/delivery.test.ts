@@ -161,3 +161,17 @@ test("a stale │ border on the box's lines (left by a redraw) is not text", () 
   const s = "────── People Ops director session ─│\n❯                                         │\n  [From Mission Control · the reporting chain] Your task lead report is due\n  (it's been an hour).\n──────────────────";
   assert.equal(promptLine(s), "[From Mission Control · the reporting chain] Your task lead report is due (it's been an hour).");
 });
+
+test("a heartbeat reminder is settled by a newer one of its kind that arrived (it says everything the old one did)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ops-tx2-"));
+  const tx = path.join(dir, "s.jsonl");
+  fs.writeFileSync(tx, JSON.stringify({ type: "user", timestamp: "2026-10-29T15:34:39.000Z", message: { content: "[From Mission Control · the reporting chain · not Lannon] Your director report is due (it's been two hours). Refresh first" } }) + "\n");
+  const u = addUndelivered({ surface: "wezterm:224", text: "[From Mission Control · the reporting chain · not Lannon] Your director report is due (a project manager below you reported). Refresh first", seat: "Legal director", via: "the heartbeat" });
+  const all = readUndelivered(); all.find((x) => x.id === u.id)!.first = "2026-10-29T03:57:43.000Z"; fs.writeFileSync(path.join(process.env.OPS_HOME!, "undelivered.json"), JSON.stringify(all));
+  settleUndelivered((s) => (s === "wezterm:224" ? tx : null));
+  assert.equal(readUndelivered().find((x) => x.id === u.id)!.arrived, "2026-10-29T15:34:39.000Z");
+  // Lannon's own words are never settled by something else arriving
+  const mine = addUndelivered({ surface: "wezterm:224", text: "[From Mission Control · the reporting chain] a typed note", seat: "Legal director", via: "the app" });
+  settleUndelivered((s) => (s === "wezterm:224" ? tx : null));
+  assert.equal(!!readUndelivered().find((x) => x.id === mine.id)!.sent, false);
+});

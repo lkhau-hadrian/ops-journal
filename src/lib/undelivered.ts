@@ -45,12 +45,16 @@ function save(all: Undelivered[]) {
   fs.writeFileSync(FILE(), JSON.stringify(all.slice(-200), null, 2) + "\n");
 }
 
+/** A heartbeat message's kind, from its opening: the chain's report reminder, a crew or loop
+ *  update. A newer one of the same kind to the same window says everything the older one did. */
+const kindOf = (text: string) => (/^\[From Mission Control · the reporting chain/.test(text) ? "chain" : /^(Crew|Loop) update for /.test(text) ? "update" : null);
+
 /** Record a message that didn't go. The same text to the same window again is one line, not two. */
 export function addUndelivered(u: Omit<Undelivered, "id" | "ts" | "tries">): Undelivered {
   const all = readUndelivered();
-  // The same text to the same window is one line. The heartbeat writes its update afresh every
-  // tick (all that's unheard so far), so its newest one replaces its older one for that window.
-  const same = all.find((x) => !x.sent && !x.dismissed && x.surface === u.surface && (x.text === u.text || (u.via === "the heartbeat" && x.via === "the heartbeat")));
+  // The same text to the same window is one line. The heartbeat writes its reminders and
+  // updates afresh (all that's unheard so far), so its newest one of a kind replaces its older one.
+  const same = all.find((x) => !x.sent && !x.dismissed && x.surface === u.surface && (x.text === u.text || (u.via === "the heartbeat" && x.via === "the heartbeat" && !!kindOf(u.text) && kindOf(x.text) === kindOf(u.text))));
   if (same) { same.tries++; same.ts = now(); same.text = u.text; same.queued = u.queued; save(all); return same; }
   const t = now();
   const n: Undelivered = { id: newId("u_"), ts: t, first: t, tries: 1, ...u };
@@ -111,7 +115,13 @@ export function settleUndelivered(find: (surface: string) => string | null = tra
   for (const u of all) {
     if (u.sent || u.dismissed) continue;
     // A receipt from before `first` was kept: its earliest known time is ts, or a tick before.
-    const at = arrivedIn(find(u.surface), u.text, u.first ?? new Date(Date.parse(u.ts) - 10 * 60_000).toISOString());
+    const since = u.first ?? new Date(Date.parse(u.ts) - 10 * 60_000).toISOString();
+    const tx = find(u.surface);
+    let at = arrivedIn(tx, u.text, since);
+    // A heartbeat reminder or update is superseded by a newer one of its kind that did arrive
+    // (each says everything unheard so far): the seat has the news, so this one is settled.
+    const k = u.via === "the heartbeat" ? kindOf(u.text) : null;
+    if (!at && k) at = arrivedIn(tx, k === "chain" ? "[From Mission Control · the reporting chain" : u.text.slice(0, u.text.indexOf("(") > 0 ? u.text.indexOf("(") : 30), since);
     if (at) { u.arrived = at; u.sent = at; n++; }
   }
   if (n) save(all);
