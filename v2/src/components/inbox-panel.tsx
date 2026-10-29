@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Action, Item } from "@v2/lib/inbox";
 import { deptColor } from "@v2/lib/depts";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", decision: "Decision", undelivered: "Not delivered" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -38,6 +38,8 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "resume") { await post("/api/resume", { ticket: a.ticketId, segment: a.segmentId }); onToast(`Reopening ${it.who}`); }
       else if (a.do === "resend") { await post("/api/undelivered", { id: a.id, action: "resend" }); onToast(`Sent to ${it.who}`); }
       else if (a.do === "dismiss") { await post("/api/undelivered", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
+      else if (a.do === "send-unsent") { await post("/api/unsent", { id: a.id, action: "send" }); onToast(`Sent in ${it.who}`); }
+      else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
       else if (a.do === "tell") {
@@ -88,7 +90,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className="ib-detail">{it.detail}</p>}
               {it.actions.length > 0 && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (

@@ -40,8 +40,10 @@ function save(all: Undelivered[]) {
 /** Record a message that didn't go. The same text to the same window again is one line, not two. */
 export function addUndelivered(u: Omit<Undelivered, "id" | "ts" | "tries">): Undelivered {
   const all = readUndelivered();
-  const same = all.find((x) => !x.sent && !x.dismissed && x.surface === u.surface && x.text === u.text);
-  if (same) { same.tries++; same.ts = now(); save(all); return same; }
+  // The same text to the same window is one line. The heartbeat writes its update afresh every
+  // tick (all that's unheard so far), so its newest one replaces its older one for that window.
+  const same = all.find((x) => !x.sent && !x.dismissed && x.surface === u.surface && (x.text === u.text || (u.via === "the heartbeat" && x.via === "the heartbeat")));
+  if (same) { same.tries++; same.ts = now(); same.text = u.text; save(all); return same; }
   const n: Undelivered = { id: newId("u_"), ts: now(), tries: 1, ...u };
   save([...all, n]);
   return n;

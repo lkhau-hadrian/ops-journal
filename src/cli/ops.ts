@@ -24,6 +24,8 @@ import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbo
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
 import { deliver } from "../lib/undelivered.ts";
+import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
@@ -1630,6 +1632,13 @@ const cmds: Record<string, (a: Args) => void> = {
     brief(getTicket(guess.ticket.id)!, guess.why, guess.confidence);
   },
   // ops whoami — what would bind in this directory, and why. Read-only.
+  // ops unsent [--json] — every window whose input box holds text that never went, read now.
+  unsent(a) {
+    const list = openUnsent(refreshUnsent(windowScreens()));
+    if (a.json === true) return out({ ok: true, unsent: list });
+    if (!list.length) return console.log("Nothing sitting unsent in any window.");
+    for (const u of list) console.log(`${u.surface.padEnd(13)} ${u.title.slice(0, 40).padEnd(40)}  since ${u.since.slice(11, 16)}  "${u.text.slice(0, 100)}"`);
+  },
   whoami(a) {
     const cwd = str(a.cwd) ?? process.cwd();
     const g = inferTicket(cwd);

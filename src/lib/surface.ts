@@ -145,28 +145,35 @@ export function focusWezPane(surface: string): "focused" | "closed" | "no-wezter
 export const SUBMIT = "\n";
 
 /**
- * The text in a Claude window's input box, read off its screen: the last line that starts
- * with ❯, without the ❯. "" for an empty box; null when there's no input line on screen (a
- * dialog, a startup prompt, a shell). The box wraps a long message over several lines; the
- * first line is enough to tell whether something is still sitting there.
+ * The text in a Claude window's input box, read off its screen. The box is the lines between
+ * the last two rules (────) at the bottom of the screen, and its first line starts with ❯: a
+ * submitted message in the history above also starts with ❯, so the last ❯ line alone would
+ * read an old turn whenever a dialog covers the box (pane 183, 28 Oct). A wrapped message's
+ * lines are joined. "" for an empty box; null when no box is on screen (a dialog, a startup
+ * prompt, a shell).
  */
 export function promptLine(screen: string | null): string | null {
   if (!screen) return null;
   const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = lines[i].match(/^\s*❯\s?(.*)$/);
-    if (m) return m[1].trim();
-  }
-  return null;
+  const rule = (l: string) => /^\s*─{3,}/.test(l);
+  let bottom = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (rule(lines[i])) { bottom = i; break; }
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) if (rule(lines[i])) { top = i; break; }
+  if (top < 0) return null;
+  const box = lines.slice(top + 1, bottom);
+  const m = box[0]?.match(/^\s*❯\s?(.*)$/);
+  if (!m) return null;
+  return [m[1], ...box.slice(1)].map((l) => l.trim()).join(" ").replace(/\s+/g, " ").trim();
 }
 
-/** Whether a message is still sitting in the input box. The box wraps a long message, so its
- *  first line shows only the start: still there when the message starts with what the box
- *  shows (at least 8 characters of it, so a stray word of Lannon's own typing doesn't count). */
+/** Whether a message is still sitting in the input box: the box holds its start (wrapping can
+ *  break a line anywhere, so whitespace is ignored), or Claude's placeholder for a long paste. */
 export function stillTyped(line: string | null, text: string): boolean {
-  const norm = (x: string) => x.replace(/\s+/g, " ").trim();
-  const box = norm(line ?? ""), msg = norm(text);
+  const strip = (x: string) => x.replace(/\s+/g, "");
+  const box = strip(line ?? ""), msg = strip(text);
   if (!box || !msg) return false;
+  if (/^\[Pastedtext/i.test(box)) return true;
   return box.length >= Math.min(8, msg.length) && (msg.startsWith(box) || box.startsWith(msg));
 }
 
@@ -174,20 +181,26 @@ export function stillTyped(line: string | null, text: string): boolean {
 export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; screen: () => string | null; wait: (ms: number) => void };
 
 /**
- * Paste a message into a window, submit it, and check it went: after the submit keystroke,
- * wait and read the input box. Still there: submit once more and read again. Still there:
- * "undelivered" (the caller says so, so it never reads as sent). Empty: "sent".
+ * Paste a message into a window, submit it, and check it went. Only into an empty input box
+ * (the design's gate, pipeline §5): a box already holding text, or no box at all (a dialog
+ * over it), is "undelivered" with nothing typed, so a message is never merged with someone's
+ * draft and Enter never lands on their words. After the submit keystroke, wait and read the
+ * box: empty is "sent"; still our text is one more submit, then "sent" or "undelivered";
+ * anything else is "undelivered".
  */
 export function typeAndSubmit(io: PaneIO, text: string): "sent" | "undelivered" {
   const one = text.replace(/\s*\n\s*/g, " ");
+  if (promptLine(io.screen()) !== "") return "undelivered";
   io.paste(one);
   io.wait(400);
   io.key(SUBMIT);
   io.wait(500);
-  if (!stillTyped(promptLine(io.screen()), one)) return "sent";
+  const after = promptLine(io.screen());
+  if (after === "") return "sent";
+  if (!stillTyped(after, one)) return "undelivered";
   io.key(SUBMIT);
   io.wait(500);
-  return stillTyped(promptLine(io.screen()), one) ? "undelivered" : "sent";
+  return promptLine(io.screen()) === "" ? "sent" : "undelivered";
 }
 
 // Type a message into a WezTerm pane and submit it, as if you'd typed it there, then read the
@@ -204,7 +217,7 @@ export function typeIntoWezPane(surface: string, text: string): "sent" | "undeli
   return typeAndSubmit({
     paste: (t) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane], { input: t, timeout: 4000, stdio: ["pipe", "ignore", "ignore"] }),
     key: (k) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", k], { timeout: 4000, stdio: "ignore" }),
-    screen: () => { try { return execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", pane, "--start-line", "-12"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } },
+    screen: () => { try { return execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", pane, "--start-line", "-30"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } },
     wait: sleep,
   }, text);
 }

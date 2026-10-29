@@ -12,6 +12,7 @@ import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, undeliveredTitle } from "@/lib/undelivered";
+import { openUnsent, unsentTitle } from "@/lib/unsent";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -25,12 +26,14 @@ export type Action =
   | { do: "report"; label: string; url: string }
   | { do: "jira"; label: string; url: string }
   | { do: "resend"; label: string; id: string }               // type an undelivered message again
-  | { do: "dismiss"; label: string; id: string };             // drop an undelivered (or unsent) line
+  | { do: "dismiss"; label: string; id: string }              // drop an undelivered line
+  | { do: "send-unsent"; label: string; id: string }          // submit what's sitting in a window's box
+  | { do: "dismiss-unsent"; label: string; id: string };      // leave it, and stop showing it
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "stuck" | "decision" | "undelivered";
+  kind: "question" | "approve" | "stuck" | "decision" | "undelivered" | "unsent";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -81,6 +84,13 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     items.push({ id: `u:${u.id}`, rank: 3, kind: "undelivered", who: u.seat, seat: "", key: null, ticket: null, subtask: null, dept: null,
       title: undeliveredTitle(u), detail: `Sent by ${u.via}${u.tries > 1 ? ` · tried ${u.tries} times` : ""}`, since: u.ts,
       actions: [{ do: "resend", label: "Send", id: u.id }, ...(u.chat ? [{ do: "talk", label: "Open its chat", ticketId: u.chat.ticketId, segmentId: u.chat.segmentId } as Action] : []), { do: "dismiss", label: "Dismiss", id: u.id }] });
+  }
+
+  // 0b: text sitting in a window's input box that never went (the heartbeat's scan).
+  for (const u of openUnsent()) {
+    items.push({ id: `n:${u.id}`, rank: 4, kind: "unsent", who: u.title || "a window", seat: "", key: null, ticket: null, subtask: null, dept: null,
+      title: unsentTitle(u), detail: "Sitting in its input box, not sent. If it's your own unfinished typing, Dismiss.", since: u.since,
+      actions: [{ do: "send-unsent", label: "Send", id: u.id }, { do: "dismiss-unsent", label: "Dismiss", id: u.id }] });
   }
 
   // 3 + 4: live seats that ended on a question, or are stuck.

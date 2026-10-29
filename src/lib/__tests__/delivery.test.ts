@@ -69,8 +69,8 @@ test("undelivered: still in the box after two submits, and it becomes an inbox l
   assert.equal(openUndelivered().length, 0);
 });
 
-test("the input box is read from the screen: the last ❯ line; empty is empty; no box is null", () => {
-  assert.equal(promptLine("one\n❯ fix the whitespace-only text answer too\n────"), "fix the whitespace-only text answer too");
+test("the input box is read from the screen: between the last two rules; empty is empty; no box is null", () => {
+  assert.equal(promptLine("one\n────\n❯ fix the whitespace-only text answer too\n────"), "fix the whitespace-only text answer too");
   assert.equal(promptLine("✻ done\n────\n❯\n────\n  ⏵⏵ auto mode on"), "");
   assert.equal(promptLine("╰──╯ 1 to review · 2 to send"), null, "a dialog has no input line");
   assert.equal(promptLine(null), null);
@@ -85,4 +85,21 @@ test("a long message with newlines is pasted as one line", () => {
   const p = pane(1);
   typeAndSubmit(p.io, "From the director.\n\nLannon said:\n  go");
   assert.deepEqual(p.pastes, ["From the director. Lannon said: go"]);
+});
+
+test("only into an empty box: text already sitting there, or a dialog over the box, is undelivered with nothing typed", () => {
+  const typed: string[] = [];
+  const io = (screen: string) => ({ paste: (t: string) => typed.push(t), key: (k: string) => typed.push(k), screen: () => screen, wait: () => {} });
+  assert.equal(typeAndSubmit(io("✻ done\n────\n❯ my own half-typed note\n────\n  ⏵⏵ auto mode on"), "From the director: go"), "undelivered");
+  const dialog = "⏺ Echo, no action.\n\n❯ [From Mission Control · the reporting chain] Your task lead report is due\n  done.\n╭────╮\n│ 1 to review · 2 to send · 0 to dismiss │\n╰────╯\n  Update available!\n───── People Ops director session ─";
+  assert.equal(promptLine(dialog), null, "an old ❯ turn above a dialog is not the input box");
+  assert.equal(typeAndSubmit(io(dialog), "go"), "undelivered");
+  assert.deepEqual(typed, [], "nothing was pasted or pressed");
+});
+
+test("a long paste Claude collapses still counts as sitting there; a wrapped box is read whole", () => {
+  assert.equal(stillTyped("[Pasted text #1 +3 lines]", "a very long brief"), true);
+  const wrapped = "✻ done\n─────\n❯ From the Legal director. Lannon said: retarget #84 to main\n  before he merges it.\n─────\n  ⏵⏵ auto mode on";
+  assert.equal(promptLine(wrapped), "From the Legal director. Lannon said: retarget #84 to main before he merges it.");
+  assert.equal(stillTyped(promptLine(wrapped), "From the Legal director. Lannon said: retarget #84 to main before he merges it."), true);
 });
