@@ -78,7 +78,7 @@ function latestReply(ticketId: string, segmentId: string, since: string): { text
 
 /**
  * Who a crew log line is from, in words: "Agent 3 · worker on ENTAPPS-143", "Agent 5 ·
- * reviewer of Agent 3 on ENTAPPS-143", or "Lannon" / "the manager" for their own lines.
+ * reviewer of Agent 3 on ENTAPPS-143", or "Lannon" / "the task lead" for their own lines.
  * With several agents reporting at once, every line names its sender.
  */
 export function senderOf(c: Crew, line: { worker?: string; subtask?: string; text: string }): string {
@@ -88,7 +88,7 @@ export function senderOf(c: Crew, line: { worker?: string; subtask?: string; tex
     return `${w.name} · ${of} on ${w.subtask}`;
   }
   if (/^Lannon /.test(line.text)) return "Lannon";
-  if (/^The manager /.test(line.text)) return "you (the manager)";
+  if (/^The (manager|task lead) /.test(line.text)) return "you (the task lead)";
   return line.subtask ? `Mission Control · ${line.subtask}` : "Mission Control";
 }
 

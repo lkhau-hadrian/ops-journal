@@ -108,7 +108,7 @@ function sessionLine(x: Ticket, g: Segment): string {
   const said = x.journal.filter((e) => e.segment_id === g.id).map((e) => e.headline);
   if (said.length) return said.slice(-2).join("; ");
   if (g.session_ref && fs.existsSync(g.session_ref)) {
-    const first = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "user" && u.text.trim() && !u.text.startsWith("You're starting a session from Mission Control") && !u.text.startsWith("You're the manager for Jira ticket"));
+    const first = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "user" && u.text.trim() && !u.text.startsWith("You're starting a session from Mission Control") && !/^You're the (manager|task lead) for Jira ticket/.test(u.text));
     if (first) return `started with: "${first.text.replace(/\s+/g, " ").slice(0, 140)}"`;
     const reply = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "assistant" && u.text.trim());
     if (reply) return `Claude said: "${reply.text.replace(/\s+/g, " ").slice(0, 160)}…"`;
@@ -275,9 +275,9 @@ function repoGuides(t: Ticket | undefined): string[] {
   return dirs.flatMap((d) => ["CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md", "README.md"].map((f) => path.join(d, f))).filter((f) => fs.existsSync(f));
 }
 
-// The manager's standing instructions, the same for every ticket: agents/manager.md in this
-// repo. Edit that file (and review it like code) to change how every manager works.
-const MANAGER_MD = path.join(import.meta.dirname, "../../agents/manager.md");
+// The task lead's standing instructions, the same for every ticket: agents/task-lead.md in this
+// repo (it was manager.md). Edit that file (and review it like code) to change how every task lead works.
+const MANAGER_MD = path.join(import.meta.dirname, "../../agents/task-lead.md");
 
 function managerBrief(key: string): string {
   const ops = opsBinPath();
@@ -287,7 +287,7 @@ function managerBrief(key: string): string {
   const guides = repoGuides(t);
   const rules = renderPlaybook(project);
   return [
-    `You're the manager for Jira ticket ${key}${project ? ` (${project})` : ""}, opened from Mission Control. Your standing instructions follow; every manager has the same ones.`,
+    `You're the task lead for Jira ticket ${key}${project ? ` (${project})` : ""}, opened from Mission Control. Your standing instructions follow; every task lead has the same ones.`,
     "",
     standing.trim(),
     "",
@@ -306,14 +306,14 @@ function managerBrief(key: string): string {
 }
 
 
-/** The first message for a manager reopened later: what changed while it was closed. */
+/** The first message for a task lead reopened later: what changed while it was closed. */
 function managerReturn(key: string, since: string): string {
   const crew = readCrew(key);
   const moved = crew.log.filter((e) => e.ts > since).map((e) => `- ${e.ts.slice(0, 16).replace("T", " ")} ${e.text}`);
   const segs = listTickets().flatMap((x) => x.segments.filter((g) => (g.jira_key ?? x.aliases.find((al) => al.toUpperCase() === key)) === key && g.role !== "manager" && (g.started_at > since || (g.ended_at ?? "") > since)).map((g) => ({ x, g })));
   const sess = segs.map(({ x, g }) => `- ${g.ended_at === null ? "live" : "ended"} · ${subtaskOf(g, key) ?? "general"}: ${sessionLine(x, g)}`);
   return [
-    `Mission Control reopened you as the manager for ${key}. You were closed at ${since.slice(0, 16).replace("T", " ")} UTC.`,
+    `Mission Control reopened you as the task lead for ${key} (it used to be called the manager; same seat, same commands). You were closed at ${since.slice(0, 16).replace("T", " ")} UTC.`,
     sess.length || moved.length ? "Since then:" : "Nothing recorded on the ticket has moved since then.",
     ...sess, ...moved,
     "",
@@ -393,7 +393,19 @@ const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level
 /** A role as a sentence says it ("pm" is a project manager). */
 const roleWord = (role: string | null | undefined) => (role === "pm" ? "project manager" : role ?? null);
 
-/** The role of the session running this command, from the launch env (manager/pm/director/vp). */
+/**
+ * "manager" was the task lead's old name (Lannon, 28 Oct: "the Managers to be task leads").
+ * The old spellings keep working (open sessions were briefed with them) and print this once
+ * per process. They go once no open session says manager.
+ */
+let warnedOldName = false;
+function oldName(was: string, now: string) {
+  if (warnedOldName) return;
+  warnedOldName = true;
+  console.error(`ops: "${was}" is the old name for "${now}": it still works, and goes once no open session says manager.`);
+}
+
+/** The role of the session running this command, from the launch env (task lead/pm/director/vp). */
 function currentSessionRole(): string | null {
   return process.env.OPS_ROLE || null;
 }
@@ -645,7 +657,7 @@ function managerVerdict(key: string, w: Worker, r: Worker): Worker["verdict"] {
     "Ready only if there are commits, tests were actually run with a result, and the reviewer checked them. Evidence = facts from above, not opinions.",
   ].join("\n");
   const ans = extractJson(askClaude(prompt, 120_000) ?? "");
-  if (!ans) return { ready: !!commits, why: "The manager couldn't be reached; this is the reviewer's approval alone.", evidence: [commits ? `${commits.split("\n").length} commit(s)` : "no commits", r.notes ?? ""].filter(Boolean) };
+  if (!ans) return { ready: !!commits, why: "The task lead couldn't be reached; this is the reviewer's approval alone.", evidence: [commits ? `${commits.split("\n").length} commit(s)` : "no commits", r.notes ?? ""].filter(Boolean) };
   return { ready: ans.ready === true, why: String(ans.why ?? "").slice(0, 300), evidence: (Array.isArray(ans.evidence) ? ans.evidence : []).map(String).slice(0, 6) };
 }
 
@@ -875,7 +887,7 @@ const cmds: Record<string, (a: Args) => void> = {
   // and what earlier sessions on it did. Sessions start here so they always have a home.
   // --dry prints what it would open without opening anything.
   launch(a) {
-    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--manager|--pm] [--dry]");
+    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--task-lead|--pm] [--dry]");
     // ops launch <EPIC> --pm: a project manager for a Jira epic, in its own office window.
     if (a.pm === true) { if (!JIRA_KEY.test(ref.toUpperCase())) die("a project is a Jira epic: ops launch <EPIC-KEY> --pm"); return openLead("pm", ref.toUpperCase(), a.dry === true); }
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
@@ -887,8 +899,9 @@ const cmds: Record<string, (a: Args) => void> = {
     const projRepo = t.project_id ? repoOf(t.project_id) : null;
     const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? leadHome(); // never $HOME: Claude stops at the trust question there
     const key = viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
-    const asManager = a.manager === true;
-    if (asManager && !key) die("the manager works on a Jira ticket: ops launch <JIRA-KEY> --manager");
+    if (a.manager === true) oldName("--manager", "--task-lead");
+    const asManager = a["task-lead"] === true || a.manager === true;
+    if (asManager && !key) die("the task lead works on a Jira ticket: ops launch <JIRA-KEY> --task-lead");
     const sub = a.general === true || asManager ? null : viaJira?.jira_subtask ?? null;
     const brief = asManager ? managerBrief(key!) : sessionBrief(t, key, sub, a.general === true);
     const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
@@ -902,23 +915,23 @@ const cmds: Record<string, (a: Args) => void> = {
     // OPS_BIN: the SessionStart hook runs this same ops (this branch's), not whatever is on PATH.
     const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${key ?? ""} OPS_LAUNCH_SUB=${sub ?? ""}${asManager ? " OPS_ROLE=manager" : ""}`;
-    const title = `${t.id} · ${asManager ? `${key} manager` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
-    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} manager` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+    const title = `${t.id} · ${asManager ? `${key} task lead` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
+    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} task lead` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, jira: key, subtask: sub, cwd: home, brief_file: file, brief, command: script });
     const panes = wezPanes() ?? [];
-    // One window per sub-task, and one manager per ticket: a second click brings it forward.
+    // One window per sub-task, and one task lead per ticket: a second click brings it forward.
     const run = sub || asManager ? runningSegments(t).find((x) => (asManager ? x.role === "manager" && x.jira_key === key : x.jira_subtask === sub && x.role !== "manager") && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id)) : undefined;
     if (run) {
       focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       fs.rmSync(file, { force: true });
       return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, cwd: run.cwd, focused: run.surface_id, already_open: true });
     }
-    // A manager is talked to in the app, not its terminal: start its window behind whatever
+    // A task lead is talked to in the app, not its terminal: start its window behind whatever
     // is in front (WezTerm brings new windows forward; put the app back on top right after).
     const front = asManager ? frontApp() : null;
     const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
     if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
+    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
   },
   // ops brief <JIRA-KEY> — the whole ticket as it stands now, for the manager window (and
   // anyone else). Read-only: Jira, every session on it and what each did, the crew and its log.
@@ -927,17 +940,19 @@ const cmds: Record<string, (a: Args) => void> = {
     if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
     console.log(ticketPicture(key));
   },
-  // ops report <manager|director|vp> <KEY|dept|all> --json '<report>' — write a status report.
+  // ops report <task-lead|pm|director|vp> <KEY|epic|dept|all> --json '<report>' — write a status report.
+  // A task lead's reports keep their folder (reports-chain/manager/), so old and new read as one.
   report(a) {
-    const level = a._[0] as Report["level"];
-    if (!["manager", "pm", "director", "vp"].includes(level)) die("usage: ops report <manager|pm|director|vp> <scope> --json '<report>'");
+    if (a._[0] === "manager") oldName("ops report manager", "ops report task-lead");
+    const level = (a._[0] === "task-lead" ? "manager" : a._[0]) as Report["level"];
+    if (!["manager", "pm", "director", "vp"].includes(level)) die("usage: ops report <task-lead|pm|director|vp> <scope> --json '<report>'");
     const scope = level === "vp" ? "all" : (a._[1] ?? die("which ticket, project or department?"));
     const input = (() => { try { return JSON.parse(str(a.json) ?? "{}"); } catch (e) { return die(`not JSON: ${(e as Error).message}`); } })() as Partial<Report>;
     const problems = validateChain(input);
     if (problems.length) die(`the report isn't ready:\n- ${problems.join("\n- ")}`);
     const r: Report = { level, scope: level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
     writeReport(r);
-    return out({ ok: true, saved: `${level} ${r.scope}`, at: r.at });
+    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at });
   },
   // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
   chain(a) {
@@ -976,7 +991,7 @@ const cmds: Record<string, (a: Args) => void> = {
       if (!ok) {
         if (sender === "pm" && g.role === "manager" && !allRows().length) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
         if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && epicOf(tkey) ? `in ${epicOf(tkey)}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
-        die(`that's a ${roleWord(g.role)}; talk to it in its own chat`);
+        die(`that's a ${g.role === "manager" ? "task lead" : roleWord(g.role)}; talk to it in its own chat`);
       }
     }
     if (g.role === "vp") die("that's the VP; talk to it in its own chat");
@@ -990,13 +1005,13 @@ const cmds: Record<string, (a: Args) => void> = {
     // update", an echo loop on every manager a director had spoken to (2026-10-25).
     if (key && !g.role) {
       const c = readCrew(key);
-      log(c, `The manager told ${subtaskOf(g, key) ?? "the"} session ${id}: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`, null, subtaskOf(g, key) ?? undefined);
+      log(c, `The task lead told ${subtaskOf(g, key) ?? "the"} session ${id}: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`, null, subtaskOf(g, key) ?? undefined);
       // Follow it: the heartbeat brings its replies back to the manager.
       c.following = [...(c.following ?? []).filter((f) => f.segmentId !== id), { segmentId: id, ticketId: t.id, since: now() }];
       saveCrew(c);
     } else if (key) {
       const c = readCrew(key);
-      log(c, `The ${roleWord(currentSessionRole()) ?? "director"} told the manager: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
+      log(c, `The ${roleWord(currentSessionRole()) ?? "director"} told the task lead: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
       saveCrew(c);
     }
     logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: id, by: "manager", because } });
@@ -1160,11 +1175,11 @@ const cmds: Record<string, (a: Args) => void> = {
       }
     }
     if (sub === "hand") {
-      const ref = (a._[0] ?? die("usage: ops agent hand <SUB-TASK> [--on <agent>] [--by manager --because \"<Lannon's words>\"] [--dry]")).toUpperCase();
-      // Who asked: Lannon from the map, or the manager on his word in its chat (quoted).
-      const byManager = a.by === "manager";
+      const ref = (a._[0] ?? die("usage: ops agent hand <SUB-TASK> [--on <agent>] [--by task-lead --because \"<Lannon's words>\"] [--dry]")).toUpperCase();
+      // Who asked: Lannon from the map, or the task lead on his word in its chat (quoted).
+      const byManager = a.by === "task-lead" || a.by === "manager";
       const because = str(a.because)?.trim();
-      if (byManager && !because) die('the manager hands out work only on Lannon\'s word: pass --because "<what he said>"');
+      if (byManager && !because) die('the task lead hands out work only on Lannon\'s word: pass --because "<what he said>"');
 
       const j = resolveJira(ref) ?? die(`${ref} isn't a Jira sub-task`);
       if (!j.jira_subtask) die(`${ref} is a ticket, not a sub-task: hand an agent one sub-task`);
@@ -1187,7 +1202,7 @@ const cmds: Record<string, (a: Args) => void> = {
         // Two Claudes in one checkout would fight: an approved worker's idle window goes.
         if (alive) closeAgentWindow(on.w.surface);
         const w = addWorker(crew, { role: "worker", subtask, ticketId: t.id, state: "working", branch: on.w.branch, worktree: on.w.worktree, repo: on.w.repo, base: head, surface: null, onTopOf: on.w.id });
-        log(crew, `${byManager ? `The manager handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`} on ${on.w.name}'s branch ${on.w.branch}, building on its ${on.w.subtask} work. ${on.w.name}'s merge waits for ${w.name}.`, w);
+        log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`} on ${on.w.name}'s branch ${on.w.branch}, building on its ${on.w.subtask} work. ${on.w.name}'s merge waits for ${w.name}.`, w);
         saveCrew(crew);
         const pane = spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + `\n\nYou build on ${on.w.name}'s ${on.w.subtask} work, already on this branch and not merged yet. Leave it as it is unless your sub-task needs it changed.`, `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
         const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
@@ -1211,7 +1226,7 @@ const cmds: Record<string, (a: Args) => void> = {
       if (a.dry === true) return out({ ok: true, dry: true, key, subtask, repo: top, base_branch: baseBranch, base, branch, worktree });
       git(top, "worktree", "add", "-b", branch, worktree, base);
       const w = addWorker(crew, { role: "worker", subtask, ticketId: t.id, state: "working", branch, worktree, repo: top, base, surface: null });
-      log(crew, `${byManager ? `The manager handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`}. It works on its own copy of the code, branch ${branch}, from ${baseBranch}.`, w);
+      log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`}. It works on its own copy of the code, branch ${branch}, from ${baseBranch}.`, w);
       saveCrew(crew);
       const cwd = sub_ ? path.join(worktree, sub_) : worktree;
       const pane = spawnClaude(t, cwd, workerBrief(t, key, w), `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
@@ -1222,12 +1237,12 @@ const cmds: Record<string, (a: Args) => void> = {
     if (sub === "resume") {
       // Reopen a worker on its own branch and worktree with new instructions: a follow-on to
       // the same sub-task (a rename, a rebase). Same id, name, history and report.
-      const usage = 'usage: ops agent resume <agent> "<instructions>" [--key <JIRA-KEY>] [--by manager --because "<Lannon\'s words>"] [--dry]';
+      const usage = 'usage: ops agent resume <agent> "<instructions>" [--key <JIRA-KEY>] [--by task-lead --because "<Lannon\'s words>"] [--dry]';
       const ref = a._.shift() ?? die(usage);
       const instructions = a._.join(" ").trim() || die(usage);
-      const byManager = a.by === "manager";
+      const byManager = a.by === "task-lead" || a.by === "manager";
       const because = str(a.because)?.trim();
-      if (byManager && !because) die('the manager reopens an agent only on Lannon\'s word: pass --because "<what he said>"');
+      if (byManager && !because) die('the task lead reopens an agent only on Lannon\'s word: pass --because "<what he said>"');
       const { key, crew, w } = crewWorker(ref, (str(a.key) ?? process.env.OPS_LAUNCH_JIRA)?.toUpperCase() || undefined);
       const why = resumeRefusal(crew, w);
       if (why) die(why);
@@ -1235,8 +1250,8 @@ const cmds: Record<string, (a: Args) => void> = {
       const alive = !!w.surface && (wezPanes() ?? []).some((p) => p.surface === w.surface);
       const t = getTicket(w.ticketId) ?? die(`ticket ${w.ticketId} is gone`);
       if (a.dry === true) return out({ ok: true, dry: true, key, agent: w.name, subtask: w.subtask, state: w.state, branch: w.branch, worktree: w.worktree, base: w.base, head, window: alive ? `open (${w.surface}): the instructions are typed into it` : "closed: a new one opens" });
-      const who = byManager ? `the manager, on Lannon's word ("${because!.slice(0, 120)}")` : "Lannon";
-      const note = resumeNote(w, instructions, byManager ? "the manager, on Lannon's word" : "Lannon");
+      const who = byManager ? `the task lead, on Lannon's word ("${because!.slice(0, 120)}")` : "Lannon";
+      const note = resumeNote(w, instructions, byManager ? "the task lead, on Lannon's word" : "Lannon");
       // Its window still open (an approved worker idles in it): type into that conversation.
       // Otherwise a new window with its brief and what it did. State changes only once it's in.
       let surface = w.surface;
@@ -1347,7 +1362,7 @@ const cmds: Record<string, (a: Args) => void> = {
         }
         for (const x of crew.workers.filter((x) => x.role === "reviewer" && x.for === w.id && !isDone(x))) set(x, { state: "finished" }); // one reviewer at a time
         const r = addWorker(crew, { role: "reviewer", subtask: w.subtask, ticketId: w.ticketId, for: w.id, state: "working", branch: w.branch, worktree: w.worktree, repo: w.repo, base: w.base, surface: null });
-        log(crew, `The manager assigned ${r.name} to review ${w.name}'s work on ${w.subtask}.`, r);
+        log(crew, `The task lead assigned ${r.name} to review ${w.name}'s work on ${w.subtask}.`, r);
         saveCrew(crew);
         // The reviewer opens where the worker works (the project folder inside its worktree).
         const cwd = process.cwd().startsWith(w.worktree) ? process.cwd() : w.worktree;
@@ -1379,7 +1394,7 @@ const cmds: Record<string, (a: Args) => void> = {
         const c2 = readCrew(key); const wk = c2.workers.find((x) => x.id === worker.id)!;
         set(wk, { state: "approved", verdict: v });
         if (wk.report) updateReport(wk.report, { review: { by: w.name, verdict: "approve", notes }, manager: v });
-        log(c2, `Manager's verdict on ${wk.subtask}: ${v!.ready ? "ready to merge" : "not ready"}. ${v!.why}${v!.evidence.length ? ` Evidence: ${v!.evidence.join("; ")}.` : ""}`, wk);
+        log(c2, `Task lead's verdict on ${wk.subtask}: ${v!.ready ? "ready to merge" : "not ready"}. ${v!.why}${v!.evidence.length ? ` Evidence: ${v!.evidence.join("; ")}.` : ""}`, wk);
         saveCrew(c2);
         closeAgentWindow(w.surface); // approved: this reviewer is done
         return out({ ok: true, approved: true, verdict: v, note: "Approved. Thanks: this window closes in a few seconds." });
@@ -1398,15 +1413,15 @@ const cmds: Record<string, (a: Args) => void> = {
         //   --pr (default): push the agent's branch and open a pull request, its report's
         //        screenshots committed for the description. Nothing local changes.
         //   --local: merge into the repo's checked-out branch, if nothing else works there.
-        // The manager runs it only on his word (--by manager --because "<his words>").
+        // The task lead runs it only on his word (--by task-lead --because "<his words>").
         if (w.role !== "worker") die("merge a worker's branch, not a reviewer's");
         if (w.state !== "approved") die(`${w.name} is ${w.state}; merge after the review approves it`);
         const later = buildingOnTop(crew, w);
         if (later) die(`${later.name} is building ${later.subtask} on ${w.name}'s branch (${later.state}); merging now would ship its unfinished work. Merge ${later.name} when it's approved: that carries ${w.name}'s work too.`);
-        const byManager = a.by === "manager";
+        const byManager = a.by === "task-lead" || a.by === "manager";
         const because = str(a.because)?.trim();
-        if (byManager && !because) die('the manager merges only on Lannon\'s word: pass --because "<what he said>"');
-        const who = byManager ? `The manager, on Lannon's word ("${because!.slice(0, 80)}"),` : "Lannon";
+        if (byManager && !because) die('the task lead merges only on Lannon\'s word: pass --because "<what he said>"');
+        const who = byManager ? `The task lead, on Lannon's word ("${because!.slice(0, 80)}"),` : "Lannon";
         const finish = (how: string, extra: Record<string, unknown>) => {
           for (const x of crew.workers.filter((x) => x.id === w.id || x.for === w.id)) { if (x.role === "reviewer" && !isDone(x)) set(x, { state: "finished" }); closeAgentWindow(x.surface); }
           set(w, { state: "merged" });
@@ -1497,12 +1512,12 @@ const cmds: Record<string, (a: Args) => void> = {
     const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const jkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     const gsub = subtaskOf(g, jkey);
-    // A manager comes back as the manager: same conversation, same role, and a first message
+    // A task lead comes back as the task lead: same conversation, same role, and a first message
     // with what moved on while it was closed, so it doesn't answer from a stale picture.
     const asManager = g.role === "manager" && !!jkey;
     // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
     const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
-    const label = asManager ? `${jkey} manager` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
+    const label = asManager ? `${jkey} task lead` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
     const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${asLead ? "" : jkey ?? ""} OPS_LAUNCH_SUB=${asManager || asLead ? "" : gsub ?? ""}${asManager ? " OPS_ROLE=manager" : asLead ? ` OPS_ROLE=${g.role} OPS_CHAIN_SCOPE=${g.chain_scope}` : ""}`;
     let first = "";
     if (asLead && a.dry !== true) {
@@ -1519,7 +1534,7 @@ const cmds: Record<string, (a: Args) => void> = {
       fs.writeFileSync(file, managerReturn(jkey!, since));
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
-    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo "Mission Control · reopening ${asManager ? "the manager" : `your conversation on ${label}`}…"; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
+    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo "Mission Control · reopening ${asManager ? "the task lead" : `your conversation on ${label}`}…"; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, command: script });
     const front = asManager || asLead ? frontApp() : null;
     const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
@@ -1787,7 +1802,7 @@ const cmds: Record<string, (a: Args) => void> = {
       const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
       if (code !== 200) die(`Jira didn't move ${sub} (${code}): ${body.slice(0, 200)}`);
       const was = is.fields.status.name;
-      const c = readCrew(parent); log(c, `The manager moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
+      const c = readCrew(parent); log(c, `The task lead moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
       return out({ ok: true, moved: sub, from: was, to, parent });
     }
     die("usage: ops jira whoami | ops jira move <SUB-TASK> <todo|inprogress|done> --because \"…\"");

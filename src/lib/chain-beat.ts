@@ -42,8 +42,8 @@ function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string)
   const at = io.at ?? now();
   const last = io.asked.get(k);
   if (last && Date.parse(at) - Date.parse(last) < CADENCE_MS[level]) return "waiting";
-  const cmd = level === "vp" ? `${ops} report vp all --json '<report>'` : `${ops} report ${level} ${scope} --json '<report>'`;
-  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.`);
+  const cmd = level === "vp" ? `${ops} report vp all --json '<report>'` : `${ops} report ${level === "manager" ? "task-lead" : level} ${scope} --json '<report>'`;
+  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level === "manager" ? "task lead" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.`);
   if (!ok) return null;
   io.asked.set(k, at);
   return "asked";
@@ -84,7 +84,7 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
     const d = dueFor(r, newest, at);
     if (!d) continue;
     const newestRep = [...below].sort((p, q) => q.at.localeCompare(p.at))[0];
-    const got = ask(io, "director", dept, d === "changed" ? `a ${newestRep?.level === "pm" ? "project manager" : "manager"} below you reported` : d === "missing" ? "you haven't reported yet" : "it's been two hours", ops);
+    const got = ask(io, "director", dept, d === "changed" ? `a ${newestRep?.level === "pm" ? "project manager" : "task lead"} below you reported` : d === "missing" ? "you haven't reported yet" : "it's been two hours", ops);
     if (got) { if (got === "asked") asked.push(`director ${dept}`); continue; }
     // No live director: a factual roll-up keeps the VP current.
     writeReport(rollup("director", dept, below, at)); rolled.push(`director ${dept}`);

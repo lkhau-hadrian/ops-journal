@@ -33,9 +33,9 @@ export type Live = {
   accept: (proposalId: string) => Promise<void>;
   dismiss: (proposalId: string) => Promise<void>;
   proposals: { id: string; stationId: string; from: string; why: string }[]; // proposals already in ticket.stations
-  managerSession: { segmentId: string; ticketId: string; label: string; live: boolean } | null; // the ticket's manager window
-  openManager: () => Promise<string>; // a new manager, from scratch
-  resumeManager: () => Promise<string>; // the last manager conversation, where it left off
+  managerSession: { segmentId: string; ticketId: string; label: string; live: boolean } | null; // the ticket's task lead window
+  openManager: () => Promise<string>; // a new task lead, from scratch
+  resumeManager: () => Promise<string>; // the last task lead conversation, where it left off
   handToAgent: (subtask: string) => Promise<string>; // a worker agent in its own worktree
   crewTell: (agent: string, text: string) => Promise<string>;
   crewAct: (agent: string, action: "stop" | "merge") => Promise<string>;
@@ -84,7 +84,7 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
   ]), [stations, sessions]);
   const [toast, setToast] = useState<string | null>(null);
   const [openDone, setOpenDone] = useState<Set<string>>(new Set()); // stages whose finished sub-tasks are unfolded
-  // Waiting for a manager we just started: its chat opens here the moment it's live.
+  // Waiting for a task lead we just started: its chat opens here the moment it's live.
   const [waitingMgr, setWaitingMgr] = useState(false);
   const seq = useRef(0);
   const byId = useMemo(() => new Map(stations.map((s) => [s.id, s])), [stations]);
@@ -212,10 +212,10 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
   };
   const dismiss = () => {
     if (!proposal) return;
-    if (live && liveProp) { setHidden(liveProp.id); void live.dismiss(liveProp.id).then(() => setToast("Dismissed · the manager will look again")); return; }
+    if (live && liveProp) { setHidden(liveProp.id); void live.dismiss(liveProp.id).then(() => setToast("Dismissed · the task lead will look again")); return; }
     setSessions((xs) => xs.map((s) => (s.id === proposal.from ? { ...s, home: "b8", touches: ["b8"] } : s)));
     setProposal(null);
-    setToast("Dismissed · the manager put the session on LAB-52 instead");
+    setToast("Dismissed · the task lead put the session on LAB-52 instead");
   };
   useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(null), 5000); return () => window.clearTimeout(t); }, [toast]);
 
@@ -415,7 +415,7 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
                 <g key={d.id} transform={`translate(${x} ${yy})`} className={`sm-unplaced${sel?.id === d.id ? " sel" : ""}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => setSel({ kind: "session", id: d.id })}>
                   <circle r={13} className="sm-pulse grey" />
                   <rect x={-8} y={-8} width={16} height={16} rx={4} />
-                  <text x={18} y={4}>{d.label} · manager is placing it…</text>
+                  <text x={18} y={4}>{d.label} · task lead is placing it…</text>
                 </g>
               );
             })}
@@ -442,19 +442,19 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
           {live && (
             <span className="sm-mgr">
               {/* Live: talk to it here. Not running: open its window (it starts in the background) and its chat. */}
-              {/* Live: talk to it here. Closed: reopen that same conversation, as the manager. Never had one: start it. */}
+              {/* Live: talk to it here. Closed: reopen that same conversation, as the task lead. Never had one: start it. */}
               <button type="button" className="sm-mgr-b" onClick={() => {
                 const m = live.managerSession;
                 if (m?.live) { setSel({ kind: "manager", id: m.segmentId }); if (mine.length) void markPingsSeen({ seen: mine.map((p) => p.id) }); return; }
-                if (m) { setToast("Reopening the manager where it left off…"); void live.resumeManager().then((r) => { setToast(r); setSel({ kind: "manager", id: m.segmentId }); }); return; }
-                // A new manager: start it in the background, then open its chat here as soon as it's up.
-                setToast("Starting the manager · its chat opens here in a few seconds"); setWaitingMgr(true); void live.openManager().then(setToast);
-              }}>◆ Talk to the manager{live.managerSession?.live && <i className="sm-mgr-live">live</i>}{mine.length > 0 && <i className="sm-mgr-n" title={`${mine.length} update${mine.length === 1 ? "" : "s"} waiting`}>{mine.length}</i>}</button>
-              {live.managerSession && !live.managerSession.live && <button type="button" className="sm-mgr-c" onClick={() => { setToast("Starting a new manager…"); setWaitingMgr(true); void live.openManager().then(setToast); }} title="A new manager conversation, with the latest instructions and none of the old chat">start a fresh one</button>}
+                if (m) { setToast("Reopening the task lead where it left off…"); void live.resumeManager().then((r) => { setToast(r); setSel({ kind: "manager", id: m.segmentId }); }); return; }
+                // A new task lead: start it in the background, then open its chat here as soon as it's up.
+                setToast("Starting the task lead · its chat opens here in a few seconds"); setWaitingMgr(true); void live.openManager().then(setToast);
+              }}>◆ Talk to the task lead{live.managerSession?.live && <i className="sm-mgr-live">live</i>}{mine.length > 0 && <i className="sm-mgr-n" title={`${mine.length} update${mine.length === 1 ? "" : "s"} waiting`}>{mine.length}</i>}</button>
+              {live.managerSession && !live.managerSession.live && <button type="button" className="sm-mgr-c" onClick={() => { setToast("Starting a new task lead…"); setWaitingMgr(true); void live.openManager().then(setToast); }} title="A new task lead conversation, with the latest instructions and none of the old chat">start a fresh one</button>}
             </span>
           )}
           <button type="button" className="sm-new" onClick={fresh}>＋ New session</button>
-          {live && <button type="button" className="sm-ask" onClick={() => { setToast("Manager agent is reading the unplaced sessions…"); void live.runManager().then(setToast); }}>Ask the manager to place sessions</button>}
+          {live && <button type="button" className="sm-ask" onClick={() => { setToast("The task lead is reading the unplaced sessions…"); void live.runManager().then(setToast); }}>Ask the task lead to place sessions</button>}
           <span className="sm-key"><i className="k-sq" />session <i className="k-sq live" />live <i className="k-sq grey" />placing… <i className="k-dia" />requirement</span>
         </div>
         {ticket.history && ticket.history.length > 0 && (
@@ -468,7 +468,7 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
         </div>
         {proposal && (
           <div className="sm-proposal" onPointerDown={(e) => e.stopPropagation()}>
-            <div><b>Manager agent:</b> session {sessions.find((s) => s.id === proposal.from)?.label} looks like a new requirement, <i>“{proposal.station.title}”</i>.</div>
+            <div><b>Task lead:</b> session {sessions.find((s) => s.id === proposal.from)?.label} looks like a new requirement, <i>“{proposal.station.title}”</i>.</div>
             <div className="sm-proposal-a"><button type="button" className="ok" onClick={accept}>Add it to Needs</button><button type="button" onClick={dismiss}>No, it belongs elsewhere</button></div>
           </div>
         )}
@@ -499,16 +499,16 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
           </ol>
         </aside>
       )}
-      {/* The manager's chat underneath; the worker's conversation, when opened from a card,
-          slides in on top of it, and closing it brings you back to the manager. */}
+      {/* The task lead's chat underneath; the worker's conversation, when opened from a card,
+          slides in on top of it, and closing it brings you back to the task lead. */}
       {waitingMgr && live?.managerSession?.live && sel?.kind !== "manager" && <OpenOnce run={() => { setWaitingMgr(false); setSel({ kind: "manager", id: live.managerSession!.segmentId }); }} />}
       {sel?.kind === "manager" && live?.managerSession && (
-        <Conversation key={`m-${sel.id}`} label={`${ticket.key} manager`} ticketId={live.managerSession.ticketId} segmentId={sel.id} station="The manager · the whole ticket" onClose={() => setSel(null)} keys={keysOf} onKey={spotlight} onReport={(url) => setReport({ url, title: "Report" })} />
+        <Conversation key={`m-${sel.id}`} label={`${ticket.key} task lead`} ticketId={live.managerSession.ticketId} segmentId={sel.id} station="The task lead · the whole ticket" onClose={() => setSel(null)} keys={keysOf} onKey={spotlight} onReport={(url) => setReport({ url, title: "Report" })} />
       )}
       {workerTalk && (
         <div className="cvs-over">
           <Conversation key={`w-${workerTalk.segmentId}`} label={workerTalk.label} ticketId={workerTalk.ticketId} segmentId={workerTalk.segmentId} station={workerTalk.label.includes("worker") ? "How the worker did it" : "Terminal session"} onClose={() => setWorkerTalk(null)} keys={keysOf} onKey={spotlight} onReport={(url) => setReport({ url, title: "Report" })} />
-          {sel?.kind === "manager" && <button type="button" className="cvs-back" onClick={() => setWorkerTalk(null)}>← Back to the manager</button>}
+          {sel?.kind === "manager" && <button type="button" className="cvs-back" onClick={() => setWorkerTalk(null)}>← Back to the task lead</button>}
         </div>
       )}
       {selSession?.ticketId && (
@@ -567,7 +567,7 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
               {live && !selStation.crew && selStation.kind === "subtask" && selStation.status !== "done" && proposal?.station.id !== selStation.id && (
                 <button type="button" className="sm-agent" onClick={() => { setToast(`Handing ${selStation.key} to an agent…`); void live.handToAgent(selStation.key).then(setToast); }}>🤖 Hand to an agent</button>
               )}
-              <p className="sm-fine">Opens a terminal that starts with this {selStation.kind === "requirement" ? "requirement" : "sub-task"}&apos;s context and its earlier sessions. If the work wanders, the manager agent moves the session to where it belongs.</p>
+              <p className="sm-fine">Opens a terminal that starts with this {selStation.kind === "requirement" ? "requirement" : "sub-task"}&apos;s context and its earlier sessions. If the work wanders, the task lead moves the session to where it belongs.</p>
             </>
           )}
           {selSession && (
@@ -575,8 +575,8 @@ function Board({ ticket, live }: { ticket: LabTicket; live?: Live }) {
               <div className="sm-k">Terminal session · {selSession.label}{selSession.live ? " · live" : ""}</div>
               <h3>{selSession.text}</h3>
               {selSession.minutes !== undefined && <p>{fmtMin(selSession.minutes)} active</p>}
-              <p>{selSession.home === "general" ? <>General · fits no one step</> : selSession.home ? <>On <b>{byId.get(selSession.home)?.key}</b> {byId.get(selSession.home)?.title}</> : <span className="sm-placing">{live ? "Not placed yet. The manager agent places it once the session has said enough." : "The manager agent is reading this session to decide where it belongs."}</span>}</p>
-              {selSession.why && <p className="sm-why"><b>Placed by the manager agent:</b> {selSession.why}</p>}
+              <p>{selSession.home === "general" ? <>General · fits no one step</> : selSession.home ? <>On <b>{byId.get(selSession.home)?.key}</b> {byId.get(selSession.home)?.title}</> : <span className="sm-placing">{live ? "Not placed yet. The task lead places it once the session has said enough." : "The task lead is reading this session to decide where it belongs."}</span>}</p>
+              {selSession.why && <p className="sm-why"><b>Placed by the task lead:</b> {selSession.why}</p>}
               {selSession.touches.length > 1 && <p className="sm-fine">Also touched: {selSession.touches.filter((t) => t !== selSession.home).map((t) => byId.get(t)?.key).join(", ")}</p>}
             </>
           )}
@@ -644,7 +644,7 @@ function CrewStrip({ stations, onPick }: { stations: Station[]; onPick: (id: str
   return (
     <div className="sm-strip" onPointerDown={(e) => e.stopPropagation()}>
       <span className="sm-strip-h">Crew</span>
-      <span className="sm-strip-sum"><b>Manager</b> overseeing · {n("working", "agent") + n("changes", "agent")} agent{n("working", "agent") + n("changes", "agent") === 1 ? "" : "s"} working · {n("review")} in review{n("approved") ? ` · ${n("approved")} ready to merge` : ""}{n("needs-you") ? ` · ${n("needs-you")} need${n("needs-you") === 1 ? "s" : ""} you` : ""}{tokens ? ` · ${tokens}k tokens so far` : ""}</span>
+      <span className="sm-strip-sum"><b>Task lead</b> overseeing · {n("working", "agent") + n("changes", "agent")} agent{n("working", "agent") + n("changes", "agent") === 1 ? "" : "s"} working · {n("review")} in review{n("approved") ? ` · ${n("approved")} ready to merge` : ""}{n("needs-you") ? ` · ${n("needs-you")} need${n("needs-you") === 1 ? "s" : ""} you` : ""}{tokens ? ` · ${tokens}k tokens so far` : ""}</span>
       <span className="sm-strip-chips">
         {on.sort((a, b) => ORDER.indexOf(a.crew!.state) - ORDER.indexOf(b.crew!.state)).map((s) => (
           <button key={s.id} type="button" className={`sm-chip-c ${s.crew!.who} ${s.crew!.state}`} onClick={() => onPick(s.id)} title={s.title}>
@@ -666,7 +666,7 @@ function CrewCard({ crew, live }: { crew: Crew; live?: Live }) {
       <div><b>{crew.name}</b> · {STATE[crew.state]}</div>
       {crew.question && <div className="sm-crew-q"><b>It asks:</b> {crew.question}</div>}
       {crew.note && <div>{crew.note}</div>}
-      {crew.verdict && <div className="sm-fine"><b>Manager&apos;s verdict:</b> {crew.verdict.ready ? "ready to merge" : "not ready"}{crew.verdict.evidence.length ? ` · ${crew.verdict.evidence.join(" · ")}` : ""}</div>}
+      {crew.verdict && <div className="sm-fine"><b>Task lead&apos;s verdict:</b> {crew.verdict.ready ? "ready to merge" : "not ready"}{crew.verdict.evidence.length ? ` · ${crew.verdict.evidence.join(" · ")}` : ""}</div>}
       {crew.branch && <div className="mono sm-fine">{crew.branch}</div>}
       {crew.tokens !== undefined && <div className="sm-fine">{crew.tokens}k tokens so far</div>}
       {real ? (

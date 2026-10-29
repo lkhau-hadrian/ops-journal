@@ -85,7 +85,7 @@ export type RequestIO = {
 
 /** The message a seat gets when a request reaches it: who's asking, and what to do. */
 export function askText(r: Request, h: Hop, io: RequestIO): string {
-  const cmd = h.level === "vp" ? `${io.ops} report vp all --json '<report>'` : `${io.ops} report ${h.level} ${h.scope} --json '<report>'`;
+  const cmd = h.level === "vp" ? `${io.ops} report vp all --json '<report>'` : `${io.ops} report ${h.level === "manager" ? "task-lead" : h.level} ${h.scope} --json '<report>'`;
   const who = r.to === "vp" ? "the VP" : r.to === "director" ? `the ${r.scope} director` : r.to === "pm" ? `the ${r.scope} project manager` : "you";
   const why = h.level === r.to ? `Lannon asked ${who === "you" ? "you" : "you"} directly: "${r.question}".` : `Lannon asked ${who}: "${r.question}", and it needs your fresh report to answer him.`;
   const refresh = h.level === "manager" ? `${io.ops} brief ${h.scope}` : h.level === "vp" ? `${io.ops} chain vp` : `${io.ops} chain ${h.level} ${h.scope}`;
@@ -128,7 +128,7 @@ export function beatRequests(io: RequestIO, rollup: (level: Exclude<Level, "mana
         else {
           // No window: the chain's roll-up stands in, at once.
           const rep = h.level === "manager" ? readReport("manager", h.scope) : rollup(h.level as Exclude<Level, "manager">, h.scope);
-          h.asked = at; h.answered = at; h.by = "rollup"; h.headline = rep?.headline ?? "No manager and no report";
+          h.asked = at; h.answered = at; h.by = "rollup"; h.headline = rep?.headline ?? "No task lead and no report";
           logEvent({ ts: at, type: "request.answer", data: { id: r.id, level: h.level, scope: h.scope, by: "rollup" } });
         }
       }

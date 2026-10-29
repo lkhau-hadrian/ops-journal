@@ -141,9 +141,16 @@ test("each line in an update names its sender, so two agents never blur together
   assert.equal(senderOf(c, { worker: w.id, subtask: "ENTAPPS-143", text: "x" }), "Agent 1 · worker on ENTAPPS-143");
   assert.equal(senderOf(c, { worker: r.id, subtask: "ENTAPPS-143", text: "x" }), "Agent 2 · reviewer of Agent 1 on ENTAPPS-143");
   assert.equal(senderOf(c, { text: "Lannon told ENTAPPS-99-B: \"go\"" }), "Lannon");
-  assert.equal(senderOf(c, { text: "The manager moved ENTAPPS-124…" }), "you (the manager)");
+  assert.equal(senderOf(c, { text: "The manager moved ENTAPPS-124…" }), "you (the task lead)");
   const told: string[] = [];
   log(c, "Agent 1 finished ENTAPPS-143", w); log(c, "Agent 2 approved Agent 1's work", r);
   beatCrew(c, { alive: () => true, progress: () => null, manager: () => "wezterm:5", tell: (_s, t) => { told.push(t); return true; } });
   assert.match(told[0], /- \[From Agent 1 · worker on ENTAPPS-143\] Agent 1 finished ENTAPPS-143 - \[From Agent 2 · reviewer of Agent 1 on ENTAPPS-143\] Agent 2 approved/);
+});
+
+test("the task lead's own lines, old wording or new, are told back to it as its own", async () => {
+  const { senderOf } = await import("../crew-beat.ts");
+  const c = { key: "ENTAPPS-1", workers: [], log: [] } as unknown as Parameters<typeof senderOf>[0];
+  assert.equal(senderOf(c, { text: "The manager moved ENTAPPS-124 from To Do to Done in Jira" }), "you (the task lead)");
+  assert.equal(senderOf(c, { text: "The task lead moved ENTAPPS-124 from To Do to Done in Jira" }), "you (the task lead)");
 });

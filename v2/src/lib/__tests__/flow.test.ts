@@ -277,3 +277,16 @@ test("a project manager's words to a manager are an order from the project seat;
   assert.deepEqual(parseLeadRead("bin/ops chain pm ENTAPPS-292 | head"), { level: "pm", epic: "ENTAPPS-292" });
   assert.deepEqual(route("mgr:ENTAPPS-221", "proj:ENTAPPS-292", (id) => ({ "proj:ENTAPPS-292": "dir:legal", "mgr:ENTAPPS-221": "proj:ENTAPPS-292" })[id] ?? null), ["mgr:ENTAPPS-221", "proj:ENTAPPS-292"], "one wire, no detour through the director");
 });
+
+// ── the rename: old crew lines (written "The manager …") still read as the task lead's ──
+test("crew lines from before the rename and after it draw the same edges", () => {
+  for (const who of ["manager", "task lead"]) {
+    assert.deepEqual(parseCrewLine("ENTAPPS-197", `The ${who} handed ENTAPPS-198 to Agent 1, on Lannon's word ("go").`, byName)?.from, "mgr:ENTAPPS-197", who);
+    assert.equal(parseCrewLine("ENTAPPS-197", `The ${who} assigned Agent 2 to review Agent 1's work on ENTAPPS-198.`, byName)?.to, "agent:w_b", who);
+    assert.equal(parseCrewLine("ENTAPPS-197", `The ${who}, on Lannon's word ("ship"), opened PR #60 for ENTAPPS-198`, byName)?.text, "opened PR #60 for ENTAPPS-198", who);
+  }
+  for (const v of ["Manager's", "Task lead's"]) assert.equal(parseCrewLine("ENTAPPS-197", `${v} verdict on ENTAPPS-198: ready to merge.`, byName)?.to, "you", v);
+  // the brief's first line, either name, is not a message from you
+  assert.equal(parseLeadTurn("mgr:ENTAPPS-99", "dir:legal", "You're the task lead for Jira ticket ENTAPPS-99"), null);
+  assert.equal(parseLeadTurn("mgr:ENTAPPS-99", "dir:legal", "Loop update for ENTAPPS-99 (via Mission Control's heartbeat, not Lannon)"), null);
+});

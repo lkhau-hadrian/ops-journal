@@ -49,6 +49,35 @@ test("ops launch --pm wants an epic key; ops report pm writes the epic's report;
   assert.match(picture, /## ENTAPPS-292: 0 tickets in the project/);
   assert.match(picture, /Your last report · at-risk · 320 is a day behind the 9 Nov MVP/);
   assert.match(picture, /needs Lannon: ENTAPPS-319: pick the shell's default role/);
-  assert.match(fails("report", "lead", "x", "--json", "{}"), /usage: ops report <manager\|pm\|director\|vp>/);
+  assert.match(fails("report", "lead", "x", "--json", "{}"), /usage: ops report <task-lead\|pm\|director\|vp>/);
   assert.match(fails("chain", "pm"), /usage: ops chain director/);
+});
+
+// ── the task lead (was "manager"): the new words, and the old ones still working ──────────
+test("ops report task-lead writes the task lead's report where the old manager reports live; ops report manager still works, with a one-line note", () => {
+  const rep = { health: "on-track", headline: "intake round-trips", moved: [], next: [], blocked: [], needsLannon: [] };
+  const r = JSON.parse(ops("report", "task-lead", "entapps-221", "--json", JSON.stringify(rep))) as { saved: string };
+  assert.equal(r.saved, "task-lead ENTAPPS-221");
+  const f = path.join(HOME, "reports-chain", "manager", "ENTAPPS-221.json");
+  assert.equal((JSON.parse(fs.readFileSync(f, "utf8")) as { level: string }).level, "manager", "same folder and level as every report written before the rename");
+  // the old word: same report, plus the note on stderr, once
+  const old = execFileSync("node", ["--no-warnings", OPS, "report", "manager", "ENTAPPS-221", "--json", JSON.stringify({ ...rep, headline: "still fine" })], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+  assert.equal((JSON.parse(old) as { saved: string }).saved, "task-lead ENTAPPS-221");
+  const both = (() => { try { execFileSync("node", ["--no-warnings", OPS, "report", "manager", "ENTAPPS-221", "--json", "{}"], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }); return ""; } catch (e) { return String((e as { stderr?: string }).stderr); } })();
+  assert.equal(both.match(/is the old name for "ops report task-lead"/g)?.length, 1, "the note prints once per process");
+  assert.match(both, /the report isn't ready/, "and the old word still validates like the new one");
+  assert.match(ops("chain", "pm", "ENTAPPS-292"), /Your last report/);
+});
+
+test("the task lead's brief file is agents/task-lead.md; agents/manager.md only points to it", () => {
+  const dir = path.join(import.meta.dirname, "..", "..", "..", "agents");
+  const lead = fs.readFileSync(path.join(dir, "task-lead.md"), "utf8");
+  assert.match(lead, /^# The task lead/);
+  assert.match(lead, /\{ops\} report task-lead \{key\}/);
+  assert.match(lead, /--by task-lead --because/);
+  assert.match(fs.readFileSync(path.join(dir, "manager.md"), "utf8"), /now called the task lead[\s\S]*agents\/task-lead\.md/);
+  for (const f of ["task-lead.md", "director.md", "vp.md", "project-manager.md"]) {
+    const s = fs.readFileSync(path.join(dir, f), "utf8").replace(/project managers?(?:'s)?/gi, "").replace(/multiple managers/g, "").replace(/`--by manager` and `ops report manager`/, "");
+    assert.doesNotMatch(s, /\bmanagers?\b/i, `${f} says task lead, not manager`);
+  }
 });
