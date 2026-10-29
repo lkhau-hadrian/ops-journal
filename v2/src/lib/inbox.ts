@@ -11,6 +11,7 @@ import { liveAgents } from "@/lib/agents-live";
 import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { OPS_HOME } from "@/lib/store";
+import { openUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -22,12 +23,14 @@ export type Action =
   | { do: "resume"; label: string; ticketId: string; segmentId: string } // reopen a closed window
   | { do: "answer-prompt"; label: string; ticketId: string; segmentId: string } // press the keys a startup prompt wants
   | { do: "report"; label: string; url: string }
-  | { do: "jira"; label: string; url: string };
+  | { do: "jira"; label: string; url: string }
+  | { do: "resend"; label: string; id: string }               // type an undelivered message again
+  | { do: "dismiss"; label: string; id: string };             // drop an undelivered (or unsent) line
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "stuck" | "decision";
+  kind: "question" | "approve" | "stuck" | "decision" | "undelivered";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -70,6 +73,14 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
           actions: [{ do: "merge", label: "Open a pull request", agent: w.id }, { do: "merge-local", label: "Merge locally", agent: w.id }, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : []), ...talk] });
       }
     }
+  }
+
+  // 0: messages typed into a window that didn't go (the input box still held them). First: they
+  // were someone's words to a seat, and nothing else will notice they never arrived.
+  for (const u of openUndelivered()) {
+    items.push({ id: `u:${u.id}`, rank: 3, kind: "undelivered", who: u.seat, seat: "", key: null, ticket: null, subtask: null, dept: null,
+      title: undeliveredTitle(u), detail: `Sent by ${u.via}${u.tries > 1 ? ` · tried ${u.tries} times` : ""}`, since: u.ts,
+      actions: [{ do: "resend", label: "Send", id: u.id }, ...(u.chat ? [{ do: "talk", label: "Open its chat", ticketId: u.chat.ticketId, segmentId: u.chat.segmentId } as Action] : []), { do: "dismiss", label: "Dismiss", id: u.id }] });
   }
 
   // 3 + 4: live seats that ended on a question, or are stuck.

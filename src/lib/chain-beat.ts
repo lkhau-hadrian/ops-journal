@@ -18,6 +18,7 @@ import { CADENCE_MS, directorChildren, dueFor, listReports, readReport, rollup, 
 import { listTickets, now } from "./store.ts";
 import { DEPARTMENTS } from "./departments.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
+import { deliver } from "./undelivered.ts";
 import type { Segment } from "./types.ts";
 
 export type ChainIO = {
@@ -119,5 +120,15 @@ export function chainWindows(): (level: Level, scope: string) => string | null {
   };
 }
 
-export const tellWindow = (surface: string, text: string) => typeIntoWezPane(surface, text) === "sent";
+/** The heartbeat's typing into a seat's window, with a receipt: an undelivered ask is an inbox line. */
+export const tellWindow = (surface: string, text: string) => deliver(typeIntoWezPane, surface, text, { seat: windowName(surface), via: "the heartbeat" }) === "sent";
+
+/** A live window's seat, in words, for a receipt. */
+function windowName(surface: string): string {
+  for (const t of listTickets()) for (const g of t.segments) if (g.surface_id === surface && g.ended_at === null) {
+    const key = g.jira_key ?? t.aliases.find((x) => /^[A-Z][A-Z0-9]+-\d+$/.test(x));
+    return g.role === "manager" ? `${key} task lead` : g.role === "pm" ? `${g.chain_scope} project manager` : g.role === "director" ? `${g.chain_scope} director` : g.role === "vp" ? "VP" : `${key ?? t.id} session`;
+  }
+  return surface;
+}
 export type { Report };

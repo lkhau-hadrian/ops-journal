@@ -2,7 +2,8 @@ import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { getTicket, logEvent, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
 import { expireVanished } from "@/lib/segment";
-import { focusWezPane, interruptWezPane, isWezSurface, paneScreen, promptOn, typeIntoWezPane } from "@/lib/surface";
+import { SUBMIT, focusWezPane, interruptWezPane, isWezSurface, paneScreen, promptOn, typeIntoWezPane } from "@/lib/surface";
+import { deliver } from "@/lib/undelivered";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "@/lib/harvest";
 export const dynamic = "force-dynamic";
@@ -65,9 +66,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
     const p = promptOn(paneScreen(win));
     if (!p) return NextResponse.json({ error: "it isn't at a prompt right now" }, { status: 409 });
     if (!p.answer) return NextResponse.json({ error: `${p.prompt}: this one needs you in the terminal` }, { status: 409 });
+    // Each key, then the submit keystroke (a newline: "\r" doesn't submit here, see SUBMIT).
     const pane = win.split(":")[1];
-    for (const key of p.answer.split("\r").filter(Boolean)) execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", key], { timeout: 4000, stdio: "ignore" });
-    if (p.answer.endsWith("\r")) { await new Promise((f) => setTimeout(f, 300)); execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", "\r"], { timeout: 4000, stdio: "ignore" }); }
+    const keys = p.answer.endsWith(SUBMIT) ? p.answer.slice(0, -SUBMIT.length) : p.answer;
+    if (keys) execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", keys], { timeout: 4000, stdio: "ignore" });
+    if (p.answer.endsWith(SUBMIT)) { await new Promise((f) => setTimeout(f, 300)); execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", SUBMIT], { timeout: 4000, stdio: "ignore" }); }
     logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, prompt: p.prompt, answered: true } });
     return NextResponse.json({ ok: true, answered: p.prompt });
   }
@@ -82,7 +85,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   }
   const text = (b?.text ?? "").trim().slice(0, 4000);
   if (!text) return NextResponse.json({ error: "nothing to send" }, { status: 400 });
-  const r = typeIntoWezPane(win, text);
+  const r = deliver(typeIntoWezPane, win, text, { seat: t.title.slice(0, 60), via: "the app", chat: { ticketId: t.id, segmentId: segment } });
+  if (r === "undelivered") return NextResponse.json({ error: "Typed into its window, but its input box still holds it, so it didn't go. It's in Needs you with a Send button." }, { status: 409 });
   if (r !== "sent") return NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
   logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, chars: text.length } });
   return NextResponse.json({ ok: true });

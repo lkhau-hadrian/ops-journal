@@ -23,6 +23,7 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbook.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
+import { deliver } from "../lib/undelivered.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
@@ -597,7 +598,23 @@ function resumeClaude(t: Ticket, cwd: string, session: string, title: string, en
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
 
-const typeInto = (surface: string, text: string) => typeIntoWezPane(surface, text) === "sent";
+/** The window a surface is, in words, for a receipt: its seat's name, else its pane. */
+function seatName(surface: string): string {
+  for (const t of listTickets()) for (const g of t.segments) if (g.surface_id === surface && g.ended_at === null) {
+    const key = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x));
+    if (g.role === "manager" && key) return `${key} task lead`;
+    if (g.role === "pm") return `${g.chain_scope} project manager`;
+    if (g.role === "director") return `${DEPT_NAMES[g.chain_scope ?? ""]?.name ?? g.chain_scope} director`;
+    if (g.role === "vp") return "VP";
+    if (g.worker_id && key) return readCrew(key).workers.find((w) => w.id === g.worker_id)?.name ?? `an agent on ${key}`;
+    return `${key ?? t.id} session`;
+  }
+  return surface;
+}
+/** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
+const typeInto = (surface: string, text: string, via = "ops") => deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }) === "sent";
+/** What a failed typeInto means, for the one who ran the command. */
+const notDelivered = (surface: string) => `it was typed into ${seatName(surface)}'s window but its input box still holds it, so it didn't go; it's in Lannon's inbox with a Send button`;
 
 function workerBrief(t: Ticket, key: string, w: Worker): string {
   const base = sessionBrief(t, key, w.subtask, false).split("\n");
@@ -1019,7 +1036,8 @@ const cmds: Record<string, (a: Args) => void> = {
     if (g.worker_id) die("that's an agent; use `ops agent tell`");
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
     const win = same.filter((x) => x.ended_at === null && isWezSurface(x.surface_id)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0]?.surface_id;
-    if (!win || !typeInto(win, text)) die(`session ${id} isn't open in a window; Lannon can reopen it with "Continue this conversation"`);
+    if (!win) die(`session ${id} isn't open in a window; Lannon can reopen it with "Continue this conversation"`);
+    if (!typeInto(win!, text, "ops tell")) die(`not delivered to session ${id}: ${notDelivered(win!)}`);
     const key = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x));
     // A director's message to a manager is logged on the manager's crew but never followed:
     // following the manager's own window fed every reply it wrote back to it as a "session
@@ -1276,7 +1294,7 @@ const cmds: Record<string, (a: Args) => void> = {
       // Its window still open (an approved worker idles in it): type into that conversation.
       // Otherwise a new window with its brief and what it did. State changes only once it's in.
       let surface = w.surface;
-      if (alive) { if (!typeInto(w.surface!, note.trim())) die(`couldn't type into ${w.name}'s window`); }
+      if (alive) { if (!typeInto(w.surface!, note.trim(), "ops agent resume")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`); }
       else surface = `wezterm:${spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + "\n" + note, `${t.id} · ${w.name} · ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: w.id })}`;
       const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
       // New work means a new review: the old verdict and any open reviewer go.
@@ -1306,7 +1324,8 @@ const cmds: Record<string, (a: Args) => void> = {
     switch (sub) {
       case "tell": {
         if (!text) die("usage: ops agent tell <agent> \"<message>\"");
-        if (!w.surface || !typeInto(w.surface, text)) die(`${w.name}'s window is closed`);
+        if (!w.surface || !(wezPanes() ?? []).some((p) => p.surface === w.surface)) die(`${w.name}'s window is closed`);
+        if (!typeInto(w.surface!, text, "ops agent tell")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`);
         if (w.state === "needs-you") {
           set(w, { state: "working", question: undefined });
           markSeenWhere({ key, subtask: w.subtask, kind: "question" }); // answered: the bell stops counting it
