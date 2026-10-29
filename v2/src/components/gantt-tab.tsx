@@ -6,11 +6,10 @@
 // right, nothing that needs a wide screen.
 import { useEffect, useMemo, useRef } from "react";
 import type { DeptGantt, GanttRow } from "@v2/lib/flow";
+import { deptColor, deptName } from "@v2/lib/depts";
 
 const DAY = 86_400_000;
 const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
-const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
 const fmt = (d: string) => new Date(dayMs(d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const short = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -59,10 +58,10 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
   const late = open.filter((r) => r.lateDays > 0).length;
   const week = open.filter((r) => r.end && dayMs(r.end) >= dayMs(g.today) && dayMs(r.end) < dayMs(g.today) + 7 * DAY).length;
   return (
-    <div className="gt" style={{ "--c": DEPT_COLOR[g.dept] ?? "var(--ink)" } as React.CSSProperties}>
+    <div className="gt" style={{ "--c": deptColor(g.dept) ?? "var(--ink)" } as React.CSSProperties}>
       <div className="gt-h">
         <div className="gt-depts" role="tablist" aria-label="Department">
-          {gantts.map((x) => <button key={x.dept} type="button" role="tab" aria-selected={x.dept === g.dept} className={x.dept === g.dept ? "on" : ""} style={{ "--c": DEPT_COLOR[x.dept] } as React.CSSProperties} onClick={() => onDept(x.dept)}><i />{DEPT_NAME[x.dept] ?? x.dept}</button>)}
+          {gantts.map((x) => <button key={x.dept} type="button" role="tab" aria-selected={x.dept === g.dept} className={x.dept === g.dept ? "on" : ""} style={{ "--c": deptColor(x.dept) } as React.CSSProperties} onClick={() => onDept(x.dept)}><i />{deptName(x.dept)}</button>)}
         </div>
         <p className="gt-sum"><b>{open.length} open</b>{late ? <> · <b className="gt-late">{late} late</b></> : null}{week ? ` · ${week} due this week` : ""}{done.length ? ` · ${done.length} done lately` : ""}</p>
       </div>

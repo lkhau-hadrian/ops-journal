@@ -23,6 +23,7 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbook.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
+import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
 import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
@@ -75,7 +76,7 @@ const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_subtask?: string; created: boolean } | null {
   const key = ref.toUpperCase();
   if (!JIRA_KEY.test(key) || !jiraConfig()) return null;
-  const is = jiraGet<{ key: string; fields: { summary: string; issuetype: { subtask: boolean }; parent?: { key: string; fields?: { summary?: string } } } }>(`/issue/${key}`, { fields: "summary,issuetype,parent" });
+  const is = jiraGet<{ key: string; fields: { summary: string; labels?: string[]; issuetype: { subtask: boolean }; parent?: { key: string; fields?: { summary?: string } } } }>(`/issue/${key}`, { fields: "summary,labels,issuetype,parent" });
   const parent = is.fields.issuetype.subtask && is.fields.parent ? is.fields.parent : null;
   const jiraKey = parent?.key ?? is.key;
   const title = (parent?.fields?.summary ?? is.fields.summary).replace(/^\s*\[[^\]]+\]\s*-?\s*/, "").trim();
@@ -83,8 +84,10 @@ function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_subtask?:
   let t = listTickets().filter((x) => x.status === "open" && has(x)).sort((a, b) => b.id.localeCompare(a.id))[0];
   let created = false;
   if (!t) {
-    const tag = (parent?.fields?.summary ?? is.fields.summary).match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase() ?? "";
-    const project = tag === "people ops" ? "people ops" : tag === "legal" || tag === "litt" || tag === "terms" ? "legal" : tag === "nexus" ? "nexus" : "entapps";
+    // Its department's project, from its title tag or a department label ([Finance] → finance);
+    // a ticket that names no department is EntApps' own work.
+    const did = deptIdOf(parent?.fields?.summary ?? is.fields.summary, (is.fields as { labels?: string[] }).labels ?? []);
+    const project = did ? departmentOf(did).project : "entapps";
     t = createTicket({ title, situation: `Work on Jira ${jiraKey}: ${title}`, project, aliases: [jiraKey] });
     created = true;
   }
@@ -345,7 +348,7 @@ function nudgeManager(key: string, what: string, subtask?: string, from?: string
 /** The V2 department tab a ticket opens in, from its Mission Control project. */
 function deptOf(ticketId: string): string | null {
   const name = projectName(getTicket(ticketId))?.toLowerCase();
-  return name === "legal" ? "legal" : name === "people ops" ? "people-ops" : name === "entapps" ? "entapps" : null;
+  return deptOfProject(name)?.id ?? null;
 }
 /** The worker's own session, so a ping can open how it did the work. */
 function workerSession(w: Worker): { ticketId: string; segmentId: string } | undefined {
@@ -380,9 +383,17 @@ function closeAgentWindow(surface: string | null | undefined, delaySec = 6) {
 // director and the VP are sessions like a manager, each on a standing "office" ticket in
 // Mission Control, so windows, chat and memory work the same way.
 
-const DEPT_NAMES: Record<string, { name: string; project: string }> = {
-  legal: { name: "Legal", project: "legal" }, "people-ops": { name: "People Ops", project: "people ops" }, entapps: { name: "EntApps", project: "entapps" },
-};
+/** Every department on the Feature Request board (listed in lib/departments.ts, or found by a
+ *  title tag), read from the app once per command; the listed ones when it can't be reached. */
+const DEPT_NAMES: Record<string, { name: string; project: string }> = (() => {
+  const out: Record<string, { name: string; project: string }> = Object.fromEntries(DEPARTMENTS.filter((d) => d.always).map((d) => [d.id, { name: d.name, project: d.project }]));
+  if (process.env.OPS_BOARD_URL === "none") return out;
+  try {
+    const raw = execFileSync("curl", ["-sS", "-m", "20", `${process.env.OPS_BOARD_URL || "http://localhost:3010"}/api/pm/departments`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    for (const d of (JSON.parse(raw) as { departments: { id: string; name: string; project: string }[] }).departments) out[d.id] = { name: d.name, project: d.project };
+  } catch { /* the app is down */ }
+  return out;
+})();
 const DIRECTOR_MD = path.join(import.meta.dirname, "../../agents/director.md");
 const VP_MD = path.join(import.meta.dirname, "../../agents/vp.md");
 const PROJECT_MANAGER_MD = path.join(import.meta.dirname, "../../agents/project-manager.md");

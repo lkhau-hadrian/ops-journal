@@ -16,12 +16,15 @@
 // again, so a busy agent isn't nagged. Server only.
 import { CADENCE_MS, directorChildren, dueFor, listReports, readReport, rollup, writeReport, type Level, type Report } from "./chain.ts";
 import { listTickets, now } from "./store.ts";
+import { DEPARTMENTS } from "./departments.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
 import type { Segment } from "./types.ts";
 
 export type ChainIO = {
   /** Jira keys on each department's Gantt. */
   deptKeys: (dept: string) => string[];
+  /** The departments on the board right now (listed, or found by a title tag); DEPTS when unset. */
+  depts?: string[];
   /** A ticket's epic (its PM slot), from Jira's Epic Link; null when it has none. */
   epicOf?: (key: string) => string | null;
   /** The live window of a manager (by Jira key), director (by dept) or the VP, if any. */
@@ -32,7 +35,8 @@ export type ChainIO = {
   at?: string;
 };
 
-export const DEPTS = ["legal", "people-ops", "entapps"];
+/** The departments that always report, when the board can't be read (lib/departments.ts). */
+export const DEPTS = DEPARTMENTS.filter((d) => d.always).map((d) => d.id);
 
 /** "asked" now, "waiting" (asked within its cadence), or null: no live window to ask. */
 function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string): "asked" | "waiting" | null {
@@ -52,19 +56,20 @@ function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string)
 export type ChainBeat = { asked: string[]; rolled: string[] };
 
 export function beatChain(io: ChainIO, ops: string): ChainBeat {
+  const DEPTS_NOW = io.depts?.length ? io.depts : DEPTS;
   const at = io.at ?? now();
   const asked: string[] = [], rolled: string[] = [];
   const managers = listReports("manager");
   const epicOf = io.epicOf ?? (() => null);
   const pmLive = (epic: string) => !!io.window("pm", epic);
   // 1. managers
-  for (const dept of DEPTS) for (const key of io.deptKeys(dept)) {
+  for (const dept of DEPTS_NOW) for (const key of io.deptKeys(dept)) {
     const r = readReport("manager", key);
     const d = dueFor(r, null, at);
     if (d && ask(io, "manager", key, d === "missing" ? "you haven't reported yet" : "it's been an hour", ops) === "asked") asked.push(`manager ${key}`);
   }
   // 2. project managers: only the ones with a session; due when a manager of theirs reported.
-  const allKeys = DEPTS.flatMap((d) => io.deptKeys(d));
+  const allKeys = DEPTS_NOW.flatMap((d) => io.deptKeys(d));
   const epics = [...new Set(allKeys.map(epicOf).filter((e): e is string => !!e))];
   for (const epic of epics) {
     if (!pmLive(epic)) continue;
@@ -75,7 +80,7 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
   }
   // 3. directors: live PMs stand for their tickets; every other ticket's manager stands for itself.
   const pms = listReports("pm");
-  for (const dept of DEPTS) {
+  for (const dept of DEPTS_NOW) {
     const keys = new Set(io.deptKeys(dept));
     const deptPms = pms.filter((p) => allKeys.some((k) => keys.has(k) && epicOf(k) === p.scope));
     const below = directorChildren(managers.filter((m) => keys.has(m.scope)), deptPms, epicOf, pmLive);

@@ -5,7 +5,8 @@
 // the only store; nothing here is persisted. Server only.
 import { Client, JiraError, Unauthorized, customString, trackerJira, type Attachment, type Comment as JiraComment, type Issue, type RequestTypeFor, type User } from "./jira.ts";
 import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
-import { SOURCES, type SourceId } from "./sources.ts";
+import { sourceOf, type SourceId } from "./sources.ts";
+import { DEPARTMENTS, deptIdOf, deptOf, foundDept, tagOf, type Department } from "../departments.ts";
 import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Task } from "./types.ts";
 
 /**
@@ -39,6 +40,16 @@ export const PEOPLE_OPS_JQL = `project = ENTAPPS AND labels = "feature-req-entap
 export const ENTAPPS_JQL = `project = ENTAPPS AND issuetype not in subTaskIssueTypes() ` +
   `AND (summary ~ "EntApps" OR labels in ("employee-directory", "mcp", "entapps-platform")) ` +
   `AND summary !~ "Legal" AND summary !~ "LITT" AND summary !~ "People Ops" AND summary !~ "Nexus" AND summary !~ "Recruiting" ` +
+  `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
+
+/**
+ * Every department's tickets, in one search: the whole Feature Request board, and anything
+ * tagged [EntApps] or labelled for its platform (ENTAPPS-215 came in without the board
+ * label). Each department's page is a slice of it (deptIdOf: title tag, else a department
+ * label), so a ticket with a tag no department knows still lands: as a department of its own.
+ */
+export const BOARD_JQL = `project = ENTAPPS AND issuetype not in subTaskIssueTypes() ` +
+  `AND (labels = "feature-req-entapps" OR summary ~ "EntApps" OR labels in ("employee-directory", "mcp", "entapps-platform")) ` +
   `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
 
 export const ENTAPPS_THEMES: ThemeSet = {
@@ -91,6 +102,8 @@ const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(par
 
 export class Service {
   jql = DEFAULT_JQL;
+  /** The department this board is (by tag or label), or null: every ticket the JQL finds. */
+  dept: string | null = null;
   themes: ThemeSet = LEGAL_THEMES;
   /** Prefixed to a new ticket's title (e.g. "[People Ops] - "), so the board colours it and the JQL finds it. */
   titleTag = "";
@@ -120,7 +133,17 @@ export class Service {
     return fromIssue(is, this.jira.browseURL(key), this.ids, this.rules, this.now(), this.themes);
   }
 
-  invalidate() { this.last = null; }
+  invalidate() { this.last = null; boardSearch = null; }
+
+  /** Whether a ticket is this department's: its title tag or department label says so. Legal
+   *  also keeps its own markers (its components, its theme labels, pm:tracked) on a ticket
+   *  that names no department, the way its board always has. */
+  mine(is: Issue): boolean {
+    const d = deptIdOf(is.fields.summary, is.fields.labels);
+    if (d) return d === this.dept;
+    if (this.dept !== "legal") return false;
+    return is.fields.components.some((c) => ["Internal Legal Ops", "Terms and Conditions"].includes(c.name)) || is.fields.labels.some((l) => l === "pm:tracked" || l.startsWith(THEME_LABEL_PREFIX));
+  }
 
   /**
    * The cached board, refetched once the TTL has passed. On a Jira failure it
@@ -137,7 +160,7 @@ export class Service {
   private async load(now: number): Promise<Board> {
     let issues: Issue[];
     try {
-      issues = await this.jira.search(this.jql, this.fields());
+      issues = this.dept ? await sharedSearch(this.jira, this.jql, this.fields()) : await this.jira.search(this.jql, this.fields());
     } catch (err) {
       if (!this.last) throw err;
       return { ...this.last, stale: true, error: userError(err) };
@@ -146,6 +169,7 @@ export class Service {
     const projects = new Set<string>();
     for (const is of issues) {
       if (is.fields.issuetype.subtask) continue; // a row is a ticket; sub-tasks live in their parent's panel
+      if (this.dept && !this.mine(is)) continue; // another department's ticket
       const until = this.gone.get(is.key);
       if (until !== undefined) {
         if (now < until) continue; // deleted; search hasn't caught up yet
@@ -621,12 +645,58 @@ export function service(id: SourceId = "legal"): Service | null {
     let s: Service | null = null;
     if (c) {
       s = new Service(c);
-      if (id === "people-ops") { s.jql = PEOPLE_OPS_JQL; s.themes = PEOPLE_OPS_THEMES; }
-      if (id === "entapps") { s.jql = ENTAPPS_JQL; s.themes = ENTAPPS_THEMES; }
-      s.titleTag = SOURCES[id].titleTag;
-      if (SOURCES[id].titleTag) s.epicTag = SOURCES[id].titleTag;
+      const d = deptOf(id), src = sourceOf(id);
+      // Every department reads the whole board and keeps its own slice (by tag or label).
+      s.jql = BOARD_JQL;
+      s.dept = d.id;
+      if (!d.themed) s.themes = { themes: [{ id: "", name: d.name, summary: d.summary }], generalId: "", labelled: false };
+      s.titleTag = src.titleTag;
+      if (src.titleTag) s.epicTag = src.titleTag;
     }
     g.__pmServices.set(id, s);
   }
   return g.__pmServices.get(id)!;
 }
+
+/**
+ * One search of the whole board for every department's page: the departments load together
+ * (the flow map reads them all at once), so they share the search in flight and its answer
+ * for a few seconds, instead of one each. An edit drops it (invalidate), so a change shows.
+ */
+let boardSearch: { jira: Client; key: string; at: number; p: Promise<Issue[]> } | null = null;
+const SHARE_MS = 5_000;
+function sharedSearch(jira: Client, jql: string, fields: string[]): Promise<Issue[]> {
+  const key = `${jql}|${fields.join(",")}`;
+  if (boardSearch && boardSearch.jira === jira && boardSearch.key === key && Date.now() - boardSearch.at < SHARE_MS) return boardSearch.p;
+  const p = jira.search(jql, fields);
+  boardSearch = { jira, key, at: Date.now(), p };
+  p.catch(() => { if (boardSearch?.p === p) boardSearch = null; });
+  return p;
+}
+
+/**
+ * Every department with tickets on the Feature Request board right now, plus the ones that
+ * always show: the listed ones by name, and each found tag (one no department knows) as a
+ * department of its own, named as the tag is written. Cached for a minute.
+ */
+export async function departmentsOnBoard(): Promise<Department[]> {
+  const gg = globalThis as unknown as { __pmDepts?: { at: number; list: Department[] } };
+  if (gg.__pmDepts && Date.now() - gg.__pmDepts.at < TTL_MS) return gg.__pmDepts.list;
+  const c = trackerJira();
+  const always = DEPARTMENTS.filter((d) => d.always);
+  if (!c) return always;
+  let issues: Issue[];
+  try { issues = await c.search(BOARD_JQL, ["summary", "labels", "issuetype"]); } catch { return gg.__pmDepts?.list ?? always; }
+  const found = new Map<string, Department>();
+  for (const is of issues) {
+    if (is.fields.issuetype.subtask) continue;
+    const id = deptIdOf(is.fields.summary, is.fields.labels);
+    if (!id || found.has(id)) continue;
+    const listed = DEPARTMENTS.find((d) => d.id === id);
+    found.set(id, listed ?? foundDept(id, is.fields.summary.match(/^\s*\[([^\]]+)\]/)?.[1] ?? id));
+  }
+  const list = [...DEPARTMENTS.filter((d) => d.always || found.has(d.id)), ...[...found.values()].filter((d) => !d.known).sort((a, b) => a.name.localeCompare(b.name))];
+  gg.__pmDepts = { at: Date.now(), list };
+  return list;
+}
+export { tagOf };

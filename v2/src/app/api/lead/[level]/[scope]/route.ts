@@ -9,12 +9,12 @@ export const dynamic = "force-dynamic";
 
 const run = promisify(execFile);
 const OPS = path.join(process.cwd(), "..", "src", "cli", "ops.ts");
-const DEPTS = ["legal", "people-ops", "entapps"];
+const DEPT = /^[a-z0-9][a-z0-9-]{0,29}$/; // a department id: listed, or found on the board by its tag
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
 
 function parse(level: string, scope: string): { level: "pm" | "director" | "vp"; scope: string } | null {
   if (level === "vp") return { level, scope: "all" };
-  if (level === "director" && DEPTS.includes(scope)) return { level, scope };
+  if (level === "director" && DEPT.test(scope)) return { level, scope };
   if (level === "pm" && JIRA.test(scope.toUpperCase())) return { level, scope: scope.toUpperCase() }; // a project manager, by its epic
   return null;
 }

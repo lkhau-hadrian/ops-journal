@@ -20,7 +20,8 @@ import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
-import { DEPTS } from "./depts";
+import { deptName as nameOfDept } from "./depts";
+import { liveDepts } from "./depts-live";
 import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
@@ -61,10 +62,9 @@ export type Ticket = { key: string; title: string; status: string; done: boolean
 export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
-export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[] };
+export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[] };
 
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
-const DEPT_NAME = Object.fromEntries(DEPTS.map((d) => [d.id, d.name]));
 
 // ── transcripts, read incrementally ──────────────────────────────────────────
 // A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
@@ -143,10 +143,10 @@ function toSeat(c: { key: string; workers: Worker[] }, id: string): string {
 type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string };
 const DAY = 86_400_000;
 const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
-export async function boards(at = Date.now()): Promise<BoardTicket[]> {
+export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof liveDepts>>): Promise<BoardTicket[]> {
   const out: BoardTicket[] = [];
   const today = dayOf(new Date(at).toISOString());
-  await Promise.all(DEPTS.filter((d) => d.source).map(async (d) => {
+  await Promise.all((depts ?? (await liveDepts())).filter((d) => d.source).map(async (d) => {
     const b = await service(d.source!)?.board().catch(() => null);
     // The epics fetched by key (off the board's own search) are projects too.
     const extra = (b?.epics ?? []).filter((e) => !(b?.tasks ?? []).some((t) => t.key === e.key));
@@ -200,7 +200,9 @@ const stateOf = (a: LiveAgent | undefined): Seat["state"] => (!a || !a.live ? "o
 /** The whole org and its messages since `since` (ISO). */
 export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const tickets = listTickets();
-  const board = await boards(at);
+  // Every department on the board right now, listed or found by its title tag: one branch each.
+  const DEPTS = await liveDepts();
+  const board = await boards(at, DEPTS);
   const deptOf = new Map(board.map((t) => [t.key, t.dept]));
   const onBoard = new Map(board.map((t) => [t.key, t]));
   const agents = liveAgents(at);
@@ -278,12 +280,14 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     for (const { g } of list) if (g.session_ref && (g.ended_at ?? "9") >= since) refs.set(g.session_ref, seat);
   }
   const reportsOn = new Set(listReports("manager").map((r) => r.scope));
+  const dirReports = new Set(listReports("director").map((r) => r.scope));
   for (const [ref, seat] of refs) {
     for (const r of readLead(ref, seat, parentOf(seat))) {
       if (r.ts < since) continue;
       if (r.gather) {
         const g = r.gather;
-        const from = g.level === "vp" ? DEPTS.filter((d) => d.source).map((d) => dirId(d.id))
+        // The VP reads the directors that have a report; a department with none gave it nothing to read.
+        const from = g.level === "vp" ? DEPTS.filter((d) => d.source && dirReports.has(d.id)).map((d) => dirId(d.id))
           : g.level === "director" ? board.filter((t) => t.dept === g.dept && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : g.level === "pm" ? board.filter((t) => t.epic === g.epic && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : [mgrId(g.key)];
@@ -398,7 +402,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
   const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
-  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts };
+  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts, depts: DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })) };
 }
 
-export const deptName = (id: string | null) => (id ? DEPT_NAME[id] ?? "Unsorted" : "");
+export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");

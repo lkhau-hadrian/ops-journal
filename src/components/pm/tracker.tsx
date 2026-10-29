@@ -7,7 +7,7 @@
 // are marked "MC:" so a later LITT change can be ported on purpose.
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { SOURCES, type Source, type SourceId } from '@/lib/pm/sources';
+import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources';
 import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
@@ -71,7 +71,7 @@ const HostCtx = React.createContext<Host>({ chrome: true });
 
 export function Tracker({ source = 'legal', onOpen, chrome = true }: { source?: SourceId; onOpen?: (t: Task) => void; chrome?: boolean }) {
   useSource(source);
-  return <HostCtx.Provider value={{ onOpen, chrome }}><SourceCtx.Provider value={SOURCES[source]}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider></HostCtx.Provider>;
+  return <HostCtx.Provider value={{ onOpen, chrome }}><SourceCtx.Provider value={sourceOf(source)}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider></HostCtx.Provider>;
 }
 
 function Board_() {

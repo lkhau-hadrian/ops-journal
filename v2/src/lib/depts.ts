@@ -1,17 +1,21 @@
-// The departments V2 shows, in tab order. A department with a tracker source opens
-// its Gantt; the rest are listed so the shape of V2 is visible, and switch on when
-// their Jira source lands. Colours match the Feature Req board cards. Client-safe.
+// The departments V2 shows, in tab order: the ones listed in lib/departments.ts that always
+// show, then any department the Feature Request board names by a title tag (a tag no entry
+// knows becomes a department of its own, e.g. "[QM]"). Every listed department has a
+// tracker; a found one does too, from its tag. Colours match the Feature Req board cards.
+// DEPTS (and deptById, deptName, deptColor) are client-safe; the live list is liveDepts()
+// in depts-live.ts (server only).
+import { DEPARTMENTS, deptOf } from "@/lib/departments";
 import type { SourceId } from "@/lib/pm/sources";
 
 export type Dept = { id: string; name: string; color: string; source: SourceId | null };
 
-export const DEPTS: Dept[] = [
-  { id: "legal", name: "Legal", color: "#b400ff", source: "legal" },
-  { id: "people-ops", name: "People Ops", color: "#00a86b", source: "people-ops" },
-  { id: "entapps", name: "EntApps", color: "#dee858", source: "entapps" }, // the Feature Req board's EntApps yellow
-  { id: "nexus", name: "Nexus", color: "#ff4d00", source: null },
-  { id: "recruiting", name: "Recruiting", color: "#2684ff", source: null },
-];
+const asDept = (d: { id: string; name: string; color: string }): Dept => ({ id: d.id, name: d.name, color: d.color, source: d.id });
 
-export const deptById = (id: string) => DEPTS.find((d) => d.id === id) ?? null;
-export const deptOfSource = (s: SourceId) => DEPTS.find((d) => d.source === s)!;
+/** The departments that always show, before the board is read. */
+export const DEPTS: Dept[] = DEPARTMENTS.filter((d) => d.always).map(asDept);
+
+/** Any department by id: listed, or found on the board (named from its id). */
+export const deptById = (id: string): Dept | null => (/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) ? asDept(deptOf(id)) : null);
+export const deptOfSource = (s: SourceId) => deptById(s)!;
+export const deptName = (id: string | null) => (id ? deptOf(id).name : "");
+export const deptColor = (id: string | null | undefined) => (id ? deptOf(id).color : null);

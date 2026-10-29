@@ -6,12 +6,11 @@ import { directorChildren, listReports, rollup, type Level } from "@/lib/chain";
 import { chainWindows, tellWindow } from "@/lib/chain-beat";
 import { beatRequests, listRequests, startRequest } from "@/lib/requests";
 import { boards } from "@v2/lib/flow";
-import { DEPTS } from "@v2/lib/depts";
+import { liveDepts } from "@v2/lib/depts-live";
 export const dynamic = "force-dynamic";
 
 const run = promisify(execFile);
 const OPS = path.join(process.cwd(), "..", "bin", "ops");
-const DEPT_IDS = DEPTS.filter((d) => d.source).map((d) => d.id);
 
 // GET → every request, newest first.
 export async function GET() {
@@ -24,6 +23,7 @@ export async function GET() {
 export async function POST(req: Request) {
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
   const b = (await req.json().catch(() => null)) as { to?: string; scope?: string; question?: string; step?: boolean } | null;
+  const DEPT_IDS = (await liveDepts()).map((d) => d.id);
   const board = await boards();
   const deptKeys = (dept: string) => board.filter((t) => t.dept === dept && !t.done && !t.isEpic).map((t) => t.key);
   const epicOf = (key: string) => board.find((t) => t.key === key)?.epic || null;

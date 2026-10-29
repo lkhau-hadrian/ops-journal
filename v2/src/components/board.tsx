@@ -5,12 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { Tracker } from "@/components/pm/tracker";
 import type { SourceId } from "@/lib/pm/sources";
-import { DEPTS } from "@v2/lib/depts";
+import { deptName } from "@v2/lib/depts";
 import { LeadButton } from "./lead";
 
 export function DeptBoard({ dept, source }: { dept: string; source: SourceId }) {
   const router = useRouter();
-  const name = DEPTS.find((d) => d.id === dept)?.name ?? dept;
+  const name = deptName(dept);
   // ?focus=ENTAPPS-99 (from the flow map's "Open the Gantt here"): scroll to that row and
   // light it for a moment, so the eye lands on the right bar.
   const focus = useSearchParams().get("focus");

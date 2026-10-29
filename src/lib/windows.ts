@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { readCrew } from "./crew.ts";
 import { listTickets } from "./store.ts";
 import { wezPanes } from "./surface.ts";
+import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type WindowSeat =
@@ -18,7 +19,7 @@ export type Win = { surface: string; pane: number; tty: string; title: string; s
 
 const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 
 /** The seat a live segment is, and the name its window should carry. */
 export function seatOf(t: Ticket, g: Segment, crewWorker: (workerId: string) => { key: string; name: string; role: "worker" | "reviewer"; subtask: string } | null): WindowSeat {

@@ -5,9 +5,9 @@
 // the record behind it changes. Re-reads every 5 seconds.
 import { useCallback, useEffect, useState } from "react";
 import type { Action, Item } from "@v2/lib/inbox";
+import { deptColor } from "@v2/lib/depts";
 
 const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", decision: "Decision" };
-const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -64,7 +64,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
           if (cont) {
             const last = items[i + 1]?.group !== it.group;
             return (
-              <li key={it.id} className={`ib-item k-${it.kind} cont${last ? " last" : ""}`} style={{ "--c": it.dept ? DEPT_COLOR[it.dept] ?? "var(--ink-3)" : "var(--ink)" } as React.CSSProperties}>
+              <li key={it.id} className={`ib-item k-${it.kind} cont${last ? " last" : ""}`} style={{ "--c": it.dept ? deptColor(it.dept) ?? "var(--ink-3)" : "var(--ink)" } as React.CSSProperties}>
                 <p className="ib-title">{it.title}</p>
                 {last && it.actions.length > 0 && <div className="ib-acts">{it.actions.map((a) => <button key={a.do} type="button" disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}</div>}
               </li>
@@ -73,7 +73,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
           const more = it.group ? items.filter((x) => x.group === it.group).length : 1;
           const lastOfGroup = !it.group || items[i + 1]?.group !== it.group;
           return (
-            <li key={it.id} className={`ib-item k-${it.kind}${it.group ? " head" : ""}`} style={{ "--c": it.dept ? DEPT_COLOR[it.dept] ?? "var(--ink-3)" : "var(--ink)" } as React.CSSProperties}>
+            <li key={it.id} className={`ib-item k-${it.kind}${it.group ? " head" : ""}`} style={{ "--c": it.dept ? deptColor(it.dept) ?? "var(--ink-3)" : "var(--ink)" } as React.CSSProperties}>
               {sep && <div className="ib-sep">From the reports</div>}
               <div className="ib-top">
                 <span className="ib-kind">{it.kind === "decision" ? (more > 1 ? `${more} decisions` : "Decision") : KIND[it.kind]}</span>

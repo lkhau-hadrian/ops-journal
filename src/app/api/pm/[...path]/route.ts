@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { Unauthorized } from "@/lib/pm/jira";
-import { Refused, service, type Service } from "@/lib/pm/service";
+import { Refused, departmentsOnBoard, service, type Service } from "@/lib/pm/service";
 import { isSourceId } from "@/lib/pm/sources";
 export const dynamic = "force-dynamic";
 
@@ -30,6 +30,11 @@ function log(msg: string, f: Record<string, unknown>) { console.log(`[pm] ${msg}
 
 async function route(req: Request, ctx: Ctx): Promise<Response> {
   const [source, ...parts] = (await ctx.params).path.map(decodeURIComponent);
+  // GET /api/pm/departments: every department on the Feature Request board (listed, or found
+  // by its title tag), for the heartbeat and `ops`, which read boards from here too.
+  if (req.method === "GET" && source === "departments" && parts.length === 0) {
+    return json(200, { departments: (await departmentsOnBoard()).map((d) => ({ id: d.id, name: d.name, color: d.color, project: d.project, known: d.known })) }, { "Cache-Control": "no-store" });
+  }
   if (!isSourceId(source)) return fail(404, "not a tracker source");
   const svc = service(source);
   if (!svc) return fail(503, "Jira not configured: write your PAT to ~/.ops/jira.token");

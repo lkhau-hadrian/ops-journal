@@ -206,11 +206,18 @@ function tick() {
       }
       return boards.get(dept)!;
     };
+    // The departments on the board this tick: the listed ones, and any a title tag names.
+    let depts = CHAIN_DEPTS;
+    try {
+      const raw = execFileSync("curl", ["-sS", "-m", "60", "http://localhost:3010/api/pm/departments"], { encoding: "utf8" });
+      const ds = (JSON.parse(raw) as { departments: { id: string }[] }).departments.map((d) => d.id);
+      if (ds.length) depts = ds;
+    } catch { /* the app is down: the listed ones */ }
     const deptKeys = (dept: string) => boardOf(dept).map((t) => t.key);
-    const epicOf = (key: string) => { for (const d of CHAIN_DEPTS) { const t = boardOf(d).find((x) => x.key === key); if (t) return t.epic || null; } return null; };
+    const epicOf = (key: string) => { for (const d of depts) { const t = boardOf(d).find((x) => x.key === key); if (t) return t.epic || null; } return null; };
     const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
-    const c = beatChain({ deptKeys, epicOf, window: windows, tell: tellWindow, asked: chainAsked }, ops);
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
