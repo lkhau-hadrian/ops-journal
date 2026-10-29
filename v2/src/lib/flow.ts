@@ -176,11 +176,11 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
  *  The window runs from a week before the earliest bar to a week after the latest. */
 export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
-  const recent = new Date(at - 14 * DAY).toISOString().slice(0, 10);
+
   const rows: GanttRow[] = [];
   for (const t of board) {
     if (t.dept !== dept || t.isEpic) continue;
-    if (t.done && (t.actualEnd ?? "") < recent) continue;
+    if (t.done) continue; // open work only: done tickets stay in Jira and on each department's Gantt
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
     rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
@@ -336,13 +336,15 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
   }
 
-  // Managers: every open ticket on a board (with or without a manager), plus any ticket
-  // whose manager is running or spoke in the window. Epics are projects, not managers.
+  // Task leads: every open ticket on a board (with or without a task lead), plus any ticket
+  // off the boards whose task lead is running or spoke in the window. A done ticket never
+  // draws, even with its window still open (Lannon, 29 Oct: "we dont want to show done
+  // tickets"); its chat stays a click away in the Windows tab. Epics are projects.
   const spoke = new Set(raws.flatMap((m) => [m.from, m.to]));
   const keys = new Set<string>([
     ...board.filter((t) => !t.done && !t.isEpic).map((t) => t.key),
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
-  ].filter((k) => !onBoard.get(k)?.isEpic));
+  ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await subtasksOf([...keys]);
   for (const key of keys) {
     const t = onBoard.get(key);
