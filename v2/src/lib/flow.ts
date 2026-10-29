@@ -361,7 +361,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   for (const p of projects) {
     if (!p.project.epic) continue;
     const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
-    const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd ?? t.due, done: t.done })));
+    // Jira's own planned dates only: an unscheduled ticket's placeholder end (today) is not a plan.
+    const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd, done: t.done })));
     p.project.orderBy = o.by;
     p.project.loops = o.loops;
     for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
