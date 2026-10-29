@@ -496,16 +496,17 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
   );
 }
 
-// A project (a Jira epic): its name, its dates, how many of its tickets are open, and the
-// worst of them. No state line: a project is a group, not an agent.
+// A project (a Jira epic) is its project manager's seat: PROJECT MANAGER and its state (not
+// running until Lannon starts one), the epic's name and dates, how many of its tickets are
+// open, and the worst of them. "No project" is a group, not an agent: no state line.
 function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
   const p = s.project!;
   const worst = [p.blocked && `${p.blocked} blocked`, p.late && `${p.late} late${p.lateDays ? ` · worst ${p.lateDays}d` : ""}`, p.waiting && `${p.waiting} waiting`].filter(Boolean).join(" · ") || (p.open ? "on time" : "");
   return (
     <>
       <div className="fm-c-row">
-        <span className="fm-c-lvl">{p.epic ? (s.live || s.chat ? "Project manager" : "Project") : "No project"}</span>
-        {p.epic && (s.live || s.chat) && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>}
+        <span className="fm-c-lvl">{p.epic ? "Project manager" : "No project"}</span>
+        {p.epic && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>}
         {folded && <span className="fm-c-fold">folded</span>}
       </div>
       <div className="fm-c-name wrap">{p.epic ? s.title : s.task}</div>
@@ -538,11 +539,11 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
   return (
     <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
       <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
-      <div className="fm-p-k">{p.epic ? (s.live || sess ? "Project manager" : "Project") : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
+      <div className="fm-p-k">{p.epic ? "Project manager" : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
       <h2>{p.epic ? s.title : "Tickets with no project"}</h2>
       <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
       <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
-      {p.epic && (s.live || sess) && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>Its project manager: {s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>}
+      {p.epic && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{!s.live && !sess ? " · start it to talk to this project" : ""}</p>}
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       <div className="fm-p-acts">
         {p.epic && sess && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
