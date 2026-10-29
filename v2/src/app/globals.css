@@ -859,6 +859,18 @@ main { min-height: calc(100vh - 56px); }
 
 /* the title is what a card says; the key is the small print */
 .fm-c-name.wrap { white-space: normal; display: block; font-size: 14px; line-height: 1.3; }
+/* who a ticket belongs to: its Jira assignee's initials on that person's colour */
+.fm-who { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; margin-right: 6px; vertical-align: -4px;
+  background: var(--who, var(--ink-3)); color: #fff; font: 800 9.5px/1 var(--f-body); font-style: normal; letter-spacing: .02em; }
+.fm-who.s { width: 18px; height: 18px; font-size: 8.5px; margin-right: 5px; vertical-align: -3px; }
+.fm-who.none { background: none; color: var(--ink-3); border: 1.5px dashed var(--ink-3); }
+.fm-card.s-off .fm-who:not(.none) { opacity: .9; }
+.fm-c-people { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; align-items: center; }
+.fm-c-people span { display: inline-flex; align-items: center; }
+.fm-c-people b { font: 700 11px var(--f-body); color: var(--ink-2); margin-left: -1px; }
+.fm-c-people em { font: 700 11px var(--f-body); font-style: normal; color: var(--ink-3); }
+.gt-name b .fm-who { margin-right: 6px; }
+.fm-p-mgrs b .fm-who { margin-right: 6px; }
 .k-worker .fm-c-name.wrap, .k-reviewer .fm-c-name.wrap, .k-session .fm-c-name.wrap { font-size: 13px; }
 .fm-c-key { font: 600 11px var(--f-mono); color: var(--ink-3); display: flex; gap: 8px; align-items: baseline; margin-top: 2px; }
 .fm-c-key .fm-sub { font-weight: 600; }

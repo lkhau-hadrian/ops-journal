@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DeptGantt, GanttRow } from "@v2/lib/flow";
 import { deptColor, deptName } from "@v2/lib/depts";
+import { colorsFor, initials, personColor } from "@v2/lib/people";
 
 const DAY = 86_400_000;
 const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
@@ -27,6 +28,8 @@ export function timing(r: GanttRow, today: string): string {
 // focusKey is a ticket key, or a project seat id (proj:…): a project lights up every row in it.
 export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: DeptGantt[]; dept: string; focusKey: string | null; onDept: (d: string) => void; onPick: (seat: string) => void }) {
   const g = gantts.find((x) => x.dept === dept) ?? gantts[0];
+  // The same colours as the map's cards: everyone's, across every department, most tickets first.
+  const colors = useMemo(() => colorsFor(gantts.flatMap((x) => x.rows.filter((r) => !r.done).map((r) => r.owner))), [gantts]);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (!list.current) return;
@@ -80,8 +83,8 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
             <li key={r.key} data-key={r.key} data-project={r.project} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
               {sep && <div className="gt-sep">Finished in the last two weeks</div>}
               <div className="gt-name">
-                <b>{r.title}</b>
-                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : ""}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
+                <b>{r.owner ? <i className="fm-who s" style={{ "--who": personColor(r.owner, colors) } as React.CSSProperties} title={`${r.owner}'s ticket`}>{initials(r.owner)}</i> : <i className="fm-who s none" title="No one owns this ticket in Jira yet">?</i>}{r.title}</b>
+                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
                 <em>{timing(r, g.today)}</em>
               </div>
               <div className="gt-track">

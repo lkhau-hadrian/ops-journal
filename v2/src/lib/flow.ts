@@ -56,7 +56,7 @@ export type Seat = {
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
 /** A ticket as the Gantt knows it: status, the dates that place its bar, and how late it is. */
-export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string;
+export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string; owner: string;
   planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
 /** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
 export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
