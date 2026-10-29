@@ -66,7 +66,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
     const p = promptOn(paneScreen(win));
     if (!p) return NextResponse.json({ error: "it isn't at a prompt right now" }, { status: 409 });
     if (!p.answer) return NextResponse.json({ error: `${p.prompt}: this one needs you in the terminal` }, { status: 409 });
-    // Each key, then the submit keystroke (a newline: "\r" doesn't submit here, see SUBMIT).
+    // Each key, then Enter (SUBMIT) on its own a moment later, as a person would press them.
     const pane = win.split(":")[1];
     const keys = p.answer.endsWith(SUBMIT) ? p.answer.slice(0, -SUBMIT.length) : p.answer;
     if (keys) execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", keys], { timeout: 4000, stdio: "ignore" });

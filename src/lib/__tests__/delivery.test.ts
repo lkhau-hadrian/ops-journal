@@ -12,8 +12,8 @@ process.env.OPS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-delivery-"));
 const { SUBMIT, promptLine, stillTyped, typeAndSubmit } = await import("../surface.ts");
 const { deliver, openUndelivered, closeUndelivered, undeliveredTitle } = await import("../undelivered.ts");
 
-/** A fake Claude window: an input box that clears when submitted, `submitsAfter` presses in. */
-function pane(submitsAfter: number) {
+/** A fake Claude window: a paste shows in its box; a key in `clearsOn` clears it, `submitsAfter` presses in. */
+function pane(submitsAfter: number, clearsOn: string[] = [SUBMIT]) {
   let box = "", presses = 0;
   const keys: string[] = [], pastes: string[] = [];
   const screen = () => `✻ Worked for 3s\n────────\n❯ ${box}\n────────\n  ⏵⏵ auto mode on`;
@@ -21,18 +21,27 @@ function pane(submitsAfter: number) {
     keys, pastes,
     io: {
       paste: (t: string) => { pastes.push(t); box += t; },
-      key: (k: string) => { keys.push(k); if (k === SUBMIT && ++presses >= submitsAfter) box = ""; },
+      key: (k: string) => { keys.push(k); if (clearsOn.includes(k) && ++presses >= submitsAfter) box = ""; },
       screen, wait: () => {},
     },
   };
 }
 
-test("the submit keystroke is a newline, not a carriage return", () => {
-  assert.equal(SUBMIT, "\n");
+test("the submit keystroke is Enter (a carriage return); a newline is tried once if Enter leaves it", () => {
+  assert.equal(SUBMIT, "\r");
   const p = pane(1);
   typeAndSubmit(p.io, "Keep the rule");
-  assert.deepEqual(p.keys, ["\n"], "one submit, and it's \\n");
-  assert.ok(!p.keys.includes("\r"));
+  assert.deepEqual(p.keys, ["\r"], "one Enter");
+  const q = pane(1, ["\n"]); // a build that only submits on a newline
+  assert.equal(typeAndSubmit(q.io, "Keep the rule"), "sent");
+  assert.deepEqual(q.keys, ["\r", "\n"]);
+});
+
+test("Enter waits for the paste to show in the box: a paste that never lands is undelivered, and no Enter is pressed", () => {
+  const keys: string[] = [];
+  const io = { paste: () => {}, key: (k: string) => keys.push(k), screen: () => "────\n❯\n────", wait: () => {} };
+  assert.equal(typeAndSubmit(io, "From the VP: go"), "undelivered");
+  assert.deepEqual(keys, []);
 });
 
 test("delivered on the first try: the box clears, one submit, 'sent'", () => {
@@ -41,8 +50,8 @@ test("delivered on the first try: the box clears, one submit, 'sent'", () => {
   assert.deepEqual([p.pastes, p.keys.length], [["go ahead with commit B"], 1]);
 });
 
-test("delivered on the retry: still there after the first submit, gone after the second", () => {
-  const p = pane(2);
+test("delivered on the retry: still there after Enter, gone after the second key", () => {
+  const p = pane(2, ["\r", "\n"]);
   assert.equal(typeAndSubmit(p.io, "From the Legal director. Lannon said: go"), "sent");
   assert.equal(p.keys.length, 2, "exactly one retry");
 });
@@ -104,33 +113,12 @@ test("a long paste Claude collapses still counts as sitting there; a wrapped box
   assert.equal(stillTyped(promptLine(wrapped), "From the Legal director. Lannon said: retarget #84 to main before he merges it."), true);
 });
 
-// ── queued, not undelivered: a message submitted mid-turn waits in the box until the turn ends ──
-const { turnInFlight } = await import("../surface.ts");
+// ── queued: Claude shows its hint in the box when it takes a message for after this turn ──
 const { arrivedIn, settleUndelivered, addUndelivered, readUndelivered } = await import("../undelivered.ts");
 
-test("a turn in flight: the working line above the box; a finished turn isn't", () => {
-  assert.equal(turnInFlight("· Julienning… (49s · ↓ 2.4k tokens)\n  1% until auto-compact\n────\n❯\n────\n  ⏵⏵ auto mode on"), true);
-  assert.equal(turnInFlight("✻ Brewed for 29s · done 8:20 PM\n────\n❯\n────"), false);
-  assert.equal(turnInFlight("⏺ Running…\n  esc to interrupt\n────\n❯ x\n────"), true);
-  assert.equal(turnInFlight(null), false);
-});
-
-test("submitted mid-turn and still in the box: queued, one press only, and a quiet receipt", () => {
-  let box = "", presses = 0;
-  const keys: string[] = [];
-  const io = {
-    paste: (t: string) => { box += t; },
-    key: (k: string) => { keys.push(k); presses++; }, // the box keeps it: Claude queues it until the turn ends
-    screen: () => `✶ Calculating… (1m 58s · ↓ 4.7k tokens)\n────\n❯ ${box}\n────\n  ⏵⏵ auto mode on`,
-    wait: () => {},
-  };
-  assert.equal(typeAndSubmit(io, "[From Mission Control · the reporting chain] Your vp report is due"), "queued");
-  assert.equal(presses, 1, "no second press: it would queue it twice");
-  // through the receipt: kept, but quiet for twenty minutes
-  const before = readUndelivered().length;
+test("a queued receipt is quiet for twenty minutes, then shown if it never arrived", () => {
   deliver(() => "queued", "wezterm:242", "Your vp report is due (a director reported)", { seat: "VP", via: "the heartbeat" });
   const q = readUndelivered().at(-1)!;
-  assert.equal(readUndelivered().length, before + 1);
   assert.equal(q.queued, true);
   assert.equal(openUndelivered().some((u) => u.id === q.id), false, "not in the inbox while it's on its way");
   assert.equal(openUndelivered(undefined, Date.parse(q.ts) + 21 * 60_000).some((u) => u.id === q.id), true, "twenty minutes and still not arrived: shown");
@@ -166,6 +154,5 @@ test("Claude's queued hint is not typed text: an empty box with a message waitin
   assert.equal(unsentText(s), null, "never an Unsent line");
   let box = "";
   const io = { paste: (t: string) => { box = t; }, key: () => { box = "Press up to edit queued messages"; }, screen: () => `✶ Zigzagging… (9s)\n────\n❯ ${box}\n────`, wait: () => {} };
-  io.paste(""); box = "";
   assert.equal(typeAndSubmit(io, "From the VP: go"), "queued", "taken into the queue, shown by the hint");
 });
