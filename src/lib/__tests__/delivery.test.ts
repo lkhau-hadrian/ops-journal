@@ -156,3 +156,16 @@ test("a receipt is settled when the message shows up in the seat's transcript (a
   assert.deepEqual([!!done.sent, done.arrived], [true, "2026-10-28T20:21:29.000Z"]);
   assert.equal(openUndelivered().some((x) => x.id === u.id), false, "off the inbox");
 });
+
+test("Claude's queued hint is not typed text: an empty box with a message waiting, read as queued", async () => {
+  const { hasQueued } = await import("../surface.ts");
+  const { unsentText } = await import("../unsent.ts");
+  const s = "✶ Zigzagging… (2m 45s · thinking with max effort)\n────\n❯ Press up to edit queued messages\n────\n  ⏵⏵ auto mode on";
+  assert.equal(promptLine(s), "", "an empty box");
+  assert.equal(hasQueued(s), true);
+  assert.equal(unsentText(s), null, "never an Unsent line");
+  let box = "";
+  const io = { paste: (t: string) => { box = t; }, key: () => { box = "Press up to edit queued messages"; }, screen: () => `✶ Zigzagging… (9s)\n────\n❯ ${box}\n────`, wait: () => {} };
+  io.paste(""); box = "";
+  assert.equal(typeAndSubmit(io, "From the VP: go"), "queued", "taken into the queue, shown by the hint");
+});

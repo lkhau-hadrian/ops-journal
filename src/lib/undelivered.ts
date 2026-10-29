@@ -110,7 +110,8 @@ export function settleUndelivered(find: (surface: string) => string | null = tra
   let n = 0;
   for (const u of all) {
     if (u.sent || u.dismissed) continue;
-    const at = arrivedIn(find(u.surface), u.text, u.first ?? u.ts);
+    // A receipt from before `first` was kept: its earliest known time is ts, or a tick before.
+    const at = arrivedIn(find(u.surface), u.text, u.first ?? new Date(Date.parse(u.ts) - 10 * 60_000).toISOString());
     if (at) { u.arrived = at; u.sent = at; n++; }
   }
   if (n) save(all);

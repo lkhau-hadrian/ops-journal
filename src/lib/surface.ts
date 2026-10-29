@@ -152,7 +152,21 @@ export const SUBMIT = "\n";
  * lines are joined. "" for an empty box; null when no box is on screen (a dialog, a startup
  * prompt, a shell).
  */
+/** Claude's own hint in an empty box while a message waits its turn: not typed text. */
+export const QUEUED_HINT = /^Press up to edit queued messages$/i;
+
+/** Whether a message is waiting in this window's queue (its box shows Claude's queued hint). */
+export function hasQueued(screen: string | null): boolean {
+  const l = rawPromptLine(screen);
+  return !!l && QUEUED_HINT.test(l);
+}
+
 export function promptLine(screen: string | null): string | null {
+  const l = rawPromptLine(screen);
+  return l !== null && QUEUED_HINT.test(l) ? "" : l;
+}
+
+function rawPromptLine(screen: string | null): string | null {
   if (!screen) return null;
   const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
   const rule = (l: string) => /^\s*─{3,}/.test(l);
@@ -213,7 +227,8 @@ export function typeAndSubmit(io: PaneIO, text: string): "sent" | "queued" | "un
   io.key(SUBMIT);
   io.wait(500);
   let screen = io.screen();
-  if (promptLine(screen) === "") return "sent";
+  // Taken into Claude's queue (mid-turn): the box shows its hint instead of the text.
+  if (promptLine(screen) === "") return hasQueued(screen) ? "queued" : "sent";
   if (!stillTyped(promptLine(screen), one)) return "undelivered";
   // Mid-turn, Claude keeps a submitted message in the box until the turn ends: that's queued.
   // A second press then would queue it twice, so none.
@@ -221,7 +236,7 @@ export function typeAndSubmit(io: PaneIO, text: string): "sent" | "queued" | "un
   io.key(SUBMIT);
   io.wait(500);
   screen = io.screen();
-  if (promptLine(screen) === "") return "sent";
+  if (promptLine(screen) === "") return hasQueued(screen) ? "queued" : "sent";
   return turnInFlight(screen) && stillTyped(promptLine(screen), one) ? "queued" : "undelivered";
 }
 
