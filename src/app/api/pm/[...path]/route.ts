@@ -286,7 +286,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   if (a === "children" && key && parts.length === 2) {
     // PATCH /children/{key}
     if (m === "PATCH") {
-      const r = await body<{ title?: string; requirement?: boolean; owner?: string }>(req);
+      const r = await body<{ title?: string; requirement?: boolean; owner?: string; date?: string }>(req);
       if (r instanceof Response) return r;
       try {
         await svc.editChild(key, r);

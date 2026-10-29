@@ -11,7 +11,7 @@ import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources'
 import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
-import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
 import './pm.css';
@@ -349,7 +349,7 @@ function Board_() {
       {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating('ticket')} onCreateProject={() => setCreating('project')} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
       {creating === 'ticket' && board && <NewTicket themes={board.themes} epics={board.epics} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
       {creating === 'project' && board && <NewProject canPlan={board.canPlan} onCreate={newProject} onClose={() => setCreating(false)} />}
-      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} onRead={read} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
+      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} onRead={read} onChanged={() => void reload()} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
     </div>
     </div>
   );
@@ -430,6 +430,21 @@ function colLabel(t: number, i: number, r: Range, today: number): { top: string;
 function Unread({ n }: { n: number }) {
   if (!n) return null;
   return <span className="unread" title={`${n} new comment${n === 1 ? '' : 's'}`} aria-label={`${n} new comment${n === 1 ? '' : 's'}`}>{n > 9 ? '9+' : n}</span>;
+}
+
+/** A milestone: a dated sub-task, drawn as a diamond on its parent's row at its day.
+ *  Green when done, red when the day has passed and it isn't, neutral otherwise.
+ *  Clicking it opens the ticket, where the date can be changed. */
+function MilestoneMark({ m, range, today, onOpen }: { m: Milestone; range: Range; today: number; onOpen: () => void }) {
+  const d = parseDay(m.date);
+  if (d < range.from || d >= range.to) return null;
+  const left = (d + 43_200_000 - range.from) / (range.to - range.from); // the middle of the day
+  const state = m.statusCategory === 'done' ? 'done' : d < today ? 'late' : 'todo';
+  const says = state === 'done' ? ' · done' : state === 'late' ? ' · past due' : '';
+  return (
+    <button type="button" className={`milestone ${state}`} style={{ left: `${left * 100}%` }} onClick={(e) => { e.stopPropagation(); onOpen(); }}
+      onPointerDown={(e) => e.stopPropagation()} title={`${m.title} · ${fmtDay(d)}${says}`} aria-label={`Milestone ${m.key}: ${m.title}, ${fmtDay(d)}${says}`} />
+  );
 }
 
 type CanPlan = Board['canPlan'];
@@ -865,6 +880,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
         {!actual && !plan && (
           <span className={`mark ${task.statusCategory === 'inprogress' ? 'inprog' : 'todo'}`} style={{ left: `calc(${todayX * 100}% - 11px)` }} aria-hidden />
         )}
+        {(task.milestones ?? []).map((m) => <MilestoneMark key={m.key} m={m} range={range} today={today} onOpen={() => onSelect(task)} />)}
         {(draft || (!inside && !doneBar)) && !stretchSpan && (
           <span className={['after', draft && 'live', late && !draft && 'late', !draft && !late && tail && 'quiet'].filter(Boolean).join(' ')} style={{ left: tail ? `calc(${(tail.span.left + tail.span.width) * 100}% + ${late && editable && plan && !draft ? 30 : 12}px)` : `calc(${todayX * 100}% + 14px)` }}>
             {draft ? `${lockStart ? 'Due ' : fmtDay(parseDay(draft.start)) + ' – '}${fmtDay(parseDay(draft.end))}${(() => { const to = statusFor(draft.start, draft.end, today); return to !== task.statusCategory ? ` · ${to === 'done' ? 'done' : to === 'todo' ? 'not started' : 'in progress'}` : ''; })()}` : label}
@@ -1047,7 +1063,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const tabMemory = new Map<string, Tab>(); // last tab per ticket, for this page load
 
-function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, onRead, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; onRead: (t: Task, through: string) => void; deleting: boolean; onClose: () => void }) {
+function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, onRead, onChanged, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; onRead: (t: Task, through: string) => void; onChanged: () => void; deleting: boolean; onClose: () => void }) {
   const host = React.useContext(HostCtx);
   const copy = useCopy(); const themed = themes.some((th) => th.id);
   const confirmDelete = () => {
@@ -1062,7 +1078,7 @@ function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople,
   const [people, setPeople] = useState<Person[]>(boardPeople);
   const [me, setMe] = useState('');
   useEffect(() => { fetchMe().then(setMe).catch(() => undefined); }, []);
-  const kids = useChildren(task.key);
+  const kids = useChildren(task.key, onChanged);
   const [commentCount, setCommentCount] = useState<number | null>(null);
   useEffect(() => { setStart(task.planStart || task.actualStart || ''); setEnd(task.planEnd); }, [task.planStart, task.planEnd, task.actualStart]);
   useEffect(() => { fetchPeople().then(setPeople).catch(() => undefined); }, []);
@@ -1414,7 +1430,7 @@ const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.roun
  * `requirement`) are what Legal must provide before the ticket can land; the
  * rest are build steps.
  */
-function useChildren(taskKey: string) {
+function useChildren(taskKey: string, onMilestones?: () => void) {
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -1462,6 +1478,14 @@ function useChildren(taskKey: string) {
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, owner: display } : x)) });
     try { await editChild(c.key, { owner }); } catch (err) { setData(prev); setError((err as Error).message); }
   };
+  // A date makes the sub-task a milestone on the parent's row; clearing it takes it off.
+  const schedule = async (c: Child, date: string) => {
+    if (date === c.date) return;
+    const prev = data;
+    setBusy(c.key);
+    setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, date } : x)) });
+    try { await editChild(c.key, { date }); onMilestones?.(); } catch (err) { setData(prev); setError((err as Error).message); } finally { setBusy(null); }
+  };
   const remove = async (c: Child) => {
     const prev = data;
     setData((d) => d && { ...d, children: d.children.filter((x) => x.key !== c.key), total: d.total - (c.requirement ? 1 : 0), met: d.met - (c.requirement && c.statusCategory === 'done' ? 1 : 0) });
@@ -1478,7 +1502,7 @@ function useChildren(taskKey: string) {
       setError('');
     } catch (err) { setError((err as Error).message); } finally { setBusy(null); }
   };
-  return { data, error, busy, add, toggle, flip, rename, reassign, remove, upload, parentKey: taskKey, clearError: () => setError('') };
+  return { data, error, busy, add, toggle, flip, rename, reassign, schedule, remove, upload, parentKey: taskKey, clearError: () => setError('') };
 }
 type Kids = ReturnType<typeof useChildren>;
 
@@ -1526,6 +1550,8 @@ function ChildRow({ c, kids, people, suggested, me, onOpen }: { c: Child; kids: 
       )}
       <SubtaskSessions parent={kids.parentKey} child={c.key} />
       {c.files > 0 && <span className="clip" title={`${c.files} file${c.files === 1 ? '' : 's'}`}>📎{c.files > 1 ? c.files : ''}</span>}
+      <input type="date" className={`when${c.date ? ' set' : ''}`} value={c.date} onChange={(e) => kids.schedule(c, e.target.value)} disabled={kids.busy === c.key}
+        aria-label={`Milestone date for ${c.key}`} title={c.date ? `Milestone ${fmtDay(parseDay(c.date))} · drawn on the row; clear to remove` : 'Set a date to make this a milestone on the row'} />
       <PersonPicker compact value={c.owner} people={people} suggested={suggested} me={me} ariaLabel={`Owner of ${c.key}`} onPick={(p) => kids.reassign(c, p?.name ?? '', p?.display ?? '')} />
       <RowMenu label={`More for ${c.key}`} items={[
         { text: c.requirement ? 'Make it a sub-task' : 'Make it a requirement', onPick: () => kids.flip(c) },

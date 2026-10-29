@@ -4,10 +4,10 @@
 // create.go, comments.go and children.go (Hadrian-MTV/litt @ 19d4b1c). Jira is
 // the only store; nothing here is persisted. Server only.
 import { Client, JiraError, Unauthorized, customString, trackerJira, type Attachment, type Comment as JiraComment, type Issue, type RequestTypeFor, type User } from "./jira.ts";
-import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
+import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, milestoneDate, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
 import { sourceOf, type SourceId } from "./sources.ts";
 import { DEPARTMENTS, deptIdOf, deptOf, foundDept, tagOf, type Department } from "../departments.ts";
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Task } from "./types.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task } from "./types.ts";
 
 /**
  * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
@@ -184,6 +184,12 @@ export class Service {
     tasks.sort((a, c) => (rank.get(a.theme)! - rank.get(c.theme)!) || (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : a.start < c.start ? -1 : a.start > c.start ? 1 : 0));
     // A board missing an off-board project would show its tickets under No project, and a
     // drop there would clear their real Epic Link. So it's the stale copy or nothing.
+    // Milestones: every dated sub-task of a board ticket, one search; a failure leaves the rows bare.
+    try {
+      const ms = await this.milestonesOf(tasks);
+      for (const t of tasks) t.milestones = ms.get(t.key) ?? [];
+    } catch (err) { console.warn("[pm] milestones lookup failed", String(err)); }
+    for (const t of tasks) delete t.subtaskKeys;
     let epics: Task[];
     try { epics = await this.epicsOf(tasks); } catch (err) {
       if (!this.last) throw err;
@@ -199,6 +205,26 @@ export class Service {
 
   /** Every epic the board's tickets link to, plus the ones on the board, in rank order
    *  (unranked last). Failing to fetch the ones off the board throws, never a shorter list. */
+  /** Every dated sub-task of the given tickets, by parent key, in date order. Only the board's own
+   *  sub-tasks are asked for, so the token never reads anything off the board. */
+  private async milestonesOf(tasks: Task[]): Promise<Map<string, Milestone[]>> {
+    const out = new Map<string, Milestone[]>();
+    const keys = tasks.flatMap((t) => t.subtaskKeys ?? []);
+    if (!keys.length) return out;
+    const cf = this.ids.targetEnd.replace(/^customfield_/, "");
+    const issues = await this.jira.search(`key in (${keys.join(", ")}) AND (duedate is not EMPTY OR cf[${cf}] is not EMPTY)`,
+      ["summary", "status", "assignee", "parent", "duedate", this.ids.targetEnd]);
+    for (const is of issues) {
+      const parent = is.fields.parent?.key, date = milestoneDate(is.fields, this.ids);
+      if (!parent || !date) continue;
+      const list = out.get(parent) ?? [];
+      list.push({ key: is.key, url: this.jira.browseURL(is.key), title: is.fields.summary, date, statusCategory: categoryOf(is.fields.status.statusCategory.key), owner: displayName(is.fields.assignee) });
+      out.set(parent, list);
+    }
+    for (const list of out.values()) list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return out;
+  }
+
   private async epicsOf(tasks: Task[]): Promise<Task[]> {
     const have = tasks.filter((t) => t.isEpic);
     const missing = [...new Set(tasks.map((t) => t.epic).filter((k) => k && !have.some((e) => e.key === k)))];
@@ -517,11 +543,12 @@ export class Service {
     const d: Detail = { children: [], files: filesOf(is.fields.attachment), met: 0, total: 0 };
     if (is.fields.subtasks.length) {
       const keys = is.fields.subtasks.map((s) => s.key);
-      const kids = await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "labels", "assignee", "attachment", this.ids.rank]);
+      const kids = await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "labels", "assignee", "attachment", "duedate", this.ids.rank, this.ids.targetEnd]);
       const ranked: (Child & { rank: string })[] = kids.map((k) => ({
         key: k.key, url: this.jira.browseURL(k.key), title: k.fields.summary, status: k.fields.status.name,
         statusCategory: categoryOf(k.fields.status.statusCategory.key), requirement: k.fields.labels.includes(REQUIREMENT_LABEL),
         owner: displayName(k.fields.assignee), files: k.fields.attachment.length, rank: customString(k.fields, this.ids.rank),
+        date: milestoneDate(k.fields, this.ids),
       }));
       for (const c of ranked) if (c.requirement) { d.total++; if (c.statusCategory === "done") d.met++; }
       ranked.sort((a, b) => (a.requirement !== b.requirement ? (a.requirement ? -1 : 1) : a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
@@ -554,7 +581,7 @@ export class Service {
       owner = "";
     }
     this.invalidate();
-    return { key, url: this.jira.browseURL(key), title, status: "To Do", statusCategory: "todo", requirement, owner, files: 0 };
+    return { key, url: this.jira.browseURL(key), title, status: "To Do", statusCategory: "todo", requirement, owner, files: 0, date: "" };
   }
 
   async attachFile(key: string, filename: string, data: Blob): Promise<FileRec> {
@@ -581,7 +608,7 @@ export class Service {
   }
 
   /** Renames a sub-task, flips it between requirement and plain sub-task, or reassigns it; other labels are kept. */
-  async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string }): Promise<void> {
+  async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string; date?: string }): Promise<void> {
     await this.childOf(key);
     const fields: Record<string, unknown> = {};
     if (e.title !== undefined) {
@@ -594,6 +621,13 @@ export class Service {
       fields.labels = [...is.fields.labels.filter((l) => l !== REQUIREMENT_LABEL), ...(e.requirement ? [REQUIREMENT_LABEL] : [])];
     }
     if (e.owner !== undefined) fields.assignee = e.owner ? { name: e.owner } : null;
+    if (e.date !== undefined) {
+      const d = e.date.trim();
+      if (d && Number.isNaN(parseDay(d))) throw new Refused("child", "date must be YYYY-MM-DD");
+      // Both, so Jira's own views and the Gantt agree on the milestone day; "" clears both.
+      fields.duedate = d || null;
+      fields[this.ids.targetEnd] = d || null;
+    }
     if (!Object.keys(fields).length) return;
     await this.jira.updateFields(key, fields);
     this.invalidate();

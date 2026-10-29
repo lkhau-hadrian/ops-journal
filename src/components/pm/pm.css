@@ -213,6 +213,12 @@
 .pm .g .actual.reopenable .h.r { position: absolute; right: -9px; top: -4px; bottom: -4px; width: 18px; cursor: ew-resize; touch-action: none; }
 .pm .g .actual.reopenable .h.r::after { content: ''; position: absolute; top: 8px; bottom: 8px; left: 7px; width: 2px; border-radius: 1px; background: #fff; opacity: 0; }
 .pm .g .actual.reopenable:hover .h.r::after { opacity: .85; }
+/* Milestones: a dated sub-task is a diamond on its parent's row at that day, above the bars (ENTAPPS-398). */
+.pm .g .milestone { position: absolute; top: 50%; width: 12px; height: 12px; margin-left: -6px; transform: translateY(-50%) rotate(45deg); border: 2px solid var(--ink-2); border-radius: 2px; background: var(--sheet); padding: 0; cursor: pointer; z-index: 3; }
+.pm .g .milestone.done { border-color: var(--ok); background: var(--ok); }
+.pm .g .milestone.late { border-color: var(--block); background: var(--block); }
+.pm .g .milestone:hover { transform: translateY(-50%) rotate(45deg) scale(1.25); }
+.pm .g .milestone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pm .g .plan.ghost { border-style: dashed; border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); pointer-events: none; z-index: 1; }
 .pm .g .track { overflow: visible; }
 
@@ -325,7 +331,7 @@
 .pm .tabs-bar .unread { min-width: 16px; height: 16px; font-size: 10px; }
 .pm .detail h4.sub { margin: 14px 0 6px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
 .pm .kids-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.pm .kids-list li { display: grid; grid-template-columns: 18px 1fr auto auto auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; position: relative; }
+.pm .kids-list li { display: grid; grid-template-columns: 18px 1fr auto auto auto auto auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; position: relative; }
 .pm .kids-list li:hover { background: var(--paper); }
 .pm .kids-list input { width: 16px; height: 16px; accent-color: var(--ok); cursor: pointer; margin: 0; }
 .pm .kids-list .t { font: inherit; font-size: var(--fs-sm); color: var(--ink); text-align: left; background: none; border: 0; padding: 0; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
@@ -543,3 +549,8 @@
 .pm .g .track.epic { background: var(--sheet-2); border-bottom: 1px solid var(--rule); border-top: 2px solid var(--ink); min-height: 56px; }
 .pm .g .track.epic > i { border-left: 1px solid var(--rule-soft); }
 .pm .g .track.epic.over, .pm .g .grp.epic.over { background: var(--accent-soft); }
+/* The milestone date on a sub-task row: quiet until set, then it reads as a date. */
+.pm .kids-list .when { font: inherit; font-size: 12px; color: transparent; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; width: 30px; cursor: pointer; }
+.pm .kids-list .when.set, .pm .kids-list li:hover .when, .pm .kids-list .when:focus { width: auto; color: var(--ink); border-color: var(--rule); background: var(--paper); }
+.pm .kids-list .when::-webkit-datetime-edit { color: inherit; }
+.pm .kids-list .when::-webkit-calendar-picker-indicator { opacity: .6; }

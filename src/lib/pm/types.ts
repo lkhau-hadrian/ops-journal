@@ -32,6 +32,10 @@ export interface Task {
   /** Jira comments on the ticket, and how many this viewer hasn't read (filled per request, never cached). */
   comments: number;
   unread: number;
+  /** The ticket's dated sub-tasks, drawn as diamonds on its row (ENTAPPS-398). */
+  milestones: Milestone[];
+  /** The ticket's sub-task keys, for the milestones lookup. Server-side only. */
+  subtaskKeys?: string[];
   /** When each comment was posted (RFC 3339); what unread counts against a viewer's read mark. Server-side only. */
   commentTimes?: string[];
   /** Tickets this one waits on (Jira "is blocked by"), open or not. Absent on old payloads. */
@@ -118,6 +122,18 @@ export interface Child {
   requirement: boolean;
   owner: string;
   files: number;
+  /** Milestone day (Target end, else Due), "" when none. Set from the panel. */
+  date: string;
+}
+
+/** A sub-task with a date: a point on the parent's row, not a bar. */
+export interface Milestone {
+  key: string;
+  url: string;
+  title: string;
+  date: string; // YYYY-MM-DD: Target end, else Due
+  statusCategory: StatusCategory;
+  owner: string;
 }
 
 export interface FileRec {

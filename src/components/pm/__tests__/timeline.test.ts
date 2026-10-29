@@ -6,7 +6,7 @@ const task = (over: Partial<Task>): Task => ({
   key: 'X-1', url: '', title: 't', theme: '', epic: '', isEpic: false, project: 'LITT', projectSource: 'derived', status: 'To Do',
   statusCategory: 'todo', priority: '', jiraPriority: '', owner: '', requester: '',
   start: '2026-10-12', startSource: 'today', end: '2026-10-19', endSource: 'placeholder',
-  scheduled: false, actualStart: '', actualEnd: '', planStart: '', planEnd: '', rank: '', children: 0, childrenDone: 0, comments: 0, unread: 0, missing: null, ...over,
+  scheduled: false, actualStart: '', actualEnd: '', planStart: '', planEnd: '', rank: '', children: 0, childrenDone: 0, comments: 0, unread: 0, milestones: [], missing: null, ...over,
 });
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const today = parseDay('2026-10-14');

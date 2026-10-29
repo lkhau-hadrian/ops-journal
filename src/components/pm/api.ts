@@ -167,7 +167,7 @@ export const uploadFile = (key: string, file: File) =>
     method: 'POST', credentials: 'same-origin', headers: { 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' }, body: file,
   }).then((r) => body<FileRec>(r));
 
-export const editChild = (key: string, edit: { title?: string; requirement?: boolean; owner?: string }) =>
+export const editChild = (key: string, edit: { title?: string; requirement?: boolean; owner?: string; date?: string }) =>
   fetch(`${BASE}/children/${encodeURIComponent(key)}`, {
     method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edit),
   }).then((r) => body<{ ok: true }>(r));

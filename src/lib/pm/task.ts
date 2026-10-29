@@ -148,6 +148,14 @@ export const displayName = (u: User | null | undefined) => u?.displayName ?? "";
 
 /** Hadrian Jira's instance-specific custom fields. */
 export type FieldIDs = { targetStart: string; targetEnd: string; rank: string; epicLink: string; epicName: string };
+/** A milestone's day from a sub-task's fields: Target end, else Due; "" when neither. */
+export function milestoneDate(f: Fields, ids: FieldIDs): string {
+  const te = parseDay(customString(f, ids.targetEnd));
+  if (ok(te)) return ymd(te);
+  const due = parseDay(f.duedate);
+  return ok(due) ? ymd(due) : "";
+}
+
 export const DEFAULT_FIELD_IDS: FieldIDs = { targetStart: "customfield_10109", targetEnd: "customfield_10110", rank: "customfield_10101", epicLink: "customfield_10102", epicName: "customfield_10104" };
 
 // Date sources, shown in the UI so a reader knows which dates are real.
@@ -182,6 +190,7 @@ export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: Pr
     rank: customString(f, ids.rank),
     children: f.subtasks.length, childrenDone: f.subtasks.filter((s) => s.fields?.status?.statusCategory?.key === "done").length,
     comments: Math.max(f.comment?.total ?? 0, f.comment?.comments?.length ?? 0), unread: 0,
+    milestones: [], subtaskKeys: f.subtasks.map((s) => s.key),
     commentTimes: (f.comment?.comments ?? []).map((c) => jiraTime(c.created)).filter(ok).map((t) => new Date(t).toISOString()),
     blockedBy: blockedByOf(f),
     created: ok(created) ? new Date(created).toISOString() : "", updated: ok(updated) ? new Date(updated).toISOString() : "",
