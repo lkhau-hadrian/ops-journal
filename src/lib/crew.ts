@@ -75,7 +75,7 @@ export function log(c: Crew, text: string, w?: Pick<Worker, "id" | "subtask"> | 
 export const ACTIVE: WorkerState[] = ["working", "needs-you", "review", "changes", "approved"];
 export const isActive = (w: Worker) => ACTIVE.includes(w.state);
 /** How many workers may be working on one ticket at once. Reviewers don't count. */
-export const MAX_WORKERS = 2;
+export const MAX_WORKERS = 3;
 
 export function find(c: Crew, ref: string): Worker | undefined {
   const r = ref.trim().toLowerCase();
