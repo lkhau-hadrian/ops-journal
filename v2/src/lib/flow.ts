@@ -280,12 +280,14 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     for (const { g } of list) if (g.session_ref && (g.ended_at ?? "9") >= since) refs.set(g.session_ref, seat);
   }
   const reportsOn = new Set(listReports("manager").map((r) => r.scope));
+  const dirReports = new Set(listReports("director").map((r) => r.scope));
   for (const [ref, seat] of refs) {
     for (const r of readLead(ref, seat, parentOf(seat))) {
       if (r.ts < since) continue;
       if (r.gather) {
         const g = r.gather;
-        const from = g.level === "vp" ? DEPTS.filter((d) => d.source).map((d) => dirId(d.id))
+        // The VP reads the directors that have a report; a department with none gave it nothing to read.
+        const from = g.level === "vp" ? DEPTS.filter((d) => d.source && dirReports.has(d.id)).map((d) => dirId(d.id))
           : g.level === "director" ? board.filter((t) => t.dept === g.dept && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : g.level === "pm" ? board.filter((t) => t.epic === g.epic && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : [mgrId(g.key)];
