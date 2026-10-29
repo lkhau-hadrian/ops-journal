@@ -156,3 +156,8 @@ test("Claude's queued hint is not typed text: an empty box with a message waitin
   const io = { paste: (t: string) => { box = t; }, key: () => { box = "Press up to edit queued messages"; }, screen: () => `✶ Zigzagging… (9s)\n────\n❯ ${box}\n────`, wait: () => {} };
   assert.equal(typeAndSubmit(io, "From the VP: go"), "queued", "taken into the queue, shown by the hint");
 });
+
+test("a stale │ border on the box's lines (left by a redraw) is not text", () => {
+  const s = "────── People Ops director session ─│\n❯                                         │\n  [From Mission Control · the reporting chain] Your task lead report is due\n  (it's been an hour).\n──────────────────";
+  assert.equal(promptLine(s), "[From Mission Control · the reporting chain] Your task lead report is due (it's been an hour).");
+});

@@ -172,9 +172,12 @@ function rawPromptLine(screen: string | null): string | null {
   for (let i = bottom - 1; i >= 0; i--) if (rule(lines[i])) { top = i; break; }
   if (top < 0) return null;
   const box = lines.slice(top + 1, bottom);
+  // Claude draws the box at the window's width, so a trailing │ on its lines is a stale border
+  // left by a resize or a dialog's redraw (pane 185, 29 Oct), not text: drop it.
+  const clean = (l: string) => l.replace(/\s*│\s*$/, "").trim();
   const m = box[0]?.match(/^\s*❯\s?(.*)$/);
   if (!m) return null;
-  return [m[1], ...box.slice(1)].map((l) => l.trim()).join(" ").replace(/\s+/g, " ").trim();
+  return [m[1], ...box.slice(1)].map(clean).join(" ").replace(/\s+/g, " ").trim();
 }
 
 /** Whether a message is still sitting in the input box: the box holds its start (wrapping can
