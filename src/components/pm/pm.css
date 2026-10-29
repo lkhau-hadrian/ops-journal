@@ -291,13 +291,13 @@
 .pm .new-form .actions button:disabled { opacity: .6; cursor: default; }
 
 /* work section */
-.pm .detail .work { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.pm .detail .work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 .pm .detail .work label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .pm .detail .work select.inline { width: 100%; padding: 7px 10px; }
 .pm .detail .primary.wide { margin-top: 12px; width: 100%; font: inherit; font-size: 13px; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .pm .detail .primary.wide.done { background: var(--ok); }
 .pm .detail .primary.wide.todo { background: var(--plan); color: var(--ink); border: 1px solid var(--plan-edge); }
-.pm .detail .state-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pm .detail .state-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .pm .detail .state-actions .primary.wide { margin-top: 12px; }
 .pm .detail .primary.wide:hover { filter: brightness(.94); }
 .pm .detail .primary.wide:hover { filter: brightness(1.08); }
@@ -416,7 +416,8 @@
 /* comments */
 .pm .comments h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-3); margin-left: 4px; }
 .pm .thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.pm .thread li { display: grid; grid-template-columns: 28px 1fr; gap: 10px; }
+/* > li: a comment's own bullets are <li>s too and must stay list items, not take the avatar grid (ENTAPPS-393). */
+.pm .thread > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
 .pm .thread .who { width: 28px; height: 28px; border-radius: 50%; background: var(--unk-soft); color: var(--ink-2); font-size: 11px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
 .pm .thread .meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 3px; }
 .pm .thread .meta b { color: var(--ink); font-weight: 600; margin-right: 6px; }
@@ -441,7 +442,7 @@
 .pm .scrim { position: fixed; inset: 0; background: rgb(10 14 24 / .35); z-index: 40; }
 .pm .detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(500px, 100vw); background: var(--sheet); border-left: 1px solid var(--rule); padding: 0; overflow-y: auto; z-index: 41; box-shadow: -12px 0 40px rgb(0 0 0 / .12); display: flex; flex-direction: column; }
 .pm .detail .head { padding: 22px 28px 18px; border-bottom: 1px solid var(--rule-soft); }
-.pm .detail .body { padding: 18px 28px 28px; display: grid; gap: 22px; }
+.pm .detail .body { padding: 18px 28px 28px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .pm .detail .close { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--ink-3); font-size: 22px; line-height: 1; cursor: pointer; }
 .pm .detail .close:hover { background: var(--unk-soft); color: var(--ink); }
 .pm .detail .eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -452,11 +453,11 @@
 .pm .pill.done { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); } .pm .pill.done::before { background: var(--ok); }
 .pm .detail h2 { font-size: 20px; line-height: 1.25; letter-spacing: -.02em; padding-right: 28px; }
 .pm .detail .sec h3 { margin: 0 0 10px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
-.pm .detail dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 16px; margin: 0; font-size: var(--fs-sm); }
+.pm .detail dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: var(--fs-sm); }
 .pm .detail dt { color: var(--ink-3); }
 .pm .detail dd { margin: 0; color: var(--ink); }
 .pm .detail dd small { color: var(--ink-3); font-size: 12.5px; }
-.pm .detail .dates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pm .detail .dates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .pm .detail .dates label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .pm .detail .dates input { font: inherit; font-size: var(--fs-sm); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; }
 .pm .detail .dates input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
