@@ -1430,7 +1430,9 @@ const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.roun
  * `requirement`) are what Legal must provide before the ticket can land; the
  * rest are build steps.
  */
-function useChildren(taskKey: string, onMilestones?: () => void) {
+/** onChanged is called after any edit that can move a diamond on the parent's row: a date, a
+ *  done/undone, a rename or a delete of a sub-task. The board reloads so the row agrees. */
+function useChildren(taskKey: string, onChanged?: () => void) {
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -1457,7 +1459,7 @@ function useChildren(taskKey: string, onMilestones?: () => void) {
     const prev = data;
     setBusy(c.key);
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, statusCategory: to, status: to === 'done' ? 'Done' : 'To Do' } : x)), met: d.met + (c.requirement ? (to === 'done' ? 1 : -1) : 0) });
-    try { await updateTask(c.key, { status: to }); } catch (err) { setData(prev); setError(`Couldn't update ${c.key}: ${(err as Error).message}`); } finally { setBusy(null); }
+    try { await updateTask(c.key, { status: to }); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError(`Couldn't update ${c.key}: ${(err as Error).message}`); } finally { setBusy(null); }
   };
   const flip = async (c: Child) => {
     const to = !c.requirement;
@@ -1471,7 +1473,7 @@ function useChildren(taskKey: string, onMilestones?: () => void) {
     if (!t || t === c.title) return;
     const prev = data;
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, title: t } : x)) });
-    try { await editChild(c.key, { title: t }); } catch (err) { setData(prev); setError((err as Error).message); }
+    try { await editChild(c.key, { title: t }); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); }
   };
   const reassign = async (c: Child, owner: string, display: string) => {
     const prev = data;
@@ -1484,12 +1486,12 @@ function useChildren(taskKey: string, onMilestones?: () => void) {
     const prev = data;
     setBusy(c.key);
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, date } : x)) });
-    try { await editChild(c.key, { date }); onMilestones?.(); } catch (err) { setData(prev); setError((err as Error).message); } finally { setBusy(null); }
+    try { await editChild(c.key, { date }); onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); } finally { setBusy(null); }
   };
   const remove = async (c: Child) => {
     const prev = data;
     setData((d) => d && { ...d, children: d.children.filter((x) => x.key !== c.key), total: d.total - (c.requirement ? 1 : 0), met: d.met - (c.requirement && c.statusCategory === 'done' ? 1 : 0) });
-    try { await deleteChild(c.key); } catch (err) { setData(prev); setError((err as Error).message); }
+    try { await deleteChild(c.key); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); }
   };
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;

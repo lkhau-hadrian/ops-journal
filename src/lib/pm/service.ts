@@ -212,8 +212,12 @@ export class Service {
     const keys = tasks.flatMap((t) => t.subtaskKeys ?? []);
     if (!keys.length) return out;
     const cf = this.ids.targetEnd.replace(/^customfield_/, "");
-    const issues = await this.jira.search(`key in (${keys.join(", ")}) AND (duedate is not EMPTY OR cf[${cf}] is not EMPTY)`,
-      ["summary", "status", "assignee", "parent", "duedate", this.ids.targetEnd]);
+    // Search stops after its page cap, so ask in batches of 200 keys that can't hit it.
+    const issues: Issue[] = [];
+    for (let i = 0; i < keys.length; i += 200) {
+      issues.push(...(await this.jira.search(`key in (${keys.slice(i, i + 200).join(", ")}) AND (duedate is not EMPTY OR cf[${cf}] is not EMPTY)`,
+        ["summary", "status", "assignee", "parent", "duedate", this.ids.targetEnd])));
+    }
     for (const is of issues) {
       const parent = is.fields.parent?.key, date = milestoneDate(is.fields, this.ids);
       if (!parent || !date) continue;
@@ -609,6 +613,8 @@ export class Service {
 
   /** Renames a sub-task, flips it between requirement and plain sub-task, or reassigns it; other labels are kept. */
   async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string; date?: string }): Promise<void> {
+    // Check the input before touching Jira, so a bad date reads as Refused and never as a transport error.
+    if (e.date !== undefined && e.date.trim() && Number.isNaN(parseDay(e.date.trim()))) throw new Refused("child", "date must be YYYY-MM-DD");
     await this.childOf(key);
     const fields: Record<string, unknown> = {};
     if (e.title !== undefined) {
@@ -623,7 +629,6 @@ export class Service {
     if (e.owner !== undefined) fields.assignee = e.owner ? { name: e.owner } : null;
     if (e.date !== undefined) {
       const d = e.date.trim();
-      if (d && Number.isNaN(parseDay(d))) throw new Refused("child", "date must be YYYY-MM-DD");
       // Both, so Jira's own views and the Gantt agree on the milestone day; "" clears both.
       fields.duedate = d || null;
       fields[this.ids.targetEnd] = d || null;
