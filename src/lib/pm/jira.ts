@@ -36,6 +36,8 @@ export type Fields = {
   attachment: Attachment[];
   subtasks: Subtask[];
   parent: { key: string } | null;
+  /** The thread as the search returns it (fields=comment): enough to count what a viewer hasn't read. */
+  comment?: { total?: number; comments?: { id: string; created: string }[] } | null;
   [custom: string]: unknown;
 };
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Unauthorized } from "@/lib/pm/jira";
 import { Refused, departmentsOnBoard, service, type Service } from "@/lib/pm/service";
 import { isSourceId } from "@/lib/pm/sources";
+import { forViewer, markRead, readMarks } from "@/lib/pm/reads";
 export const dynamic = "force-dynamic";
 
 // The tracker's API, the same routes LITT serves under /pm/api (http.go @
@@ -44,7 +45,12 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
 
   // GET /board
   if (m === "GET" && a === "board" && parts.length === 1) {
-    try { return json(200, await svc.board(), { "Cache-Control": "no-store" }); } catch (e) {
+    try {
+      // Unread counts are the viewer's own, filled on the way out; the cached board never carries them.
+      const b = await svc.board();
+      const who = await me(svc).catch(() => "");
+      return json(200, forViewer(b, who ? readMarks(who) : {}), { "Cache-Control": "no-store" });
+    } catch (e) {
       log("board load failed", { err: String(e) });
       return fail(502, e instanceof Unauthorized ? "Jira token rejected — it may have expired" : "Jira unreachable");
     }
@@ -226,6 +232,28 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
           "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
         } });
       } catch { return fail(404, "file not found"); }
+    }
+    // POST /tasks/{key}/read { through? }: this viewer has read the comments through the newest
+    // one they saw (or now). The next board they load drops the bubble; nobody else's changes.
+    if (m === "POST" && b === "read" && parts.length === 3) {
+      let through = new Date().toISOString();
+      if (req.headers.get("content-length") !== "0" && (req.headers.get("content-type") ?? "").startsWith("application/json")) {
+        const r = await body<{ through?: string }>(req);
+        if (r instanceof Response) return r;
+        if (r.through) {
+          if (Number.isNaN(Date.parse(r.through))) return fail(400, "through must be an RFC 3339 time");
+          through = r.through;
+        }
+      }
+      try {
+        if (!(await svc.onBoard(key))) return fail(404, "not a ticket on the tracker");
+        const who = await me(svc);
+        markRead(who, key, through);
+        return new NextResponse(null, { status: 204 });
+      } catch (e) {
+        log("mark read failed", { key, err: String(e) });
+        return fail(502, "couldn't save the read mark");
+      }
     }
     // GET|POST /tasks/{key}/comments
     if (b === "comments" && parts.length === 3) {

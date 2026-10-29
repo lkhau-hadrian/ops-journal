@@ -29,6 +29,11 @@ export interface Task {
   rank: string;
   children: number;
   childrenDone: number;
+  /** Jira comments on the ticket, and how many this viewer hasn't read (filled per request, never cached). */
+  comments: number;
+  unread: number;
+  /** When each comment was posted (RFC 3339); what unread counts against a viewer's read mark. Server-side only. */
+  commentTimes?: string[];
   /** Tickets this one waits on (Jira "is blocked by"), open or not. Absent on old payloads. */
   blockedBy?: string[];
   missing: string[] | null;

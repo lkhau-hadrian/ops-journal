@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
 import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
@@ -243,6 +243,16 @@ function Board_() {
   // Nothing is assumed: the row stays until Jira confirms, then the board is
   // re-read from Jira so the page can never show a ticket Jira no longer has.
   const [deleting, setDeleting] = useState<string | null>(null);
+  // The viewer has read a ticket's comments: drop its bubble here and now, and record it so
+  // the next board load agrees. Nobody else's bubble moves.
+  const read = React.useCallback((t: Task, through: string) => {
+    setBoard((b) => b && {
+      ...b,
+      tasks: b.tasks.map((x) => (x.key === t.key ? { ...x, unread: 0 } : x)),
+      epics: b.epics.map((x) => (x.key === t.key ? { ...x, unread: 0 } : x)),
+    });
+    markRead(t.key, through).catch(() => undefined);
+  }, []);
   const remove = async (t: Task) => {
     setDeleting(t.key);
     try {
@@ -339,7 +349,7 @@ function Board_() {
       {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating('ticket')} onCreateProject={() => setCreating('project')} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
       {creating === 'ticket' && board && <NewTicket themes={board.themes} epics={board.epics} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
       {creating === 'project' && board && <NewProject canPlan={board.canPlan} onCreate={newProject} onClose={() => setCreating(false)} />}
-      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
+      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} onRead={read} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
     </div>
     </div>
   );
@@ -416,6 +426,12 @@ function colLabel(t: number, i: number, r: Range, today: number): { top: string;
   return { top: monday || i === 0 ? fmtDay(t) : '', sub: DOW[d.getUTCDay()], now: t === today };
 }
 
+/** The red bubble: comments this viewer hasn't read on a ticket. Nothing when none. */
+function Unread({ n }: { n: number }) {
+  if (!n) return null;
+  return <span className="unread" title={`${n} new comment${n === 1 ? '' : 's'}`} aria-label={`${n} new comment${n === 1 ? '' : 's'}`}>{n > 9 ? '9+' : n}</span>;
+}
+
 type CanPlan = Board['canPlan'];
 type OnPlan = (t: Task, start: string, end: string) => void;
 type OnMove = (t: Task, mv: Move) => void;
@@ -435,6 +451,7 @@ function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over,
           {epic.key}
           <span className={`kids${tasks.length && done === tasks.length ? ' all' : ''}`} title={`${done} of ${tasks.length} tickets done`}>{done}/{tasks.length}</span>
           <span className={late ? 'late' : undefined}>{due}{late ? ` · ${lateDays(epic, today)}d late` : ''}</span>
+          <Unread n={epic.unread} />
           <span className="who" title={epic.owner || 'Unassigned'}>{initials(epic.owner)}</span>
         </small>
       </button>
@@ -799,6 +816,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
               {task.childrenDone}/{task.children}
             </span>
           )}
+          <Unread n={task.unread} />
           <span className="who" title={task.owner || 'Unassigned'} aria-label={task.owner || 'Unassigned'}>{initials(task.owner)}</span>
         </small>
       </button>
@@ -885,6 +903,7 @@ function Kanban({ tasks, themes, onSelect }: { tasks: Task[]; themes: Theme[]; o
                   <small>
                     {[t.key, firstName(t.owner), t.statusCategory === 'done' ? `done ${fmtDay(parseDay(t.end))}` : t.scheduled ? `due ${fmtDay(parseDay(t.end))}` : '']
                       .filter(Boolean).join(' · ')}
+                    <Unread n={t.unread} />
                   </small>
                 </button>
               ))}
@@ -1028,7 +1047,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const tabMemory = new Map<string, Tab>(); // last tab per ticket, for this page load
 
-function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; deleting: boolean; onClose: () => void }) {
+function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, onRead, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; onRead: (t: Task, through: string) => void; deleting: boolean; onClose: () => void }) {
   const host = React.useContext(HostCtx);
   const copy = useCopy(); const themed = themes.some((th) => th.id);
   const confirmDelete = () => {
@@ -1072,10 +1091,10 @@ function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople,
   const d = kids.data;
   const mySessions = useSessions().byKey[task.key] ?? [];
   const count = (n: number | null | undefined) => (n == null ? '' : ` · ${n}`);
-  const tabLabel = (t: Tab) => {
+  const tabLabel = (t: Tab): React.ReactNode => {
     if (t === 'requirements') return d ? `Requirements · ${d.met}/${d.total}` : 'Requirements';
     if (t === 'files') return `Files${count(d?.files.length)}`;
-    if (t === 'comments') return `Comments${count(commentCount)}`;
+    if (t === 'comments') return <>Comments{count(commentCount)}<Unread n={task.unread} /></>;
     if (t === 'sessions') return `Sessions${count(mySessions.length)}`;
     return 'Overview';
   };
@@ -1226,7 +1245,7 @@ function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople,
 
         {tab === 'comments' && (
           <div className="body" role="tabpanel">
-            <Comments key={task.key} taskKey={task.key} onCount={setCommentCount} />
+            <Comments key={task.key} taskKey={task.key} onCount={setCommentCount} onRead={(through) => onRead(task, through)} />
           </div>
         )}
 
@@ -1242,6 +1261,13 @@ function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople,
 
 const COMMENT_POLL_MS = 30_000;
 
+/** The newest comment's time, or now for an empty thread, as the "read through" mark. */
+function newest(list: Comment[]): string {
+  let max = '';
+  for (const c of list) if (c.created > max) max = c.created;
+  return max || new Date().toISOString();
+}
+
 function when(iso: string): string {
   const d = new Date(iso);
   const today = new Date();
@@ -1251,7 +1277,7 @@ function when(iso: string): string {
 }
 
 /** The ticket's Jira comment thread, live: reads from Jira, writes back to it. */
-function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number) => void }) {
+function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n: number) => void; onRead?: (through: string) => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
@@ -1262,7 +1288,11 @@ function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number)
     let alive = true;
     const load = () =>
       fetchComments(taskKey)
-        .then((c) => alive && (setList(c), setError(''), onCount?.(c.length)))
+        .then((c) => {
+          if (!alive) return;
+          setList(c); setError(''); onCount?.(c.length);
+          onRead?.(newest(c)); // seen: everything on screen, through the newest comment's time
+        })
         .catch((e: Error) => alive && setError(e.message));
     load();
     const id = window.setInterval(load, COMMENT_POLL_MS);
@@ -1275,7 +1305,7 @@ function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number)
     setBusy(true);
     try {
       const c = await addComment(taskKey, text.trim());
-      setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); return next; });
+      setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); onRead?.(newest(next)); return next; });
       setText('');
       setError('');
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'nearest' }));

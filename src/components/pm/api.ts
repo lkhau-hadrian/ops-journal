@@ -68,6 +68,20 @@ export async function fetchComments(key: string): Promise<Comment[]> {
   return body.comments ?? [];
 }
 
+/** Tell the API this viewer has read a ticket's comments, through the newest one they saw. */
+export async function markRead(key: string, through?: string): Promise<void> {
+  const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/read`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(through ? { through } : {}),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  }
+}
+
 export async function addComment(key: string, text: string): Promise<Comment> {
   const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/comments`, {
     method: 'POST',

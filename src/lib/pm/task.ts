@@ -181,6 +181,8 @@ export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: Pr
     actualStart: "", actualEnd: "", planStart: "", planEnd: "", missing: null,
     rank: customString(f, ids.rank),
     children: f.subtasks.length, childrenDone: f.subtasks.filter((s) => s.fields?.status?.statusCategory?.key === "done").length,
+    comments: Math.max(f.comment?.total ?? 0, f.comment?.comments?.length ?? 0), unread: 0,
+    commentTimes: (f.comment?.comments ?? []).map((c) => jiraTime(c.created)).filter(ok).map((t) => new Date(t).toISOString()),
     blockedBy: blockedByOf(f),
     created: ok(created) ? new Date(created).toISOString() : "", updated: ok(updated) ? new Date(updated).toISOString() : "",
   };

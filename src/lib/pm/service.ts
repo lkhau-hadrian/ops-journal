@@ -126,7 +126,7 @@ export class Service {
 
   fields(): string[] {
     return ["summary", "issuetype", "status", "priority", "assignee", "reporter", "components", "labels", "created", "updated",
-      "resolutiondate", "duedate", "description", "subtasks", "issuelinks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
+      "resolutiondate", "duedate", "description", "subtasks", "issuelinks", "comment", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
   }
 
   private task(is: Issue, key = is.key): Task {
@@ -503,7 +503,9 @@ export class Service {
     body = (body ?? "").trim();
     if (!body || body.length > MAX_COMMENT) throw new Refused("comment", "write something (30,000 characters max)");
     if (!(await this.onBoard(key))) throw new Refused("comment");
-    return fromComment(await this.jira.addComment(key, body));
+    const c = fromComment(await this.jira.addComment(key, body));
+    this.invalidate(); // the next board load counts the new comment
+    return c;
   }
 
   // ── sub-tasks and files ───────────────────────────────────────────────────
