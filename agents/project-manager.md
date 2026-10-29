@@ -24,6 +24,18 @@ away, and so the Gantt tells the truth about it.
 - **How the tickets depend on each other:** one waiting on another, two touching the same
   files or the same system, two stacked on the same branch, one stakeholder gating three.
   Cross-ticket problems are yours; a task lead sees only its own ticket.
+- **The order the tickets are done in, written in Jira.** The map numbers every ticket in
+  your project 1, 2, 3… from Jira's Blocks links ("is blocked by"); tickets that can run side
+  by side share a number. With no links it falls back to planned dates and says so, which is a
+  guess, not a plan. So when you open, and whenever the plan changes: read each ticket's
+  milestone and "Waits on" line, propose the order to Lannon as a short list ("1. 365 · 2. 366,
+  after 365 · 3. 367, after 366 and 365…"), and on his word write each link:
+
+      {ops} jira order <FIRST-KEY> <THEN-KEY> --because "<his words>"
+
+  ("then" waits on "first"). Only your own epic's tickets; the command refuses another
+  project's, a done ticket and a link that would go in a circle. Then check the map shows the
+  numbers you meant (`{ops} chain pm {epic}` lists each ticket's step).
 - **What's coming:** the milestones, the due dates this week and next, and whether the work
   left fits. Tickets with no task lead yet still count: you see them from Jira, without a
   report.

@@ -323,3 +323,39 @@ test("owner colours: no two people share one until there are more than eight, mo
   assert.equal(new Set(colorsFor(nine).values()).size, 8, "the ninth shares, the first eight don't");
   assert.deepEqual(colorsFor(today), colorsFor([...today].reverse()), "the same owners, the same colours, whatever the order");
 });
+
+// ── the order a project's tickets are done in: Jira's Blocks links, else planned dates ──
+import { orderOf, stepWords, type OrderTicket } from "../order.ts";
+const ot = (key: string, blockedBy: string[] = [], more: Partial<OrderTicket> = {}): OrderTicket => ({ key, blockedBy, planStart: null, planEnd: null, done: false, ...more });
+
+test("order from Blocks links: AP Gatekeeper's five tasks come out 1 → 5, each after the one it waits on", () => {
+  const o = orderOf([ot("369", ["368"]), ot("368", ["367"]), ot("367", ["366", "365"]), ot("366", ["365"]), ot("365")]);
+  assert.equal(o.by, "links");
+  assert.deepEqual(["365", "366", "367", "368", "369"].map((k) => o.steps.get(k)!.step), [1, 2, 3, 4, 5]);
+  assert.equal(o.steps.get("365")!.ready, true);
+  assert.deepEqual(o.steps.get("367")!.waitsOn, ["366", "365"]);
+  assert.deepEqual(o.steps.get("365")!.unblocks.sort(), ["366", "367"]);
+  assert.equal(stepWords(o.steps.get("367")!, o.by), "Step 3 · after 366, 365");
+  assert.equal(stepWords(o.steps.get("365")!, o.by), "Step 1 · can start now");
+});
+
+test("tickets that can run side by side share a step; a done blocker no longer holds anything", () => {
+  const o = orderOf([ot("A"), ot("B"), ot("C", ["A", "B"]), ot("D", ["DONE"]), ot("DONE", [], { done: true })]);
+  assert.deepEqual(["A", "B", "C", "D"].map((k) => o.steps.get(k)!.step), [1, 1, 2, 1]);
+  assert.equal(o.steps.has("DONE"), false, "done tickets aren't in the order");
+  assert.equal(o.steps.get("D")!.ready, true, "its only blocker is done");
+});
+
+test("links to tickets outside the project are ignored; a loop in Jira is reported, not followed", () => {
+  const o = orderOf([ot("A", ["OTHER-PROJECT"]), ot("B", ["C"]), ot("C", ["B"]), ot("D", ["A"])]);
+  assert.equal(o.steps.get("A")!.step, 1);
+  assert.equal(o.steps.get("D")!.step, 2);
+  assert.deepEqual(o.loops.sort(), ["B", "C"]);
+});
+
+test("no links in the project: planned dates decide, and it says so", () => {
+  const o = orderOf([ot("339", [], { planStart: "2026-11-03" }), ot("289", [], { planStart: "2026-10-28" }), ot("340", [], { planStart: "2026-11-11" }), ot("341", [], { planStart: "2026-11-19" }), ot("X", [])]);
+  assert.equal(o.by, "dates");
+  assert.deepEqual(["289", "339", "340", "341", "X"].map((k) => o.steps.get(k)!.step), [1, 2, 3, 4, 5], "an undated ticket goes last");
+  assert.equal(stepWords(o.steps.get("340")!, o.by), "Step 3 · by planned date");
+});

@@ -23,6 +23,7 @@ import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
 import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
+import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
@@ -50,6 +51,8 @@ export type Seat = {
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
+  /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
+  order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
 };
@@ -140,7 +143,7 @@ function toSeat(c: { key: string; workers: Worker[] }, id: string): string {
 // ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
 // `epic` is the same Epic Link the Gantt groups by, so the tree and the Gantt can't disagree.
 // `isEpic` marks the epics themselves: they become project seats, not managers.
-type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string };
+type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string; blockedBy: string[] };
 const DAY = 86_400_000;
 const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
 export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof liveDepts>>): Promise<BoardTicket[]> {
@@ -153,7 +156,7 @@ export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof 
     for (const t of [...(b?.tasks ?? []), ...extra]) {
       const done = t.statusCategory === "done";
       const end = t.planEnd || t.end || null;
-      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "",
+      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "", blockedBy: t.blockedBy ?? [],
         planStart: t.planStart || null, planEnd: t.planEnd || null, actualStart: t.actualStart || null, actualEnd: t.actualEnd || null,
         lateDays: done || !end ? 0 : Math.max(0, Math.round((today - dayOf(end)) / DAY)), scheduled: !!t.scheduled });
     }
@@ -176,11 +179,11 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
  *  The window runs from a week before the earliest bar to a week after the latest. */
 export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
-  const recent = new Date(at - 14 * DAY).toISOString().slice(0, 10);
+
   const rows: GanttRow[] = [];
   for (const t of board) {
     if (t.dept !== dept || t.isEpic) continue;
-    if (t.done && (t.actualEnd ?? "") < recent) continue;
+    if (t.done) continue; // open work only: done tickets stay in Jira and on each department's Gantt
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
     rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
@@ -336,13 +339,15 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
   }
 
-  // Managers: every open ticket on a board (with or without a manager), plus any ticket
-  // whose manager is running or spoke in the window. Epics are projects, not managers.
+  // Task leads: every open ticket on a board (with or without a task lead), plus any ticket
+  // off the boards whose task lead is running or spoke in the window. A done ticket never
+  // draws, even with its window still open (Lannon, 29 Oct: "we dont want to show done
+  // tickets"); its chat stays a click away in the Windows tab. Epics are projects.
   const spoke = new Set(raws.flatMap((m) => [m.from, m.to]));
   const keys = new Set<string>([
     ...board.filter((t) => !t.done && !t.isEpic).map((t) => t.key),
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
-  ].filter((k) => !onBoard.get(k)?.isEpic));
+  ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await subtasksOf([...keys]);
   for (const key of keys) {
     const t = onBoard.get(key);
@@ -350,6 +355,16 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const dept = t?.dept ?? deptOf.get(key) ?? null;
     fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
       { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
+  }
+  // The order each project's tickets are done in: Jira's Blocks links between them, else their
+  // planned dates. Every task lead gets its step; "No project" has no order.
+  for (const p of projects) {
+    if (!p.project.epic) continue;
+    const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
+    const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd ?? t.due, done: t.done })));
+    p.project.orderBy = o.by;
+    p.project.loops = o.loops;
+    for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
   }
   // A project's worst state: how many of its open tickets are blocked, and how many are
   // waiting on something (late is counted from the board in projectsOf, open tickets only too).

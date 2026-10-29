@@ -450,7 +450,10 @@ type OnUpdate = (t: Task, up: Update) => void;
 function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate, onCreateProject }: { tasks: Task[]; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void; onCreateProject: () => void }) {
   const copy = useCopy();
   const offersProjects = React.useContext(SourceCtx).projects;
-  const [hideDone, setHideDone] = useState(false);
+  // Mission Control starts with done tickets hidden (Lannon, 29 Oct: "we dont want to show done
+  // tickets"); LITT's own page (chrome on) starts with them shown, as LITT does.
+  const { chrome } = React.useContext(HostCtx);
+  const [hideDone, setHideDone] = useState(!chrome);
   // Rows grouped by project (Jira epic) when the board has any, else by theme. Your pick is kept.
   const [groupPick, setGroupPick] = useState<GroupChoice | null>(loadGroup);
   const by: GroupChoice = groupingFor(groupPick, epics);

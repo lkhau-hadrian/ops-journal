@@ -29,6 +29,8 @@ export interface Task {
   rank: string;
   children: number;
   childrenDone: number;
+  /** Tickets this one waits on (Jira "is blocked by"), open or not. Absent on old payloads. */
+  blockedBy?: string[];
   missing: string[] | null;
   created?: string; // RFC 3339; sent by the API, unused by the page
   updated?: string;

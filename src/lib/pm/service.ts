@@ -126,7 +126,7 @@ export class Service {
 
   fields(): string[] {
     return ["summary", "issuetype", "status", "priority", "assignee", "reporter", "components", "labels", "created", "updated",
-      "resolutiondate", "duedate", "description", "subtasks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
+      "resolutiondate", "duedate", "description", "subtasks", "issuelinks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
   }
 
   private task(is: Issue, key = is.key): Task {
@@ -362,6 +362,28 @@ export class Service {
   }
 
   /** Who can own a ticket in ENTAPPS, for the owner picker. */
+  /**
+   * Put two tickets of one project in order: "then" waits on "first" (a Jira Blocks link). Both
+   * must be open tickets on this board in the same project (epic), and the link must not close
+   * a circle. Linking an already-linked pair does nothing. Returns what the board says now.
+   */
+  async order(first: string, then: string): Promise<{ linked: boolean; first: Task; then: Task }> {
+    const b = await this.board();
+    const a = b.tasks.find((t) => t.key === first), c = b.tasks.find((t) => t.key === then);
+    if (!a || !c) throw new Refused("update", `${!a ? first : then} isn't a ticket on this board`);
+    if (first === then) throw new Refused("update", "a ticket can't wait on itself");
+    if (!a.epic || a.epic !== c.epic) throw new Refused("update", `${first} and ${then} aren't in the same project`);
+    if (a.statusCategory === "done" || c.statusCategory === "done") throw new Refused("update", "a done ticket isn't ordered");
+    if ((c.blockedBy ?? []).includes(first)) return { linked: false, first: a, then: c };
+    // A circle: first already waits (directly or not) on then.
+    const waits = new Map(b.tasks.map((t) => [t.key, t.blockedBy ?? []]));
+    const seen = new Set<string>(), stack = [first];
+    while (stack.length) { const k = stack.pop()!; if (k === then) throw new Refused("update", `${first} already waits on ${then}; that link would go in a circle`); if (seen.has(k)) continue; seen.add(k); stack.push(...(waits.get(k) ?? [])); }
+    await this.jira.linkBlocks(first, then);
+    this.invalidate();
+    return { linked: true, first: a, then: c };
+  }
+
   async people(): Promise<Person[]> {
     const users = await this.jira.assignableUsers("ENTAPPS", ASSIGNABLE_ROLES);
     return users.filter((u) => u.name && !NOT_ASSIGNABLE.has(u.name)).map((u) => ({ name: u.name, display: u.displayName })).sort((a, b) => (a.display < b.display ? -1 : a.display > b.display ? 1 : 0));

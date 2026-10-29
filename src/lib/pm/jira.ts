@@ -181,6 +181,11 @@ export class Client {
     return Object.fromEntries(Object.keys(meta?.fields ?? {}).map((id) => [id, true]));
   }
 
+  /** "first" blocks "then": then waits on first (Jira's Blocks link: first is its inward issue). */
+  linkBlocks(first: string, then: string): Promise<void> {
+    return this.do("POST", "/rest/api/2/issueLink", { type: { name: "Blocks" }, inwardIssue: { key: first }, outwardIssue: { key: then } });
+  }
+
   updateFields(key: string, fields: Record<string, unknown>): Promise<void> {
     return this.do("PUT", `/rest/api/2/issue/${encodeURIComponent(key)}`, { fields });
   }

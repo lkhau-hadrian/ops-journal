@@ -160,6 +160,12 @@ export const SRC = {
 const PLACEHOLDER_DAYS = 7;
 
 /** Builds a Task. now anchors bars for tickets with no dates. */
+/** The tickets an issue waits on: its Jira "Blocks" links read inward ("is blocked by"). */
+export function blockedByOf(f: Record<string, unknown>): string[] {
+  const links = (Array.isArray(f.issuelinks) ? f.issuelinks : []) as { type?: { name?: string }; inwardIssue?: { key?: string } }[];
+  return links.filter((l) => l.type?.name === "Blocks" && l.inwardIssue?.key).map((l) => l.inwardIssue!.key!);
+}
+
 export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: ProjectRule[], now: number, set: ThemeSet = LEGAL_THEMES): Task {
   const f = is.fields;
   const today = dayOf(now);
@@ -175,6 +181,7 @@ export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: Pr
     actualStart: "", actualEnd: "", planStart: "", planEnd: "", missing: null,
     rank: customString(f, ids.rank),
     children: f.subtasks.length, childrenDone: f.subtasks.filter((s) => s.fields?.status?.statusCategory?.key === "done").length,
+    blockedBy: blockedByOf(f),
     created: ok(created) ? new Date(created).toISOString() : "", updated: ok(updated) ? new Date(updated).toISOString() : "",
   };
   const desc = f.description ?? "";

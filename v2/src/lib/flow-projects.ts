@@ -7,7 +7,11 @@ import { projId } from "./flow-parse.ts";
 /** A project seat: a Jira epic (or a department's "No project"), a group with no agent. */
 export type Project = { epic: string | null; url: string | null; planStart: string | null; planEnd: string | null; open: number; late: number; blocked: number; waiting: number; lateDays: number;
   /** Who its open tickets belong to (Jira assignee), one entry per ticket; "" is unassigned. */
-  owners: string[] };
+  owners: string[];
+  /** How its tickets' order was found: Jira Blocks links, or planned dates (no links yet). */
+  orderBy?: "links" | "dates";
+  /** Tickets whose links go round in a circle: a mistake in Jira to fix. */
+  loops?: string[] };
 
 /** What the project level reads off each board ticket. */
 export type ProjTicket = { key: string; title: string; url: string; dept: string; epic: string; isEpic: boolean; rank: string; done: boolean; lateDays: number; planStart: string | null; planEnd: string | null; owner?: string };

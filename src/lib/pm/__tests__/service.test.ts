@@ -456,3 +456,24 @@ test("the departments' pages share one board search when they load together", as
   await s.board();
   assert.equal(j.searches - before, 2, "an edit's invalidate makes the next load search again");
 });
+
+// ── ordering a project's tickets: a Jira Blocks link, same project only, never a circle ──
+test("order: then waits on first, both in one project; a repeat does nothing; a circle or another project is refused", async () => {
+  const j = new FakeJira();
+  const links: [string, string][] = [];
+  (j as unknown as { linkBlocks: (a: string, b: string) => Promise<void> }).linkBlocks = async (a, b) => { links.push([a, b]); };
+  const add = (key: string, epic: string, blockedBy: string[] = [], done = false) =>
+    j.add(mk(key, done ? "done" : "new", { summary: `[Finance] - ${key}`, labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false },
+      [IDS.epicLink]: epic, issuelinks: blockedBy.map((k) => ({ type: { name: "Blocks" }, inwardIssue: { key: k } })) }));
+  add("O-365", "O-364"); add("O-366", "O-364", ["O-365"]); add("O-367", "O-364"); add("O-900", "O-999"); add("O-901", "O-364", [], true);
+  const s = svc(j); s.dept = "finance"; s.themes = { themes: [{ id: "", name: "Finance", summary: "" }], generalId: "", labelled: false };
+  const b = await s.board();
+  assert.deepEqual(b.tasks.find((t) => t.key === "O-366")!.blockedBy, ["O-365"], "the board reads Blocks links");
+  assert.deepEqual(await s.order("O-366", "O-367").then((r) => r.linked), true);
+  assert.deepEqual(links, [["O-366", "O-367"]]);
+  assert.equal((await s.order("O-365", "O-366")).linked, false, "already linked: nothing written");
+  await assert.rejects(s.order("O-366", "O-365"), /circle/, "365 → 366 exists, so 366 → 365 would loop");
+  await assert.rejects(s.order("O-365", "O-900"), /same project/);
+  await assert.rejects(s.order("O-365", "O-901"), /done/);
+  assert.equal(links.length, 1, "nothing refused was written");
+});
