@@ -638,7 +638,9 @@ function withoutThemes(labels: string[]): string[] {
 }
 
 const htmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z"); };
+// Millisecond precision, as Jira keeps it: the UI sends a thread's newest time back as the
+// viewer's read mark, and unread counts compare against the exact comment time.
+const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString(); };
 
 function fromComment(c: JiraComment): Comment {
   const created = rfc3339(c.created), updated = rfc3339(c.updated);

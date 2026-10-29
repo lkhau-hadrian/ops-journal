@@ -236,10 +236,13 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
     // POST /tasks/{key}/read { through? }: this viewer has read the comments through the newest
     // one they saw (or now). The next board they load drops the bubble; nobody else's changes.
     if (m === "POST" && b === "read" && parts.length === 3) {
+      // application/json like every other write, so another site can't post it; {} means "through now".
+      if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return fail(415, "send application/json");
       let through = new Date().toISOString();
-      if (req.headers.get("content-length") !== "0" && (req.headers.get("content-type") ?? "").startsWith("application/json")) {
-        const r = await body<{ through?: string }>(req);
-        if (r instanceof Response) return r;
+      const raw = await req.text();
+      if (raw.trim()) {
+        let r: { through?: string };
+        try { r = JSON.parse(raw) as { through?: string }; } catch { return fail(400, "bad JSON"); }
         if (r.through) {
           if (Number.isNaN(Date.parse(r.through))) return fail(400, "through must be an RFC 3339 time");
           through = r.through;
