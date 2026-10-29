@@ -17,7 +17,7 @@ const TRUST = `Mission Control · opening the Director · EntApps…
 test("the trust-this-folder question is a prompt the app can answer", () => {
   const p = promptOn(TRUST);
   assert.equal(p?.prompt, "Waiting at the trust-this-folder question");
-  assert.equal(p?.answer, "\x1b[B\r", "Down to Yes, then Enter");
+  assert.equal(p?.answer, "\x1b[B\n", "Down to Yes, then submit (a newline)");
 });
 
 test("a running Claude at its own input line is not a prompt", () => {

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { readCrew } from "./crew.ts";
 import { listTickets } from "./store.ts";
-import { wezPanes } from "./surface.ts";
+import { paneScreen, wezPanes } from "./surface.ts";
 import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
@@ -75,6 +75,12 @@ export function listWindows(): Win[] {
     if (seen.has(w.seat.id)) w.duplicate = true; else seen.set(w.seat.id, w);
   }
   return wins;
+}
+
+/** Every window's input line now, for the unsent scan: its seat's name (or WezTerm's title)
+ *  and the bottom of its screen. */
+export function windowScreens(wins = listWindows()): { surface: string; title: string; screen: string | null }[] {
+  return wins.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, screen: paneScreen(w.surface, 30) }));
 }
 
 /** Pin each tracked window's name to its seat, through the ops_seat user var the WezTerm
