@@ -235,7 +235,7 @@ export function typeIntoWezPane(surface: string, text: string): "sent" | "queued
   return typeAndSubmit({
     paste: (t) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane], { input: t, timeout: 4000, stdio: ["pipe", "ignore", "ignore"] }),
     key: (k) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", k], { timeout: 4000, stdio: "ignore" }),
-    screen: () => { try { return execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", pane, "--start-line", "-30"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } },
+    screen: () => readPane(pane, 30),
     wait: sleep,
   }, text);
 }
@@ -247,8 +247,45 @@ export function paneScreen(surface: string, lines = 40): string | null {
   if (!panes) return null;
   const p = panes.find((x) => x.surface === surface);
   if (!p) return null;
-  try { return execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", String(p.pane), "--start-line", String(-lines)], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }); }
+  return readPane(String(p.pane), lines);
+}
+
+/** A pane's screen as plain text, read with its colours so Claude's faint prompt suggestion
+ *  can be dropped (withoutSuggestion). Every screen read goes through here. */
+function readPane(pane: string, lines: number): string | null {
+  try { return withoutSuggestion(execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", pane, "--start-line", String(-lines), "--escapes"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] })); }
   catch { return null; }
+}
+
+/**
+ * A screen read with --escapes, as the plain text get-text gives without it, minus Claude's
+ * prompt suggestion. In an empty input box Claude shows a guess at your next message ("yes go
+ * ahead and build it", "close it") in faint text (SGR 2). As plain text it is indistinguishable
+ * from a typed, unsent message, so every window showing one read as holding text: ops tell
+ * refused to type there and the inbox listed it as unsent, 58 times on 29 Oct alone. Faint runs
+ * are dropped, so a box holding only a suggestion reads as empty; typed text is never faint.
+ * Typing replaces the suggestion, so pasting into that box sends only our message.
+ */
+export function withoutSuggestion(raw: string): string {
+  let out = "", faint = false;
+  // CSI sequences (colours, erase-line), charset designations (ESC ( B), and OSC (titles, links).
+  const re = /\x1b\[([0-9;:?]*)([A-Za-z])|\x1b[()][0-9A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+  let last = 0, m: RegExpExecArray | null;
+  // Faint runs on past the line end until the next reset, so line breaks are always kept.
+  const text = (s: string) => { out += faint ? s.replace(/[^\n]/g, "") : s; };
+  while ((m = re.exec(raw))) {
+    text(raw.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[2] !== "m") continue;
+    const ps = (m[1] ?? "").split(";").map((x) => x.split(":")[0]);
+    for (let i = 0; i < ps.length; i++) {
+      const n = Number(ps[i] || "0");
+      if (n === 0 || n === 22) faint = false; else if (n === 2) faint = true;
+      else if (n === 38 || n === 48 || n === 58) { if (ps[i + 1] === "5") i += 2; else if (ps[i + 1] === "2") i += 4; }
+    }
+  }
+  text(raw.slice(last));
+  return out.replace(/\r/g, "");
 }
 
 /** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. */
