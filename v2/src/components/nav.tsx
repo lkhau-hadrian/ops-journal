@@ -1,19 +1,19 @@
 "use client";
-// The one bar across V2: brand, a tab per department, and the version. A department
-// that has no tracker yet shows its tab dimmed, so the full layout is visible early.
+// The one bar across V2: brand, a tab per department, and the version. The departments are
+// the board's (read by the layout): a ticket tagged for a new department gives it a tab.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { DEPTS } from "@v2/lib/depts";
+import type { Dept } from "@v2/lib/depts";
 import { Bell } from "./bell";
 
-export function Nav() {
+export function Nav({ depts }: { depts: Dept[] }) {
   const path = usePathname();
   const on = (id: string) => (id === "legal" ? path === "/" || path.startsWith("/d/legal") || path.startsWith("/t/legal") : path.startsWith(`/d/${id}`) || path.startsWith(`/t/${id}`));
   return (
     <header className="v2-nav">
       <Link href="/" className="v2-brand"><span className="v2-mark">MC</span>Mission Control <small>V2</small></Link>
       <nav aria-label="Departments">
-        {DEPTS.map((d) => (d.source ? (
+        {depts.map((d) => (d.source ? (
           <Link key={d.id} href={d.id === "legal" ? "/" : `/d/${d.id}`} className={`v2-tab${on(d.id) ? " on" : ""}`} style={{ "--dept": d.color } as React.CSSProperties}>
             <i />{d.name}
           </Link>

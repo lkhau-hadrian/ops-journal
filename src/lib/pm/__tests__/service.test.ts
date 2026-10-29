@@ -420,3 +420,25 @@ test("people ops JQL: green board work only, never Recruiting or Nexus", () => {
   assert.match(PEOPLE_OPS_JQL, /summary !~ "Nexus"/);
   assert.match(PEOPLE_OPS_JQL, /subTaskIssueTypes/);
 });
+
+// ── departments by label: every department page is a slice of the one board ─────────────
+import { departmentsOnBoard as _unused } from "../service.ts";
+void _unused;
+test("a department's page keeps only its own tickets: by title tag, else a department label; Legal keeps its markers", async () => {
+  const j = new FakeJira();
+  const add = (key: string, summary: string, labels: string[] = [], components: string[] = []) =>
+    j.add(normalize({ key, fields: { summary, labels: ["feature-req-entapps", ...labels], components: components.map((name) => ({ name })), issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  add("E-1", "[Finance] - AP Shared Inbox", ["finance"]);
+  add("E-2", "[People Ops] - Manager PTO");
+  add("E-3", "[QM] Web UI refetch");
+  add("E-4", "Clause library", ["pm-theme-1"]);
+  add("E-5", "NDA wording", [], ["Internal Legal Ops"]);
+  add("E-6", "[Legal] Intake");
+  add("E-7", "Untagged and unlabelled");
+  const board = async (dept: string) => { const s = svc(j); s.dept = dept; s.themes = { themes: [{ id: "", name: dept, summary: "" }], generalId: "", labelled: false }; return (await s.board()).tasks.map((t) => t.key); };
+  assert.deepEqual(await board("finance"), ["E-1"]);
+  assert.deepEqual(await board("people-ops"), ["E-2"]);
+  assert.deepEqual(await board("qm"), ["E-3"], "a found department's own board");
+  assert.deepEqual((await board("legal")).sort(), ["E-4", "E-5", "E-6"], "Legal: its tag, its theme labels, its components");
+  assert.deepEqual(await board("entapps"), [], "a ticket that names no department isn't anyone's");
+});

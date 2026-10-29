@@ -41,7 +41,6 @@ export type Item = {
   group?: string; // lines from one report share a group; the panel shows the report's headline once
 };
 
-const DEPTS: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
 
 /** Department of a ticket, from the manager report's children or the Gantt boards' dept map. */
 export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null): Item[] {
@@ -110,4 +109,4 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
   return items.sort((x, y) => x.rank - y.rank || x.since.localeCompare(y.since));
 }
 
-export const deptName = (id: string | null) => (id ? DEPTS[id] ?? id : "");
+export { deptName } from "./depts";

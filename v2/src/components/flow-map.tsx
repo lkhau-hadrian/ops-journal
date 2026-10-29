@@ -8,6 +8,7 @@
 // Click a card for what it's on and its last messages; its chat opens beside the map.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
+import { deptColor } from "@v2/lib/depts";
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
@@ -18,7 +19,6 @@ import { GanttTab, timing } from "./gantt-tab";
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
 
-const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
@@ -31,7 +31,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
-const colorOf = (s: Seat | undefined) => (s?.dept ? DEPT_COLOR[s.dept] ?? "var(--ink-3)" : "var(--ink)");
+const colorOf = (s: Seat | undefined) => (s?.dept ? deptColor(s.dept) ?? "var(--ink-3)" : "var(--ink)");
 // A seat's name in a sentence: a task lead by its ticket's title (short), never by its number.
 const nameOf = (s: Seat | undefined) => {
   if (!s) return "?";

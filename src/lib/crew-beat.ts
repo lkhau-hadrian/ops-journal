@@ -18,6 +18,7 @@ import { current, type Item, type Loop } from "./build-loop.ts";
 import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { addPing } from "./pings.ts";
+import { deptOfProject } from "./departments.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -210,7 +211,7 @@ function loopProgress(c: Crew & { loop: Loop }, item: Item, since: string): stri
 function deptOfKey(key: string): string | null {
   const t = listTickets().find((x) => x.aliases.some((a) => a.toUpperCase() === key));
   const name = (t?.project_id ? listProjects().find((p) => p.id === t.project_id)?.name : null)?.toLowerCase();
-  return name === "legal" ? "legal" : name === "people ops" ? "people-ops" : name === "entapps" ? "entapps" : null;
+  return deptOfProject(name)?.id ?? null;
 }
 
 /** The loop's beat for one ticket, with the real world wired in: GitHub, git, WezTerm, the task lead. */

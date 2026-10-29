@@ -10,6 +10,7 @@ import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
 import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
+import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer";
@@ -37,7 +38,7 @@ export type LiveAgent = {
 };
 
 const BUSY_MS = 90_000;
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 const VERB: Record<string, string> = { Edit: "Editing", Write: "Writing", Read: "Reading", Bash: "Running", Grep: "Searching", Glob: "Finding files", Agent: "Delegating", WebFetch: "Fetching", WebSearch: "Searching the web", TodoWrite: "Planning", Skill: "Using a skill" };
 
 type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };

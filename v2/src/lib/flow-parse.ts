@@ -8,6 +8,7 @@ export type Kind = "ask" | "answer" | "order" | "handoff" | "done" | "review" | 
 export type Parsed = { from: string; to: string; dir: Dir; kind: Kind; text: string };
 
 /** Seat ids on the map. */
+import { DEPARTMENTS, slug } from "../../../src/lib/departments.ts";
 export const YOU = "you", VP = "vp";
 export const dirId = (dept: string) => `dir:${dept}`;
 export const mgrId = (key: string) => `mgr:${key}`;
@@ -51,7 +52,7 @@ export function parseLoopLine(key: string, text: string): Parsed | null {
   return null;
 }
 
-const DEPT_BY_NAME: Record<string, string> = { legal: "legal", "people ops": "people-ops", entapps: "entapps" };
+
 
 /** A pasted message comes wrapped in <pasted_content> tags; what matters is inside. */
 export function unwrap(text: string): string {
@@ -95,8 +96,8 @@ export function parseLeadTurn(self: string, parent: string, raw: string): Parsed
     const why = text.match(/report is due \(([^)]*)\)/)?.[1];
     return { from: parent, to: self, dir: "down", kind: "nudge", text: `Report due${why ? `: ${why}` : ""}` };
   }
-  if ((m = text.match(/^From the (Legal|People Ops|EntApps) director[.,:]?\s*([\s\S]*)/i))) {
-    return { from: dirId(DEPT_BY_NAME[m[1].toLowerCase()]), to: self, dir: "down", kind: "order", text: m[2] };
+  if ((m = text.match(/^From the ([A-Z][A-Za-z&. ]{0,28}?) director[.,:]?\s*([\s\S]*)/))) {
+    return { from: dirId(DEPARTMENTS.find((d) => d.name.toLowerCase() === m![1].toLowerCase())?.id ?? slug(m[1])), to: self, dir: "down", kind: "order", text: m[2] };
   }
   if ((m = text.match(/^From the VP[.,:]?\s*([\s\S]*)/))) return { from: VP, to: self, dir: "down", kind: "order", text: m[1] };
   if ((m = text.match(/^From the ([A-Z][A-Z0-9]+-\d+) project manager[.,:]?\s*([\s\S]*)/))) return { from: projId("", m[1]), to: self, dir: "down", kind: "order", text: m[2] };
