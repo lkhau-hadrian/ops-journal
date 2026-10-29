@@ -23,7 +23,7 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbook.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
-import { deliver } from "../lib/undelivered.ts";
+import { deliver, went } from "../lib/undelivered.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
@@ -614,7 +614,7 @@ function seatName(surface: string): string {
   return surface;
 }
 /** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
-const typeInto = (surface: string, text: string, via = "ops") => deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }) === "sent";
+const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }));
 /** What a failed typeInto means, for the one who ran the command. */
 const notDelivered = (surface: string) => `it was typed into ${seatName(surface)}'s window but its input box still holds it, so it didn't go; it's in Lannon's inbox with a Send button`;
 

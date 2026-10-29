@@ -19,6 +19,7 @@ import { beatAllCrews } from "../lib/crew-beat.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { settleUndelivered } from "../lib/undelivered.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { execFileSync } from "node:child_process";
@@ -185,6 +186,8 @@ function tick() {
   // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
   // Text sitting unsent in any window's input box: an inbox line each (unsent.ts).
   try { const u = openUnsent(refreshUnsent(windowScreens())); if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`); } catch (e) { console.error("unsent scan failed:", e); }
+  // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
+  try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
   // The crew: each working agent reports a line, and each ticket's live manager hears it.
   try {

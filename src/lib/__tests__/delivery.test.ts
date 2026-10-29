@@ -103,3 +103,56 @@ test("a long paste Claude collapses still counts as sitting there; a wrapped box
   assert.equal(promptLine(wrapped), "From the Legal director. Lannon said: retarget #84 to main before he merges it.");
   assert.equal(stillTyped(promptLine(wrapped), "From the Legal director. Lannon said: retarget #84 to main before he merges it."), true);
 });
+
+// ── queued, not undelivered: a message submitted mid-turn waits in the box until the turn ends ──
+const { turnInFlight } = await import("../surface.ts");
+const { arrivedIn, settleUndelivered, addUndelivered, readUndelivered } = await import("../undelivered.ts");
+
+test("a turn in flight: the working line above the box; a finished turn isn't", () => {
+  assert.equal(turnInFlight("· Julienning… (49s · ↓ 2.4k tokens)\n  1% until auto-compact\n────\n❯\n────\n  ⏵⏵ auto mode on"), true);
+  assert.equal(turnInFlight("✻ Brewed for 29s · done 8:20 PM\n────\n❯\n────"), false);
+  assert.equal(turnInFlight("⏺ Running…\n  esc to interrupt\n────\n❯ x\n────"), true);
+  assert.equal(turnInFlight(null), false);
+});
+
+test("submitted mid-turn and still in the box: queued, one press only, and a quiet receipt", () => {
+  let box = "", presses = 0;
+  const keys: string[] = [];
+  const io = {
+    paste: (t: string) => { box += t; },
+    key: (k: string) => { keys.push(k); presses++; }, // the box keeps it: Claude queues it until the turn ends
+    screen: () => `✶ Calculating… (1m 58s · ↓ 4.7k tokens)\n────\n❯ ${box}\n────\n  ⏵⏵ auto mode on`,
+    wait: () => {},
+  };
+  assert.equal(typeAndSubmit(io, "[From Mission Control · the reporting chain] Your vp report is due"), "queued");
+  assert.equal(presses, 1, "no second press: it would queue it twice");
+  // through the receipt: kept, but quiet for twenty minutes
+  const before = readUndelivered().length;
+  deliver(() => "queued", "wezterm:242", "Your vp report is due (a director reported)", { seat: "VP", via: "the heartbeat" });
+  const q = readUndelivered().at(-1)!;
+  assert.equal(readUndelivered().length, before + 1);
+  assert.equal(q.queued, true);
+  assert.equal(openUndelivered().some((u) => u.id === q.id), false, "not in the inbox while it's on its way");
+  assert.equal(openUndelivered(undefined, Date.parse(q.ts) + 21 * 60_000).some((u) => u.id === q.id), true, "twenty minutes and still not arrived: shown");
+});
+
+test("a receipt is settled when the message shows up in the seat's transcript (and Send can't type it twice)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ops-tx-"));
+  const tx = path.join(dir, "s.jsonl");
+  const typed = "2026-10-28T20:20:51.000Z";
+  fs.writeFileSync(tx, [
+    JSON.stringify({ type: "user", timestamp: "2026-10-28T19:00:00.000Z", message: { content: "an older turn" } }),
+    JSON.stringify({ type: "assistant", timestamp: "2026-10-28T20:21:00.000Z", message: { content: [{ type: "text", text: "ok" }] } }),
+    JSON.stringify({ type: "user", timestamp: "2026-10-28T20:21:29.000Z", message: { content: "<pasted_content id=\"x\">\n[From Mission Control · the reporting chain · not Lannon] Your vp report is due (a director reported). Refresh first\n</pasted_content>" } }),
+  ].join("\n") + "\n");
+  assert.equal(arrivedIn(tx, "[From Mission Control · the reporting chain · not Lannon] Your vp report is due (a director reported). Refresh first", typed), "2026-10-28T20:21:29.000Z");
+  assert.equal(arrivedIn(tx, "something it never got", typed), null);
+  assert.equal(arrivedIn(tx, "an older turn", typed), null, "a turn from before it was typed doesn't count");
+  const u = addUndelivered({ surface: "wezterm:7", text: "[From Mission Control · the reporting chain · not Lannon] Your vp report is due (a director reported). Refresh first", seat: "VP", via: "the heartbeat" });
+  (u as { first?: string }).first = typed;
+  const all = readUndelivered(); all.find((x) => x.id === u.id)!.first = typed; fs.writeFileSync(path.join(process.env.OPS_HOME!, "undelivered.json"), JSON.stringify(all));
+  assert.equal(settleUndelivered((s) => (s === "wezterm:7" ? tx : null)) >= 1, true);
+  const done = readUndelivered().find((x) => x.id === u.id)!;
+  assert.deepEqual([!!done.sent, done.arrived], [true, "2026-10-28T20:21:29.000Z"]);
+  assert.equal(openUndelivered().some((x) => x.id === u.id), false, "off the inbox");
+});

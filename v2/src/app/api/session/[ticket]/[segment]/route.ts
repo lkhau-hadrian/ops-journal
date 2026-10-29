@@ -86,7 +86,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   const text = (b?.text ?? "").trim().slice(0, 4000);
   if (!text) return NextResponse.json({ error: "nothing to send" }, { status: 400 });
   const r = deliver(typeIntoWezPane, win, text, { seat: t.title.slice(0, 60), via: "the app", chat: { ticketId: t.id, segmentId: segment } });
-  if (r === "undelivered") return NextResponse.json({ error: "Typed into its window, but its input box still holds it, so it didn't go. It's in Needs you with a Send button." }, { status: 409 });
+  if (r === "undelivered") return NextResponse.json({ error: "Not sent: its input box wasn't empty or it held the message after Enter. It's in Needs you with a Send button." }, { status: 409 });
+  if (r === "queued") { logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, chars: text.length, queued: true } }); return NextResponse.json({ ok: true, queued: true }); }
   if (r !== "sent") return NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
   logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, chars: text.length } });
   return NextResponse.json({ ok: true });
