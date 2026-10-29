@@ -21,10 +21,10 @@ import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { DEPTS } from "./depts";
-import { blockedIn, projectsOf, treeParent } from "./flow-projects";
+import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
-import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind, type Parsed } from "./flow-parse";
+import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
 export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session";
 export type Seat = {
@@ -69,7 +69,7 @@ const DEPT_NAME = Object.fromEntries(DEPTS.map((d) => [d.id, d.name]));
 // ── transcripts, read incrementally ──────────────────────────────────────────
 // A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
 // session labels, segment ids), so the file cache keeps them raw.
-type Raw = Omit<Message, "id"> & { gather?: { level: "vp" } | { level: "director"; dept: string } | { level: "brief"; key: string }; tellSeg?: string; sessLabel?: string };
+type Raw = Omit<Message, "id"> & { gather?: { level: "vp" } | { level: "director"; dept: string } | { level: "pm"; epic: string } | { level: "brief"; key: string }; tellSeg?: string; sessLabel?: string };
 type FileState = { off: number; size: number; carry: string; out: Raw[]; pendingAsk: boolean };
 const files = new Map<string, FileState>();
 
@@ -114,12 +114,12 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
         if (/--dry\b|--help\b/.test(cmd)) continue;
         const read = parseLeadRead(cmd);
         if (read) f.out.push({ ts, from: "", to: self, dir: "up", kind: "report", text: "", gather: read });
-        const rep = cmd.match(/\bops\b["']?\s+report\s+(manager|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+        const rep = cmd.match(/\bops\b["']?\s+report\s+(manager|pm|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
         if (rep) f.out.push({ ts, from: self, to: parent, dir: "up", kind: "report", text: rep[2].replace(/\\(.)/g, "$1") });
         const tell = cmd.match(/\bops\b["']?\s+tell\s+(s_[a-z0-9]+)\s+([\s\S]*?)\s+--because\b/);
         if (tell) f.out.push({ ts, from: self, to: "", dir: "down", kind: "order", text: unq(tell[2]), tellSeg: tell[1] });
-        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--manager\b/);
-        if (launch) f.out.push({ ts, from: self, to: mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a manager for ${launch[1]}` });
+        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--(manager|pm)\b/);
+        if (launch) f.out.push({ ts, from: self, to: launch[2] === "pm" ? projId("", launch[1]) : mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a ${launch[2] === "pm" ? "project manager" : "manager"} for ${launch[1]}` });
       }
     }
     if (j.message?.stop_reason === "end_turn" && f.pendingAsk) {
@@ -222,12 +222,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const alias = t.aliases.find((a) => JIRA.test(a)) ?? null;
     for (const g of t.segments) {
       const key = g.jira_key ?? alias;
-      let seat: string | null = null;
-      if (g.role === "vp") seat = VP;
-      else if (g.role === "director" && g.chain_scope) seat = dirId(g.chain_scope);
-      else if (g.role === "manager" && key) seat = mgrId(key);
-      else if (g.worker_id) seat = agentId(g.worker_id);
-      else if (key) {
+      let seat: string | null = chainSeatOf(g, key);
+      if (!seat && key) {
         const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
         if (!label) continue;
         seat = `sess:${label}`;
@@ -265,12 +261,20 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     }
   }
 
-  // Leads' transcripts.
-  const parentOf = (seat: string): string =>
-    seat === VP ? YOU : seat.startsWith("dir:") ? VP : seat.startsWith("mgr:") ? (deptOf.has(seat.slice(4)) ? dirId(deptOf.get(seat.slice(4))!) : VP) : YOU;
+  // Leads' transcripts, each read against the seat it reports to: a manager reports to its
+  // project's manager when that PM has a live session, else to its director (reportsTo).
+  const projects = projectsOf(board, DEPTS.filter((d) => d.source).map((d) => d.id));
+  const pmLive = (epic: string) => (segsOf.get(projId("", epic)) ?? []).some(({ g }) => agentBySeg.get(g.id)?.live);
+  const parentOf = (seat: string): string => {
+    if (seat === VP) return YOU;
+    if (seat.startsWith("dir:")) return VP;
+    if (seat.startsWith("proj:")) { const p = projects.find((x) => x.id === seat); return p ? dirId(p.dept) : VP; }
+    if (seat.startsWith("mgr:")) { const key = seat.slice(4), dept = deptOf.get(key); return dept ? reportsTo(dept, onBoard.get(key)?.epic ?? "", pmLive) : VP; }
+    return YOU;
+  };
   const refs = new Map<string, string>();
   for (const [seat, list] of segsOf) {
-    if (!(seat === VP || seat.startsWith("dir:") || seat.startsWith("mgr:"))) continue;
+    if (!(seat === VP || seat.startsWith("dir:") || seat.startsWith("proj:") || seat.startsWith("mgr:"))) continue;
     for (const { g } of list) if (g.session_ref && (g.ended_at ?? "9") >= since) refs.set(g.session_ref, seat);
   }
   const reportsOn = new Set(listReports("manager").map((r) => r.scope));
@@ -281,6 +285,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
         const g = r.gather;
         const from = g.level === "vp" ? DEPTS.filter((d) => d.source).map((d) => dirId(d.id))
           : g.level === "director" ? board.filter((t) => t.dept === g.dept && reportsOn.has(t.key)).map((t) => mgrId(t.key))
+          : g.level === "pm" ? board.filter((t) => t.epic === g.epic && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : [mgrId(g.key)];
         const what = g.level === "brief" ? "Read its ticket brief" : "Read its latest report";
         for (const s of from) if (s !== seat) raws.push({ ts: r.ts, from: s, to: seat, dir: "up", kind: "read", text: what });
@@ -320,13 +325,11 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   }
 
   // Projects: one seat per epic a department's board knows, plus its "No project". A project
-  // is a group, not an agent: no session, chat or report. Messages still go director ↔
-  // manager (parentOf above); the tree only draws them through the project.
-  const projects = projectsOf(board, DEPTS.filter((d) => d.source).map((d) => d.id));
+  // is a group until Lannon opens its project manager: then the seat is that agent, with its
+  // session, chat and report (a segment with role "pm" and the epic as its chain_scope), and
+  // the project's managers report through it (parentOf above).
   for (const p of projects) {
-    // Through fill(), like every other seat: no agent sits here yet, so it reads "off" with no
-    // chat, but a project manager agent (segment role "project") would light it up as is.
-    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, null, { project: p.project });
+    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
   }
 
   // Managers: every open ticket on a board (with or without a manager), plus any ticket

@@ -16,10 +16,10 @@ import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
-import { beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
+import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows } from "../lib/windows.ts";
 import { beatRequests } from "../lib/requests.ts";
-import { listReports, rollup } from "../lib/chain.ts";
+import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -194,23 +194,30 @@ function tick() {
   } catch (e) { console.error("crew beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.
   try {
-    const keys = new Map<string, string[]>();
-    const deptKeys = (dept: string) => {
-      if (!keys.has(dept)) {
+    // Each department's board, once a tick: its tickets (epics are projects, not tickets) and
+    // the epic each belongs to, which says which project manager a ticket reports through.
+    const boards = new Map<string, { key: string; epic: string }[]>();
+    const boardOf = (dept: string) => {
+      if (!boards.has(dept)) {
         try {
           const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
-          keys.set(dept, (JSON.parse(raw) as { tasks: { key: string }[] }).tasks.map((t) => t.key));
-        } catch { keys.set(dept, []); }
+          boards.set(dept, (JSON.parse(raw) as { tasks: { key: string; epic?: string; isEpic?: boolean }[] }).tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
+        } catch { boards.set(dept, []); }
       }
-      return keys.get(dept)!;
+      return boards.get(dept)!;
     };
+    const deptKeys = (dept: string) => boardOf(dept).map((t) => t.key);
+    const epicOf = (key: string) => { for (const d of CHAIN_DEPTS) { const t = boardOf(d).find((x) => x.key === key); if (t) return t.epic || null; } return null; };
+    const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
-    const c = beatChain({ deptKeys, window: chainWindows(), tell: tellWindow, asked: chainAsked }, ops);
+    const c = beatChain({ deptKeys, epicOf, window: windows, tell: tellWindow, asked: chainAsked }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
-    const roll = (level: "director" | "vp", scope: string) => level === "vp" ? rollup("vp", "all", listReports("director")) : rollup("director", scope, listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)));
-    for (const q of beatRequests({ window: chainWindows(), tell: tellWindow, ops }, roll)) {
+    const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director"))
+      : level === "pm" ? rollup("pm", scope, listReports("manager").filter((m) => epicOf(m.scope) === scope))
+      : rollup("director", scope, directorChildren(listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)), listReports("pm"), epicOf, (e) => !!windows("pm", e)));
+    for (const q of beatRequests({ window: windows, tell: tellWindow, ops }, roll)) {
       if (q.asked.length) console.log(`[request ${q.id}] asked: ${q.asked.join(", ")}`);
       if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
       if (q.done) console.log(`[request ${q.id}] done`);

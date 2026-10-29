@@ -17,6 +17,17 @@ export const mgrId = (key: string) => `mgr:${key}`;
  *  role "project" and jira_key = the epic) with no change to the tree. */
 export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epic}` : `proj:none:${dept}`);
 export const agentId = (workerId: string) => `agent:${workerId}`;
+/** The seat a Mission Control segment sits in: the VP, a director (by department), a project
+ *  manager (its epic's project seat, so the project lights up as that agent), a manager (its
+ *  ticket) or an agent. Null for Lannon's own sessions, which are labelled elsewhere. */
+export function chainSeatOf(g: { role?: string; chain_scope?: string; worker_id?: string }, key: string | null): string | null {
+  if (g.role === "vp") return VP;
+  if (g.role === "director" && g.chain_scope) return dirId(g.chain_scope);
+  if (g.role === "pm" && g.chain_scope) return projId("", g.chain_scope);
+  if (g.role === "manager" && key) return mgrId(key);
+  if (g.worker_id) return agentId(g.worker_id);
+  return null;
+}
 /** A build-loop seat: the Builder or Reviewer of a ticket (build-loop.ts's seatId). */
 export const seatId = (key: string, role: "builder" | "reviewer") => `seat:${key}:${role}`;
 
@@ -88,6 +99,7 @@ export function parseLeadTurn(self: string, parent: string, raw: string): Parsed
     return { from: dirId(DEPT_BY_NAME[m[1].toLowerCase()]), to: self, dir: "down", kind: "order", text: m[2] };
   }
   if ((m = text.match(/^From the VP[.,:]?\s*([\s\S]*)/))) return { from: VP, to: self, dir: "down", kind: "order", text: m[1] };
+  if ((m = text.match(/^From the ([A-Z][A-Z0-9]+-\d+) project manager[.,:]?\s*([\s\S]*)/))) return { from: projId("", m[1]), to: self, dir: "down", kind: "order", text: m[2] };
   if ((m = text.match(/^\[From (ENTAPPS-\d+-[A-Z]+) · Lannon's session[^\]]*\]\s*([\s\S]*)/))) {
     return { from: `sesslabel:${m[1]}`, to: self, dir: "up", kind: "report", text: m[2] };
   }
@@ -96,10 +108,11 @@ export function parseLeadTurn(self: string, parent: string, raw: string): Parsed
 }
 
 /** A lead running one of the chain's read commands: the reports it gathered, from below. */
-export function parseLeadRead(command: string): { level: "vp" } | { level: "director"; dept: string } | { level: "brief"; key: string } | null {
+export function parseLeadRead(command: string): { level: "vp" } | { level: "director"; dept: string } | { level: "pm"; epic: string } | { level: "brief"; key: string } | null {
   let m: RegExpMatchArray | null;
   if (/\bops\b["']?\s+chain\s+vp\b/.test(command)) return { level: "vp" };
   if ((m = command.match(/\bops\b["']?\s+chain\s+director\s+([a-z-]+)/))) return { level: "director", dept: m[1] };
+  if ((m = command.match(/\bops\b["']?\s+chain\s+pm\s+([A-Z][A-Z0-9]+-\d+)/))) return { level: "pm", epic: m[1] };
   if ((m = command.match(/\bops\b["']?\s+brief\s+(ENTAPPS-\d+)\b/))) return { level: "brief", key: m[1] };
   return null;
 }

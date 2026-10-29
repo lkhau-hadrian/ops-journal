@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Request } from "@/lib/requests";
 
-type Target = { to: "vp" | "director" | "manager"; scope: string; label: string };
+type Target = { to: "vp" | "director" | "pm" | "manager"; scope: string; label: string };
 const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
 const STATE: Record<Request["state"], string> = { "fanning-out": "Reaching the managers…", gathering: "Managers are reporting…", answering: "Writing the answer…", answered: "Answered", "timed-out": "Timed out; last reports used" };
 const ago = (iso: string) => { const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };

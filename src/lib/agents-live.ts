@@ -12,7 +12,7 @@ import { listTickets, saveTicket } from "./store.ts";
 import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
 import type { Segment, Ticket } from "./types.ts";
 
-export type AgentKind = "vp" | "director" | "manager" | "worker" | "reviewer";
+export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer";
 export type LiveAgent = {
   id: string; // segment id
   ticketId: string;
@@ -127,7 +127,7 @@ export function askIn(text: string): string | null {
 }
 
 function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
-  if (g.role === "vp" || g.role === "director" || g.role === "manager") return g.role;
+  if (g.role === "vp" || g.role === "director" || g.role === "pm" || g.role === "manager") return g.role;
   if (w) return w.role;
   return null;
 }
@@ -176,10 +176,10 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     const prompt = quiet && !tail?.waiting ? promptOn(paneScreen(g.surface_id!)) : null;
     const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
-    const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "manager" ? `${key} manager` : ag!.w.name;
+    const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} manager` : ag!.w.name;
     out.push({
       id: g.id, ticketId: t.id, kind, name,
-      scope: kind === "vp" ? "all" : kind === "director" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
+      scope: kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
       parent: kind === "worker" || kind === "reviewer" ? key : null,
       live, busy,
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
@@ -191,6 +191,6 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
       ...(ag ? { workerState: ag.w.state, ...(ag.w.pr ? { pr: ag.w.pr } : {}) } : {}),
     });
   }
-  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, manager: 2, worker: 3, reviewer: 4 };
+  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, pm: 2, manager: 3, worker: 4, reviewer: 5 };
   return out.sort((a, b) => Number(b.live) - Number(a.live) || RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
 }

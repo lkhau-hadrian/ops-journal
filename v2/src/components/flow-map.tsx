@@ -22,7 +22,7 @@ const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#0
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project", manager: "Manager", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Manager", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
@@ -82,7 +82,7 @@ export function FlowMap() {
   const pick = (id: string | null) => {
     setSel(id);
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
-    setChat(s?.chat && s.kind !== "you" ? { title: s.title, kind: s.kind, task: s.task, chat: s.chat } : null);
+    setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat } : null);
   };
 
   const since = useMemo(() => new Date(Date.now() - RANGES.find((r) => r.id === range)!.ms).toISOString(), [range]);
@@ -378,6 +378,7 @@ export function FlowMap() {
         <AskBar open={ask} onClose={() => setAsk(false)} onToast={setToast} targets={[
           { to: "vp", scope: "all", label: "VP" },
           ...flow.seats.filter((s) => s.kind === "director" && s.dept).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),
+          ...flow.seats.filter((s) => s.kind === "project" && s.live && s.project?.epic).map((s) => ({ to: "pm" as const, scope: s.project!.epic!, label: `${s.project!.epic} project manager` })),
           ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} manager` })),
         ]} />
       </div>
@@ -399,7 +400,8 @@ export function FlowMap() {
         ) : side === "gantt" ? (
           <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
         ) : picked?.kind === "project" ? (
-          <ProjectPanel key={picked.id} s={picked} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }} />
+          <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+            talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat })} toast={setToast} />
         ) : picked ? (
           <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
         ) : side === "inbox" ? (
@@ -502,7 +504,8 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
   return (
     <>
       <div className="fm-c-row">
-        <span className="fm-c-lvl">{p.epic ? "Project" : "No project"}</span>
+        <span className="fm-c-lvl">{p.epic ? (s.live || s.chat ? "Project manager" : "Project") : "No project"}</span>
+        {p.epic && (s.live || s.chat) && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>}
         {folded && <span className="fm-c-fold">folded</span>}
       </div>
       <div className="fm-c-name wrap">{p.epic ? s.title : s.task}</div>
@@ -518,22 +521,47 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
 const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 // The side panel for a project: what it is, its managers (worst first), and the way to its group on the Gantt.
-function ProjectPanel({ s, byId, folded, onFold, onClose, onPick, onGantt }: { s: Seat; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void }) {
+// A project with a live project manager is that agent too: the panel shows its state and
+// report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
+function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast }: { s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
   const p = s.project!;
+  const r = s.report;
+  const [busy, setBusy] = useState("");
   const rank = (m: Seat) => (m.report?.health === "blocked" ? 0 : m.state === "waiting" ? 1 : (m.ticket?.lateDays ?? 0) > 0 ? 2 : (m.report?.blocked?.length ?? 0) > 0 ? 3 : m.live ? 4 : 5);
   const mgrs = [...byId.values()].filter((m) => m.parent === s.id && m.kind === "manager").sort((a, b) => rank(a) - rank(b));
+  const act = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { await fn(); toast(label); } catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
+    setBusy("");
+  };
+  const sess = s.chat;
   return (
     <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
       <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
-      <div className="fm-p-k">{p.epic ? "Project" : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
+      <div className="fm-p-k">{p.epic ? (s.live || sess ? "Project manager" : "Project") : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
       <h2>{p.epic ? s.title : "Tickets with no project"}</h2>
       <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
       <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
+      {p.epic && (s.live || sess) && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>Its project manager: {s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>}
+      {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       <div className="fm-p-acts">
-        <button type="button" className="fm-pri" onClick={onGantt}>On the Gantt →</button>
+        {p.epic && sess && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {p.epic && !s.live && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${p.epic} project manager`, () => post(`/api/lead/pm/${p.epic}`))} title="Open a project manager for this epic: it reads its tickets' reports and reports to the director">Start a project manager</button>}
+        {p.epic && !s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening the ${p.epic} project manager`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
+        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
+        <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
         <button type="button" onClick={onFold}>{folded ? "Show its managers" : "Fold its managers away"}</button>
         {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
       </div>
+      {r && (
+        <>
+          <h4>Its report · {ago(r.at, now)}{r.by === "rollup" ? " · rolled up" : ""}</h4>
+          <p><span className={`fm-h ${r.health}`}>{HEALTH[r.health]}</span> {r.headline}</p>
+          {r.needsLannon.length > 0 && <><h5>Needs you</h5><ul>{r.needsLannon.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
+          {r.blocked.length > 0 && <><h5>Blocked</h5><ul>{r.blocked.map((b, i) => <li key={i}>{b.what} <span className="quiet">on {b.on}</span></li>)}</ul></>}
+        </>
+      )}
       {!folded && (
         <ul className="fm-p-mgrs">
           {mgrs.map((m) => (
