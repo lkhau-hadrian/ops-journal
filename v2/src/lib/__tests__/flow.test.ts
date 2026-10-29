@@ -290,3 +290,24 @@ test("crew lines from before the rename and after it draw the same edges", () =>
   assert.equal(parseLeadTurn("mgr:ENTAPPS-99", "dir:legal", "You're the task lead for Jira ticket ENTAPPS-99"), null);
   assert.equal(parseLeadTurn("mgr:ENTAPPS-99", "dir:legal", "Loop update for ENTAPPS-99 (via Mission Control's heartbeat, not Lannon)"), null);
 });
+
+// ── who a ticket belongs to: a circle with the owner's initials, the same colour everywhere ──
+import { initials, peopleOf, personColor } from "../people.ts";
+
+test("owner circles: initials, one colour per person everywhere, and a project's people most-tickets first", () => {
+  assert.equal(initials("Lannon Khau"), "LK");
+  assert.equal(initials("  greg   harezlak "), "GH");
+  assert.equal(initials("Evan"), "E");
+  assert.equal(initials(""), "");
+  assert.equal(personColor("Joseph Baier"), personColor(" joseph baier "), "the same person, the same colour");
+  assert.match(personColor("Christoph Bathon"), /^#[0-9a-f]{6}$/);
+  assert.deepEqual(peopleOf(["Greg Harezlak", "Joseph Baier", "Greg Harezlak", "", "Joseph Baier", "Greg Harezlak"]),
+    [{ name: "Greg Harezlak", n: 3 }, { name: "Joseph Baier", n: 2 }, { name: "", n: 1 }], "unassigned comes last");
+});
+
+test("a project's owners are its open tickets' assignees", () => {
+  const ps = projectsOf([tk("E-1", "legal", { isEpic: true, rank: "0|a" }), tk("A-1", "legal", { epic: "E-1", owner: "Lannon Khau" }), tk("A-2", "legal", { epic: "E-1", owner: "Christoph Bathon" }),
+    tk("A-3", "legal", { epic: "E-1", owner: "Lannon Khau", done: true }), tk("A-4", "legal", { owner: "" })], ["legal"]);
+  assert.deepEqual(ps.find((p) => p.id === "proj:E-1")!.project.owners.sort(), ["Christoph Bathon", "Lannon Khau"], "done tickets don't count");
+  assert.deepEqual(ps.find((p) => p.id === "proj:none:legal")!.project.owners, [""], "an unassigned ticket is a dashed circle");
+});

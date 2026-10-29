@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DeptGantt, GanttRow } from "@v2/lib/flow";
 import { deptColor, deptName } from "@v2/lib/depts";
+import { initials, personColor } from "@v2/lib/people";
 
 const DAY = 86_400_000;
 const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
@@ -80,8 +81,8 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
             <li key={r.key} data-key={r.key} data-project={r.project} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
               {sep && <div className="gt-sep">Finished in the last two weeks</div>}
               <div className="gt-name">
-                <b>{r.title}</b>
-                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : ""}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
+                <b>{r.owner ? <i className="fm-who s" style={{ "--who": personColor(r.owner) } as React.CSSProperties} title={`${r.owner}'s ticket`}>{initials(r.owner)}</i> : <i className="fm-who s none" title="No one owns this ticket in Jira yet">?</i>}{r.title}</b>
+                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
                 <em>{timing(r, g.today)}</em>
               </div>
               <div className="gt-track">

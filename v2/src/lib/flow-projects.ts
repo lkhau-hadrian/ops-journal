@@ -5,10 +5,12 @@
 import { projId } from "./flow-parse.ts";
 
 /** A project seat: a Jira epic (or a department's "No project"), a group with no agent. */
-export type Project = { epic: string | null; url: string | null; planStart: string | null; planEnd: string | null; open: number; late: number; blocked: number; waiting: number; lateDays: number };
+export type Project = { epic: string | null; url: string | null; planStart: string | null; planEnd: string | null; open: number; late: number; blocked: number; waiting: number; lateDays: number;
+  /** Who its open tickets belong to (Jira assignee), one entry per ticket; "" is unassigned. */
+  owners: string[] };
 
 /** What the project level reads off each board ticket. */
-export type ProjTicket = { key: string; title: string; url: string; dept: string; epic: string; isEpic: boolean; rank: string; done: boolean; lateDays: number; planStart: string | null; planEnd: string | null };
+export type ProjTicket = { key: string; title: string; url: string; dept: string; epic: string; isEpic: boolean; rank: string; done: boolean; lateDays: number; planStart: string | null; planEnd: string | null; owner?: string };
 
 // ── projects: the level between a director and its managers ─────────────────
 type ProjectSeat = { id: string; dept: string; title: string; task: string; project: Project };
@@ -24,7 +26,7 @@ export function projectsOf(board: ProjTicket[], depts: string[]): ProjectSeat[] 
     const known = new Set(epics.map((e) => e.key));
     const open = mine.filter((t) => !t.isEpic && !t.done);
     const group = (epic: string | null) => open.filter((t) => (epic ? t.epic === epic : !known.has(t.epic)));
-    const stats = (ts: typeof open) => ({ open: ts.length, late: ts.filter((t) => t.lateDays > 0).length, blocked: 0, waiting: 0, lateDays: Math.max(0, ...ts.map((t) => t.lateDays)) });
+    const stats = (ts: typeof open) => ({ open: ts.length, late: ts.filter((t) => t.lateDays > 0).length, blocked: 0, waiting: 0, lateDays: Math.max(0, ...ts.map((t) => t.lateDays)), owners: ts.map((t) => t.owner ?? "") });
     for (const e of epics) {
       if (e.done && !group(e.key).length) continue; // a finished project with nothing open left
       out.push({ id: projId(dept, e.key), dept, title: e.title, task: e.key, project: { epic: e.key, url: e.url, planStart: e.planStart, planEnd: e.planEnd, ...stats(group(e.key)) } });

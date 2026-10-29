@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
 import { deptColor } from "@v2/lib/depts";
+import { initials, peopleOf, personColor } from "@v2/lib/people";
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
@@ -469,7 +470,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       </div>
       {s.kind === "manager" ? (
         <>
-          <div className="fm-c-name wrap">{s.task}</div>
+          <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
           <div className="fm-c-key">{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
         </>
       ) : crew && s.subtask ? (
@@ -516,7 +517,29 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
       <div className="fm-c-proj">
         <b>{p.open} open</b>{worst && <span className={p.blocked ? "bad" : p.late ? "late" : p.waiting ? "wait" : undefined}>{worst}</span>}
       </div>
+      {p.owners.length > 0 && <People owners={p.owners} />}
     </>
+  );
+}
+
+// Who a ticket belongs to: its Jira assignee, as initials on that person's colour (the same
+// colour on every card). An unassigned ticket shows an empty dashed circle, so it stands out.
+function Owner({ name, size }: { name: string; size?: "s" }) {
+  const who = name.trim();
+  return who
+    ? <i className={`fm-who${size ? ` ${size}` : ""}`} style={{ "--who": personColor(who) } as React.CSSProperties} title={`${who}'s ticket`} aria-label={`Owner: ${who}`}>{initials(who)}</i>
+    : <i className={`fm-who none${size ? ` ${size}` : ""}`} title="No one owns this ticket in Jira yet" aria-label="Unassigned">?</i>;
+}
+
+// A project's people: a circle each, most tickets first, with how many they hold.
+function People({ owners }: { owners: string[] }) {
+  const ps = peopleOf(owners);
+  const shown = ps.slice(0, 4), more = ps.length - shown.length;
+  return (
+    <div className="fm-c-people" title={ps.map((x) => `${x.name || "Unassigned"}: ${x.n}`).join("\n")}>
+      {shown.map((x) => <span key={x.name || "-"}><Owner name={x.name} size="s" />{x.n > 1 && <b>{x.n}</b>}</span>)}
+      {more > 0 && <em>+{more}</em>}
+    </div>
   );
 }
 const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -567,8 +590,8 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         <ul className="fm-p-mgrs">
           {mgrs.map((m) => (
             <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
-              <b>{m.task}</b>
-              <span>{m.title} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
+              <b>{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
+              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
             </button></li>
           ))}
           {!mgrs.length && <li className="quiet">No open tickets in it.</li>}
