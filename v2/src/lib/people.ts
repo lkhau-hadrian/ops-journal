@@ -8,8 +8,8 @@ export function initials(name: string): string {
   return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 }
 
-// Eight hues far apart, readable behind white initials on the light and the dark theme, and
-// none of them a department's colour (purple, green, yellow, teal, orange, blue, cyan, indigo).
+// Eight hues far apart, readable behind white initials on the light and the dark theme. They're
+// darker than the department colours, so a circle reads as a person, not as a department.
 const HUES = ["#1d4ed8", "#b45309", "#be123c", "#15803d", "#6d28d9", "#0f766e", "#a21caf", "#475569"];
 
 const hashOf = (key: string) => { let h = 7; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
