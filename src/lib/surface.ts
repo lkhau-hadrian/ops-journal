@@ -139,19 +139,15 @@ export function focusWezPane(surface: string): "focused" | "closed" | "no-wezter
   return "focused";
 }
 
-/** The keystroke that submits what's in a Claude window's input box. A newline, not a carriage
- *  return: in these windows "\r" leaves the text sitting in the box (found 28 Oct: ten of
- *  Lannon's messages sat unsent for hours, and "\n" sent each at once). */
-export const SUBMIT = "\n";
+/** The keystroke that submits a Claude window's input box: Enter, a carriage return. Probed on
+ *  28 Oct in the VP's and the ENTAPPS-221 task lead's windows with a message sitting in each:
+ *  "\n" left it there (it only adds a line), "\r" sent it at once (both transcripts show it
+ *  arriving that second). */
+export const SUBMIT = "\r";
+/** Tried once when Enter leaves the message in the box: a build that submits on "\n" sends it,
+ *  one that doesn't adds a line to our own text. */
+export const SUBMIT_ALT = "\n";
 
-/**
- * The text in a Claude window's input box, read off its screen. The box is the lines between
- * the last two rules (────) at the bottom of the screen, and its first line starts with ❯: a
- * submitted message in the history above also starts with ❯, so the last ❯ line alone would
- * read an old turn whenever a dialog covers the box (pane 183, 28 Oct). A wrapped message's
- * lines are joined. "" for an empty box; null when no box is on screen (a dialog, a startup
- * prompt, a shell).
- */
 /** Claude's own hint in an empty box while a message waits its turn: not typed text. */
 export const QUEUED_HINT = /^Press up to edit queued messages$/i;
 
@@ -191,23 +187,6 @@ export function stillTyped(line: string | null, text: string): boolean {
   return box.length >= Math.min(8, msg.length) && (msg.startsWith(box) || box.startsWith(msg));
 }
 
-/**
- * Whether Claude is mid-turn in this window: its working line ("· Julienning… (49s · ↓ 2.4k
- * tokens)") sits just above the input box. A message submitted mid-turn waits, still shown in
- * the box, until the turn ends: that is queued, not undelivered (the VP's arrived 38 s after it
- * was first called undelivered, 28 Oct). A finished turn reads "✻ Brewed for 29s · done".
- */
-export function turnInFlight(screen: string | null): boolean {
-  if (!screen) return false;
-  const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
-  const rule = (l: string) => /^\s*─{3,}/.test(l);
-  let bottom = lines.length;
-  for (let i = lines.length - 1; i >= 0; i--) if (rule(lines[i])) { bottom = i; break; }
-  let top = bottom;
-  for (let i = bottom - 1; i >= 0; i--) if (rule(lines[i])) { top = i; break; }
-  return lines.slice(Math.max(0, top - 6), top).some((l) => /^\s*\S\s+[A-Z][\w'-]*…\s*\(/.test(l) || /esc to interrupt/i.test(l));
-}
-
 /** What typing into a pane does, injected so the submit-and-check logic is testable. */
 export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; screen: () => string | null; wait: (ms: number) => void };
 
@@ -215,29 +194,28 @@ export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; 
  * Paste a message into a window, submit it, and check it went. Only into an empty input box
  * (the design's gate, pipeline §5): a box already holding text, or no box at all (a dialog
  * over it), is "undelivered" with nothing typed, so a message is never merged with someone's
- * draft and Enter never lands on their words. After the submit keystroke, wait and read the
- * box: empty is "sent"; still our text is one more submit, then "sent" or "undelivered";
- * anything else is "undelivered".
+ * draft and Enter never lands on their words. The paste must show in the box before Enter: a
+ * busy window reads a paste and an Enter sent right behind it in one go and takes the Enter as
+ * part of the paste (a new line in the box), which is how a message is left sitting there. Then
+ * Enter, and the box read back: empty is "sent"; Claude's queued hint is "queued" (mid-turn, it
+ * takes it after this turn); our text still there is one try of SUBMIT_ALT; still there after
+ * that, or the paste never showing, is "undelivered".
  */
 export function typeAndSubmit(io: PaneIO, text: string): "sent" | "queued" | "undelivered" {
   const one = text.replace(/\s*\n\s*/g, " ");
   if (promptLine(io.screen()) !== "") return "undelivered";
   io.paste(one);
-  io.wait(400);
-  io.key(SUBMIT);
-  io.wait(500);
-  let screen = io.screen();
-  // Taken into Claude's queue (mid-turn): the box shows its hint instead of the text.
-  if (promptLine(screen) === "") return hasQueued(screen) ? "queued" : "sent";
-  if (!stillTyped(promptLine(screen), one)) return "undelivered";
-  // Mid-turn, Claude keeps a submitted message in the box until the turn ends: that's queued.
-  // A second press then would queue it twice, so none.
-  if (turnInFlight(screen)) return "queued";
-  io.key(SUBMIT);
-  io.wait(500);
-  screen = io.screen();
-  if (promptLine(screen) === "") return hasQueued(screen) ? "queued" : "sent";
-  return turnInFlight(screen) && stillTyped(promptLine(screen), one) ? "queued" : "undelivered";
+  let landed = false;
+  for (let i = 0; i < 10 && !landed; i++) { io.wait(250); landed = stillTyped(promptLine(io.screen()), one); }
+  if (!landed) return "undelivered"; // nothing in the box to send: never press Enter on an empty box and call it sent
+  for (const key of [SUBMIT, SUBMIT_ALT]) {
+    io.key(key);
+    io.wait(500);
+    const screen = io.screen(), line = promptLine(screen);
+    if (line === "") return hasQueued(screen) ? "queued" : "sent";
+    if (!stillTyped(line, one)) return "undelivered";
+  }
+  return "undelivered";
 }
 
 // Type a message into a WezTerm pane and submit it, as if you'd typed it there, then read the
@@ -273,7 +251,7 @@ export function paneScreen(surface: string, lines = 40): string | null {
 /** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. */
 export function promptOn(screen: string | null): { prompt: string; answer: string } | null {
   if (!screen) return null;
-  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\n" }; // Down to "Yes", then submit (a newline: see SUBMIT)
+  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\r" }; // Down to "Yes", Enter
   if (/Please run \/login|Select login method|Sign in to Claude/i.test(screen) && !/❯\s*$/m.test(screen.trimEnd())) return { prompt: "Needs a login", answer: "" };
   if (/Do you want to proceed\?[\s\S]*❯\s*1\. Yes/.test(screen)) return { prompt: "Waiting for a permission answer", answer: "" };
   return null;
