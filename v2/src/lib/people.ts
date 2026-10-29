@@ -8,15 +8,35 @@ export function initials(name: string): string {
   return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 }
 
-// Mid-tone hues that stay readable behind white initials, on the light and the dark theme.
-const HUES = ["#2563eb", "#c2410c", "#047857", "#7c3aed", "#b91c1c", "#0e7490", "#a16207", "#be185d", "#4d7c0f", "#475569"];
+// Eight hues far apart, readable behind white initials on the light and the dark theme, and
+// none of them a department's colour (purple, green, yellow, teal, orange, blue, cyan, indigo).
+const HUES = ["#1d4ed8", "#b45309", "#be123c", "#15803d", "#6d28d9", "#0f766e", "#a21caf", "#475569"];
 
-/** The same colour for the same person, on every card and every visit. */
-export function personColor(name: string): string {
+const hashOf = (key: string) => { let h = 7; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+
+/**
+ * Everyone's colour, for one map: the people with the most tickets pick first, each the first
+ * hue nobody has yet, so no two people share a colour until there are more than eight. The
+ * order is the board's, so it holds from one visit to the next while the owners don't change.
+ */
+export function colorsFor(owners: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<number>();
+  for (const { name } of peopleOf(owners.filter((o) => o.trim()))) {
+    const key = name.trim().toLowerCase();
+    if (out.has(key)) continue;
+    let i = hashOf(key) % HUES.length;
+    for (let tries = 0; taken.has(i) && tries < HUES.length; tries++) i = (i + 1) % HUES.length;
+    taken.add(i);
+    out.set(key, HUES[i]);
+  }
+  return out;
+}
+
+/** A person's colour: from the map's assignment when there is one, else from their name alone. */
+export function personColor(name: string, colors?: Map<string, string>): string {
   const key = name.trim().toLowerCase();
-  let h = 7;
-  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return HUES[h % HUES.length];
+  return colors?.get(key) ?? HUES[hashOf(key) % HUES.length];
 }
 
 /** A project's people, most tickets first, then by name: [{ name, n }]. Unassigned is "". */

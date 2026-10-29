@@ -6,10 +6,14 @@
 // an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
 // back at speed so you can watch a status request fan out and the reports come back.
 // Click a card for what it's on and its last messages; its chat opens beside the map.
+import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
 import { deptColor } from "@v2/lib/depts";
-import { initials, peopleOf, personColor } from "@v2/lib/people";
+import { colorsFor, initials, peopleOf, personColor } from "@v2/lib/people";
+
+/** Everyone's colour on this map (colorsFor), so no two owners share one. */
+const Colors = React.createContext<Map<string, string> | undefined>(undefined);
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
@@ -112,6 +116,8 @@ export function FlowMap() {
     return all.filter((s) => keep.has(s.id));
   }, [flow, hideIdle, folded]);
   const byId = useMemo(() => new Map(seats.map((s) => [s.id, s])), [seats]);
+  // Everyone's owner colour on this map, most tickets first, so no two people share one.
+  const colors = useMemo(() => colorsFor((flow?.seats ?? []).flatMap((s) => (s.kind === "manager" && s.ticket && !s.ticket.done ? [s.ticket.owner] : []))), [flow]);
   const base = useMemo(() => layout(seats, sizeOf), [seats, sizeOf]);
   const pos = useCallback((id: string): Pt => moved[id] ?? base.get(id) ?? { x: 0, y: 0 }, [moved, base]);
   const parentOf = useCallback((id: string) => byId.get(id)?.parent ?? null, [byId]);
@@ -280,6 +286,7 @@ export function FlowMap() {
   const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
 
   return (
+    <Colors.Provider value={colors}>
     <div className="fm">
       <div className="fm-board" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
         <svg className="fm-svg" width="100%" height="100%">
@@ -430,6 +437,7 @@ export function FlowMap() {
 
       {toast && <div className="fm-toast">{toast}</div>}
     </div>
+    </Colors.Provider>
   );
 }
 
@@ -526,8 +534,9 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
 // colour on every card). An unassigned ticket shows an empty dashed circle, so it stands out.
 function Owner({ name, size }: { name: string; size?: "s" }) {
   const who = name.trim();
+  const colors = React.useContext(Colors);
   return who
-    ? <i className={`fm-who${size ? ` ${size}` : ""}`} style={{ "--who": personColor(who) } as React.CSSProperties} title={`${who}'s ticket`} aria-label={`Owner: ${who}`}>{initials(who)}</i>
+    ? <i className={`fm-who${size ? ` ${size}` : ""}`} style={{ "--who": personColor(who, colors) } as React.CSSProperties} title={`${who}'s ticket`} aria-label={`Owner: ${who}`}>{initials(who)}</i>
     : <i className={`fm-who none${size ? ` ${size}` : ""}`} title="No one owns this ticket in Jira yet" aria-label="Unassigned">?</i>;
 }
 

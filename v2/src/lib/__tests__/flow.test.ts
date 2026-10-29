@@ -311,3 +311,15 @@ test("a project's owners are its open tickets' assignees", () => {
   assert.deepEqual(ps.find((p) => p.id === "proj:E-1")!.project.owners.sort(), ["Christoph Bathon", "Lannon Khau"], "done tickets don't count");
   assert.deepEqual(ps.find((p) => p.id === "proj:none:legal")!.project.owners, [""], "an unassigned ticket is a dashed circle");
 });
+
+test("owner colours: no two people share one until there are more than eight, most tickets pick first", async () => {
+  const { colorsFor } = await import("../people.ts");
+  const today = ["Lannon Khau", "Lannon Khau", "Lannon Khau", "Greg Harezlak", "Greg Harezlak", "Joseph Baier", "Joseph Baier", "Evan Wall", "Christoph Bathon", ""];
+  const c = colorsFor(today);
+  assert.equal(c.size, 5, "unassigned has no colour");
+  assert.equal(new Set(c.values()).size, 5, "five people, five colours (Joseph and Evan hashed to the same hue before)");
+  assert.equal(personColor("Evan Wall", c), c.get("evan wall"));
+  const nine = Array.from({ length: 9 }, (_, i) => `Person ${i}`);
+  assert.equal(new Set(colorsFor(nine).values()).size, 8, "the ninth shares, the first eight don't");
+  assert.deepEqual(colorsFor(today), colorsFor([...today].reverse()), "the same owners, the same colours, whatever the order");
+});
