@@ -11,7 +11,7 @@ import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
-import { deliver } from "./undelivered.ts";
+import { deliver, went } from "./undelivered.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -223,7 +223,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
     // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
     spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
-    tell: (s, text) => deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" }) === "sent",
+    tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
     alive: (s) => !!s && open.has(s),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
@@ -263,7 +263,7 @@ export function beatAllCrews(): Beat[] {
       alive: (w) => !!w.surface && open.has(w.surface),
       progress: (w, since) => progressLine(w, since),
       manager: managerWindow,
-      tell: (s, text) => deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" }) === "sent",
+      tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
       close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
       reply: latestReply,
       sessionName,

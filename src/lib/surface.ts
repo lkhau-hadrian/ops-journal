@@ -177,6 +177,23 @@ export function stillTyped(line: string | null, text: string): boolean {
   return box.length >= Math.min(8, msg.length) && (msg.startsWith(box) || box.startsWith(msg));
 }
 
+/**
+ * Whether Claude is mid-turn in this window: its working line ("· Julienning… (49s · ↓ 2.4k
+ * tokens)") sits just above the input box. A message submitted mid-turn waits, still shown in
+ * the box, until the turn ends: that is queued, not undelivered (the VP's arrived 38 s after it
+ * was first called undelivered, 28 Oct). A finished turn reads "✻ Brewed for 29s · done".
+ */
+export function turnInFlight(screen: string | null): boolean {
+  if (!screen) return false;
+  const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
+  const rule = (l: string) => /^\s*─{3,}/.test(l);
+  let bottom = lines.length;
+  for (let i = lines.length - 1; i >= 0; i--) if (rule(lines[i])) { bottom = i; break; }
+  let top = bottom;
+  for (let i = bottom - 1; i >= 0; i--) if (rule(lines[i])) { top = i; break; }
+  return lines.slice(Math.max(0, top - 6), top).some((l) => /^\s*\S\s+[A-Z][\w'-]*…\s*\(/.test(l) || /esc to interrupt/i.test(l));
+}
+
 /** What typing into a pane does, injected so the submit-and-check logic is testable. */
 export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; screen: () => string | null; wait: (ms: number) => void };
 
@@ -188,19 +205,24 @@ export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; 
  * box: empty is "sent"; still our text is one more submit, then "sent" or "undelivered";
  * anything else is "undelivered".
  */
-export function typeAndSubmit(io: PaneIO, text: string): "sent" | "undelivered" {
+export function typeAndSubmit(io: PaneIO, text: string): "sent" | "queued" | "undelivered" {
   const one = text.replace(/\s*\n\s*/g, " ");
   if (promptLine(io.screen()) !== "") return "undelivered";
   io.paste(one);
   io.wait(400);
   io.key(SUBMIT);
   io.wait(500);
-  const after = promptLine(io.screen());
-  if (after === "") return "sent";
-  if (!stillTyped(after, one)) return "undelivered";
+  let screen = io.screen();
+  if (promptLine(screen) === "") return "sent";
+  if (!stillTyped(promptLine(screen), one)) return "undelivered";
+  // Mid-turn, Claude keeps a submitted message in the box until the turn ends: that's queued.
+  // A second press then would queue it twice, so none.
+  if (turnInFlight(screen)) return "queued";
   io.key(SUBMIT);
   io.wait(500);
-  return promptLine(io.screen()) === "" ? "sent" : "undelivered";
+  screen = io.screen();
+  if (promptLine(screen) === "") return "sent";
+  return turnInFlight(screen) && stillTyped(promptLine(screen), one) ? "queued" : "undelivered";
 }
 
 // Type a message into a WezTerm pane and submit it, as if you'd typed it there, then read the
@@ -208,7 +230,7 @@ export function typeAndSubmit(io: PaneIO, text: string): "sent" | "undelivered" 
 // and queues it, so this is safe mid-reply. The text goes in as one bracketed paste: sent as
 // keystrokes, a long message lost its start and arrived as only its last ~600 characters
 // (ENTAPPS-264's brief, 2026-10-22). Newlines become spaces so it reads as one line.
-export function typeIntoWezPane(surface: string, text: string): "sent" | "undelivered" | "closed" | "no-wezterm" {
+export function typeIntoWezPane(surface: string, text: string): "sent" | "queued" | "undelivered" | "closed" | "no-wezterm" {
   const panes = wezPanes();
   if (!panes) return "no-wezterm";
   const p = panes.find((x) => x.surface === surface);

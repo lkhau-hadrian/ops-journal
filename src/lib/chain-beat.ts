@@ -18,7 +18,7 @@ import { CADENCE_MS, directorChildren, dueFor, listReports, readReport, rollup, 
 import { listTickets, now } from "./store.ts";
 import { DEPARTMENTS } from "./departments.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
-import { deliver } from "./undelivered.ts";
+import { deliver, went } from "./undelivered.ts";
 import type { Segment } from "./types.ts";
 
 export type ChainIO = {
@@ -121,7 +121,7 @@ export function chainWindows(): (level: Level, scope: string) => string | null {
 }
 
 /** The heartbeat's typing into a seat's window, with a receipt: an undelivered ask is an inbox line. */
-export const tellWindow = (surface: string, text: string) => deliver(typeIntoWezPane, surface, text, { seat: windowName(surface), via: "the heartbeat" }) === "sent";
+export const tellWindow = (surface: string, text: string) => went(deliver(typeIntoWezPane, surface, text, { seat: windowName(surface), via: "the heartbeat" }));
 
 /** A live window's seat, in words, for a receipt. */
 function windowName(surface: string): string {

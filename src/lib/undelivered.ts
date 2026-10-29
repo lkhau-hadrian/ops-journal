@@ -6,7 +6,8 @@
 // ~/.ops/undelivered.json, newest last. Server only.
 import fs from "node:fs";
 import path from "node:path";
-import { OPS_HOME, newId, now } from "./store.ts";
+import { OPS_HOME, listTickets, newId, now } from "./store.ts";
+import { findTranscript } from "./harvest.ts";
 
 export type Undelivered = {
   id: string;
@@ -25,6 +26,13 @@ export type Undelivered = {
   sent?: string;
   dismissed?: string;
   tries: number;
+  /** Typed while the seat was mid-turn: Claude holds it until the turn ends. Not shown unless it
+   *  hasn't arrived 20 minutes on. */
+  queued?: boolean;
+  /** When it was first typed (ts moves with each try). */
+  first?: string;
+  /** When it showed up in the seat's transcript: delivered after all. */
+  arrived?: string;
 };
 
 const FILE = () => path.join(OPS_HOME, "undelivered.json");
@@ -43,14 +51,71 @@ export function addUndelivered(u: Omit<Undelivered, "id" | "ts" | "tries">): Und
   // The same text to the same window is one line. The heartbeat writes its update afresh every
   // tick (all that's unheard so far), so its newest one replaces its older one for that window.
   const same = all.find((x) => !x.sent && !x.dismissed && x.surface === u.surface && (x.text === u.text || (u.via === "the heartbeat" && x.via === "the heartbeat")));
-  if (same) { same.tries++; same.ts = now(); same.text = u.text; save(all); return same; }
-  const n: Undelivered = { id: newId("u_"), ts: now(), tries: 1, ...u };
+  if (same) { same.tries++; same.ts = now(); same.text = u.text; same.queued = u.queued; save(all); return same; }
+  const t = now();
+  const n: Undelivered = { id: newId("u_"), ts: t, first: t, tries: 1, ...u };
   save([...all, n]);
   return n;
 }
 
-/** Open ones: not sent, not dismissed. */
-export const openUndelivered = (all = readUndelivered()) => all.filter((u) => !u.sent && !u.dismissed);
+const QUEUED_GRACE_MS = 20 * 60_000;
+/** Open ones: not sent, not dismissed, and not a queued one still inside its grace. */
+export const openUndelivered = (all = readUndelivered(), at = Date.now()) =>
+  all.filter((u) => !u.sent && !u.dismissed && !(u.queued && at - Date.parse(u.first ?? u.ts) < QUEUED_GRACE_MS));
+
+const norm = (s: string) => s.replace(/<\/?pasted_content[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+
+/** The last ~512 KB of a transcript: a message typed today is near its end. */
+function tail(file: string, bytes = 512_000): string {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size, from = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - from);
+    fs.readSync(fd, buf, 0, buf.length, from);
+    return buf.toString("utf8");
+  } finally { fs.closeSync(fd); }
+}
+
+/** When this message reached the seat's transcript (a user turn holding its first 160
+ *  characters, no earlier than 30 s before it was first typed), or null. */
+export function arrivedIn(transcript: string | null | undefined, text: string, since: string): string | null {
+  if (!transcript || !fs.existsSync(transcript)) return null;
+  const want = norm(text).slice(0, 160), from = Date.parse(since) - 30_000;
+  if (!want) return null;
+  for (const line of tail(transcript).split("\n")) {
+    let j: { type?: string; timestamp?: string; message?: { content?: unknown } };
+    try { j = JSON.parse(line); } catch { continue; }
+    if (j.type !== "user" || !j.timestamp || Date.parse(j.timestamp) < from) continue;
+    const c = j.message?.content;
+    const s = typeof c === "string" ? c : Array.isArray(c) ? (c as { text?: string }[]).map((p) => p?.text ?? "").join(" ") : "";
+    if (norm(s).includes(want)) return j.timestamp;
+  }
+  return null;
+}
+
+/** The transcript of the window's newest open session. */
+function transcriptOf(surface: string): string | null {
+  let best: { ref: string | null; sid: string | null; at: string } | null = null;
+  for (const t of listTickets()) for (const g of t.segments) if (g.surface_id === surface && g.ended_at === null && (!best || g.started_at > best.at)) best = { ref: g.session_ref, sid: g.session_id, at: g.started_at };
+  return best?.ref ?? (best?.sid ? findTranscript(best.sid) : null);
+}
+
+/**
+ * Settle the open receipts against what the seats actually received: a message that shows up in
+ * its seat's transcript was delivered (queued mid-turn, or the box was read before it cleared),
+ * so it leaves the inbox and Send can never type it twice. `find` is injectable for tests.
+ */
+export function settleUndelivered(find: (surface: string) => string | null = transcriptOf): number {
+  const all = readUndelivered();
+  let n = 0;
+  for (const u of all) {
+    if (u.sent || u.dismissed) continue;
+    const at = arrivedIn(find(u.surface), u.text, u.first ?? u.ts);
+    if (at) { u.arrived = at; u.sent = at; n++; }
+  }
+  if (n) save(all);
+  return n;
+}
 
 /** Mark one sent or dismissed; returns it, or null if there's no such open one. */
 export function closeUndelivered(id: string, how: "sent" | "dismissed"): Undelivered | null {
@@ -82,10 +147,14 @@ export const undeliveredTitle = (u: Pick<Undelivered, "seat" | "text">) => {
  * message silently. `type` is injected so tests needn't drive WezTerm.
  */
 export function deliver(
-  type: (surface: string, text: string) => "sent" | "undelivered" | "closed" | "no-wezterm",
+  type: (surface: string, text: string) => "sent" | "queued" | "undelivered" | "closed" | "no-wezterm",
   surface: string, text: string, who: { seat: string; via: string; chat?: Undelivered["chat"] },
-): "sent" | "undelivered" | "closed" | "no-wezterm" {
+): "sent" | "queued" | "undelivered" | "closed" | "no-wezterm" {
   const r = type(surface, text);
-  if (r === "undelivered") addUndelivered({ surface, text, seat: who.seat, via: who.via, chat: who.chat });
+  // Queued keeps a quiet receipt: settled when it arrives, shown only if it never does.
+  if (r === "undelivered" || r === "queued") addUndelivered({ surface, text, seat: who.seat, via: who.via, chat: who.chat, queued: r === "queued" });
   return r;
 }
+
+/** Delivered or on its way: what the old `=== "sent"` callers mean by "it went". */
+export const went = (r: string) => r === "sent" || r === "queued";

@@ -11,7 +11,7 @@ import { liveAgents } from "@/lib/agents-live";
 import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { OPS_HOME } from "@/lib/store";
-import { openUndelivered, undeliveredTitle } from "@/lib/undelivered";
+import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
 import fs from "node:fs";
 import path from "node:path";
@@ -80,6 +80,7 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
 
   // 0: messages typed into a window that didn't go (the input box still held them). First: they
   // were someone's words to a seat, and nothing else will notice they never arrived.
+  settleUndelivered();
   for (const u of openUndelivered()) {
     items.push({ id: `u:${u.id}`, rank: 3, kind: "undelivered", who: u.seat, seat: "", key: null, ticket: null, subtask: null, dept: null,
       title: undeliveredTitle(u), detail: `Sent by ${u.via}${u.tries > 1 ? ` · tried ${u.tries} times` : ""}`, since: u.ts,
