@@ -26,7 +26,7 @@ export function seatOf(t: Ticket, g: Segment, crewWorker: (workerId: string) => 
   if (g.role === "vp") return { kind: "vp", id: "vp", title: "VP", ticketId: t.id, segmentId: g.id, dept: null };
   if (g.role === "director") return { kind: "director", id: `dir:${g.chain_scope}`, title: `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director`, ticketId: t.id, segmentId: g.id, dept: g.chain_scope ?? null };
   if (g.role === "pm" && g.chain_scope) return { kind: "pm", id: `proj:${g.chain_scope}`, title: `${g.chain_scope} project manager`, ticketId: t.id, segmentId: g.id, dept: null };
-  if (g.role === "manager" && key) return { kind: "manager", id: `mgr:${key}`, title: `${key} manager`, ticketId: t.id, segmentId: g.id, dept: null };
+  if (g.role === "manager" && key) return { kind: "manager", id: `mgr:${key}`, title: `${key} task lead`, ticketId: t.id, segmentId: g.id, dept: null };
   if (g.worker_id) {
     const w = crewWorker(g.worker_id);
     if (w) return { kind: w.role, id: `agent:${g.worker_id}`, title: `${w.name} · ${w.role === "reviewer" ? "reviews" : "on"} ${w.subtask} · ${w.key}`, ticketId: t.id, segmentId: g.id, dept: null };

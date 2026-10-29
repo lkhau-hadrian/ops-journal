@@ -1,6 +1,6 @@
 "use client";
 // The flow map: the whole org on one plane you can pan, zoom and rearrange, n8n-style.
-// You at the top, the VP, a director per department, each ticket's manager, and the agents
+// You at the top, the VP, a director per department, each project, each ticket's task lead, and the agents
 // and sessions under them, wired as they report. Every message between two seats travels
 // its wire as a pulse: down the chain for an ask, an order or a hand-off, up for a report,
 // an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
@@ -22,7 +22,7 @@ const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#0
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Manager", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
@@ -32,11 +32,11 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
 const colorOf = (s: Seat | undefined) => (s?.dept ? DEPT_COLOR[s.dept] ?? "var(--ink-3)" : "var(--ink)");
-// A seat's name in a sentence: a manager by its ticket's title (short), never by its number.
+// A seat's name in a sentence: a task lead by its ticket's title (short), never by its number.
 const nameOf = (s: Seat | undefined) => {
   if (!s) return "?";
   if (s.kind === "builder" || s.kind === "reviewer") return `${s.parent?.slice(4) ?? ""} ${LEVEL[s.kind]}${s.seat?.agent ? ` (${s.seat.agent})` : ""}`;
-  if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} manager`; }
+  if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} task lead`; }
   return s.title;
 };
 
@@ -321,7 +321,7 @@ export function FlowMap() {
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
                 onPointerDown={(e) => down(e, s.id)}
                 onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { fold(s.id); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
-                title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its managers" : "Double-click to fold its managers away") : undefined}>
+                title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its task leads" : "Double-click to fold its task leads away") : undefined}>
                 <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={false}>
                   <Card s={s} folded={folded.has(s.id)} />
                 </Measured>
@@ -379,7 +379,7 @@ export function FlowMap() {
           { to: "vp", scope: "all", label: "VP" },
           ...flow.seats.filter((s) => s.kind === "director" && s.dept).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),
           ...flow.seats.filter((s) => s.kind === "project" && s.live && s.project?.epic).map((s) => ({ to: "pm" as const, scope: s.project!.epic!, label: `${s.project!.epic} project manager` })),
-          ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} manager` })),
+          ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} task lead` })),
         ]} />
       </div>
 
@@ -452,7 +452,7 @@ function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h:
 }
 
 // What a card says, in one glance: who it is, whether it's working, waiting on you or
-// stuck, what it's on. A manager leads with its ticket's title and shows its sub-tasks as a
+// stuck, what it's on. A task lead leads with its ticket's title and shows its sub-tasks as a
 // strip of boxes (done, in progress, to do) and a due badge; an agent leads with the
 // sub-task it holds.
 function Card({ s, folded }: { s: Seat; folded: boolean }) {
@@ -520,7 +520,7 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
 }
 const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
-// The side panel for a project: what it is, its managers (worst first), and the way to its group on the Gantt.
+// The side panel for a project: what it is, its task leads (worst first), and the way to its group on the Gantt.
 // A project with a live project manager is that agent too: the panel shows its state and
 // report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
 function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast }: { s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
@@ -551,7 +551,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
         {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
         <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
-        <button type="button" onClick={onFold}>{folded ? "Show its managers" : "Fold its managers away"}</button>
+        <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>
         {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
       </div>
       {r && (
@@ -640,7 +640,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
   return (
     <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
       <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
-      <div className="fm-p-k">{LEVEL[s.kind]}{parent ? ` · reports to ${parent.kind === "manager" ? `the ${parent.task.split(/[:.]/)[0].slice(0, 40)} manager` : parent.title}` : ""}</div>
+      <div className="fm-p-k">{LEVEL[s.kind]}{parent ? ` · reports to ${parent.kind === "manager" ? `the ${parent.task.split(/[:.]/)[0].slice(0, 40)} task lead` : parent.title}` : ""}</div>
       {s.kind === "manager" ? <><h2>{s.task}</h2><p className="fm-p-task mono">{s.title}</p></>
         : s.subtask ? <><h2>{s.subtask.title}</h2><p className="fm-p-task">{s.title} · <span className="mono">{s.subtask.key}</span>{s.kind === "reviewer" ? " · reviewing" : ""}</p></>
         : <><h2>{s.title}</h2><p className="fm-p-task">{s.task}</p></>}
@@ -662,7 +662,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
         {sess && s.kind !== "you" && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
         {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all"))}>Start it</button>}
         {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title}`, () => post(`/api/lead/director/${s.dept}`))}>Start it</button>}
-        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} manager`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a manager</button>}
+        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} task lead`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a task lead</button>}
         {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))} title="Press the keys that answer the startup prompt it's stopped at">Answer the prompt</button>}
         {s.live && sess && s.state === "working" && <button type="button" disabled={!!busy} onClick={() => void act(`Interrupted ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits">Interrupt</button>}

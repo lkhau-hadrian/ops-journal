@@ -1,7 +1,7 @@
 "use client";
 // The control room: every agent in the org, readable in a second. One line per agent,
 // grouped as the org is: the VP, then a column per department with its director and each
-// ticket's manager, the manager's workers as chips under it. A line says only who it is
+// ticket's task lead, the task lead's workers as chips under it. A line says only who it is
 // and what it's doing. Click one for everything else (what it said, its numbers, the
 // controls) in a side panel. Re-reads every 4 seconds.
 import Link from "next/link";
@@ -95,7 +95,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
     const dir: Seat = { title: `${dept.name} director`, sub: `${dept.tickets.length} open tickets`, dept: dept.color, agent: d.agents.find((a) => a.kind === "director" && a.scope === dept.id && a.live), report: d.reports.directors[dept.id] ?? null, lead: { level: "director", scope: dept.id }, start: () => act(`Starting the ${dept.name} director`, () => post(`/api/lead/director/${dept.id}`)), href: dept.id === "legal" ? "/" : `/d/${dept.id}` };
     seats.set(dir.title, dir);
     const mgrs = dept.tickets.map((t) => {
-      const s: Seat = { title: `${t.key}`, sub: t.title, dept: dept.color, agent: d.agents.find((a) => a.kind === "manager" && a.scope === t.key && a.live), report: d.reports.managers[t.key] ?? null, start: () => act(`Starting the ${t.key} manager`, () => post("/api/launch", { key: t.key, manager: true })), href: `/t/${dept.id}/${t.key}` };
+      const s: Seat = { title: `${t.key}`, sub: t.title, dept: dept.color, agent: d.agents.find((a) => a.kind === "manager" && a.scope === t.key && a.live), report: d.reports.managers[t.key] ?? null, start: () => act(`Starting the ${t.key} task lead`, () => post("/api/launch", { key: t.key, manager: true })), href: `/t/${dept.id}/${t.key}` };
       const crew = d.agents.filter((a) => a.parent === t.key && a.live).map((a): Seat => ({ title: `${a.name} · ${t.key}`, sub: `${a.kind === "reviewer" ? "Reviewing" : "Working on"} ${a.scope}`, agent: a, dept: dept.color }));
       seats.set(s.title, s); for (const c of crew) seats.set(c.title, c);
       return { s, crew };

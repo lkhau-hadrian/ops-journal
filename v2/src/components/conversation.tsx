@@ -25,7 +25,7 @@ function optionsOf(text: string): { n: string; label: string }[] {
   return run.length >= 2 && run.length <= 5 && run.every((o, i) => o.n === String(i + 1) && o.label.length <= 90) ? run : [];
 }
 
-/** The manager's numbered choices as buttons; pressing one answers with its number and words. */
+/** The task lead's numbered choices as buttons; pressing one answers with its number and words. */
 function Options({ text, busy, pick }: { text: string; busy: boolean; pick: (n: string) => void }) {
   const opts = optionsOf(text);
   if (!opts.length) return null;
@@ -137,10 +137,10 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
         {s && !s.noTranscript && s.turns.length === 0 && <p className="cvs-empty">Nothing said yet.</p>}
         {s?.turns.map((t, i) => {
           // The brief the app sent to start the session isn't something you typed: show it as one line.
-          if (i === 0 && t.role === "user" && t.text.startsWith("You're the manager for Jira ticket")) {
+          if (i === 0 && t.role === "user" && /^You're the (manager|task lead) for Jira ticket/.test(t.text)) {
             return (
               <details key={`${i}-${t.id}`} className="cvs-brief">
-                <summary>◆ Opened as the ticket&apos;s manager, holding the whole ticket · <span>show what it was given</span></summary>
+                <summary>◆ Opened as the ticket&apos;s task lead, holding the whole ticket · <span>show what it was given</span></summary>
                 <div className="cvs-b-t">{t.text}</div>
               </details>
             );
@@ -154,7 +154,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
               </details>
             );
           }
-          // The manager talks to you: show its replies whole. A worker's long logs still fold.
+          // The task lead talks to you: show its replies whole. A worker's long logs still fold.
           const long = t.role === "assistant" && t.text.length > LONG && s.role !== "manager";
           const shown = long && !open.has(t.id) ? t.summary ?? `${t.text.slice(0, LONG).trimEnd()}…` : t.text;
           return (
@@ -162,7 +162,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
               <div className="cvs-b-who">{t.role === "user" ? "You" : "Claude"} · {time(t.ts)}{t.tools.length > 0 && <span className="cvs-tools"> · {t.tools.length} tool{t.tools.length === 1 ? "" : "s"}</span>}</div>
               {/* Claude writes markdown; render it. What you typed stays as you typed it. */}
               {t.role === "assistant" ? <div onClick={keyClick}><Markdown text={tidyLinks(keys?.size ? linkKeys(shown, keys) : shown)} className="cvs-md" /></div> : <div className="cvs-b-t">{shown}</div>}
-              {/* The manager's numbered choices, as buttons, on its latest reply while it's live. */}
+              {/* The task lead's numbered choices, as buttons, on its latest reply while it's live. */}
               {t.role === "assistant" && s.role === "manager" && s.live && s.window && i === s.turns.length - 1 && <Options text={t.text} busy={!!sent?.busy} pick={pickOption} />}
               {long && <button type="button" className="cvs-more" onClick={() => toggle(t.id)}>{open.has(t.id) ? "Show less" : t.summary ? "Read the full reply" : "Show all"}</button>}
             </div>
@@ -173,7 +173,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
       <footer className="cvs-f">
         {s?.live && s.window && (
           <div className="cvs-send">
-            <textarea value={draft} rows={2} placeholder={`Message ${s.role === "manager" ? "the manager" : label}… (Enter to send, Shift+Enter for a new line)`}
+            <textarea value={draft} rows={2} placeholder={`Message ${s.role === "manager" ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line)`}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
             <div className="cvs-send-r">

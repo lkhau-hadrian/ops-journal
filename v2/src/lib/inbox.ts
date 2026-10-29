@@ -28,7 +28,7 @@ export type Item = {
   id: string;
   rank: number; // lower first
   kind: "question" | "approve" | "stuck" | "decision";
-  who: string; // "Agent 1", "ENTAPPS-197 manager", "VP"
+  who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
   ticket: string | null; // the ticket's plain title, so a line never relies on a number
@@ -95,8 +95,8 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     const dept = deptOf(r.scope);
     const seat = `mgr:${r.scope}`;
     const mgr = agents.find((a) => a.kind === "manager" && a.scope === r.scope);
-    r.needsLannon.slice(0, 2).forEach((line, i) => items.push({ id: `r:${r.scope}:${i}`, rank: 30, kind: "decision", who: "Manager", seat, key: r.scope, ticket: titleOf(r.scope), subtask: null, dept, title: line.replace(/\s+/g, " ").slice(0, 160), detail: i === 0 ? r.headline : "", since: r.at, group: `r:${r.scope}`,
-      actions: mgr ? [{ do: "talk", label: "Talk to the manager", ticketId: mgr.ticketId, segmentId: mgr.id }] : [] }));
+    r.needsLannon.slice(0, 2).forEach((line, i) => items.push({ id: `r:${r.scope}:${i}`, rank: 30, kind: "decision", who: "Task lead", seat, key: r.scope, ticket: titleOf(r.scope), subtask: null, dept, title: line.replace(/\s+/g, " ").slice(0, 160), detail: i === 0 ? r.headline : "", since: r.at, group: `r:${r.scope}`,
+      actions: mgr ? [{ do: "talk", label: "Talk to the task lead", ticketId: mgr.ticketId, segmentId: mgr.id }] : [] }));
   }
   // The VP's own lines, when it has any the managers didn't say.
   const vp = readReport("vp", "all");

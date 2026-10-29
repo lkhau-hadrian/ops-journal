@@ -63,7 +63,7 @@ test("beatChain: asks live agents once a cadence, rolls up levels with no window
   const a = beatChain(io(later(1), { "manager:ENTAPPS-2": "wezterm:2" }), "ops");
   assert.deepEqual(a.asked, ["manager ENTAPPS-2"]);
   assert.ok(a.rolled.includes("director legal") && a.rolled.includes("vp"));
-  assert.match(told[0], /ops report manager ENTAPPS-2 --json/);
+  assert.match(told[0], /Your task lead report is due.*ops report task-lead ENTAPPS-2 --json/);
   assert.equal(readReport("director", "legal")!.health, "blocked");
   assert.equal(readReport("vp", "all")!.blocked[0].on, "Sean");
   // Next beat, ten minutes on: not asked again, nothing below changed, nothing re-rolled.
@@ -74,7 +74,7 @@ test("beatChain: asks live agents once a cadence, rolls up levels with no window
   writeReport(mgr("ENTAPPS-2", { at: later(12) }));
   const c = beatChain(io(later(13), { "director:legal": "wezterm:5" }), "ops");
   assert.deepEqual(c.asked, ["director legal"]);
-  assert.match(told.at(-1)!, /a manager below you reported/);
+  assert.match(told.at(-1)!, /a task lead below you reported/);
   assert.equal(readReport("director", "legal")!.at, later(1));
 });
 

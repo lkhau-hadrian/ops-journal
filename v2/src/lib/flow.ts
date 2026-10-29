@@ -114,12 +114,12 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
         if (/--dry\b|--help\b/.test(cmd)) continue;
         const read = parseLeadRead(cmd);
         if (read) f.out.push({ ts, from: "", to: self, dir: "up", kind: "report", text: "", gather: read });
-        const rep = cmd.match(/\bops\b["']?\s+report\s+(manager|pm|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+        const rep = cmd.match(/\bops\b["']?\s+report\s+(task-lead|manager|pm|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
         if (rep) f.out.push({ ts, from: self, to: parent, dir: "up", kind: "report", text: rep[2].replace(/\\(.)/g, "$1") });
         const tell = cmd.match(/\bops\b["']?\s+tell\s+(s_[a-z0-9]+)\s+([\s\S]*?)\s+--because\b/);
         if (tell) f.out.push({ ts, from: self, to: "", dir: "down", kind: "order", text: unq(tell[2]), tellSeg: tell[1] });
-        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--(manager|pm)\b/);
-        if (launch) f.out.push({ ts, from: self, to: launch[2] === "pm" ? projId("", launch[1]) : mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a ${launch[2] === "pm" ? "project manager" : "manager"} for ${launch[1]}` });
+        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--(task-lead|manager|pm)\b/);
+        if (launch) f.out.push({ ts, from: self, to: launch[2] === "pm" ? projId("", launch[1]) : mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a ${launch[2] === "pm" ? "project manager" : "task lead"} for ${launch[1]}` });
       }
     }
     if (j.message?.stop_reason === "end_turn" && f.pendingAsk) {

@@ -63,15 +63,15 @@ export function parseCrewLine(key: string, text: string, workerByName: (name: st
   const mgr = mgrId(key);
   const a = (name: string) => { const id = workerByName(name); return id ? agentId(id) : null; };
   let m: RegExpMatchArray | null;
-  if ((m = text.match(/^The manager handed (\S+) to (Agent \d+)/))) { const to = a(m[2]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Hand ${m[1]} to ${m[2]}` } : null; }
-  if ((m = text.match(/^The manager assigned (Agent \d+) to review (Agent \d+)'s work on (\S+?)\.?$/))) { const to = a(m[1]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Review ${m[2]}'s work on ${m[3]}` } : null; }
+  if ((m = text.match(/^The (?:manager|task lead) handed (\S+) to (Agent \d+)/))) { const to = a(m[2]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Hand ${m[1]} to ${m[2]}` } : null; }
+  if ((m = text.match(/^The (?:manager|task lead) assigned (Agent \d+) to review (Agent \d+)'s work on (\S+?)\.?$/))) { const to = a(m[1]); return to ? { from: mgr, to, dir: "down", kind: "handoff", text: `Review ${m[2]}'s work on ${m[3]}` } : null; }
   if ((m = text.match(/^(Agent \d+) (finished|closed) (\S+?):\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "done", text: m[2] === "closed" ? `${m[3]} was already done. ${m[4]}` : `Finished ${m[3]}: ${m[4]}` } : null; }
   if ((m = text.match(/^(Agent \d+) resubmitted (\S+?);/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "done", text: `Resubmitted ${m[2]} after review` } : null; }
   if ((m = text.match(/^(Agent \d+) (approved|sent) (Agent \d+)'s work( back)?:\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "review", text: `${m[2] === "approved" ? "Approved" : "Sent back"} ${m[3]}'s work: ${m[5]}` } : null; }
   if ((m = text.match(/^(Agent \d+) needs you:\s*([\s\S]*)/))) { const from = a(m[1]); return from ? { from, to: mgr, dir: "up", kind: "ask", text: `Needs you: ${m[2]}` } : null; }
   if ((m = text.match(/^Lannon told (Agent \d+):\s*([\s\S]*)/))) { const to = a(m[1]); return to ? { from: YOU, to, dir: "down", kind: "order", text: m[2] } : null; }
-  if ((m = text.match(/^Manager's verdict on (\S+?):\s*([\s\S]*)/))) return { from: mgr, to: YOU, dir: "up", kind: "review", text: `Verdict on ${m[1]}: ${m[2]}` };
-  if (/^The manager(, on Lannon's word.*?,)? opened PR/.test(text) || /^The manager moved \S+ from .+ in Jira/.test(text)) return { from: mgr, to: YOU, dir: "up", kind: "action", text: text.replace(/^The manager,? ?/, "").replace(/^on Lannon's word \(".*?"\),? ?/, "") };
+  if ((m = text.match(/^(?:Manager|Task lead)'s verdict on (\S+?):\s*([\s\S]*)/))) return { from: mgr, to: YOU, dir: "up", kind: "review", text: `Verdict on ${m[1]}: ${m[2]}` };
+  if (/^The (?:manager|task lead)(, on Lannon's word.*?,)? opened PR/.test(text) || /^The (?:manager|task lead) moved \S+ from .+ in Jira/.test(text)) return { from: mgr, to: YOU, dir: "up", kind: "action", text: text.replace(/^The (?:manager|task lead),? ?/, "").replace(/^on Lannon's word \(".*?"\),? ?/, "") };
   return null;
 }
 
@@ -103,7 +103,7 @@ export function parseLeadTurn(self: string, parent: string, raw: string): Parsed
   if ((m = text.match(/^\[From (ENTAPPS-\d+-[A-Z]+) · Lannon's session[^\]]*\]\s*([\s\S]*)/))) {
     return { from: `sesslabel:${m[1]}`, to: self, dir: "up", kind: "report", text: m[2] };
   }
-  if (/^(\[|<|Crew update|Session update|Base directory|You're |You are |Mission Control |Your instructions changed|Caveat:)/.test(text)) return null;
+  if (/^(\[|<|Crew update|Session update|Loop update|Base directory|You're |You are |Mission Control |Your instructions changed|Caveat:)/.test(text)) return null;
   return { from: YOU, to: self, dir: "down", kind: "ask", text };
 }
 
