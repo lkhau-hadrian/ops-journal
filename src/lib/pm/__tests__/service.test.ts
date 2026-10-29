@@ -442,3 +442,17 @@ test("a department's page keeps only its own tickets: by title tag, else a depar
   assert.deepEqual((await board("legal")).sort(), ["E-4", "E-5", "E-6"], "Legal: its tag, its theme labels, its components");
   assert.deepEqual(await board("entapps"), [], "a ticket that names no department isn't anyone's");
 });
+
+test("the departments' pages share one board search when they load together", async () => {
+  const j = new FakeJira();
+  j.add(normalize({ key: "S-1", fields: { summary: "[Finance] - AP", labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  j.add(normalize({ key: "S-2", fields: { summary: "[QM] Web UI", labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  const one = (dept: string) => { const s = svc(j); s.dept = dept; s.themes = { themes: [{ id: "", name: dept, summary: "" }], generalId: "", labelled: false }; return s; };
+  const before = j.searches;
+  const [a, b, c] = await Promise.all([one("finance").board(), one("qm").board(), one("legal").board()]);
+  assert.deepEqual([a.tasks.map((t) => t.key), b.tasks.map((t) => t.key), c.tasks.length], [["S-1"], ["S-2"], 0]);
+  assert.equal(j.searches - before, 1, "three departments, one search");
+  const s = one("finance"); s.invalidate();
+  await s.board();
+  assert.equal(j.searches - before, 2, "an edit's invalidate makes the next load search again");
+});

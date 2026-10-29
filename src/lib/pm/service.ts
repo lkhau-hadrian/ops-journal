@@ -133,7 +133,7 @@ export class Service {
     return fromIssue(is, this.jira.browseURL(key), this.ids, this.rules, this.now(), this.themes);
   }
 
-  invalidate() { this.last = null; }
+  invalidate() { this.last = null; boardSearch = null; }
 
   /** Whether a ticket is this department's: its title tag or department label says so. Legal
    *  also keeps its own markers (its components, its theme labels, pm:tracked) on a ticket
@@ -160,7 +160,7 @@ export class Service {
   private async load(now: number): Promise<Board> {
     let issues: Issue[];
     try {
-      issues = await this.jira.search(this.jql, this.fields());
+      issues = this.dept ? await sharedSearch(this.jira, this.jql, this.fields()) : await this.jira.search(this.jql, this.fields());
     } catch (err) {
       if (!this.last) throw err;
       return { ...this.last, stale: true, error: userError(err) };
@@ -656,6 +656,22 @@ export function service(id: SourceId = "legal"): Service | null {
     g.__pmServices.set(id, s);
   }
   return g.__pmServices.get(id)!;
+}
+
+/**
+ * One search of the whole board for every department's page: the departments load together
+ * (the flow map reads them all at once), so they share the search in flight and its answer
+ * for a few seconds, instead of one each. An edit drops it (invalidate), so a change shows.
+ */
+let boardSearch: { jira: Client; key: string; at: number; p: Promise<Issue[]> } | null = null;
+const SHARE_MS = 5_000;
+function sharedSearch(jira: Client, jql: string, fields: string[]): Promise<Issue[]> {
+  const key = `${jql}|${fields.join(",")}`;
+  if (boardSearch && boardSearch.jira === jira && boardSearch.key === key && Date.now() - boardSearch.at < SHARE_MS) return boardSearch.p;
+  const p = jira.search(jql, fields);
+  boardSearch = { jira, key, at: Date.now(), p };
+  p.catch(() => { if (boardSearch?.p === p) boardSearch = null; });
+  return p;
 }
 
 /**
