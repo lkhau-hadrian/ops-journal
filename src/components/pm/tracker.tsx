@@ -1313,7 +1313,8 @@ function SpeakerPicker({ value, team, me, onPick, onClose }: { value: Speaker | 
   // Anyone in Jira, once two letters are typed: for someone who isn't on the team yet.
   useEffect(() => {
     const t = q.trim();
-    if (t.length < 2) { setFound(null); return; }
+    setFound(null); // the last query's people are gone the moment the query changes
+    if (t.length < 2) return;
     let alive = true;
     const id = window.setTimeout(() => { searchPeople(t).then((p) => alive && setFound(p)).catch(() => alive && setFound([])); }, 200);
     return () => { alive = false; window.clearTimeout(id); };
@@ -1350,7 +1351,7 @@ function SpeakerPicker({ value, team, me, onPick, onClose }: { value: Speaker | 
         </>
       )}
       {q.trim().length < 2 && <p className="speaker-new">Someone new? Type two letters of their name to find anyone at Hadrian. Admins on the Gantt can add them here; they don't need to be on the team.</p>}
-      {value && <button type="button" className="unassign" onMouseDown={(e) => { e.preventDefault(); pick(null); }}>Back to the account that posted it</button>}
+      {value && <button type="button" className="unassign" onMouseDown={(e) => { e.preventDefault(); pick(null); }} onClick={() => pick(null)}>Back to the account that posted it</button>}
     </div>
   );
 }
@@ -1402,7 +1403,8 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
       const c = await addComment(taskKey, text.trim(), as);
       setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); onRead?.(newest(next)); return next; });
       setText('');
-      setError('');
+      // Posted, but the name didn't stick: say so, so it can be fixed from the comment's name.
+      setError(as && !c.speaker ? `Posted, but not as ${as.display}: click the name on the comment to set who said it.` : '');
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'nearest' }));
     } catch (err) {
       setError((err as Error).message);
