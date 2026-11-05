@@ -105,7 +105,9 @@ export function lastStatusChange(is: Issue): number | null {
   return Number.isNaN(last) ? null : last;
 }
 
-export type Comment = { id: string; author: User; body: string; renderedBody?: string; created: string; updated: string };
+export type Comment = { id: string; author: User; body: string; renderedBody?: string; created: string; updated: string;
+  /** Entity properties (expand=properties): small JSON values Jira keeps beside the comment. */
+  properties?: { key: string; value: unknown }[] };
 export type Transition = { id: string; to: { name: string; statusCategory: { key: string } } };
 export type RequestTypeFor = { serviceDesk: string; requestType: string };
 
@@ -207,13 +209,29 @@ export class Client {
   }
 
   async comments(key: string): Promise<Comment[]> {
-    const q = new URLSearchParams({ expand: "renderedBody", orderBy: "created", maxResults: "200" });
+    const q = new URLSearchParams({ expand: "renderedBody,properties", orderBy: "created", maxResults: "200" });
     const page = await this.do<{ comments?: Comment[] }>("GET", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?${q}`);
     return page?.comments ?? [];
   }
 
   addComment(key: string, body: string): Promise<Comment> {
     return this.do("POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?expand=renderedBody`, { body });
+  }
+
+  /** Stores a JSON value on a comment under key; the comment's text and author are untouched. */
+  setCommentProperty(commentId: string, key: string, value: unknown): Promise<void> {
+    return this.do("PUT", `/rest/api/2/comment/${encodeURIComponent(commentId)}/properties/${encodeURIComponent(key)}`, value);
+  }
+
+  /** Removes a comment property; a missing one is not an error. */
+  async deleteCommentProperty(commentId: string, key: string): Promise<void> {
+    try { await this.do("DELETE", `/rest/api/2/comment/${encodeURIComponent(commentId)}/properties/${encodeURIComponent(key)}`); }
+    catch (e) { if (!String(e).includes("404")) throw e; }
+  }
+
+  /** Active Jira users whose name or display name starts with q, for someone not on the team. */
+  searchUsers(q: string, max = 10): Promise<User[]> {
+    return this.do("GET", `/rest/api/2/user/search?${new URLSearchParams({ username: q, maxResults: String(max) })}`);
   }
 
   /** Moves key in Jira's global rank to sit right before or after anchor, through the Agile API. */

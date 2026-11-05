@@ -1,4 +1,4 @@
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Task } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, ProjectRequest, Speaker, Task } from '@/lib/pm/types';
 
 // MC: one tracker page per source (legal, people-ops); the page picks which one this module talks to.
 let BASE = '/api/pm/legal';
@@ -82,12 +82,12 @@ export async function markRead(key: string, through?: string): Promise<void> {
   }
 }
 
-export async function addComment(key: string, text: string): Promise<Comment> {
+export async function addComment(key: string, text: string, as?: Speaker | null): Promise<Comment> {
   const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/comments`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ body: text }),
+    body: JSON.stringify(as ? { body: text, as } : { body: text }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
@@ -183,3 +183,24 @@ export function fetchMe(): Promise<string> {
 
 export const deleteTask = (key: string) =>
   fetch(`${BASE}/tasks/${encodeURIComponent(key)}`, { method: 'DELETE', credentials: 'same-origin' }).then((r) => body<{ ok: true }>(r));
+
+/** Set who said a comment (every one posts under the Jira token's account); a blank name clears it. */
+export async function setSpeaker(key: string, commentId: string, sp: Speaker | null): Promise<Comment> {
+  const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/comments/${encodeURIComponent(commentId)}/speaker`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sp ?? { name: '', display: '' }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+/** Anyone in Jira by name, for a speaker who isn't on the team list yet. */
+export async function searchPeople(q: string): Promise<Person[]> {
+  const res = await fetch(`${BASE}/people/search?q=${encodeURIComponent(q)}`, { credentials: 'same-origin' });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body.people ?? [];
+}

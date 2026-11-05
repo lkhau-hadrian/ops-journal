@@ -8,10 +8,10 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { addChild, addComment, searchPeople, setSpeaker, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
-import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme, Speaker } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
 import './pm.css';
@@ -1292,6 +1292,69 @@ function when(iso: string): string {
   return sameDay ? `Today ${time}` : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/**
+ * Who said it. Every comment from the Gantt reaches Jira under the token's account, so the thread
+ * would show "Lannon Khau" on words Christen said. Clicking the name or its bubble opens
+ * this: the team first, then anyone in the company by name. Picking someone stores them
+ * on the Jira comment (a property beside it; the text is never changed) for everyone.
+ */
+function SpeakerPicker({ value, team, me, onPick, onClose }: { value: Speaker | null; team: Person[]; me: string; onPick: (p: Person | null) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<Person[] | null>(null);
+  const [hi, setHi] = useState(0);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey, true); };
+  }, [onClose]);
+  // Anyone in Jira, once two letters are typed: for someone who isn't on the team yet.
+  useEffect(() => {
+    const t = q.trim();
+    if (t.length < 2) { setFound(null); return; }
+    let alive = true;
+    const id = window.setTimeout(() => { searchPeople(t).then((p) => alive && setFound(p)).catch(() => alive && setFound([])); }, 200);
+    return () => { alive = false; window.clearTimeout(id); };
+  }, [q]);
+  const norm = (x: string) => x.toLowerCase();
+  const onTeam = q.trim() ? team.filter((p) => norm(p.display).includes(norm(q)) || norm(p.name).includes(norm(q))) : team;
+  const teamNames = new Set(team.map((p) => p.name));
+  const others = (found ?? []).filter((p) => !teamNames.has(p.name));
+  const list = [...onTeam.slice(0, q.trim() ? 6 : 12), ...others.slice(0, 6)];
+  const pick = (p: Person | null) => { onPick(p); onClose(); };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, list.length - 1)); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+    if (e.key === 'Enter') { e.preventDefault(); if (list[hi]) pick(list[hi]); }
+  };
+  const row = (p: Person, i: number) => (
+    <li key={p.name} role="option" aria-selected={p.name === value?.name} className={i === hi ? 'hi' : ''} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(p); }}>
+      <span className="who">{initials(p.display)}</span>{p.display}{p.name === me ? <small> · me</small> : null}
+    </li>
+  );
+  return (
+    <div className="pop speaker-pop" ref={boxRef} role="listbox" aria-label="Who said this">
+      <p className="speaker-why">Who said this? Comments from the Gantt post to Jira under one account; pick the person whose words they are.</p>
+      <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={onKey} placeholder="Type a name… anyone at Hadrian" aria-label="Search people" />
+      {onTeam.length > 0 && <><div className="grp-label">Team</div><ul>{onTeam.slice(0, q.trim() ? 6 : 12).map((p, i) => row(p, i))}</ul></>}
+      {q.trim().length >= 2 && (
+        <>
+          <div className="grp-label">Everyone else at Hadrian</div>
+          <ul>
+            {found === null && <li className="empty">Searching Jira…</li>}
+            {found !== null && others.length === 0 && <li className="empty">No one else matches “{q.trim()}”</li>}
+            {others.slice(0, 6).map((p, i) => row(p, onTeam.slice(0, 6).length + i))}
+          </ul>
+        </>
+      )}
+      {q.trim().length < 2 && <p className="speaker-new">Someone new? Type two letters of their name to find anyone at Hadrian. Admins on the Gantt can add them here; they don't need to be on the team.</p>}
+      {value && <button type="button" className="unassign" onMouseDown={(e) => { e.preventDefault(); pick(null); }}>Back to the account that posted it</button>}
+    </div>
+  );
+}
+
 /** The ticket's Jira comment thread, live: reads from Jira, writes back to it. */
 function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n: number) => void; onRead?: (through: string) => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
@@ -1299,6 +1362,22 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = React.useRef<HTMLDivElement>(null);
+  const [team, setTeam] = useState<Person[]>([]);
+  const [me, setMe] = useState('');
+  const [picking, setPicking] = useState<string | null>(null); // comment id whose speaker is being chosen, or 'new'
+  const [as, setAs] = useState<Speaker | null>(null); // who the next comment is from, when not the posting account
+  useEffect(() => { fetchPeople().then(setTeam).catch(() => undefined); fetchMe().then(setMe).catch(() => undefined); }, []);
+  const choose = async (c: Comment, p: Person | null) => {
+    const prev = list;
+    // Show it at once; Jira's answer replaces it.
+    setList((l) => l && l.map((x) => (x.id === c.id ? (p ? { ...x, author: p.display, postedBy: x.postedBy ?? x.author, speaker: { name: p.name, display: p.display } } : { ...x, author: x.postedBy ?? x.author, postedBy: undefined, speaker: undefined }) : x)));
+    try {
+      const fresh = await setSpeaker(taskKey, c.id, p && { name: p.name, display: p.display });
+      setList((l) => l && l.map((x) => (x.id === c.id ? fresh : x)));
+      setError('');
+    } catch (err) { setList(prev); setError(`Couldn't change who said it: ${(err as Error).message}`); }
+  };
+
 
   useEffect(() => {
     let alive = true;
@@ -1320,7 +1399,7 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
     if (!text.trim() || busy) return;
     setBusy(true);
     try {
-      const c = await addComment(taskKey, text.trim());
+      const c = await addComment(taskKey, text.trim(), as);
       setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); onRead?.(newest(next)); return next; });
       setText('');
       setError('');
@@ -1343,9 +1422,19 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
       <ol className="thread">
         {list?.map((c) => (
           <li key={c.id}>
-            <div className="who" aria-hidden>{initials(c.author)}</div>
+            <button type="button" className={`who speaker${c.postedBy ? ' set' : ''}`} onClick={() => setPicking(picking === c.id ? null : c.id)}
+              title={c.postedBy ? `${c.author} · posted from ${c.postedBy}'s account. Click to change who said it.` : 'Click to change who said it'} aria-label={`Who said this: ${c.author}. Change`}>
+              {initials(c.author)}
+            </button>
             <div className="msg">
-              <div className="meta"><b>{c.author}</b> <span>{when(c.created)}{c.edited ? ' · edited' : ''}</span></div>
+              <div className="meta">
+                <button type="button" className="author" onClick={() => setPicking(picking === c.id ? null : c.id)} title="Click to change who said it">{c.author}<span className="caret" aria-hidden>▾</span></button>
+                <span>{when(c.created)}{c.edited ? ' · edited' : ''}</span>
+                {c.postedBy && <small className="posted-by">posted by {c.postedBy}</small>}
+              </div>
+              {picking === c.id && (
+                <SpeakerPicker value={c.speaker ?? null} team={team} me={me} onPick={(p) => void choose(c, p)} onClose={() => setPicking(null)} />
+              )}
               <div className="rich" dangerouslySetInnerHTML={{ __html: sanitize(c.html) }} />
             </div>
           </li>
@@ -1356,8 +1445,14 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
         <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={3} placeholder="Add a comment… it posts to Jira" disabled={busy} />
         {error && <p className="fix" role="alert">{error}</p>}
         <div className="actions">
-          <small>⌘↵ to post</small>
-          <button type="submit" className="primary" disabled={busy || !text.trim()}>{busy ? 'Posting…' : 'Comment'}</button>
+          <div className="as">
+            <button type="button" className="as-chip" onClick={() => setPicking(picking === 'new' ? null : 'new')} title="Whose words is this comment? Pick someone if it isn't yours">
+              From <b>{as ? as.display : 'me'}</b><span className="caret" aria-hidden>▾</span>
+            </button>
+            {picking === 'new' && <SpeakerPicker value={as} team={team} me={me} onPick={(p) => setAs(p && { name: p.name, display: p.display })} onClose={() => setPicking(null)} />}
+            <small>⌘↵ to post</small>
+          </div>
+          <button type="submit" className="primary" disabled={busy || !text.trim()}>{busy ? 'Posting…' : as ? `Comment as ${as.display.split(' ')[0]}` : 'Comment'}</button>
         </div>
       </form>
     </section>

@@ -102,10 +102,21 @@ export interface CreateResult {
   partial?: string[];
 }
 
+/** Who actually said a comment, when it isn't the Jira account that posted it. */
+export interface Speaker {
+  name: string; // Jira username
+  display: string;
+  setBy?: string;
+  setAt?: string;
+}
+
 export interface Comment {
   id: string;
-  author: string;
+  author: string; // who said it: the speaker when set, else the posting account
   email: string;
+  /** The Jira account that posted it, present only when the speaker is someone else. */
+  postedBy?: string;
+  speaker?: Speaker;
   html: string; // Jira's own rendering; sanitised before display
   text: string;
   created: string;

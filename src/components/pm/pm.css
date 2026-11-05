@@ -430,8 +430,32 @@
 /* > li: a comment's own bullets are <li>s too and must stay list items, not take the avatar grid (ENTAPPS-393). */
 .pm .thread > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
 .pm .thread .who { width: 28px; height: 28px; border-radius: 50%; background: var(--unk-soft); color: var(--ink-2); font-size: 11px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
-.pm .thread .meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 3px; }
+.pm .thread .meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 3px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
 .pm .thread .meta b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+/* Who said it: the name and its bubble open the speaker picker (ENTAPPS-316). */
+.pm .thread .who.speaker { border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+.pm .thread .who.speaker:hover, .thread .who.speaker:focus-visible { background: var(--accent-soft); color: var(--accent); outline: none; }
+.pm .thread .who.speaker.set { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pm .thread .meta .author { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.pm .thread .meta .author .caret { font-size: 9px; color: var(--ink-3); opacity: 0; }
+.pm .thread .meta .author:hover { color: var(--accent); } .pm .thread .meta .author:hover .caret { opacity: 1; }
+.pm .thread .meta .posted-by { font-size: 11.5px; color: var(--ink-3); }
+.pm .thread .msg { position: relative; min-width: 0; }
+.pm .pop.speaker-pop { position: absolute; z-index: 30; top: 20px; left: 0; width: 300px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .14); padding: 10px; display: grid; gap: 6px; }
+.pm .speaker-pop .speaker-why { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.pm .speaker-pop .speaker-new { margin: 2px 0 0; font-size: 12px; color: var(--ink-2); background: var(--accent-soft); border-radius: 6px; padding: 7px 9px; line-height: 1.4; }
+.pm .speaker-pop input { font: inherit; font-size: var(--fs-sm); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; width: 100%; }
+.pm .speaker-pop input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.pm .speaker-pop .grp-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-top: 2px; }
+.pm .speaker-pop ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+.pm .speaker-pop li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: var(--fs-sm); color: var(--ink); cursor: pointer; }
+.pm .speaker-pop li .who { width: 22px; height: 22px; font-size: 10px; flex: none; }
+.pm .speaker-pop li.hi { background: var(--accent-soft); }
+.pm .speaker-pop li[aria-selected="true"] { font-weight: 600; }
+.pm .speaker-pop li small { color: var(--ink-3); }
+.pm .speaker-pop li.empty { color: var(--ink-3); cursor: default; }
+.pm .speaker-pop .unassign { font: inherit; font-size: 12.5px; color: var(--ink-2); background: none; border: 0; border-top: 1px solid var(--rule-soft); padding: 8px 4px 2px; text-align: left; cursor: pointer; }
+.pm .speaker-pop .unassign:hover { color: var(--accent); }
 .pm .rich { font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
 .pm .rich p { margin: 0 0 6px; } .pm .rich p:last-child { margin-bottom: 0; }
 .pm .rich a { color: var(--accent); }
@@ -446,6 +470,12 @@
 .pm .reply textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .pm .reply .actions { display: flex; justify-content: space-between; align-items: center; }
 .pm .reply .actions small { color: var(--ink-3); font-size: 12px; }
+.pm .reply .as { position: relative; display: flex; align-items: center; gap: 10px; }
+.pm .reply .as .as-chip { font: inherit; font-size: 12.5px; color: var(--ink-2); background: var(--paper); border: 1px solid var(--rule); border-radius: 999px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.pm .reply .as .as-chip b { color: var(--ink); font-weight: 600; }
+.pm .reply .as .as-chip .caret { font-size: 9px; color: var(--ink-3); }
+.pm .reply .as .as-chip:hover { border-color: var(--accent); }
+.pm .reply .as .pop.speaker-pop { top: auto; bottom: calc(100% + 6px); }
 .pm .reply .primary { font: inherit; font-size: var(--fs-sm); font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
 .pm .reply .primary:disabled { opacity: .5; cursor: default; }
 

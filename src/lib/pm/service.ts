@@ -7,7 +7,7 @@ import { Client, JiraError, Unauthorized, customString, trackerJira, type Attach
 import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, milestoneDate, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
 import { sourceOf, type SourceId } from "./sources.ts";
 import { DEPARTMENTS, deptIdOf, deptOf, foundDept, tagOf, type Department } from "../departments.ts";
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task } from "./types.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task, Speaker } from "./types.ts";
 
 /**
  * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
@@ -529,13 +529,44 @@ export class Service {
     return (await this.jira.comments(key)).map(fromComment);
   }
 
-  async addComment(key: string, body: string): Promise<Comment> {
+  async addComment(key: string, body: string, as?: Speaker | null, by = ""): Promise<Comment> {
     body = (body ?? "").trim();
     if (!body || body.length > MAX_COMMENT) throw new Refused("comment", "write something (30,000 characters max)");
     if (!(await this.onBoard(key))) throw new Refused("comment");
-    const c = fromComment(await this.jira.addComment(key, body));
+    const raw = await this.jira.addComment(key, body);
     this.invalidate(); // the next board load counts the new comment
-    return c;
+    if (as?.name?.trim()) {
+      // The comment is posted; a failed speaker leaves it under the posting account, which the UI can fix.
+      try { return await this.setSpeaker(key, raw.id, { ...as, setBy: by }); } catch { /* fall through */ }
+    }
+    return fromComment(raw);
+  }
+
+  /** Records who said a comment on a board ticket; an empty name clears it. Stored as a Jira
+   *  comment property beside the comment, never in its text. */
+  async setSpeaker(key: string, commentId: string, sp: Speaker): Promise<Comment> {
+    const name = (sp.name ?? "").trim(), display = (sp.display ?? "").trim();
+    if (name && (!display || display.length > 120 || name.length > 200)) throw new Refused("comment", "pick a person");
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    const found = (await this.jira.comments(key)).find((c) => c.id === commentId);
+    if (!found) throw new Refused("comment"); // not a comment on this ticket
+    if (!name) {
+      await this.jira.deleteCommentProperty(commentId, SPEAKER_PROPERTY);
+      found.properties = [];
+    } else {
+      const value: Speaker = { name, display, setBy: sp.setBy ?? "", setAt: new Date(this.now()).toISOString() };
+      await this.jira.setCommentProperty(commentId, SPEAKER_PROPERTY, value);
+      found.properties = [{ key: SPEAKER_PROPERTY, value }];
+    }
+    return fromComment(found);
+  }
+
+  /** Anyone active in Jira by name, for a speaker who isn't on the team. Two letters at least. */
+  async findPeople(q: string): Promise<Person[]> {
+    q = (q ?? "").trim();
+    if (q.length < 2) return [];
+    const users = await this.jira.searchUsers(q, 10);
+    return users.filter((u) => u.name && !u.name.startsWith("svc_") && !u.name.startsWith("ga_")).map((u) => ({ name: u.name, display: u.displayName }));
   }
 
   // ── sub-tasks and files ───────────────────────────────────────────────────
@@ -681,13 +712,22 @@ const htmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 // viewer's read mark, and unread counts compare against the exact comment time.
 const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString(); };
 
+/** The comment property naming who actually said a comment (every one posts under the token's account). */
+export const SPEAKER_PROPERTY = "litt.speaker";
+
 function fromComment(c: JiraComment): Comment {
   const created = rfc3339(c.created), updated = rfc3339(c.updated);
-  return {
+  const out: Comment = {
     id: c.id, author: c.author?.displayName ?? "", email: c.author?.emailAddress ?? "",
     html: c.renderedBody || `<p>${htmlEscape(c.body ?? "")}</p>`, text: c.body ?? "",
     created, updated, edited: Date.parse(updated) > Date.parse(created) + 60_000,
   };
+  const sp = c.properties?.find((p) => p.key === SPEAKER_PROPERTY)?.value as Speaker | undefined;
+  if (sp?.display) {
+    out.speaker = sp;
+    if (sp.name !== c.author?.name) { out.postedBy = c.author?.displayName ?? ""; out.author = sp.display; out.email = sp.name; }
+  }
+  return out;
 }
 
 function fileOf(a: Attachment): FileRec {

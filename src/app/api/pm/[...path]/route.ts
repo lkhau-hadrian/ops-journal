@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Unauthorized } from "@/lib/pm/jira";
 import { Refused, departmentsOnBoard, service, type Service } from "@/lib/pm/service";
 import { isSourceId } from "@/lib/pm/sources";
+import type { Speaker } from "@/lib/pm/types";
 import { forViewer, markRead, readMarks } from "@/lib/pm/reads";
 export const dynamic = "force-dynamic";
 
@@ -57,6 +58,10 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   }
   if (m === "GET" && a === "me" && parts.length === 1) {
     try { return json(200, { email: await me(svc) }); } catch { return fail(502, "Jira didn't say who you are"); }
+  }
+  // GET /people/search?q=: anyone in Jira, for a speaker who isn't on the team list yet.
+  if (m === "GET" && a === "people" && key === "search" && parts.length === 2) {
+    try { return json(200, { people: await svc.findPeople(new URL(req.url).searchParams.get("q") ?? "") }); } catch { return fail(502, "Jira didn't return people"); }
   }
   if (m === "GET" && a === "people" && parts.length === 1) {
     try { return json(200, { people: await svc.people() }, { "Cache-Control": "private, max-age=300" }); } catch { return fail(502, "Jira didn't return the people list"); }
@@ -258,6 +263,20 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         return fail(502, "couldn't save the read mark");
       }
     }
+    // PUT /tasks/{key}/comments/{id}/speaker { name, display }: who said it ("" clears it).
+    if (m === "PUT" && b === "comments" && id && parts.length === 5 && parts[4] === "speaker") {
+      const r = await body<Speaker>(req);
+      if (r instanceof Response) return r;
+      try {
+        const c = await svc.setSpeaker(key, id, { ...r, setBy: await me(svc).catch(() => "") });
+        log("comment speaker set", { key, id, speaker: r.name });
+        return json(200, c);
+      } catch (e) {
+        if (e instanceof Refused) return e.message ? fail(400, e.message) : fail(404, "not a comment on a ticket on the tracker");
+        log("comment speaker failed", { key, id, err: String(e) });
+        return fail(502, "Jira didn't save who said it");
+      }
+    }
     // GET|POST /tasks/{key}/comments
     if (b === "comments" && parts.length === 3) {
       if (m === "GET") {
@@ -268,10 +287,10 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         }
       }
       if (m === "POST") {
-        const r = await body<{ body: string }>(req);
+        const r = await body<{ body: string; as?: Speaker }>(req);
         if (r instanceof Response) return r;
         try {
-          const c = await svc.addComment(key, r.body);
+          const c = await svc.addComment(key, r.body, r.as, await me(svc).catch(() => ""));
           log("comment added", { key, id: c.id });
           return json(201, c);
         } catch (e) {
