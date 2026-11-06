@@ -570,7 +570,9 @@ export class Service {
     if (!(await this.onBoard(key))) throw new Refused("comment");
     const found = (await this.jira.comments(key)).find((c) => c.id === commentId);
     if (!found) throw new Refused("comment"); // not a comment on this ticket
-    const next = toggleReaction(reactionsOf(found.properties), emoji, { name, display: (who.display ?? "").trim() || name });
+    // A label on hover only, so an oversized one is cut (120 characters, as for a speaker), not refused.
+    const display = [...(who.display ?? "").trim()].slice(0, 120).join("").trim() || name;
+    const next = toggleReaction(reactionsOf(found.properties), emoji, { name, display });
     if (next.length) await this.jira.setCommentProperty(commentId, REACTIONS_PROPERTY, next);
     else await this.jira.deleteCommentProperty(commentId, REACTIONS_PROPERTY);
     found.properties = withProperty(found.properties, REACTIONS_PROPERTY, next);
