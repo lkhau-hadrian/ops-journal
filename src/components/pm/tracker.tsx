@@ -435,10 +435,18 @@ function Unread({ n }: { n: number }) {
 /** A milestone: a dated sub-task, drawn as a diamond on its parent's row at its day.
  *  Green when done, red when the day has passed and it isn't, neutral otherwise.
  *  Clicking it opens the ticket, where the date can be changed. */
+/** Where a milestone sits on the track, as a fraction of the window: the middle of its day.
+ *  null when its day is outside the window. Shared by the diamond and the bar label. */
+function milestoneX(date: string, range: Range): number | null {
+  const d = parseDay(date);
+  if (d < range.from || d >= range.to) return null;
+  return (d + 43_200_000 - range.from) / (range.to - range.from);
+}
+
 function MilestoneMark({ m, range, today, onOpen }: { m: Milestone; range: Range; today: number; onOpen: () => void }) {
   const d = parseDay(m.date);
-  if (d < range.from || d >= range.to) return null;
-  const left = (d + 43_200_000 - range.from) / (range.to - range.from); // the middle of the day
+  const left = milestoneX(m.date, range);
+  if (left === null) return null;
   const state = m.statusCategory === 'done' ? 'done' : d < today ? 'late' : 'todo';
   const says = state === 'done' ? ' · done' : state === 'late' ? ' · past due' : '';
   return (
@@ -814,7 +822,13 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
   // One rule for finished work: the green bar says done, and the date is on hover. Text inside
   // some done bars and beside others (by bar width) read as noise.
   const doneBar = !!actual?.done && !plan;
-  const inside = !plan && actual && !doneBar && dayPx(actual.span) >= (day ? 6 : 21);
+  // A milestone diamond drawn on the bar would sit on its words, so the label leaves the bar for
+  // the caption beside it, and the hover carries it too (ENTAPPS-503).
+  const onBar = (sp: { left: number; width: number }) => (task.milestones ?? []).some((m) => {
+    const x = milestoneX(m.date, range);
+    return x !== null && x >= sp.left && x <= sp.left + sp.width;
+  });
+  const inside = !plan && actual && !doneBar && dayPx(actual.span) >= (day ? 6 : 21) && !onBar(actual.span);
 
   return (
     <>
@@ -843,7 +857,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
         {actual && (
           <button className={['actual', actual.done ? 'done' : 'inprog', late && 'late', plan && 'under', actual.open && 'arrow', actual.span.clipLeft && 'clip-l', done && 'reopenable', stretchSpan && 'stretching'].filter(Boolean).join(' ')}
             style={at(actual.span)} data-key={task.key} onClick={() => onSelect(task)}
-            title={done ? `${label} · pull the right end past today to reopen` : undefined}
+            title={done ? `${label} · pull the right end past today to reopen` : label}
             aria-label={`${task.key}: worked ${fmtDay(parseDay(task.actualStart))} to ${actual.done ? fmtDay(parseDay(task.actualEnd)) : 'today'}${done ? '. Pull the right end past today to reopen.' : ''}`}>
             {inside ? label : ''}
             {done && <span className="h r" onPointerDown={reopenBegin} onPointerMove={reopenMove} onPointerUp={reopenEnd}

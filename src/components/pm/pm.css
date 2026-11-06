@@ -231,7 +231,9 @@
 /* the bar */
 .pm .g .actual { position: absolute; top: 50%; transform: translateY(-50%); height: 26px; border: 0; padding: 0 10px; border-radius: 6px; cursor: pointer; z-index: 2; min-width: 16px; color: #fff; font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; display: flex; align-items: center; }
 .pm .g .actual.inprog { background: var(--bar); box-shadow: inset -2px 0 var(--bar-edge); }
-.pm .g .actual.done { background: var(--ok); }
+/* A finished bar has its own edge, darker than its fill and ringed in the sheet colour, so it
+   stands apart from in-progress and to-do bars and from the grid behind it (ENTAPPS-503). */
+.pm .g .actual.done { background: var(--ok); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ok) 62%, #000), 0 0 0 1.5px var(--sheet), 0 0 0 3px color-mix(in srgb, var(--ok) 45%, transparent); }
 /* with a plan bar on the row, the plan takes the drag; the fill is paint only */
 .pm .g .actual.under { pointer-events: none; z-index: 2; }
 .pm .g .actual.inprog.late { background: var(--block); box-shadow: inset -2px 0 color-mix(in srgb, var(--block) 70%, #000); }
