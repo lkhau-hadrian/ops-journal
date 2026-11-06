@@ -8,10 +8,10 @@
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, searchPeople, setSpeaker, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { addChild, addComment, react, searchPeople, setSpeaker, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
 import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
 import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
-import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme, Speaker } from '@/lib/pm/types';
+import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme, Speaker, Reaction } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
 import './pm.css';
@@ -1356,6 +1356,65 @@ function SpeakerPicker({ value, team, me, onPick, onClose }: { value: Speaker | 
   );
 }
 
+/** The reactions on offer, in picker order, each with the word a screen reader and a hover say. */
+const EMOJI: { emoji: string; label: string }[] = [
+  { emoji: '👍', label: 'Like' }, { emoji: '👀', label: 'Looking' }, { emoji: '✅', label: 'Done' }, { emoji: '🎉', label: 'Celebrate' },
+  { emoji: '❤️', label: 'Love' }, { emoji: '🙏', label: 'Thanks' }, { emoji: '😂', label: 'Funny' }, { emoji: '🤔', label: 'Thinking' },
+  { emoji: '👏', label: 'Nice work' }, { emoji: '🔥', label: 'Great' }, { emoji: '⚠️', label: 'Heads up' }, { emoji: '❓', label: 'Question' },
+];
+const emojiLabel = (e: string) => EMOJI.find((x) => x.emoji === e)?.label ?? e;
+
+/** Who reacted, for the hover: "Lannon Khau and Christoph Bathon reacted with Like". */
+function reactedBy(r: Reaction, me: string): string {
+  const names = r.by.map((b) => (b.name === me ? 'You' : b.display));
+  const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${list} reacted with ${emojiLabel(r.emoji)}`;
+}
+
+/**
+ * Emoji reactions under a comment, like Slack's: a chip per emoji with how many
+ * chose it, highlighted when one of them is you; click a chip to add or take back
+ * yours. The smiley opens the full set. Saved on the Jira comment, so everyone sees them.
+ */
+function Reactions({ c, me, meDisplay, onReact }: { c: Comment; me: string; meDisplay: string; onReact: (emoji: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setOpen(false); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey, true); };
+  }, [open]);
+  const mine = (r: Reaction) => r.by.some((b) => b.name === me);
+  const list = c.reactions ?? [];
+  return (
+    <div className={`reactions${list.length ? ' has' : ''}`} ref={boxRef}>
+      {list.map((r) => (
+        <button key={r.emoji} type="button" className={`reaction${mine(r) ? ' mine' : ''}`} onClick={() => onReact(r.emoji)}
+          title={reactedBy(r, me)} aria-label={`${emojiLabel(r.emoji)}, ${r.by.length}. ${reactedBy(r, me)}. ${mine(r) ? 'Click to remove yours' : 'Click to add yours'}`} aria-pressed={mine(r)}>
+          <span className="e" aria-hidden>{r.emoji}</span><span className="n">{r.by.length}</span>
+        </button>
+      ))}
+      <button type="button" className="react-add" onClick={() => setOpen((o) => !o)} title="Add a reaction" aria-label="Add a reaction" aria-expanded={open}>
+        <span aria-hidden>☺</span><span className="plus" aria-hidden>+</span>
+      </button>
+      {open && (
+        <div className="react-pop" role="menu" aria-label={`React as ${meDisplay || 'you'}`}>
+          {EMOJI.map((o) => {
+            const on = list.some((r) => r.emoji === o.emoji && mine(r));
+            return (
+              <button key={o.emoji} type="button" role="menuitemcheckbox" aria-checked={on} className={on ? 'on' : ''} title={o.label} aria-label={o.label}
+                onClick={() => { onReact(o.emoji); setOpen(false); }}>{o.emoji}</button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The ticket's Jira comment thread, live: reads from Jira, writes back to it. */
 function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n: number) => void; onRead?: (through: string) => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
@@ -1368,6 +1427,24 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
   const [picking, setPicking] = useState<string | null>(null); // comment id whose speaker is being chosen, or 'new'
   const [as, setAs] = useState<Speaker | null>(null); // who the next comment is from, when not the posting account
   useEffect(() => { fetchPeople().then(setTeam).catch(() => undefined); fetchMe().then(setMe).catch(() => undefined); }, []);
+  const meDisplay = team.find((p) => p.name === me)?.display ?? me;
+  const toggleReaction = async (c: Comment, emoji: string) => {
+    const prev = list;
+    // Show it at once; Jira's answer replaces it.
+    setList((l) => l && l.map((x) => {
+      if (x.id !== c.id) return x;
+      const rs = (x.reactions ?? []).map((r) => ({ ...r, by: [...r.by] }));
+      const r = rs.find((y) => y.emoji === emoji);
+      if (!r) rs.push({ emoji, by: [{ name: me, display: meDisplay }] });
+      else if (r.by.some((b) => b.name === me)) r.by = r.by.filter((b) => b.name !== me);
+      else r.by.push({ name: me, display: meDisplay });
+      return { ...x, reactions: rs.filter((y) => y.by.length).sort((a, b) => EMOJI.findIndex((e) => e.emoji === a.emoji) - EMOJI.findIndex((e) => e.emoji === b.emoji)) };
+    }));
+    try {
+      const fresh = await react(taskKey, c.id, emoji);
+      setList((l) => l && l.map((x) => (x.id === c.id ? fresh : x)));
+    } catch (err) { setList(prev); setError(`Couldn't save the reaction: ${(err as Error).message}`); }
+  };
   const choose = async (c: Comment, p: Person | null) => {
     const prev = list;
     // Show it at once; Jira's answer replaces it.
@@ -1438,6 +1515,7 @@ function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n:
                 <SpeakerPicker value={c.speaker ?? null} team={team} me={me} onPick={(p) => void choose(c, p)} onClose={() => setPicking(null)} />
               )}
               <div className="rich" dangerouslySetInnerHTML={{ __html: sanitize(c.html) }} />
+              <Reactions c={c} me={me} meDisplay={meDisplay} onReact={(e) => void toggleReaction(c, e)} />
             </div>
           </li>
         ))}

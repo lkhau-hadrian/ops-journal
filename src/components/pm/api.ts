@@ -204,3 +204,16 @@ export async function searchPeople(q: string): Promise<Person[]> {
   if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
   return body.people ?? [];
 }
+
+/** Toggle my emoji on a comment: on if I hadn't chosen it, off if I had. Returns the comment as saved. */
+export async function react(key: string, commentId: string, emoji: string): Promise<Comment> {
+  const res = await fetch(`${BASE}/tasks/${encodeURIComponent(key)}/comments/${encodeURIComponent(commentId)}/reactions`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ emoji }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body;
+}

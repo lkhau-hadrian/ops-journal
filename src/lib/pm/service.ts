@@ -7,7 +7,8 @@ import { Client, JiraError, Unauthorized, customString, trackerJira, type Attach
 import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, milestoneDate, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
 import { sourceOf, type SourceId } from "./sources.ts";
 import { DEPARTMENTS, deptIdOf, deptOf, foundDept, tagOf, type Department } from "../departments.ts";
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task, Speaker } from "./types.ts";
+import { viewerOf } from "./reads.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task, Speaker, Reaction } from "./types.ts";
 
 /**
  * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
@@ -552,12 +553,27 @@ export class Service {
     if (!found) throw new Refused("comment"); // not a comment on this ticket
     if (!name) {
       await this.jira.deleteCommentProperty(commentId, SPEAKER_PROPERTY);
-      found.properties = [];
+      found.properties = withProperty(found.properties, SPEAKER_PROPERTY, null);
     } else {
       const value: Speaker = { name, display, setBy: sp.setBy ?? "", setAt: new Date(this.now()).toISOString() };
       await this.jira.setCommentProperty(commentId, SPEAKER_PROPERTY, value);
-      found.properties = [{ key: SPEAKER_PROPERTY, value }];
+      found.properties = withProperty(found.properties, SPEAKER_PROPERTY, value);
     }
+    return fromComment(found);
+  }
+
+  /** Toggles who's emoji on a comment on a board ticket. Saved on the Jira comment, so everyone sees it. */
+  async react(key: string, commentId: string, emoji: string, who: { name: string; display: string }): Promise<Comment> {
+    if (emojiRank(emoji) >= EMOJI.length) throw new Refused("comment", "not one of the reactions on offer");
+    const name = (who.name ?? "").trim();
+    if (!viewerOf(name)) throw new Refused("comment", "no one to react as");
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    const found = (await this.jira.comments(key)).find((c) => c.id === commentId);
+    if (!found) throw new Refused("comment"); // not a comment on this ticket
+    const next = toggleReaction(reactionsOf(found.properties), emoji, { name, display: (who.display ?? "").trim() || name });
+    if (next.length) await this.jira.setCommentProperty(commentId, REACTIONS_PROPERTY, next);
+    else await this.jira.deleteCommentProperty(commentId, REACTIONS_PROPERTY);
+    found.properties = withProperty(found.properties, REACTIONS_PROPERTY, next);
     return fromComment(found);
   }
 
@@ -714,6 +730,41 @@ const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{
 
 /** The comment property naming who actually said a comment (every one posts under the token's account). */
 export const SPEAKER_PROPERTY = "litt.speaker";
+/** The comment property holding emoji reactions, beside the speaker and never in the text. */
+export const REACTIONS_PROPERTY = "litt.reactions";
+/** The reactions on offer, in picker order (the same twelve LITT offers). */
+export const EMOJI: { emoji: string; label: string }[] = [
+  { emoji: "👍", label: "Like" }, { emoji: "👀", label: "Looking" }, { emoji: "✅", label: "Done" }, { emoji: "🎉", label: "Celebrate" },
+  { emoji: "❤️", label: "Love" }, { emoji: "🙏", label: "Thanks" }, { emoji: "😂", label: "Funny" }, { emoji: "🤔", label: "Thinking" },
+  { emoji: "👏", label: "Nice work" }, { emoji: "🔥", label: "Great" }, { emoji: "⚠️", label: "Heads up" }, { emoji: "❓", label: "Question" },
+];
+const emojiRank = (e: string) => { const i = EMOJI.findIndex((x) => x.emoji === e); return i < 0 ? EMOJI.length : i; };
+
+/** The stored reactions, in picker order; unknown emoji and empty ones dropped. */
+function reactionsOf(props: { key: string; value: unknown }[] | undefined): Reaction[] {
+  const raw = props?.find((p) => p.key === REACTIONS_PROPERTY)?.value;
+  if (!Array.isArray(raw)) return [];
+  return (raw as Reaction[]).filter((r) => r && emojiRank(r.emoji) < EMOJI.length && Array.isArray(r.by) && r.by.length)
+    .sort((a, b) => emojiRank(a.emoji) - emojiRank(b.emoji));
+}
+
+/** Adds who to an emoji's reactors, or takes them off if they had it. */
+function toggleReaction(rs: Reaction[], emoji: string, who: { name: string; display: string }): Reaction[] {
+  const key = viewerOf(who.name);
+  const out = rs.map((r) => ({ ...r, by: [...r.by] }));
+  const r = out.find((x) => x.emoji === emoji);
+  if (!r) out.push({ emoji, by: [who] });
+  else if (r.by.some((b) => viewerOf(b.name) === key)) r.by = r.by.filter((b) => viewerOf(b.name) !== key);
+  else r.by.push(who);
+  return out.filter((x) => x.by.length).sort((a, b) => emojiRank(a.emoji) - emojiRank(b.emoji));
+}
+
+/** One property replaced (or removed, with an empty value), the others kept. */
+function withProperty(props: { key: string; value: unknown }[] | undefined, key: string, value: unknown) {
+  const kept = (props ?? []).filter((p) => p.key !== key);
+  const empty = value == null || (Array.isArray(value) && value.length === 0);
+  return empty ? kept : [...kept, { key, value }];
+}
 
 function fromComment(c: JiraComment): Comment {
   const created = rfc3339(c.created), updated = rfc3339(c.updated);
@@ -721,6 +772,7 @@ function fromComment(c: JiraComment): Comment {
     id: c.id, author: c.author?.displayName ?? "", email: c.author?.emailAddress ?? "",
     html: c.renderedBody || `<p>${htmlEscape(c.body ?? "")}</p>`, text: c.body ?? "",
     created, updated, edited: Date.parse(updated) > Date.parse(created) + 60_000,
+    reactions: reactionsOf(c.properties),
   };
   const sp = c.properties?.find((p) => p.key === SPEAKER_PROPERTY)?.value as Speaker | undefined;
   if (sp?.display) {

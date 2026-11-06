@@ -456,6 +456,22 @@
 .pm .speaker-pop li.empty { color: var(--ink-3); cursor: default; }
 .pm .speaker-pop .unassign { font: inherit; font-size: 12.5px; color: var(--ink-2); background: none; border: 0; border-top: 1px solid var(--rule-soft); padding: 8px 4px 2px; text-align: left; cursor: pointer; }
 .pm .speaker-pop .unassign:hover { color: var(--accent); }
+/* Emoji reactions under a comment: a chip per emoji with its count, blue when one is yours.
+   The add button stays quiet until the comment is hovered, unless the comment has none yet
+   and is focused, so a thread with no reactions looks as it did. */
+.pm .reactions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.pm .reactions .reaction { font: inherit; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; }
+.pm .reactions .reaction .e { font-size: 14px; line-height: 1; }
+.pm .reactions .reaction:hover { border-color: var(--ink-3); }
+.pm .reactions .reaction.mine { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pm .reactions .react-add { font: inherit; display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 7px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--ink-3); font-size: 14px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.pm .reactions .react-add .plus { font-size: 11px; font-weight: 700; margin-top: -6px; }
+.pm .reactions.has .react-add, .pm .thread > li:hover .react-add, .pm .reactions .react-add:focus-visible, .pm .reactions .react-add[aria-expanded="true"] { opacity: 1; }
+.pm .reactions .react-add:hover, .pm .reactions .react-add[aria-expanded="true"] { border-color: var(--rule); background: var(--paper); color: var(--ink); }
+.pm .react-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; display: grid; grid-template-columns: repeat(6, 36px); gap: 2px; padding: 6px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .14); }
+.pm .react-pop button { font: inherit; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; font-size: 20px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.pm .react-pop button:hover, .pm .react-pop button:focus-visible { background: var(--paper); outline: none; transform: scale(1.12); }
+.pm .react-pop button.on { background: var(--accent-soft); }
 .pm .rich { font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
 .pm .rich p { margin: 0 0 6px; } .pm .rich p:last-child { margin-bottom: 0; }
 .pm .rich a { color: var(--accent); }

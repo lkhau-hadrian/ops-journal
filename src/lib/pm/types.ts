@@ -110,8 +110,16 @@ export interface Speaker {
   setAt?: string;
 }
 
+/** One emoji on a comment and everyone who chose it. */
+export interface Reaction {
+  emoji: string;
+  by: { name: string; display: string }[];
+}
+
 export interface Comment {
   id: string;
+  /** Emoji people chose on it, in the picker's order; empty when none. */
+  reactions: Reaction[];
   author: string; // who said it: the speaker when set, else the posting account
   email: string;
   /** The Jira account that posted it, present only when the speaker is someone else. */

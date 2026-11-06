@@ -277,6 +277,20 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         return fail(502, "Jira didn't save who said it");
       }
     }
+    // POST /tasks/{key}/comments/{id}/reactions { emoji }: toggles mine (the token's owner) on it.
+    if (m === "POST" && b === "comments" && id && parts.length === 5 && parts[4] === "reactions") {
+      const r = await body<{ emoji: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const who = await me(svc);
+        const display = (await svc.people().catch(() => [])).find((p) => p.name === who)?.display ?? who;
+        return json(200, await svc.react(key, id, r.emoji, { name: who, display }));
+      } catch (e) {
+        if (e instanceof Refused) return e.message ? fail(400, e.message) : fail(404, "not a comment on a ticket on the tracker");
+        log("comment reaction failed", { key, id, err: String(e) });
+        return fail(502, "Jira didn't save the reaction");
+      }
+    }
     // GET|POST /tasks/{key}/comments
     if (b === "comments" && parts.length === 3) {
       if (m === "GET") {
