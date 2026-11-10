@@ -154,8 +154,13 @@ export function createTicket(input: {
   logEvent({ ts: t.created_at, type: "ticket.create", ticket_id: t.id, data: { title: t.title } });
   return t;
 }
+/** Every live session on a ticket: one per window or conversation, as many as are open. */
+export function runningSegments(t: Ticket) {
+  return t.segments.filter((s) => s.ended_at === null);
+}
+/** The most recently started live session, for callers that show one (the badge, focus). */
 export function runningSegment(t: Ticket) {
-  return t.segments.find((s) => s.ended_at === null) ?? null;
+  return runningSegments(t).sort((a, b) => b.started_at.localeCompare(a.started_at))[0] ?? null;
 }
 export function runningTickets(): Ticket[] {
   return listTickets().filter((t) => runningSegment(t));

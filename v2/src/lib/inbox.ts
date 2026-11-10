@@ -1,0 +1,112 @@
+// The CTO's inbox: everything that needs Lannon, as one short queue with the action on each
+// line. Four sources, already on disk, read together and ranked:
+//   - an agent asking him something (crew: state needs-you, with its question)
+//   - approved work waiting for his merge call (crew: state approved)
+//   - a seat that ended its turn on a question for him (its transcript; agents-live's ask)
+//   - a seat that can't go on by itself (agents-live's stuck)
+//   - a report's "needs Lannon" lines, from managers up (the chain's reports)
+// Idle agents don't appear: the inbox is decisions, not a list of who's running.
+// Server only.
+import { liveAgents } from "@/lib/agents-live";
+import { listReports, readReport } from "@/lib/chain";
+import { readCrew, type Worker } from "@/lib/crew";
+import { OPS_HOME } from "@/lib/store";
+import fs from "node:fs";
+import path from "node:path";
+
+export type Action =
+  | { do: "merge"; label: string; agent: string }            // open the PR for approved work
+  | { do: "merge-local"; label: string; agent: string }
+  | { do: "tell"; label: string; agent: string }             // answer the agent in words
+  | { do: "talk"; label: string; ticketId: string; segmentId: string } // open its chat
+  | { do: "resume"; label: string; ticketId: string; segmentId: string } // reopen a closed window
+  | { do: "report"; label: string; url: string }
+  | { do: "jira"; label: string; url: string };
+
+export type Item = {
+  id: string;
+  rank: number; // lower first
+  kind: "question" | "approve" | "stuck" | "decision";
+  who: string; // "Agent 1", "ENTAPPS-197 manager", "VP"
+  seat: string; // the flow map's seat id, to light it up
+  key: string | null; // the Jira ticket
+  ticket: string | null; // the ticket's plain title, so a line never relies on a number
+  subtask: string | null;
+  dept: string | null;
+  title: string; // one plain line: what they need
+  detail: string; // the question or the report line, in their words
+  since: string; // ISO: when it started waiting
+  actions: Action[];
+  group?: string; // lines from one report share a group; the panel shows the report's headline once
+};
+
+const DEPTS: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+
+/** Department of a ticket, from the manager report's children or the Gantt boards' dept map. */
+export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null): Item[] {
+  // A sub-task in a sentence: its title, with the key in brackets.
+  const sub = (key: string) => { const t = subTitleOf(key); return t ? `${t.length > 70 ? `${t.slice(0, 68)}…` : t} (${key})` : key; };
+  const items: Item[] = [];
+  const agents = liveAgents(at);
+  const agentOf = (key: string, w: Worker) => agents.find((a) => a.parent === key && a.name === w.name && a.scope === w.subtask);
+
+  // 1 + 2: the crews.
+  const dir = path.join(OPS_HOME, "crew");
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith(".json")) : []) {
+    const c = readCrew(f.slice(0, -5));
+    for (const w of c.workers) {
+      const a = agentOf(c.key, w);
+      const dept = deptOf(c.key);
+      const base = { seat: `agent:${w.id}`, key: c.key, ticket: titleOf(c.key), subtask: w.subtask, dept, who: w.name };
+      const talk: Action[] = a ? [{ do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }] : [];
+      if (w.state === "needs-you") {
+        // A question the agent asked days ago and has since moved past (its window is live
+        // and it last spoke after asking) is stale; say so instead of showing it as new.
+        const stale = at - Date.parse(w.updated) > 86_400_000;
+        items.push({ ...base, id: `q:${w.id}`, rank: stale ? 25 : 10, kind: "question", title: stale ? `${w.name} asked about ${sub(w.subtask)} ${Math.round((at - Date.parse(w.updated)) / 86_400_000)} days ago and is still marked as waiting` : `${w.name} has a question on ${sub(w.subtask)}`, detail: w.question ?? a?.ask ?? "", since: w.updated,
+          actions: [{ do: "tell", label: "Answer", agent: w.id }, ...talk, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : [])] });
+      } else if (w.state === "approved" && w.role === "worker") {
+        items.push({ ...base, id: `m:${w.id}`, rank: 20, kind: "approve", title: `Approved and ready to go in: ${sub(w.subtask)}`, detail: w.verdict?.why ?? w.summary ?? "", since: w.updated,
+          actions: [{ do: "merge", label: "Open a pull request", agent: w.id }, { do: "merge-local", label: "Merge locally", agent: w.id }, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : []), ...talk] });
+      }
+    }
+  }
+
+  // 3 + 4: live seats that ended on a question, or are stuck.
+  for (const a of agents) {
+    if (!a.live) continue;
+    const seat = a.kind === "vp" ? "vp" : a.kind === "director" ? `dir:${a.scope}` : a.kind === "manager" ? `mgr:${a.scope}` : null;
+    if (!seat) continue; // agents' questions come through the crew above
+    const key = a.kind === "manager" ? a.scope : null;
+    const who = a.name;
+    const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : null;
+    const ticket = key ? titleOf(key) : null;
+    if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.lastSaid, since: a.lastAt ?? a.started,
+      actions: [{ do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
+    else if (a.ask && !(a.kind === "vp" && /^(status|needs you|i filed)/i.test(a.ask))) items.push({ id: `a:${a.id}`, rank: 15, kind: "question", who, seat, key, ticket, subtask: null, dept, title: `${who} is asking you`, detail: a.ask, since: a.lastAt ?? a.started,
+      actions: [{ do: "talk", label: "Answer in its chat", ticketId: a.ticketId, segmentId: a.id }] });
+  }
+
+  // 5: "needs Lannon" from the reports, manager level (the directors' and VP's lines repeat them).
+  for (const r of listReports("manager")) {
+    if (r.health === "done" || !r.needsLannon.length) continue;
+    if (at - Date.parse(r.at) > 3 * 86_400_000) continue; // a report older than three days is history, not a decision
+    const dept = deptOf(r.scope);
+    const seat = `mgr:${r.scope}`;
+    const mgr = agents.find((a) => a.kind === "manager" && a.scope === r.scope);
+    r.needsLannon.slice(0, 2).forEach((line, i) => items.push({ id: `r:${r.scope}:${i}`, rank: 30, kind: "decision", who: "Manager", seat, key: r.scope, ticket: titleOf(r.scope), subtask: null, dept, title: line.replace(/\s+/g, " ").slice(0, 160), detail: i === 0 ? r.headline : "", since: r.at, group: `r:${r.scope}`,
+      actions: mgr ? [{ do: "talk", label: "Talk to the manager", ticketId: mgr.ticketId, segmentId: mgr.id }] : [] }));
+  }
+  // The VP's own lines, when it has any the managers didn't say.
+  const vp = readReport("vp", "all");
+  const said = new Set(items.filter((i) => i.kind === "decision").map((i) => i.title.toLowerCase().slice(0, 40)));
+  for (const [i, line] of (vp?.needsLannon ?? []).entries()) {
+    if (said.has(line.toLowerCase().slice(0, 40))) continue;
+    const a = agents.find((x) => x.kind === "vp" && x.live);
+    items.push({ id: `vp:${i}`, rank: 35, kind: "decision", who: "VP", seat: "vp", key: null, ticket: null, subtask: null, dept: null, title: line.replace(/\s+/g, " ").slice(0, 160), detail: "", since: vp!.at, group: "vp", actions: a ? [{ do: "talk", label: "Talk to the VP", ticketId: a.ticketId, segmentId: a.id }] : [] });
+  }
+
+  return items.sort((x, y) => x.rank - y.rank || x.since.localeCompare(y.since));
+}
+
+export const deptName = (id: string | null) => (id ? DEPTS[id] ?? id : "");

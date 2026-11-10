@@ -6,7 +6,7 @@
 // when it isn't.
 import fs from "node:fs";
 import path from "node:path";
-import { getTicket, listProjects, listTickets, runningSegment } from "./store.ts";
+import { getTicket, listProjects, listTickets, runningSegments } from "./store.ts";
 import { gitInfo, sh } from "./harvest.ts";
 import type { Ticket } from "./types.ts";
 
@@ -52,8 +52,7 @@ export function guessTickets(cwd: string, branch?: string | null): Guess[] {
 
   // 1. A ticket already running in this exact cwd — resuming, not starting.
   for (const t of open) {
-    const seg = runningSegment(t);
-    if (seg?.cwd === cwd) add(t, "exact", `already running in ${dir}`);
+    if (runningSegments(t).some((seg) => seg.cwd === cwd)) add(t, "exact", `already running in ${dir}`);
   }
 
   // 2. Branch matches a branch this ticket has worked on before.

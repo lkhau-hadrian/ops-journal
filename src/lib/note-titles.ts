@@ -28,6 +28,7 @@ function piecesOf(text: string): Piece[] {
 
 function ask(prompt: string): Promise<string | null> {
   const env = { ...process.env }; delete env.CLAUDECODE; delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.OPS_LAUNCH_TICKET; delete env.OPS_LAUNCH_JIRA; delete env.OPS_LAUNCH_SUB; env.OPS_NO_BIND = "1"; // never re-bind from a headless run
   return new Promise((res) => execFile("claude", ["-p", prompt, "--output-format", "text"], { env, timeout: 120000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => res(err ? null : out)));
 }
 

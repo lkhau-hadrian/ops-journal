@@ -10,18 +10,23 @@ import { Topbar, StagePill } from "./bits";
 import { Journal } from "./journal";
 import { Changelog } from "./changelog";
 import { Fold } from "./ticket-view";
+import { Tracker } from "./pm/tracker";
+import { sourceForProject } from "@/lib/pm/sources";
 import { sourceLink } from "@/lib/source";
 import { loopStep, openFlags } from "@/lib/loop";
 import { fmtDur, fmtK, isRunning, sumUsage, ticketDuration, weighted } from "@/lib/format";
 
 const STAGES = ["ticket", "branch", "work", "commit", "PR", "review", "merge", "done"] as const;
-const TABS = ["Tickets", "Journal", "Rules & terms"] as const;
+const TABS = ["Tickets", "Gantt", "Journal", "Rules & terms"] as const;
+export type ProjectTab = (typeof TABS)[number];
 const firstSentence = (s: string) => { const m = s.match(/^[^.!?]*[.!?]/); return m ? m[0].trim() : s; };
 
-export function ProjectView({ projectId, readme }: { projectId: string; readme: string | null }) {
+export function ProjectView({ projectId, readme, initialTab }: { projectId: string; readme: string | null; initialTab?: ProjectTab }) {
   const router = useRouter();
   const { state, now, project: post, projectOf } = useOps();
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Tickets");
+  const [tab, setTabState] = useState<ProjectTab>(initialTab ?? "Tickets");
+  // The tab rides in the URL (?tab=gantt) so a project's Gantt can be linked and reloaded.
+  const setTab = (k: ProjectTab) => { setTabState(k); router.replace(`/project/${projectId}${k === "Tickets" ? "" : `?tab=${encodeURIComponent(k.toLowerCase())}`}`, { scroll: false }); };
   const [rule, setRule] = useState(""); const [term, setTerm] = useState(""); const [def, setDef] = useState("");
   const p = projectOf[projectId];
   if (!p) return <div className="p-5 text-mut">No such project.</div>;
@@ -34,6 +39,10 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
   const entries = tickets.flatMap((t) => t.journal.map((e) => ({ ...e, ticket_id: t.id, ticket_title: t.title })));
   const byStage = Object.fromEntries(STAGES.map((s) => [s, tickets.filter((t) => loopStep(t) === s).length]));
   const pid = { id: p.id };
+  // A project with a tracker source (legal, people ops) gets a Gantt tab: that source's tracker, full width.
+  const roadmap = sourceForProject(p.name);
+  const tabs = TABS.filter((k) => k !== "Gantt" || roadmap);
+  const gantt = tab === "Gantt" && roadmap;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Topbar left={<><span className="inline-block h-3 w-3" style={{ background: p.color }} /><span className="text-[19px] font-semibold">{p.name}</span></>} right={<span className="mono text-[15px] text-mut">{tickets.length} ticket{tickets.length === 1 ? "" : "s"}</span>} />
@@ -45,9 +54,13 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
         <span className="mono text-[15px]">{fmtDur(tickets.reduce((a, t) => a + ticketDuration(t), 0))} logged</span>
         <span className="mono ml-auto text-[15px] text-faint">{STAGES.slice(0, 7).filter((s) => byStage[s]).map((s) => `${s} ${byStage[s]}`).join(" · ")}</span>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
+      {gantt && <>
+        <div className="tabs shrink-0">{tabs.map((k) => <button key={k} onClick={() => setTab(k)} className={tab === k ? "on" : ""}>{k}</button>)}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto"><Tracker source={roadmap.id} /></div>
+      </>}
+      {!gantt && <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-h-0 flex-col border-r border-line">
-          <div className="tabs shrink-0">{TABS.map((k) => <button key={k} onClick={() => setTab(k)} className={tab === k ? "on" : ""}>{k}</button>)}</div>
+          <div className="tabs shrink-0">{tabs.map((k) => <button key={k} onClick={() => setTab(k)} className={tab === k ? "on" : ""}>{k}</button>)}</div>
           <div className="flex flex-col gap-3 overflow-y-auto px-6 py-4">
             {tab === "Tickets" && <table className="t"><thead><tr><th>Ticket</th><th>Source</th><th>Stage</th><th className="text-right">Time</th><th className="text-right">Tokens</th><th>Last entry</th></tr></thead><tbody>
               {[...tickets].sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0) || a.id.localeCompare(b.id)).map((t) => { const s = sourceLink(t); return (
@@ -84,7 +97,7 @@ export function ProjectView({ projectId, readme }: { projectId: string; readme: 
           <Fold title="Founding document" count={readme ? "README" : undefined}>{readme ? <pre className="m-0 max-h-[60vh] overflow-y-auto whitespace-pre-wrap font-sans text-[15.5px] leading-relaxed text-text">{readme}</pre> : <p className="m-0 text-[15.5px] text-mut">No README or PRD found in the project repo.</p>}</Fold>
           <div className="mono mt-auto truncate px-[18px] py-2.5 text-[14px] text-faint" title={p.repo}>{p.repo ?? (p.jira ? `jira:${p.jira.project}${p.jira.board ? ` board ${p.jira.board}` : ""}` : "no repo path")}</div>
         </aside>
-      </div>
+      </div>}
     </div>
   );
 }

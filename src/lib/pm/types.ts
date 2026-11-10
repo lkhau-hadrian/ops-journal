@@ -1,0 +1,117 @@
+// The tracker's wire types, shared by the API routes and the page. Ported from
+// LITT pm/frontend/src/types.ts (Hadrian-MTV/litt @ 19d4b1c). Client-safe.
+export type StatusCategory = 'todo' | 'inprogress' | 'done';
+
+export interface Task {
+  key: string;
+  url: string;
+  title: string;
+  theme: string;
+  project: string;
+  projectSource: 'jira' | 'derived';
+  status: string;
+  statusCategory: StatusCategory;
+  priority: '' | 'P1' | 'P2' | 'P3' | 'P4';
+  jiraPriority: string;
+  owner: string;
+  requester: string;
+  start: string; // YYYY-MM-DD
+  startSource: string;
+  end: string;
+  endSource: string;
+  scheduled: boolean;
+  actualStart: string; // first left To Do; '' if not started
+  actualEnd: string; // moved to Done; '' while open
+  planStart: string; // Target start; '' when unset
+  planEnd: string; // Target end, else Due date; '' when unset
+  rank: string;
+  children: number;
+  childrenDone: number;
+  missing: string[] | null;
+  created?: string; // RFC 3339; sent by the API, unused by the page
+  updated?: string;
+}
+
+export interface Theme {
+  id: string;
+  name: string;
+  summary: string;
+}
+
+export interface Board {
+  tasks: Task[];
+  themes: Theme[];
+  projects: string[];
+  fetchedAt: string;
+  stale: boolean;
+  canPlan: { start: boolean; end: boolean };
+  canCreate: boolean;
+  people: Person[];
+  error?: string;
+}
+
+export interface PlanResult {
+  saved: ('start' | 'end')[];
+  skipped?: Partial<Record<'start' | 'end', string>>;
+}
+
+export interface Person {
+  name: string; // Jira username
+  display: string;
+}
+
+export interface CreateRequest {
+  title: string;
+  description: string;
+  theme: string;
+  priority: '' | 'P1' | 'P2' | 'P3' | 'P4';
+  owner: string;
+  start: string;
+  end: string;
+}
+
+export interface CreateResult {
+  key: string;
+  url: string;
+  task?: Task;
+  partial?: string[];
+}
+
+export interface Comment {
+  id: string;
+  author: string;
+  email: string;
+  html: string; // Jira's own rendering; sanitised before display
+  text: string;
+  created: string;
+  updated: string;
+  edited: boolean;
+}
+
+export interface Child {
+  key: string;
+  url: string;
+  title: string;
+  status: string;
+  statusCategory: StatusCategory;
+  requirement: boolean;
+  owner: string;
+  files: number;
+}
+
+export interface FileRec {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  by: string;
+  created: string;
+  download: string;
+}
+
+export interface Detail {
+  children: Child[];
+  files: FileRec[];
+  met: number;
+  total: number;
+}

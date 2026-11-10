@@ -1,0 +1,345 @@
+// The flow map's one read: every seat in the org (you, the VP, each director, each ticket's
+// manager, each agent, and your own sessions the managers talk to), and every message that
+// went between them, with when it went and whether it went down the chain or up it.
+//
+// Where the messages come from, all already on disk:
+//   - each crew log (~/.ops/crew/<KEY>.json): hand-offs, reviews, work finished, verdicts
+//   - each lead's transcript (VP, directors, managers): what was typed into it (your asks,
+//     a director's order, the report cadence, a session's reply), what it answered you,
+//     the reports it wrote up (`ops report`), the reports it read down (`ops chain`), and
+//     what it told one of your sessions (`ops tell`)
+// Transcripts are read incrementally: each poll reads only what was appended. Server only.
+import fs from "node:fs";
+import path from "node:path";
+import { liveAgents, type LiveAgent } from "@/lib/agents-live";
+import { listReports, readReport, type Report } from "@/lib/chain";
+import { readCrew, type Worker } from "@/lib/crew";
+import { sessionsByJiraKey } from "@/lib/pm/sessions";
+import { service } from "@/lib/pm/service";
+import { OPS_HOME, listTickets } from "@/lib/store";
+import type { Segment, Ticket as McTicket } from "@/lib/types";
+import { DEPTS } from "./depts";
+import { subtasksOf, type Subtask } from "./subtasks";
+import { readInbox } from "./inbox";
+import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, type Dir, type Kind, type Parsed } from "./flow-parse";
+
+export type SeatKind = "you" | "vp" | "director" | "manager" | "worker" | "reviewer" | "session";
+export type Seat = {
+  id: string;
+  kind: SeatKind;
+  parent: string | null;
+  dept: string | null; // department id; colour comes from it
+  title: string; // "Legal director" · "ENTAPPS-221" · "Agent 6" · "ENTAPPS-99-B"
+  task: string; // what it's on, in words
+  live: boolean;
+  state: "working" | "waiting" | "idle" | "off";
+  stuck: string | null; // why it can't go on by itself ("Logged out", "Echo loop")
+  ask: string | null; // the question it ended on, when waiting
+  doing: string;
+  lastSaid: string;
+  report: Pick<Report, "health" | "headline" | "needsLannon" | "next" | "blocked" | "at" | "by"> | null;
+  ticket?: Ticket;
+  subtasks?: Subtask[]; // a manager's sub-tasks, in Jira's order
+  subtask?: { key: string; title: string; status: Subtask["status"] } | null; // the one an agent or session holds
+  workerState?: Worker["state"];
+  window?: string | null; // wezterm:<pane>, when it has one
+  chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
+};
+/** A ticket as the Gantt knows it: status, the dates that place its bar, and how late it is. */
+export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string;
+  planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
+/** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
+export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; subtasks: { done: number; total: number } };
+export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
+export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
+export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[] };
+
+const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
+const DEPT_NAME = Object.fromEntries(DEPTS.map((d) => [d.id, d.name]));
+
+// ── transcripts, read incrementally ──────────────────────────────────────────
+// A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
+// session labels, segment ids), so the file cache keeps them raw.
+type Raw = Omit<Message, "id"> & { gather?: { level: "vp" } | { level: "director"; dept: string } | { level: "brief"; key: string }; tellSeg?: string; sessLabel?: string };
+type FileState = { off: number; size: number; carry: string; out: Raw[]; pendingAsk: boolean };
+const files = new Map<string, FileState>();
+
+const unq = (s: string) => s.replace(/^\s*(['"])([\s\S]*)\1\s*$/, "$2").replace(/\\(["'$`\\])/g, "$1").trim();
+
+function readLead(ref: string, self: string, parent: string): Raw[] {
+  let st: fs.Stats;
+  try { st = fs.statSync(ref); } catch { return []; }
+  let f = files.get(ref);
+  if (!f || st.size < f.size) { f = { off: 0, size: 0, carry: "", out: [], pendingAsk: false }; files.set(ref, f); }
+  if (st.size === f.off) return f.out;
+  const fd = fs.openSync(ref, "r");
+  const buf = Buffer.alloc(st.size - f.off);
+  fs.readSync(fd, buf, 0, buf.length, f.off);
+  fs.closeSync(fd);
+  f.off = st.size; f.size = st.size;
+  const lines = (f.carry + buf.toString("utf8")).split("\n");
+  f.carry = lines.pop() ?? "";
+  for (const raw of lines) {
+    if (!raw) continue;
+    let j: { type?: string; timestamp?: string; isSidechain?: boolean; message?: { stop_reason?: string; content?: unknown } };
+    try { j = JSON.parse(raw); } catch { continue; }
+    if (!j.timestamp || j.isSidechain) continue;
+    const ts = j.timestamp;
+    const content = j.message?.content;
+    if (j.type === "user") {
+      if (Array.isArray(content) && content.some((p: { type?: string }) => p.type === "tool_result")) continue;
+      const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n") : "";
+      const p = parseLeadTurn(self, parent, text);
+      if (!p) continue;
+      f.pendingAsk = p.kind === "ask"; // only your own words get an answer back
+      const label = p.from.startsWith("sesslabel:") ? p.from.slice(10) : undefined;
+      f.out.push({ ...p, ts, ...(label ? { sessLabel: label } : {}) });
+      if (label) f.pendingAsk = false;
+      continue;
+    }
+    if (j.type !== "assistant" || !Array.isArray(content)) continue;
+    for (const part of content as { type?: string; text?: string; name?: string; input?: { command?: string } }[]) {
+      if (part.type === "tool_use" && part.name === "Bash" && typeof part.input?.command === "string") {
+        // Undo the shell's quote-escaping ('"'"' and '\'') so the JSON inside reads plainly.
+        const cmd = part.input.command.replace(/'"'"'|'\\''/g, "'");
+        if (/--dry\b|--help\b/.test(cmd)) continue;
+        const read = parseLeadRead(cmd);
+        if (read) f.out.push({ ts, from: "", to: self, dir: "up", kind: "report", text: "", gather: read });
+        const rep = cmd.match(/\bops\b["']?\s+report\s+(manager|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+        if (rep) f.out.push({ ts, from: self, to: parent, dir: "up", kind: "report", text: rep[2].replace(/\\(.)/g, "$1") });
+        const tell = cmd.match(/\bops\b["']?\s+tell\s+(s_[a-z0-9]+)\s+([\s\S]*?)\s+--because\b/);
+        if (tell) f.out.push({ ts, from: self, to: "", dir: "down", kind: "order", text: unq(tell[2]), tellSeg: tell[1] });
+        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--manager\b/);
+        if (launch) f.out.push({ ts, from: self, to: mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a manager for ${launch[1]}` });
+      }
+    }
+    if (j.message?.stop_reason === "end_turn" && f.pendingAsk) {
+      const said = (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n").trim();
+      if (said) { f.out.push({ ts, from: self, to: YOU, dir: "up", kind: "answer", text: said }); f.pendingAsk = false; }
+    }
+  }
+  return f.out;
+}
+
+// ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
+type BoardTicket = Ticket & { dept: string; owner: string };
+const DAY = 86_400_000;
+const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
+export async function boards(at = Date.now()): Promise<BoardTicket[]> {
+  const out: BoardTicket[] = [];
+  const today = dayOf(new Date(at).toISOString());
+  await Promise.all(DEPTS.filter((d) => d.source).map(async (d) => {
+    const b = await service(d.source!)?.board().catch(() => null);
+    for (const t of b?.tasks ?? []) {
+      const done = t.statusCategory === "done";
+      const end = t.planEnd || t.end || null;
+      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme,
+        planStart: t.planStart || null, planEnd: t.planEnd || null, actualStart: t.actualStart || null, actualEnd: t.actualEnd || null,
+        lateDays: done || !end ? 0 : Math.max(0, Math.round((today - dayOf(end)) / DAY)), scheduled: !!t.scheduled });
+    }
+  }));
+  return out;
+}
+
+/** The bar a ticket draws on the Gantt (the tracker's rule): where it was placed or where
+ *  work began, else today; through its planned end, else today. Done: what happened. */
+export function barOf(t: Ticket, at = Date.now()): { start: string; end: string } | null {
+  const today = new Date(at).toISOString().slice(0, 10);
+  if (t.done) return t.actualStart ? { start: t.actualStart, end: t.actualEnd || t.actualStart } : null;
+  const start = t.planStart || t.actualStart || today;
+  const end = t.planEnd || (t.actualStart ? today : null);
+  return end ? { start: start <= end ? start : end, end } : null;
+}
+
+/** A department's Gantt for the side panel: every open ticket (and what finished in the
+ *  last two weeks), in due-date order, with its bar, owner, lateness and sub-task count.
+ *  The window runs from a week before the earliest bar to a week after the latest. */
+export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now()): DeptGantt {
+  const today = new Date(at).toISOString().slice(0, 10);
+  const recent = new Date(at - 14 * DAY).toISOString().slice(0, 10);
+  const rows: GanttRow[] = [];
+  for (const t of board) {
+    if (t.dept !== dept) continue;
+    if (t.done && (t.actualEnd ?? "") < recent) continue;
+    const b = barOf(t, at);
+    const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
+    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
+  }
+  // Open first, soonest due first; then undated; then recently done.
+  rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.end ?? "9").localeCompare(y.end ?? "9") || (x.start ?? "9").localeCompare(y.start ?? "9"));
+  // The window follows the open work (a week either side of it, and today); finished bars
+  // clip to it rather than stretching it back into history.
+  const ds = [...rows.filter((r) => !r.done).flatMap((r) => [r.start, r.end]).filter((d): d is string => !!d), today];
+  const lo = dayOf(ds.reduce((p, q) => (p < q ? p : q))) - 7 * DAY, hi = dayOf(ds.reduce((p, q) => (p > q ? p : q))) + 8 * DAY;
+  return { dept, from: new Date(lo).toISOString().slice(0, 10), to: new Date(hi).toISOString().slice(0, 10), today, rows };
+}
+
+const brief = (r: Report | null): Seat["report"] => (r ? { health: r.health, headline: r.headline, needsLannon: r.needsLannon, next: r.next, blocked: r.blocked, at: r.at, by: r.by } : null);
+const stateOf = (a: LiveAgent | undefined): Seat["state"] => (!a || !a.live ? "off" : a.state === "closed" ? "off" : a.state);
+
+/** The whole org and its messages since `since` (ISO). */
+export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
+  const tickets = listTickets();
+  const board = await boards(at);
+  const deptOf = new Map(board.map((t) => [t.key, t.dept]));
+  const onBoard = new Map(board.map((t) => [t.key, t]));
+  const agents = liveAgents(at);
+  const agentBySeg = new Map(agents.map((a) => [a.id, a]));
+
+  // Every segment, and the seat it is.
+  const seatOfSeg = new Map<string, string>();
+  const segsOf = new Map<string, { t: McTicket; g: Segment }[]>();
+  // Your sessions carry the map's labels (ENTAPPS-99-B), lettered as the Gantt letters them.
+  const sessLabel = new Map<string, string>(); // conversation or segment id → label
+  for (const list of sessionsByJiraKey(tickets, at).values()) for (const s of list) {
+    if (s.manager || s.workerId) continue;
+    sessLabel.set(s.conversation ?? s.segmentId, s.label);
+  }
+  const sessSeat = new Map<string, { key: string; label: string; sub: string | null }>(); // seat id → its label
+  for (const t of tickets) {
+    const alias = t.aliases.find((a) => JIRA.test(a)) ?? null;
+    for (const g of t.segments) {
+      const key = g.jira_key ?? alias;
+      let seat: string | null = null;
+      if (g.role === "vp") seat = VP;
+      else if (g.role === "director" && g.chain_scope) seat = dirId(g.chain_scope);
+      else if (g.role === "manager" && key) seat = mgrId(key);
+      else if (g.worker_id) seat = agentId(g.worker_id);
+      else if (key) {
+        const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
+        if (!label) continue;
+        seat = `sess:${label}`;
+        sessSeat.set(seat, { key, label, sub: g.jira_subtask ?? null });
+      }
+      if (!seat) continue;
+      seatOfSeg.set(g.id, seat);
+      (segsOf.get(seat) ?? segsOf.set(seat, []).get(seat)!).push({ t, g });
+    }
+  }
+
+  // Crews: every worker, by id, and its ticket.
+  const workers = new Map<string, { w: Worker; key: string }>();
+  const raws: Raw[] = [];
+  const crewDir = path.join(OPS_HOME, "crew");
+  for (const f of fs.existsSync(crewDir) ? fs.readdirSync(crewDir).filter((x) => x.endsWith(".json")) : []) {
+    const c = readCrew(f.replace(/\.json$/, ""));
+    for (const w of c.workers) workers.set(w.id, { w, key: c.key });
+    const byName = (n: string) => {
+      // Names repeat after a worker finishes; pick the one alive at that line's time.
+      const same = c.workers.filter((w) => w.name === n);
+      return same.length <= 1 ? same[0]?.id : undefined;
+    };
+    for (const line of c.log) {
+      if (line.ts < since) continue;
+      const named = (n: string) => (line.worker && c.workers.find((w) => w.id === line.worker)?.name === n ? line.worker : byName(n));
+      const p = parseCrewLine(c.key, line.text, named);
+      if (p) raws.push({ ...p, ts: line.ts });
+    }
+  }
+
+  // Leads' transcripts.
+  const parentOf = (seat: string): string =>
+    seat === VP ? YOU : seat.startsWith("dir:") ? VP : seat.startsWith("mgr:") ? (deptOf.has(seat.slice(4)) ? dirId(deptOf.get(seat.slice(4))!) : VP) : YOU;
+  const refs = new Map<string, string>();
+  for (const [seat, list] of segsOf) {
+    if (!(seat === VP || seat.startsWith("dir:") || seat.startsWith("mgr:"))) continue;
+    for (const { g } of list) if (g.session_ref && (g.ended_at ?? "9") >= since) refs.set(g.session_ref, seat);
+  }
+  const reportsOn = new Set(listReports("manager").map((r) => r.scope));
+  for (const [ref, seat] of refs) {
+    for (const r of readLead(ref, seat, parentOf(seat))) {
+      if (r.ts < since) continue;
+      if (r.gather) {
+        const g = r.gather;
+        const from = g.level === "vp" ? DEPTS.filter((d) => d.source).map((d) => dirId(d.id))
+          : g.level === "director" ? board.filter((t) => t.dept === g.dept && reportsOn.has(t.key)).map((t) => mgrId(t.key))
+          : [mgrId(g.key)];
+        const what = g.level === "brief" ? "Read its ticket brief" : "Read its latest report";
+        for (const s of from) if (s !== seat) raws.push({ ts: r.ts, from: s, to: seat, dir: "up", kind: "read", text: what });
+        continue;
+      }
+      if (r.tellSeg) { const to = seatOfSeg.get(r.tellSeg); if (to) raws.push({ ...r, to }); continue; }
+      if (r.sessLabel) { raws.push({ ...r, from: `sess:${r.sessLabel}` }); continue; }
+      raws.push(r);
+    }
+  }
+
+  // Seats.
+  const seats = new Map<string, Seat>();
+  const add = (s: Seat) => { if (!seats.has(s.id)) seats.set(s.id, s); return seats.get(s.id)!; };
+  const liveOf = (seat: string) => {
+    const segs = segsOf.get(seat) ?? [];
+    const as = segs.map(({ g }) => agentBySeg.get(g.id)).filter((a): a is LiveAgent => !!a);
+    return as.find((a) => a.live) ?? as[0];
+  };
+  const chatOf = (seat: string, a?: LiveAgent) => {
+    if (a) return { ticketId: a.ticketId, segmentId: a.id };
+    const last = (segsOf.get(seat) ?? []).sort((x, y) => y.g.started_at.localeCompare(x.g.started_at))[0];
+    return last ? { ticketId: last.t.id, segmentId: last.g.id } : undefined;
+  };
+  const fill = (id: string, kind: SeatKind, parent: string | null, dept: string | null, title: string, task: string, report: Report | null, extra: Partial<Seat> = {}) => {
+    const a = liveOf(id);
+    const win = (segsOf.get(id) ?? []).find(({ g }) => g.ended_at === null && g.surface_id)?.g.surface_id ?? null;
+    return add({ id, kind, parent, dept, title, task, live: !!a?.live, state: stateOf(a), stuck: a?.live ? a.stuck : null, ask: a?.live ? a.ask : null, doing: a?.live ? a.doing : "", lastSaid: a?.lastSaid ?? "", report: brief(report), chat: chatOf(id, a), window: a?.live ? win : null, ...extra });
+  };
+  const vpR = readReport("vp", "all");
+  fill(YOU, "you", null, null, "You", "Every seat below reports up to you.", null);
+  seats.get(YOU)!.live = true; seats.get(YOU)!.state = "idle";
+  fill(VP, "vp", YOU, null, "VP", vpR?.headline ?? "Sees every department.", vpR);
+  for (const d of DEPTS.filter((x) => x.source)) {
+    const r = readReport("director", d.id);
+    fill(dirId(d.id), "director", VP, d.id, `${d.name} director`, r?.headline ?? `${board.filter((t) => t.dept === d.id && !t.done).length} open tickets.`, r);
+  }
+
+  // Managers: every open ticket on a board (with or without a manager), plus any ticket
+  // whose manager is running or spoke in the window.
+  const spoke = new Set(raws.flatMap((m) => [m.from, m.to]));
+  const keys = new Set<string>([
+    ...board.filter((t) => !t.done).map((t) => t.key),
+    ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
+  ]);
+  const subs = await subtasksOf([...keys]);
+  for (const key of keys) {
+    const t = onBoard.get(key);
+    const r = readReport("manager", key);
+    const dept = t?.dept ?? deptOf.get(key) ?? null;
+    fill(mgrId(key), "manager", dept ? dirId(dept) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
+      { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
+  }
+  const subOf = (key: string) => { for (const l of subs.values()) for (const x of l) if (x.key === key) return { key: x.key, title: x.title, status: x.status }; return null; };
+
+  // Agents: running, still holding work, or spoke in the window.
+  for (const [id, { w, key }] of workers) {
+    const seat = agentId(id);
+    const a = liveOf(seat);
+    const holding = ["working", "needs-you", "review", "changes", "approved"].includes(w.state);
+    if (!a?.live && !holding && !spoke.has(seat)) continue;
+    const mgr = mgrId(key);
+    if (!seats.has(mgr)) continue;
+    const of = w.role === "reviewer" ? `Reviewing ${workers.get(w.for ?? "")?.w.name ?? "a worker"} on ${w.subtask}` : `${w.subtask}${w.summary ? `: ${w.summary.split(/(?<=\.)\s/)[0]}` : ""}`;
+    fill(seat, w.role, mgr, seats.get(mgr)!.dept, w.name, of, null, { workerState: w.state, subtask: subOf(w.subtask) ?? { key: w.subtask, title: w.subtask, status: "todo" } });
+  }
+
+  // Your own sessions: the ones the chain messaged, or running.
+  for (const [seat, s] of sessSeat) {
+    const running = (segsOf.get(seat) ?? []).some(({ g }) => g.ended_at === null);
+    if (!spoke.has(seat) && !running) continue;
+    const mgr = mgrId(s.key);
+    if (!seats.has(mgr)) continue;
+    fill(seat, "session", mgr, seats.get(mgr)!.dept, s.label, `Your session${s.sub ? ` on ${s.sub}` : ""}`, null, { subtask: s.sub ? subOf(s.sub) : null });
+  }
+
+  // Messages between seats that are on the map, oldest first. A resumed conversation copies
+  // its history into the new transcript, so the same turn can be read twice: keep one.
+  const once = new Set<string>();
+  const messages: Message[] = raws
+    .filter((m) => seats.has(m.from) && seats.has(m.to) && m.from !== m.to)
+    .sort((a, b) => a.ts.localeCompare(b.ts))
+    .filter((m) => { const k = `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 80)}`; return once.has(k) ? false : (once.add(k), true); })
+    .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
+  const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
+  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at));
+  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts };
+}
+
+export const deptName = (id: string | null) => (id ? DEPT_NAME[id] ?? "Unsorted" : "");

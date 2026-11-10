@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { getTicket, listTickets, runningSegment } from "@/lib/store";
+import { getTicket, listTickets, runningSegment, runningSegments } from "@/lib/store";
 import { focusWezPane, isWezSurface } from "@/lib/surface";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   // A stopped ticket's old window may now be running another ticket. Never pan
   // there: the card you picked must bring you to its own terminal or nowhere.
   if (!live && seg.surface_id) {
-    const holder = listTickets().find((o) => o.id !== t.id && runningSegment(o)?.surface_id === seg.surface_id);
+    const holder = listTickets().find((o) => o.id !== t.id && runningSegments(o).some((x) => x.surface_id === seg.surface_id));
     if (holder) return NextResponse.json({ ok: false, reason: `the window this ticket last ran in is now running ticket ${holder.id}`, held_by: holder.id });
   }
   // The surface id is the window, named by the terminal itself at start. When we have one

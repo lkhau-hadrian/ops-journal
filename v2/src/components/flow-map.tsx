@@ -1,0 +1,619 @@
+"use client";
+// The flow map: the whole org on one plane you can pan, zoom and rearrange, n8n-style.
+// You at the top, the VP, a director per department, each ticket's manager, and the agents
+// and sessions under them, wired as they report. Every message between two seats travels
+// its wire as a pulse: down the chain for an ask, an order or a hand-off, up for a report,
+// an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
+// back at speed so you can watch a status request fan out and the reports come back.
+// Click a card for what it's on and its last messages; Talk opens its chat beside the map.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
+import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
+import { Conversation } from "./conversation";
+import { WindowsPanel } from "./windows-panel";
+import { InboxPanel } from "./inbox-panel";
+import { AskBar } from "./ask-bar";
+import { GanttTab, timing } from "./gantt-tab";
+
+type View = { x: number; y: number; k: number };
+type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
+
+const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
+const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
+const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
+const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session" };
+const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
+const STORE = "mc-v3-flow-layout";
+const SIZES = "mc-v3-flow-sizes";
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
+const colorOf = (s: Seat | undefined) => (s?.dept ? DEPT_COLOR[s.dept] ?? "var(--ink-3)" : "var(--ink)");
+// A seat's name in a sentence: a manager by its ticket's title (short), never by its number.
+const nameOf = (s: Seat | undefined) => {
+  if (!s) return "?";
+  if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} manager`; }
+  return s.title;
+};
+
+export function FlowMap() {
+  const [flow, setFlow] = useState<Flow | null>(null);
+  const [range, setRange] = useState("24h");
+  const [err, setErr] = useState("");
+  const [now, setNow] = useState(0);
+  const [moved, setMoved] = useState<Record<string, Pt>>(() => { try { return JSON.parse(localStorage.getItem(STORE) ?? "{}"); } catch { return {}; } });
+  useEffect(() => { try { localStorage.setItem(STORE, JSON.stringify(moved)); } catch { /* storage blocked: positions last for this visit */ } }, [moved]);
+  // Each card's size: the default for its kind, grown to fit its words (measured after
+  // render), or whatever you dragged its corner to (remembered on this machine).
+  const [measured, setMeasured] = useState<Record<string, number>>({}); // id → content height
+  const [resized, setResized] = useState<Record<string, Size>>(() => { try { return JSON.parse(localStorage.getItem(SIZES) ?? "{}"); } catch { return {}; } });
+  useEffect(() => { try { localStorage.setItem(SIZES, JSON.stringify(resized)); } catch { /* storage blocked */ } }, [resized]);
+  const sizeOf = useCallback((id: string, kind: string): Size => {
+    const r = resized[id]; if (r) return r;
+    const c = cardOf(kind);
+    return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
+  }, [resized, measured]);
+  const [sel, setSel] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
+  const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string } } | null>(null);
+  const [toast, setToast] = useState("");
+  useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
+  const [hideIdle, setHideIdle] = useState(false);
+  const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
+  const [ganttDept, setGanttDept] = useState<string>("legal");
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setAsk((v) => !v); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const showWindows = side === "windows";
+
+  const since = useMemo(() => new Date(Date.now() - RANGES.find((r) => r.id === range)!.ms).toISOString(), [range]);
+  const load = useCallback(async () => {
+    const r = await fetch(`/api/flow?since=${encodeURIComponent(since)}`, { cache: "no-store" }).catch(() => null);
+    if (!r?.ok) { setErr("Couldn't read the org. Retrying…"); return; }
+    setErr(""); setFlow(await r.json()); setNow(Date.now());
+  }, [since]);
+  useEffect(() => {
+    const first = window.setTimeout(load, 0);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 4000);
+    return () => { window.clearTimeout(first); window.clearInterval(t); };
+  }, [load]);
+
+  // ── seats on the plane ────────────────────────────────────────────────────
+  const seats = useMemo(() => {
+    const all = flow?.seats ?? [];
+    if (!hideIdle) return all;
+    const spoke = new Set((flow?.messages ?? []).flatMap((m) => [m.from, m.to]));
+    return all.filter((s) => s.kind === "you" || s.kind === "vp" || s.kind === "director" || s.live || spoke.has(s.id));
+  }, [flow, hideIdle]);
+  const byId = useMemo(() => new Map(seats.map((s) => [s.id, s])), [seats]);
+  const base = useMemo(() => layout(seats, sizeOf), [seats, sizeOf]);
+  const pos = useCallback((id: string): Pt => moved[id] ?? base.get(id) ?? { x: 0, y: 0 }, [moved, base]);
+  const parentOf = useCallback((id: string) => byId.get(id)?.parent ?? null, [byId]);
+  const messages = useMemo(() => (flow?.messages ?? []).filter((m) => byId.has(m.from) && byId.has(m.to)), [flow, byId]);
+
+  // ── pan and zoom ──────────────────────────────────────────────────────────
+  const wrap = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.8 });
+  const fit = useCallback(() => {
+    const el = wrap.current; if (!el || !seats.length) return;
+    const xs = seats.flatMap((s) => { const p = pos(s.id), c = sizeOf(s.id, s.kind); return [p.x - c.w / 2, p.x + c.w / 2]; });
+    const ys = seats.flatMap((s) => { const p = pos(s.id), c = sizeOf(s.id, s.kind); return [p.y - c.h / 2, p.y + c.h / 2]; });
+    // Room for the bars floating over the top and bottom of the board.
+    const minX = Math.min(...xs) - 40, maxX = Math.max(...xs) + 40, minY = Math.min(...ys) - 24, maxY = Math.max(...ys) + 70;
+    const TOP = 52; // the strip across the top of the board
+    const H = el.clientHeight - TOP;
+    const k = clamp(Math.min(el.clientWidth / (maxX - minX), H / (maxY - minY)), 0.2, 1.2);
+    setView({ k, x: (el.clientWidth - (maxX - minX) * k) / 2 - minX * k, y: TOP + (H - (maxY - minY) * k) / 2 - minY * k });
+  }, [seats, pos, sizeOf]);
+  const fitted = useRef(false);
+  useEffect(() => { if (!fitted.current && seats.length) { fitted.current = true; fit(); } }, [fit, seats.length]);
+  const zoomAt = (f: number, sx: number, sy: number) => setView((v) => { const k = clamp(v.k * f, 0.15, 2.5); return { k, x: sx - ((sx - v.x) * k) / v.k, y: sy - ((sy - v.y) * k) / v.k }; });
+  useEffect(() => {
+    const el = wrap.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    // Safari: a two-finger pinch arrives as gesture events with a running scale.
+    let lastScale = 1;
+    const onGestureStart = (e: Event) => { e.preventDefault(); lastScale = 1; };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const g = e as Event & { scale: number; clientX: number; clientY: number };
+      const r = el.getBoundingClientRect();
+      zoomAt(g.scale / lastScale, g.clientX - r.left, g.clientY - r.top);
+      lastScale = g.scale;
+    };
+    el.addEventListener("gesturestart", onGestureStart, { passive: false });
+    el.addEventListener("gesturechange", onGestureChange, { passive: false });
+    return () => { el.removeEventListener("wheel", onWheel); el.removeEventListener("gesturestart", onGestureStart); el.removeEventListener("gesturechange", onGestureChange); };
+    // Re-run once the board exists: on first render the map shows "Reading…" and wrap is
+    // null, so an effect that ran only on mount never attached (zoom was dead until now).
+  }, [!!flow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drag = useRef<{ kind: "pan" | "card" | "size"; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; sub?: { id: string; p: Pt }[]; size?: Size } | null>(null);
+  // The corner handle: drag it to resize the card; the card's centre stays where its
+  // top-left was, so it grows down and to the right.
+  const sizeDown = (e: React.PointerEvent, id: string, kind: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    const p = pos(id), z = sizeOf(id, kind);
+    drag.current = { kind: "size", id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, size: z };
+  };
+  const down = (e: React.PointerEvent, id?: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    if (id) {
+      const p = pos(id);
+      // Dragging a card with ⌥ held brings everything under it along.
+      const sub = e.altKey ? seats.filter((s) => isUnder(s.id, id, parentOf)).map((s) => ({ id: s.id, p: pos(s.id) })) : undefined;
+      drag.current = { kind: "card", id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, sub };
+    } else drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, moved: false };
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current; if (!d) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (d.kind === "pan") setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
+    else if (d.kind === "size" && d.moved) {
+      const w = clamp(d.size!.w + dx / view.k, MIN_CARD.w, MAX_CARD.w), h = clamp(d.size!.h + dy / view.k, MIN_CARD.h, MAX_CARD.h);
+      setResized((r) => ({ ...r, [d.id!]: { w, h } }));
+      setMoved((m) => ({ ...m, [d.id!]: { x: d.ox - d.size!.w / 2 + w / 2, y: d.oy - d.size!.h / 2 + h / 2 } }));
+    }
+    else if (d.moved) setMoved((m) => {
+      const n = { ...m, [d.id!]: { x: d.ox + dx / view.k, y: d.oy + dy / view.k } };
+      for (const s of d.sub ?? []) n[s.id] = { x: s.p.x + dx / view.k, y: s.p.y + dy / view.k };
+      return n;
+    });
+  };
+  const up = () => {
+    const d = drag.current; drag.current = null;
+    if (d && !d.moved && d.kind !== "size") { setSel(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
+  };
+
+  // ── pulses: live arrivals, or a replay ────────────────────────────────────
+  const [pulses, setPulses] = useState<Pulse[]>([]);
+  const seen = useRef<Set<string> | null>(null);
+  const [replay, setReplay] = useState<{ from: number; to: number; t: number; speed: number; playing: boolean } | null>(null);
+  const fired = useRef(0);
+  const fire = useCallback((list: Message[], dur = 1600) => {
+    const t0 = performance.now();
+    setPulses((p) => [...p.filter((x) => performance.now() - x.t0 < x.dur), ...list.map((m, i) => ({ id: `p${++fired.current}`, m, path: route(m.from, m.to, parentOf), t0: t0 + i * 90, dur }))]);
+  }, [parentOf]);
+  // Live: a message the map hasn't seen yet travels its wire.
+  useEffect(() => {
+    if (!flow || replay) return;
+    const ids = new Set(flow.messages.map((m) => m.id));
+    if (seen.current === null) { seen.current = ids; return; }
+    const fresh = messages.filter((m) => !seen.current!.has(m.id));
+    seen.current = ids;
+    if (fresh.length) fire(fresh.slice(-40));
+  }, [flow, messages, replay, fire]);
+  // Replay: walk a clock across the window; every message whose time passes fires.
+  useEffect(() => {
+    if (!replay?.playing) return;
+    let raf = 0, last = performance.now();
+    const tick = (t: number) => {
+      const dt = t - last; last = t;
+      setReplay((r) => {
+        if (!r || !r.playing) return r;
+        const next = Math.min(r.to, r.t + dt * r.speed);
+        const due = messages.filter((m) => { const ms = Date.parse(m.ts); return ms > r.t && ms <= next; });
+        if (due.length) fire(due.slice(-30), 1400);
+        return { ...r, t: next, playing: next < r.to };
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [replay?.playing, messages, fire]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startReplay = () => {
+    if (!messages.length) return;
+    const from = Date.parse(messages[0].ts) - 1000, to = Date.parse(messages.at(-1)!.ts) + 1000;
+    setReplay({ from, to, t: from, speed: Math.max(60, (to - from) / 45_000), playing: true }); // the window in ~45s
+  };
+  // Animation clock for pulses.
+  const [, setFrame] = useState(0);
+  useEffect(() => {
+    if (!pulses.length) return;
+    let raf = 0;
+    const tick = () => {
+      const t = performance.now();
+      setPulses((p) => { const keep = p.filter((x) => t - x.t0 < x.dur); return keep.length === p.length ? p : keep; });
+      setFrame((f) => f + 1);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [pulses.length]);
+
+  // ── what's lit: the selected card's traffic, or a message picked in the feed ──
+  const lastMsgBetween = useMemo(() => {
+    const m = new Map<string, Message>();
+    for (const x of messages) { const p = route(x.from, x.to, parentOf); for (let i = 1; i < p.length; i++) m.set(edgeKey(p[i - 1], p[i]), x); }
+    return m;
+  }, [messages, parentOf]);
+  const focused = focus ? messages.find((m) => m.id === focus) ?? null : null;
+  const litPath = useMemo(() => (focused ? new Set(route(focused.from, focused.to, parentOf)) : null), [focused, parentOf]);
+
+  const feed = useMemo(() => {
+    const list = sel ? messages.filter((m) => m.from === sel || m.to === sel) : messages;
+    const upto = replay ? messages.filter((m) => Date.parse(m.ts) <= replay.t) : null;
+    return (upto ? list.filter((m) => upto.includes(m)) : list).slice(-120).reverse();
+  }, [messages, sel, replay]);
+
+  if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
+  const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
+  const picked = sel ? byId.get(sel) ?? null : null;
+  const edges = seats.filter((s) => s.parent && byId.has(s.parent));
+
+  return (
+    <div className="fm">
+      <div className="fm-board" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
+        <svg className="fm-svg" width="100%" height="100%">
+          <defs>
+            <pattern id="fm-dots" width={22 * view.k} height={22 * view.k} patternUnits="userSpaceOnUse" x={view.x % (22 * view.k)} y={view.y % (22 * view.k)}>
+              <circle cx={1} cy={1} r={1} className="fm-dot" />
+            </pattern>
+            <filter id="fm-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.5" /></filter>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#fm-dots)" />
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+            {edges.map((s) => {
+              const p = byId.get(s.parent!)!;
+              const d = linkPath(pos(p.id), sizeOf(p.id, p.kind), p.kind, pos(s.id), sizeOf(s.id, s.kind), s.kind);
+              const lit = (litPath && litPath.has(s.id) && litPath.has(p.id)) || sel === s.id || sel === p.id;
+              const busy = lastMsgBetween.has(edgeKey(p.id, s.id)) || lastMsgBetween.has(edgeKey(s.id, p.id));
+              const live = s.live && p.live;
+              return (
+                <g key={`${p.id}>${s.id}`}>
+                  <path d={d} className={`fm-wire${lit ? " lit" : ""}${busy ? " used" : ""}${live ? "" : " cold"}`} style={{ "--c": colorOf(s.dept ? s : p) } as React.CSSProperties} />
+                </g>
+              );
+            })}
+            {pulses.map((p) => <PulseDot key={p.id} p={p} pos={pos} sizeOf={sizeOf} byId={byId} />)}
+          </g>
+        </svg>
+
+        <div className="fm-cards" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
+          {seats.map((s) => {
+            const p = pos(s.id), c = sizeOf(s.id, s.kind);
+            const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
+            const dim = !!litPath && !litPath.has(s.id);
+            return (
+              <div key={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+                style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
+                onPointerDown={(e) => down(e, s.id)}
+                onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
+                title={resized[s.id] ? "Double-click to snap back to its text" : undefined}>
+                <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={!!resized[s.id]}>
+                  <Card s={s} />
+                </Measured>
+                <span className="fm-grip" onPointerDown={(e) => sizeDown(e, s.id, s.kind)} aria-label="Resize" title="Drag to resize · double-click the card to snap back" />
+              </div>
+            );
+          })}
+        </div>
+
+        <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="fm-sum">
+            <b>{counts.live} running</b>
+            <span>{counts.working ? `→ ${counts.working} working` : "none working"}</span>
+            <span>⧗ {counts.waiting} asking you</span>
+            {counts.stuck > 0 && <span className="fm-stuck">⚠ {counts.stuck} stuck</span>}
+            <span className="quiet">{messages.length} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
+          </div>
+          <div className="fm-ctl">
+            <div className="fm-seg" role="group" aria-label="Window">
+              {RANGES.map((r) => <button key={r.id} type="button" className={range === r.id ? "on" : ""} onClick={() => { setRange(r.id); setReplay(null); seen.current = null; }}>{r.id}</button>)}
+            </div>
+            {replay ? (
+              <div className="fm-replay">
+                <button type="button" onClick={() => setReplay((r) => (r ? { ...r, playing: !r.playing, t: r.t >= r.to ? r.from : r.t } : r))}>{replay.playing ? "Pause" : "Play"}</button>
+                <input type="range" min={replay.from} max={replay.to} value={replay.t} onChange={(e) => setReplay((r) => (r ? { ...r, t: +e.target.value, playing: false } : r))} aria-label="Replay time" />
+                <span className="fm-clock">{day(new Date(replay.t).toISOString())} {hhmm(new Date(replay.t).toISOString())}</span>
+                <select value={replay.speed} onChange={(e) => setReplay((r) => (r ? { ...r, speed: +e.target.value } : r))} aria-label="Speed">
+                  {[...new Set([Math.round(replay.speed), 600, 3600, 14400])].sort((a, b) => a - b).map((v) => <option key={v} value={v}>{v >= 3600 ? `${v / 3600}h/s` : `${Math.round(v / 60)}m/s`}</option>)}
+                </select>
+                <button type="button" onClick={() => setReplay(null)}>Back to live</button>
+              </div>
+            ) : (
+              <button type="button" className="fm-pri" onClick={startReplay} disabled={!messages.length} title={`Play the last ${RANGES.find((r) => r.id === range)!.label} back in about 45 seconds`}>▶ Replay</button>
+            )}
+            <label className="fm-check" title="Hide seats that are off and haven't spoken in this window"><input type="checkbox" checked={hideIdle} onChange={(e) => { setHideIdle(e.target.checked); setTimeout(fit, 0); }} />Active only</label>
+            <button type="button" className="fm-ask-b" onClick={() => setAsk((v) => !v)}>Ask<kbd>⌘K</kbd></button>
+
+          </div>
+        </header>
+
+        <div className="fm-tools" onPointerDown={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => { const r = wrap.current!.getBoundingClientRect(); zoomAt(1.2, r.width / 2, r.height / 2); }} aria-label="Zoom in">+</button>
+          <span>{Math.round(view.k * 100)}%</span>
+          <button type="button" onClick={() => { const r = wrap.current!.getBoundingClientRect(); zoomAt(1 / 1.2, r.width / 2, r.height / 2); }} aria-label="Zoom out">−</button>
+          <button type="button" onClick={fit} title="Fit everything on screen">Fit</button>
+          {(Object.keys(moved).length > 0 || Object.keys(resized).length > 0) && <button type="button" onClick={() => { setMoved({}); setResized({}); setTimeout(fit, 0); }} title="Put every card back where it belongs, at its own size, and fit">Reset layout</button>}
+        </div>
+        <ul className="fm-legend" onPointerDown={(e) => e.stopPropagation()}>
+          <li><i className="fm-lg down" />down: asks, orders, hand-offs</li>
+          <li><i className="fm-lg up" />up: reports, answers, work done</li>
+          <li className="quiet" title="Pinch or ⌘-scroll to zoom · two fingers to pan · drag a card · ⌥-drag moves a branch · double-click a card to snap its size back">?</li>
+        </ul>
+        {err && <div className="fm-err">{err}</div>}
+        <AskBar open={ask} onClose={() => setAsk(false)} onToast={setToast} targets={[
+          { to: "vp", scope: "all", label: "VP" },
+          ...flow.seats.filter((s) => s.kind === "director" && s.dept).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),
+          ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} manager` })),
+        ]} />
+      </div>
+
+      <aside className="fm-side">
+        <nav className="fm-tabs" aria-label="Side panel">
+          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); setSel(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
+          <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
+          <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
+          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); setSel(null); }}>Windows</button>
+        </nav>
+        {showWindows ? (
+          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); setSel(id); }} />
+        ) : side === "gantt" ? (
+          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { setSel(seat); }} />
+        ) : picked ? (
+          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => setSel(null)} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+        ) : side === "inbox" ? (
+          <InboxPanel onSeat={(id) => { setSide("feed"); setSel(id); }} onTalk={(label, ticketId, segmentId) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId } })} onToast={setToast} />
+        ) : (
+          <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
+        )}
+        {(side === "feed" || (picked && side !== "gantt")) && !showWindows && <ol className="fm-feed">
+          {feed.map((m) => {
+            const f = byId.get(m.from), t = byId.get(m.to);
+            return (
+              <li key={m.id} className={`d-${m.dir}${focus === m.id ? " on" : ""}`} onClick={() => { setFocus(focus === m.id ? null : m.id); fire([m]); }}>
+                <div className="fm-f-h">
+                  <span className="fm-f-arrow" aria-hidden>{m.dir === "down" ? "↓" : "↑"}</span>
+                  <b style={{ color: colorOf(f) }} title={f?.title}>{nameOf(f)}</b> <span className="quiet">{KIND_WORD[m.kind]}</span> <b style={{ color: colorOf(t) }} title={t?.title}>{nameOf(t)}</b>
+                  <time title={`${day(m.ts)} ${hhmm(m.ts)}`}>{day(m.ts) === day(new Date(now || Date.now()).toISOString()) ? hhmm(m.ts) : `${day(m.ts).split(" ")[0]} ${hhmm(m.ts)}`}</time>
+                </div>
+                {m.text && <p>{m.text}</p>}
+              </li>
+            );
+          })}
+          {!feed.length && <li className="fm-none quiet">Nothing passed between seats in this window.</li>}
+        </ol>}
+      </aside>
+
+      {chat && (
+        <div className="lead-panel">
+          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} />
+        </div>
+      )}
+      {toast && <div className="fm-toast">{toast}</div>}
+    </div>
+  );
+}
+
+const edgeKey = (a: string, b: string) => `${a}>${b}`;
+function isUnder(id: string, top: string, parentOf: (id: string) => string | null) { let c = parentOf(id); while (c) { if (c === top) return true; c = parentOf(c); } return false; }
+
+// Reports how tall a card's words are, so the card can grow to fit them. Off while the
+// card is hand-sized (then the words wrap or clip to the size you chose).
+function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h: number) => void; fixed: boolean; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current; if (!el || fixed) return;
+    // offsetHeight is unscaled (the canvas zoom is a CSS transform), so no correction needed.
+    const report = () => onHeight(el.offsetHeight + 22); // + the card's padding
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [id, fixed, onHeight]);
+  return <div ref={ref} className="fm-c-body">{children}</div>;
+}
+
+// What a card says, in one glance: who it is, whether it's working, waiting on you or
+// stuck, what it's on. A manager leads with its ticket's title and shows its sub-tasks as a
+// strip of boxes (done, in progress, to do) and a due badge; an agent leads with the
+// sub-task it holds.
+function Card({ s }: { s: Seat }) {
+  const crew = s.kind === "worker" || s.kind === "reviewer" || s.kind === "session";
+  const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
+  const done = subs.filter((x) => x.status === "done").length;
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+      </div>
+      {s.kind === "manager" ? (
+        <>
+          <div className="fm-c-name wrap">{s.task}</div>
+          <div className="fm-c-key">{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+        </>
+      ) : crew && s.subtask ? (
+        <>
+          <div className="fm-c-name wrap">{s.subtask.title}</div>
+          <div className="fm-c-key">{s.title} · <span className={`fm-sub s-${s.subtask.status}`}>{s.subtask.key}</span></div>
+        </>
+      ) : (
+        <>
+          <div className="fm-c-name">{s.title}</div>
+          <div className={`fm-c-task${crew ? " one" : ""}`}>{s.task}</div>
+        </>
+      )}
+      {s.kind === "manager" && subs.length > 0 && (
+        <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
+          {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}
+          <span>{done}/{subs.length}</span>
+        </div>
+      )}
+      {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
+      {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
+    </>
+  );
+}
+
+// The ticket's timing in two words, on the card: late is bold, due soon plain.
+function DueBadge({ t }: { t: Ticket }) {
+  if (!t.due) return <span className="fm-due none">no date</span>;
+  const today = dayMs(new Date().toISOString()), d = Math.round((dayMs(t.due) - today) / DAY_MS);
+  if (d < 0) return <span className="fm-due late">{-d}d late</span>;
+  if (d === 0) return <span className="fm-due soon">due today</span>;
+  if (d === 1) return <span className="fm-due soon">due tomorrow</span>;
+  if (d <= 7) return <span className="fm-due">due {new Date(dayMs(t.due)).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}</span>;
+  return <span className="fm-due">due {shortD(dayMs(t.due))}</span>;
+}
+
+const DAY_MS = 86_400_000;
+const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
+const shortD = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+async function post(url: string, body?: unknown) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+  return b;
+}
+
+// Everything about one seat, and every control for it, in one place. Each button runs the
+// same `ops` command a terminal would, so the crew log reads the same whoever pressed it.
+function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
+  const r = s.report;
+  const parent = s.parent ? byId.get(s.parent) : null;
+  const [busy, setBusy] = useState("");
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null); // a sub-task key awaiting "yes, hand it out"
+  const key = s.kind === "manager" ? s.title : parent?.kind === "manager" ? parent.title : null;
+  const workerId = s.id.startsWith("agent:") ? s.id.slice(6) : null;
+  const held = new Set([...byId.values()].filter((x) => x.parent === s.id && x.subtask && (x.kind === "worker") && x.live).map((x) => x.subtask!.key));
+  const act = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { const r = await fn() as { pr?: { url: string } } | undefined; toast(`${label}${r?.pr ? `: ${r.pr.url}` : ""}`); } catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
+    setBusy("");
+  };
+  const sess = s.chat;
+  return (
+    <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
+      <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
+      <div className="fm-p-k">{LEVEL[s.kind]}{parent ? ` · reports to ${parent.kind === "manager" ? `the ${parent.task.split(/[:.]/)[0].slice(0, 40)} manager` : parent.title}` : ""}</div>
+      {s.kind === "manager" ? <><h2>{s.task}</h2><p className="fm-p-task mono">{s.title}</p></>
+        : s.subtask ? <><h2>{s.subtask.title}</h2><p className="fm-p-task">{s.title} · <span className="mono">{s.subtask.key}</span>{s.kind === "reviewer" ? " · reviewing" : ""}</p></>
+        : <><h2>{s.title}</h2><p className="fm-p-task">{s.task}</p></>}
+      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{s.workerState ? ` · ${s.workerState.replace("-", " ")}` : ""}{s.window ? ` · window ${s.window.split(":")[1]}` : ""}</p>
+      {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      {(() => {
+        // The ticket's timing in one line, with the way to its row on the Gantt tab.
+        const m = s.kind === "manager" ? s : parent?.kind === "manager" ? parent : null;
+        const g = m?.dept ? gantts.find((x) => x.dept === m.dept) : null;
+        const row = g?.rows.find((r) => r.key === m?.title);
+        if (!m || !g || !row) return null;
+        return (
+          <button type="button" className={`fm-p-when${row.lateDays > 0 ? " late" : ""}`} onClick={() => onGantt(m.dept!)} title="Show this ticket on the Gantt tab">
+            <span>{timing(row, g.today)}</span><em>On the Gantt →</em>
+          </button>
+        );
+      })()}
+      <div className="fm-p-acts">
+        {sess && s.kind !== "you" && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all"))}>Start it</button>}
+        {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title}`, () => post(`/api/lead/director/${s.dept}`))}>Start it</button>}
+        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} manager`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a manager</button>}
+        {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {s.live && sess && s.state === "working" && <button type="button" disabled={!!busy} onClick={() => void act(`Interrupted ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits">Interrupt</button>}
+        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
+        {workerId && key && s.workerState === "needs-you" && <button type="button" className="fm-pri" onClick={() => setAnswer(answer === null ? "" : null)}>Answer</button>}
+        {workerId && key && s.workerState === "approved" && s.kind === "worker" && <><button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Pull request opened", () => post(`/api/crew/${key}`, { action: "merge", agent: workerId }))}>Open a pull request</button><button type="button" disabled={!!busy} onClick={() => void act("Merged locally", () => post(`/api/crew/${key}`, { action: "merge-local", agent: workerId }))}>Merge locally</button></>}
+        {workerId && key && s.live && s.workerState && ["working", "needs-you", "review", "changes", "approved"].includes(s.workerState) && <button type="button" disabled={!!busy} onClick={() => void act(`Stopped ${s.title}`, () => post(`/api/crew/${key}`, { action: "stop", agent: workerId }))} title="Closes its window; its branch keeps whatever it committed">Stop</button>}
+        {s.ticket && <a href={s.ticket.url} target="_blank" rel="noreferrer">Jira ↗</a>}
+        {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}`}>Its map →</a>}
+        {s.kind === "director" && s.dept && <a href={s.dept === "legal" ? "/" : `/d/${s.dept}`}>Its Gantt →</a>}
+      </div>
+      {answer !== null && workerId && key && (
+        <form className="ib-answer" onSubmit={(e) => { e.preventDefault(); const t = answer.trim(); if (!t) return; void act(`Sent to ${s.title}`, () => post(`/api/crew/${key}`, { action: "tell", agent: workerId, text: t })).then(() => setAnswer(null)); }}>
+          <textarea value={answer} onChange={(e) => setAnswer(e.target.value)} rows={3} placeholder={`Your answer to ${s.title}…`} autoFocus onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.currentTarget.form as HTMLFormElement).requestSubmit(); }} />
+          <div><button type="submit" className="pri" disabled={!answer.trim() || !!busy}>Send</button><button type="button" onClick={() => setAnswer(null)}>Cancel</button><span className="quiet">⌘↵ sends</span></div>
+        </form>
+      )}
+      {s.subtasks && s.subtasks.length > 0 && (
+        <>
+          <h4>Sub-tasks · {s.subtasks.filter((x) => x.status === "done").length} of {s.subtasks.length} done</h4>
+          <ol className="fm-p-subs">{s.subtasks.map((x) => (
+            <li key={x.key} className={`s-${x.status}`}>
+              <b>{x.key}</b> {x.title}{x.requirement ? <em> · requirement</em> : null}
+              {held.has(x.key) && <em> · an agent has it</em>}
+              {x.status !== "done" && !x.requirement && !held.has(x.key) && key && (
+                confirm === x.key
+                  ? <span className="fm-hand"><button type="button" className="pri" disabled={!!busy} onClick={() => { setConfirm(null); void act(`Handed ${x.key} to an agent`, () => post(`/api/crew/${key}`, { action: "hand", subtask: x.key })); }}>Yes, hand it out</button><button type="button" onClick={() => setConfirm(null)}>No</button></span>
+                  : <button type="button" className="fm-hand-b" onClick={() => setConfirm(x.key)}>Hand to an agent</button>
+              )}
+            </li>
+          ))}</ol>
+        </>
+      )}
+      {s.lastSaid.length > 3 && <><h4>Last said</h4><p className="fm-p-said">“{s.lastSaid}”</p></>}
+      {r && (
+        <>
+          <h4>Its report · {ago(r.at, now)}{r.by === "rollup" ? " · rolled up" : ""}</h4>
+          <p><span className={`fm-h ${r.health}`}>{HEALTH[r.health]}</span> {r.headline}</p>
+          {r.needsLannon.length > 0 && <><h5>Needs you</h5><ul>{r.needsLannon.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
+          {r.blocked.length > 0 && <><h5>Blocked</h5><ul>{r.blocked.map((b, i) => <li key={i}>{b.what} <span className="quiet">on {b.on}</span></li>)}</ul></>}
+        </>
+      )}
+      <h4>Its messages</h4>
+    </div>
+  );
+}
+
+// One message travelling its wires: a dot along each hop of the tree path, with a short
+// glowing tail. Down is the seat's own colour; up is drawn hollow, so the two read apart
+// without a second hue.
+function PulseDot({ p, pos, sizeOf, byId }: { p: Pulse; pos: (id: string) => Pt; sizeOf: (id: string, kind: string) => Size; byId: Map<string, Seat> }) {
+  const t = (performance.now() - p.t0) / p.dur;
+  if (t < 0 || t > 1 || p.path.length < 2) return null;
+  const hops = p.path.length - 1;
+  const h = Math.min(hops - 1, Math.floor(t * hops));
+  const u = t * hops - h;
+  const a = p.path[h], b = p.path[h + 1];
+  const A = byId.get(a), B = byId.get(b);
+  if (!A || !B) return null;
+  // Walk the same curve the wire draws: parent → child, reversed when travelling up.
+  const parentFirst = B.parent === a;
+  const [P, C] = parentFirst ? [A, B] : [B, A];
+  const d = linkPath(pos(P.id), sizeOf(P.id, P.kind), P.kind, pos(C.id), sizeOf(C.id, C.kind), C.kind);
+  const pt = onCurve(d, parentFirst ? u : 1 - u);
+  const tail = onCurve(d, clamp(parentFirst ? u - 0.12 : 1 - u + 0.12, 0, 1));
+  const c = colorOf(byId.get(p.m.from)?.dept ? byId.get(p.m.from) : byId.get(p.m.to));
+  return (
+    <g className={`fm-pulse ${p.m.dir}`} style={{ "--c": c } as React.CSSProperties}>
+      <line x1={tail.x} y1={tail.y} x2={pt.x} y2={pt.y} className="fm-p-tail" />
+      <circle cx={pt.x} cy={pt.y} r={9} className="fm-p-glow" filter="url(#fm-glow)" />
+      <circle cx={pt.x} cy={pt.y} r={5.5} className="fm-p-core" />
+    </g>
+  );
+}
+
+// A point a fraction u along a wire, measured on the wire's own path.
+const probe = new Map<string, SVGPathElement>();
+function onCurve(d: string, u: number): Pt {
+  let el = probe.get(d);
+  if (!el) {
+    if (probe.size > 400) { for (const x of probe.values()) x.remove(); probe.clear(); }
+    let host = document.getElementById("fm-probe");
+    if (!host) { host = document.createElementNS("http://www.w3.org/2000/svg", "svg") as unknown as HTMLElement; host.id = "fm-probe"; host.setAttribute("style", "position:absolute;width:0;height:0;overflow:hidden"); document.body.append(host); }
+    el = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    el.setAttribute("d", d);
+    host.append(el);
+    probe.set(d, el);
+  }
+  const p = el.getPointAtLength(el.getTotalLength() * clamp(u, 0, 1));
+  return { x: p.x, y: p.y };
+}

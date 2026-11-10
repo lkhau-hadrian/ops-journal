@@ -48,6 +48,17 @@ export type Segment = {
   commits: { sha: string; subject: string; at: string }[];
   usage: Usage | null; // filled at stop (and refreshed by heartbeat while running)
   stop_reason: "command" | "app" | "close" | "idle" | null; // "idle" = heartbeat closed it at last real activity
+  // The Jira ticket this session was for, when it differs from the MC ticket's own alias
+  // (set by `ops start ENTAPPS-172`: key = the parent, subtask = 172). Absent on older segments.
+  jira_key?: string;
+  jira_subtask?: string;
+  // The crew agent this session is (lib/crew.ts), when the window was opened by `ops agent`.
+  worker_id?: string;
+  // "manager": the ticket's manager window, opened with `ops launch <KEY> --manager`.
+  // "director" / "vp": the reporting chain above managers (lib/chain.ts), on their office ticket.
+  role?: "manager" | "director" | "vp";
+  // The director's department, or "all" for the VP.
+  chain_scope?: string;
   // True when the terminal ran as a Claude child session (inherited CLAUDE_CODE_CHILD_SESSION),
   // so Claude Code saves no transcript for it. The panel says so instead of "nothing said yet".
   no_transcript?: boolean;
@@ -183,7 +194,7 @@ export type Ticket = {
 
 export type OpsEvent = {
   ts: string;
-  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add";
+  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add" | "session.message" | "session.interrupt" | "window.close" | "request.start" | "request.ask" | "request.answer" | "request.done";
   ticket_id?: string;
   project_id?: string;
   data?: Record<string, unknown>;

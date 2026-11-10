@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createProject, findProject, getTicket, logEvent, now, runningSegment, saveTicket } from "@/lib/store";
+import { createProject, findProject, getTicket, logEvent, now, runningSegment, runningSegments, saveTicket } from "@/lib/store";
 import { claim } from "@/lib/pad";
 import { NOTE_ACTIONS, applyNoteAction } from "@/lib/note-doc";
 import { titleNotes } from "@/lib/note-titles";
@@ -49,14 +49,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!t) return NextResponse.json({ error: "not found" }, { status: 404 });
   const body = await req.json();
   const seg = runningSegment(t);
+  // Stop and close act on the whole ticket: every live session ends, one per window.
   const finalize = (reason: "app" | "close") => {
-    if (!seg) return;
-    seg.ended_at = now(); seg.stop_reason = reason;
-    if (seg.cwd) { seg.git_end_sha = gitInfo(seg.cwd).sha; seg.commits = commitsSince(seg.cwd, seg.started_at, seg.ended_at); }
-    if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, seg.ended_at);
-    harvestRepo(t, seg);
-    addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${reason === "close" ? "closed" : "stopped"} from app · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
-    logEvent({ ts: seg.ended_at, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, via: "app" } });
+    for (const seg of runningSegments(t)) {
+      seg.ended_at = now(); seg.stop_reason = reason;
+      if (seg.cwd) { seg.git_end_sha = gitInfo(seg.cwd).sha; seg.commits = commitsSince(seg.cwd, seg.started_at, seg.ended_at); }
+      if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, seg.ended_at);
+      harvestRepo(t, seg);
+      addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${reason === "close" ? "closed" : "stopped"} from app · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
+      logEvent({ ts: seg.ended_at, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, via: "app" } });
+    }
   };
   // Edits to the notes document, shared with the standup (lib/note-doc.ts).
   if (NOTE_ACTIONS.has(body.action)) {

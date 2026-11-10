@@ -1,0 +1,235 @@
+import { NextResponse } from "next/server";
+import { Unauthorized } from "@/lib/pm/jira";
+import { Refused, service, type Service } from "@/lib/pm/service";
+import { isSourceId } from "@/lib/pm/sources";
+export const dynamic = "force-dynamic";
+
+// The tracker's API, the same routes LITT serves under /pm/api (http.go @
+// 19d4b1c), mounted here at /api/pm/{source} (legal, people-ops). Mission Control is local and single-user,
+// so the caller is whoever owns the Jira token; there is no group check. JSON
+// writes still require application/json, so another site can't post here.
+
+type Ctx = { params: Promise<{ path: string[] }> };
+const json = (status: number, v: unknown, headers?: Record<string, string>) => NextResponse.json(v, { status, headers });
+const fail = (status: number, error: string) => json(status, { error });
+const strip = (err: unknown, prefix: string) => (err as Error).message.replace(new RegExp(`^${prefix}: `), "");
+
+let meCache: Promise<string> | null = null;
+/** The token's Jira username, used as reporter and as "me" in the owner picker. */
+function me(svc: Service): Promise<string> {
+  meCache ??= svc.jira.myself().then((u) => u.name).catch((e) => { meCache = null; throw e; });
+  return meCache;
+}
+
+async function body<T>(req: Request): Promise<T | Response> {
+  if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return fail(415, "send application/json");
+  try { return (await req.json()) as T; } catch { return fail(400, "bad JSON"); }
+}
+
+function log(msg: string, f: Record<string, unknown>) { console.log(`[pm] ${msg}`, JSON.stringify(f)); }
+
+async function route(req: Request, ctx: Ctx): Promise<Response> {
+  const [source, ...parts] = (await ctx.params).path.map(decodeURIComponent);
+  if (!isSourceId(source)) return fail(404, "not a tracker source");
+  const svc = service(source);
+  if (!svc) return fail(503, "Jira not configured: write your PAT to ~/.ops/jira.token");
+  const BASE = `/api/pm/${source}`;
+  const m = req.method;
+  const [a, key, b, id] = parts;
+
+  // GET /board
+  if (m === "GET" && a === "board" && parts.length === 1) {
+    try { return json(200, await svc.board(), { "Cache-Control": "no-store" }); } catch (e) {
+      log("board load failed", { err: String(e) });
+      return fail(502, e instanceof Unauthorized ? "Jira token rejected — it may have expired" : "Jira unreachable");
+    }
+  }
+  if (m === "GET" && a === "me" && parts.length === 1) {
+    try { return json(200, { email: await me(svc) }); } catch { return fail(502, "Jira didn't say who you are"); }
+  }
+  if (m === "GET" && a === "people" && parts.length === 1) {
+    try { return json(200, { people: await svc.people() }, { "Cache-Control": "private, max-age=300" }); } catch { return fail(502, "Jira didn't return the people list"); }
+  }
+  // POST /tasks
+  if (m === "POST" && a === "tasks" && parts.length === 1) {
+    const r = await body<Parameters<Service["create"]>[1]>(req);
+    if (r instanceof Response) return r;
+    try {
+      const res = await svc.create(await me(svc).catch(() => ""), r);
+      log("ticket created", { key: res.key, partial: res.partial });
+      return json(201, res);
+    } catch (e) {
+      if (e instanceof Refused) return fail(400, e.message);
+      log("create failed", { err: String(e) });
+      return fail(502, "Jira didn't create the ticket");
+    }
+  }
+
+  if (a === "tasks" && key) {
+    // PUT /tasks/{key}/plan
+    if (m === "PUT" && b === "plan" && parts.length === 3) {
+      const r = await body<{ start: string; end: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const res = await svc.setPlan(key, r);
+        log("plan saved", { key, start: r.start, end: r.end, saved: res.saved });
+        return json(200, res);
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, "dates must be YYYY-MM-DD, end on or after start, on an open ticket in the tracker");
+        log("plan save failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the dates");
+      }
+    }
+    // PUT /tasks/{key}/theme
+    if (m === "PUT" && b === "theme" && parts.length === 3) {
+      const r = await body<{ theme: string; before?: string; after?: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const task = await svc.setTheme(key, r);
+        log("ticket moved", { key, ...r });
+        return json(200, { task });
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, "pick a roadmap theme for a ticket on the tracker");
+        log("theme move failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the move");
+      }
+    }
+    // PATCH /tasks/{key}
+    if (m === "PATCH" && parts.length === 2) {
+      const r = await body<{ status?: string; owner?: string; start?: string; end?: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const res = await svc.update(key, r);
+        log("ticket updated", { key, status: r.status, owner: r.owner, end: r.end });
+        return json(200, res);
+      } catch (e) {
+        if (e instanceof Refused && e.kind === "transition") return fail(409, "Jira's workflow doesn't allow that status change from here");
+        if (e instanceof Refused) return fail(400, strip(e, "dates") || "bad update");
+        log("update failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the change");
+      }
+    }
+    // DELETE /tasks/{key}
+    if (m === "DELETE" && parts.length === 2) {
+      try {
+        await svc.deleteTask(key);
+        log("task deleted", { key });
+        return json(200, { ok: true });
+      } catch (e) {
+        if (e instanceof Refused) return fail(404, "not a ticket on the tracker");
+        log("task delete failed", { key, err: String(e) });
+        return fail(502, "Jira didn't delete the ticket");
+      }
+    }
+    // GET /tasks/{key}/detail
+    if (m === "GET" && b === "detail" && parts.length === 3) {
+      try {
+        const d = await svc.detail(key);
+        for (const f of d.files) f.download = `${BASE}/tasks/${encodeURIComponent(key)}/files/${f.id}`;
+        return json(200, d, { "Cache-Control": "no-store" });
+      } catch (e) {
+        if (e instanceof Refused) return fail(404, "not a ticket on the tracker");
+        log("detail load failed", { key, err: String(e) });
+        return fail(502, "Jira didn't return the ticket's details");
+      }
+    }
+    // POST /tasks/{key}/children
+    if (m === "POST" && b === "children" && parts.length === 3) {
+      const r = await body<{ title: string; requirement: boolean }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const child = await svc.addChild(key, r.title, !!r.requirement, await me(svc).catch(() => ""));
+        log("child created", { parent: key, key: child.key, requirement: r.requirement });
+        return json(201, child);
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, e.message);
+        log("child create failed", { parent: key, err: String(e) });
+        return fail(502, "Jira didn't create the sub-task");
+      }
+    }
+    // POST /tasks/{key}/files — the file is the raw body; its name rides in X-File-Name.
+    if (m === "POST" && b === "files" && parts.length === 3) {
+      let name = "";
+      try { name = decodeURIComponent(req.headers.get("x-file-name") ?? ""); } catch { /* bad escape */ }
+      if (!name) return fail(400, "send the file name in X-File-Name");
+      try {
+        const f = await svc.attachFile(key, name, await req.blob());
+        f.download = `${BASE}/tasks/${encodeURIComponent(key)}/files/${f.id}`;
+        log("file attached", { key, file: f.name, bytes: f.size });
+        return json(201, f);
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, e.message);
+        log("upload failed", { key, err: String(e) });
+        return fail(502, "Jira didn't take the file");
+      }
+    }
+    // GET /tasks/{key}/files/{id}[?view=1]
+    if (m === "GET" && b === "files" && id && parts.length === 4) {
+      try {
+        const { res, name } = await svc.openFile(key, id);
+        // ?view=1 lets the panel render the file in place (PDF, images); the default stays a download.
+        const disp = new URL(req.url).searchParams.get("view") === "1" ? "inline" : "attachment";
+        return new Response(res.body, { status: 200, headers: {
+          "Content-Type": res.headers.get("content-type") ?? "application/octet-stream",
+          "Content-Disposition": `${disp}; filename="${name.replace(/"/g, "")}"`,
+          "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+        } });
+      } catch { return fail(404, "file not found"); }
+    }
+    // GET|POST /tasks/{key}/comments
+    if (b === "comments" && parts.length === 3) {
+      if (m === "GET") {
+        try { return json(200, { comments: await svc.comments(key) }, { "Cache-Control": "no-store" }); } catch (e) {
+          if (e instanceof Refused) return fail(404, "not a ticket on the tracker");
+          log("comments load failed", { key, err: String(e) });
+          return fail(502, "Jira didn't return the comments");
+        }
+      }
+      if (m === "POST") {
+        const r = await body<{ body: string }>(req);
+        if (r instanceof Response) return r;
+        try {
+          const c = await svc.addComment(key, r.body);
+          log("comment added", { key, id: c.id });
+          return json(201, c);
+        } catch (e) {
+          if (e instanceof Refused) return fail(400, e.message);
+          log("comment failed", { key, err: String(e) });
+          return fail(502, "Jira didn't save the comment");
+        }
+      }
+    }
+  }
+
+  if (a === "children" && key && parts.length === 2) {
+    // PATCH /children/{key}
+    if (m === "PATCH") {
+      const r = await body<{ title?: string; requirement?: boolean; owner?: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        await svc.editChild(key, r);
+        log("child edited", { key, requirement: r.requirement });
+        return json(200, { ok: true });
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, e.message);
+        log("child edit failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the change");
+      }
+    }
+    // DELETE /children/{key}
+    if (m === "DELETE") {
+      try {
+        await svc.deleteChild(key);
+        log("child deleted", { key });
+        return json(200, { ok: true });
+      } catch (e) {
+        if (e instanceof Refused) return fail(404, "not a sub-task on the tracker");
+        log("child delete failed", { key, err: String(e) });
+        return fail(502, "Jira didn't delete it");
+      }
+    }
+  }
+  return fail(404, "not found");
+}
+
+export const GET = route, POST = route, PUT = route, PATCH = route, DELETE = route;

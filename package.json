@@ -11,14 +11,18 @@
     "heartbeat:once": "node --no-warnings src/cli/heartbeat.ts --once",
     "ops": "node --no-warnings src/cli/ops.ts",
     "typecheck": "tsc --noEmit",
-    "up": "bash scripts/up.sh"
+    "up": "bash scripts/up.sh",
+    "test": "node --no-warnings --test \"src/**/__tests__/*.test.ts\" \"v2/src/**/__tests__/*.test.ts\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "mammoth": "^1.13.0",
     "next": "16.3.5",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
