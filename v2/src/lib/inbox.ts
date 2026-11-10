@@ -11,6 +11,8 @@ import { liveAgents } from "@/lib/agents-live";
 import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { OPS_HOME } from "@/lib/store";
+import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
+import { openUnsent, unsentTitle } from "@/lib/unsent";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -20,14 +22,19 @@ export type Action =
   | { do: "tell"; label: string; agent: string }             // answer the agent in words
   | { do: "talk"; label: string; ticketId: string; segmentId: string } // open its chat
   | { do: "resume"; label: string; ticketId: string; segmentId: string } // reopen a closed window
+  | { do: "answer-prompt"; label: string; ticketId: string; segmentId: string } // press the keys a startup prompt wants
   | { do: "report"; label: string; url: string }
-  | { do: "jira"; label: string; url: string };
+  | { do: "jira"; label: string; url: string }
+  | { do: "resend"; label: string; id: string }               // type an undelivered message again
+  | { do: "dismiss"; label: string; id: string }              // drop an undelivered line
+  | { do: "send-unsent"; label: string; id: string }          // submit what's sitting in a window's box
+  | { do: "dismiss-unsent"; label: string; id: string };      // leave it, and stop showing it
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "stuck" | "decision";
-  who: string; // "Agent 1", "ENTAPPS-197 manager", "VP"
+  kind: "question" | "approve" | "stuck" | "decision" | "undelivered" | "unsent";
+  who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
   ticket: string | null; // the ticket's plain title, so a line never relies on a number
@@ -40,7 +47,6 @@ export type Item = {
   group?: string; // lines from one report share a group; the panel shows the report's headline once
 };
 
-const DEPTS: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
 
 /** Department of a ticket, from the manager report's children or the Gantt boards' dept map. */
 export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null): Item[] {
@@ -72,17 +78,33 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     }
   }
 
+  // 0: messages typed into a window that didn't go (the input box still held them). First: they
+  // were someone's words to a seat, and nothing else will notice they never arrived.
+  settleUndelivered();
+  for (const u of openUndelivered()) {
+    items.push({ id: `u:${u.id}`, rank: 3, kind: "undelivered", who: u.seat, seat: "", key: null, ticket: null, subtask: null, dept: null,
+      title: undeliveredTitle(u), detail: `Sent by ${u.via}${u.tries > 1 ? ` · tried ${u.tries} times` : ""}`, since: u.ts,
+      actions: [{ do: "resend", label: "Send", id: u.id }, ...(u.chat ? [{ do: "talk", label: "Open its chat", ticketId: u.chat.ticketId, segmentId: u.chat.segmentId } as Action] : []), { do: "dismiss", label: "Dismiss", id: u.id }] });
+  }
+
+  // 0b: text sitting in a window's input box that never went (the heartbeat's scan).
+  for (const u of openUnsent()) {
+    items.push({ id: `n:${u.id}`, rank: 4, kind: "unsent", who: u.title || "a window", seat: "", key: null, ticket: null, subtask: null, dept: null,
+      title: unsentTitle(u), detail: "Sitting in its input box, not sent. If it's your own unfinished typing, Dismiss.", since: u.since,
+      actions: [{ do: "send-unsent", label: "Send", id: u.id }, { do: "dismiss-unsent", label: "Dismiss", id: u.id }] });
+  }
+
   // 3 + 4: live seats that ended on a question, or are stuck.
   for (const a of agents) {
     if (!a.live) continue;
-    const seat = a.kind === "vp" ? "vp" : a.kind === "director" ? `dir:${a.scope}` : a.kind === "manager" ? `mgr:${a.scope}` : null;
+    const seat = a.kind === "vp" ? "vp" : a.kind === "director" ? `dir:${a.scope}` : a.kind === "pm" ? `proj:${a.scope}` : a.kind === "manager" ? `mgr:${a.scope}` : null;
     if (!seat) continue; // agents' questions come through the crew above
     const key = a.kind === "manager" ? a.scope : null;
     const who = a.name;
-    const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : null;
+    const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : a.kind === "pm" ? deptOf(a.scope) : null;
     const ticket = key ? titleOf(key) : null;
-    if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.lastSaid, since: a.lastAt ?? a.started,
-      actions: [{ do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
+    if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.prompt ? "Its window is stopped at a startup question and hasn't started yet." : a.lastSaid, since: a.lastAt ?? a.started,
+      actions: [...(a.prompt?.answer ? [{ do: "answer-prompt", label: "Answer the prompt", ticketId: a.ticketId, segmentId: a.id } as Action] : []), { do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
     else if (a.ask && !(a.kind === "vp" && /^(status|needs you|i filed)/i.test(a.ask))) items.push({ id: `a:${a.id}`, rank: 15, kind: "question", who, seat, key, ticket, subtask: null, dept, title: `${who} is asking you`, detail: a.ask, since: a.lastAt ?? a.started,
       actions: [{ do: "talk", label: "Answer in its chat", ticketId: a.ticketId, segmentId: a.id }] });
   }
@@ -94,8 +116,8 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     const dept = deptOf(r.scope);
     const seat = `mgr:${r.scope}`;
     const mgr = agents.find((a) => a.kind === "manager" && a.scope === r.scope);
-    r.needsLannon.slice(0, 2).forEach((line, i) => items.push({ id: `r:${r.scope}:${i}`, rank: 30, kind: "decision", who: "Manager", seat, key: r.scope, ticket: titleOf(r.scope), subtask: null, dept, title: line.replace(/\s+/g, " ").slice(0, 160), detail: i === 0 ? r.headline : "", since: r.at, group: `r:${r.scope}`,
-      actions: mgr ? [{ do: "talk", label: "Talk to the manager", ticketId: mgr.ticketId, segmentId: mgr.id }] : [] }));
+    r.needsLannon.slice(0, 2).forEach((line, i) => items.push({ id: `r:${r.scope}:${i}`, rank: 30, kind: "decision", who: "Task lead", seat, key: r.scope, ticket: titleOf(r.scope), subtask: null, dept, title: line.replace(/\s+/g, " ").slice(0, 160), detail: i === 0 ? r.headline : "", since: r.at, group: `r:${r.scope}`,
+      actions: mgr ? [{ do: "talk", label: "Talk to the task lead", ticketId: mgr.ticketId, segmentId: mgr.id }] : [] }));
   }
   // The VP's own lines, when it has any the managers didn't say.
   const vp = readReport("vp", "all");
@@ -109,4 +131,4 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
   return items.sort((x, y) => x.rank - y.rank || x.since.localeCompare(y.since));
 }
 
-export const deptName = (id: string | null) => (id ? DEPTS[id] ?? id : "");
+export { deptName } from "./depts";

@@ -36,6 +36,8 @@ export type Fields = {
   attachment: Attachment[];
   subtasks: Subtask[];
   parent: { key: string } | null;
+  /** The thread as the search returns it (fields=comment): enough to count what a viewer hasn't read. */
+  comment?: { total?: number; comments?: { id: string; created: string }[] } | null;
   [custom: string]: unknown;
 };
 
@@ -103,7 +105,9 @@ export function lastStatusChange(is: Issue): number | null {
   return Number.isNaN(last) ? null : last;
 }
 
-export type Comment = { id: string; author: User; body: string; renderedBody?: string; created: string; updated: string };
+export type Comment = { id: string; author: User; body: string; renderedBody?: string; created: string; updated: string;
+  /** Entity properties (expand=properties): small JSON values Jira keeps beside the comment. */
+  properties?: { key: string; value: unknown }[] };
 export type Transition = { id: string; to: { name: string; statusCategory: { key: string } } };
 export type RequestTypeFor = { serviceDesk: string; requestType: string };
 
@@ -181,6 +185,11 @@ export class Client {
     return Object.fromEntries(Object.keys(meta?.fields ?? {}).map((id) => [id, true]));
   }
 
+  /** "first" blocks "then": then waits on first (Jira's Blocks link: first is its inward issue). */
+  linkBlocks(first: string, then: string): Promise<void> {
+    return this.do("POST", "/rest/api/2/issueLink", { type: { name: "Blocks" }, inwardIssue: { key: first }, outwardIssue: { key: then } });
+  }
+
   updateFields(key: string, fields: Record<string, unknown>): Promise<void> {
     return this.do("PUT", `/rest/api/2/issue/${encodeURIComponent(key)}`, { fields });
   }
@@ -200,13 +209,29 @@ export class Client {
   }
 
   async comments(key: string): Promise<Comment[]> {
-    const q = new URLSearchParams({ expand: "renderedBody", orderBy: "created", maxResults: "200" });
+    const q = new URLSearchParams({ expand: "renderedBody,properties", orderBy: "created", maxResults: "200" });
     const page = await this.do<{ comments?: Comment[] }>("GET", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?${q}`);
     return page?.comments ?? [];
   }
 
   addComment(key: string, body: string): Promise<Comment> {
     return this.do("POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?expand=renderedBody`, { body });
+  }
+
+  /** Stores a JSON value on a comment under key; the comment's text and author are untouched. */
+  setCommentProperty(commentId: string, key: string, value: unknown): Promise<void> {
+    return this.do("PUT", `/rest/api/2/comment/${encodeURIComponent(commentId)}/properties/${encodeURIComponent(key)}`, value);
+  }
+
+  /** Removes a comment property; a missing one is not an error. */
+  async deleteCommentProperty(commentId: string, key: string): Promise<void> {
+    try { await this.do("DELETE", `/rest/api/2/comment/${encodeURIComponent(commentId)}/properties/${encodeURIComponent(key)}`); }
+    catch (e) { if (!String(e).includes("404")) throw e; }
+  }
+
+  /** Active Jira users whose name or display name starts with q, for someone not on the team. */
+  searchUsers(q: string, max = 10): Promise<User[]> {
+    return this.do("GET", `/rest/api/2/user/search?${new URLSearchParams({ username: q, maxResults: String(max) })}`);
   }
 
   /** Moves key in Jira's global rank to sit right before or after anchor, through the Agile API. */
@@ -249,6 +274,13 @@ export class Client {
       }
     }
     return out;
+  }
+
+  /** Files an issue with the given fields (project, issuetype, summary, ...) and returns its key. */
+  async createIssue(fields: Record<string, unknown>): Promise<string> {
+    const out = await this.do<{ key?: string }>("POST", "/rest/api/2/issue", { fields });
+    if (!out?.key) throw new Error("jira created the issue but returned no key");
+    return out.key;
   }
 
   async createSubtask(project: string, parent: string, typeID: string, summary: string, labels: string[], assignee: string): Promise<string> {

@@ -1,7 +1,7 @@
 "use client";
 // The control room: every agent in the org, readable in a second. One line per agent,
 // grouped as the org is: the VP, then a column per department with its director and each
-// ticket's manager, the manager's workers as chips under it. A line says only who it is
+// ticket's task lead, the task lead's workers as chips under it. A line says only who it is
 // and what it's doing. Click one for everything else (what it said, its numbers, the
 // controls) in a side panel. Re-reads every 4 seconds.
 import Link from "next/link";
@@ -17,7 +17,7 @@ type Data = { at: string; agents: LiveAgent[]; reports: { vp: Report | null; dir
 type Seat = { title: string; sub: string; agent?: LiveAgent; report?: Report | null; start?: () => Promise<void>; href?: string; dept?: string; lead?: { level: "director" | "vp"; scope: string } };
 // The right-hand chat: a conversation, or a director/VP still opening (its window is
 // starting; the chat swaps in the moment it's live).
-type Chat = { label: string; ticketId: string; segmentId: string } | { label: string; opening: { level: "director" | "vp"; scope: string; until: number } };
+type Chat = ({ label: string; ticketId: string; segmentId: string } | { label: string; opening: { level: "director" | "vp"; scope: string; until: number } }) & { color?: string };
 
 const HEALTH: Record<Report["health"], string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
 const k = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -61,12 +61,12 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
 
   // Talk to a director or the VP: its chat, here, right away when it's live; otherwise
   // reopen its last conversation (or start it), and open the chat as soon as it's up.
-  const talk = useCallback(async (level: "director" | "vp", scope: string, label: string) => {
+  const talk = useCallback(async (level: "director" | "vp", scope: string, label: string, color?: string) => {
     setSel(null);
     const r = await fetch(`/api/lead/${level}/${scope}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null) as { session: { ticketId: string; segmentId: string; live: boolean } | null } | null;
     const s = r?.session;
-    if (s?.live) return setChat({ label, ticketId: s.ticketId, segmentId: s.segmentId });
-    setChat({ label, opening: { level, scope, until: Date.now() + 120_000 } });
+    if (s?.live) return setChat({ label, ticketId: s.ticketId, segmentId: s.segmentId, color });
+    setChat({ label, opening: { level, scope, until: Date.now() + 120_000 }, color });
     try { await (s ? post("/api/resume", { ticket: s.ticketId, segment: s.segmentId }) : post(`/api/lead/${level}/${scope}`)); }
     catch (e) { setChat(null); setToast(`Couldn't open the ${label}: ${(e as Error).message}`); }
   }, []);
@@ -77,7 +77,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
     const t = window.setInterval(async () => {
       if (Date.now() > until) { setChat(null); setToast(`The ${chat.label} didn't open. Try again`); return; }
       const r = await fetch(`/api/lead/${level}/${scope}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null) as { session: { ticketId: string; segmentId: string; live: boolean } | null } | null;
-      if (r?.session?.live) setChat({ label: chat.label, ticketId: r.session.ticketId, segmentId: r.session.segmentId });
+      if (r?.session?.live) setChat({ label: chat.label, ticketId: r.session.ticketId, segmentId: r.session.segmentId, color: chat.color });
     }, 2000);
     return () => window.clearInterval(t);
   }, [chat]);
@@ -95,7 +95,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
     const dir: Seat = { title: `${dept.name} director`, sub: `${dept.tickets.length} open tickets`, dept: dept.color, agent: d.agents.find((a) => a.kind === "director" && a.scope === dept.id && a.live), report: d.reports.directors[dept.id] ?? null, lead: { level: "director", scope: dept.id }, start: () => act(`Starting the ${dept.name} director`, () => post(`/api/lead/director/${dept.id}`)), href: dept.id === "legal" ? "/" : `/d/${dept.id}` };
     seats.set(dir.title, dir);
     const mgrs = dept.tickets.map((t) => {
-      const s: Seat = { title: `${t.key}`, sub: t.title, dept: dept.color, agent: d.agents.find((a) => a.kind === "manager" && a.scope === t.key && a.live), report: d.reports.managers[t.key] ?? null, start: () => act(`Starting the ${t.key} manager`, () => post("/api/launch", { key: t.key, manager: true })), href: `/t/${dept.id}/${t.key}` };
+      const s: Seat = { title: `${t.key}`, sub: t.title, dept: dept.color, agent: d.agents.find((a) => a.kind === "manager" && a.scope === t.key && a.live), report: d.reports.managers[t.key] ?? null, start: () => act(`Starting the ${t.key} task lead`, () => post("/api/launch", { key: t.key, manager: true })), href: `/t/${dept.id}/${t.key}` };
       const crew = d.agents.filter((a) => a.parent === t.key && a.live).map((a): Seat => ({ title: `${a.name} · ${t.key}`, sub: `${a.kind === "reviewer" ? "Reviewing" : "Working on"} ${a.scope}`, agent: a, dept: dept.color }));
       seats.set(s.title, s); for (const c of crew) seats.set(c.title, c);
       return { s, crew };
@@ -123,7 +123,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
         <div className="cr-cols">
           {cols.map(({ dept, dir, active, rest }) => (
             <div key={dept.id} className="cr-col" style={{ "--dept": dept.color } as React.CSSProperties}>
-              <Line seat={dir} now={now} on={!!chat && chat.label === dir.title} pick={() => void talk("director", dept.id, dir.title)} head />
+              <Line seat={dir} now={now} on={!!chat && chat.label === dir.title} pick={() => void talk("director", dept.id, dir.title, dept.color)} head />
               {active.map(({ s, crew }) => (
                 <div key={s.title}>
                   <Line seat={s} now={now} on={sel === s.title} pick={setSel} />
@@ -137,7 +137,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
         </div>
       </section>
 
-      {picked && !chat && <Panel seat={picked} now={now} close={() => setSel(null)} chat={(a) => setChat({ label: a.name, ticketId: a.ticketId, segmentId: a.id })} act={act} />}
+      {picked && !chat && <Panel seat={picked} now={now} close={() => setSel(null)} chat={(a) => setChat({ label: a.name, ticketId: a.ticketId, segmentId: a.id, color: picked.dept })} act={act} />}
       {chat && "opening" in chat && (
         <aside className="cr-panel cr-opening">
           <button type="button" className="sm-x" onClick={() => setChat(null)} aria-label="Close">×</button>
@@ -148,7 +148,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
       )}
       {chat && !("opening" in chat) && (
         <div className="lead-panel">
-          <Conversation key={chat.segmentId} label={chat.label} ticketId={chat.ticketId} segmentId={chat.segmentId} station={chat.label === "VP" ? "The VP · every department" : `The ${chat.label}`} onClose={() => setChat(null)} />
+          <Conversation key={chat.segmentId} label={chat.label} ticketId={chat.ticketId} segmentId={chat.segmentId} station={chat.label === "VP" ? "The VP · every department" : `The ${chat.label}`} onClose={() => setChat(null)} color={chat.color} />
         </div>
       )}
       {toast && <div className="cr-toast">{toast}</div>}

@@ -9,10 +9,17 @@ import { execFileSync } from "node:child_process";
 const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
-import { listTickets, now } from "./store.ts";
+import { listProjects, listTickets, now } from "./store.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
+import { deliver, went } from "./undelivered.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
+import { beatLoop, type LoopBeat } from "./loop-beat.ts";
+import { current, type Item, type Loop } from "./build-loop.ts";
+import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
+import { closePane, execOps } from "./loop-io.ts";
+import { addPing } from "./pings.ts";
+import { deptOfProject } from "./departments.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -73,7 +80,7 @@ function latestReply(ticketId: string, segmentId: string, since: string): { text
 
 /**
  * Who a crew log line is from, in words: "Agent 3 · worker on ENTAPPS-143", "Agent 5 ·
- * reviewer of Agent 3 on ENTAPPS-143", or "Lannon" / "the manager" for their own lines.
+ * reviewer of Agent 3 on ENTAPPS-143", or "Lannon" / "the task lead" for their own lines.
  * With several agents reporting at once, every line names its sender.
  */
 export function senderOf(c: Crew, line: { worker?: string; subtask?: string; text: string }): string {
@@ -83,7 +90,7 @@ export function senderOf(c: Crew, line: { worker?: string; subtask?: string; tex
     return `${w.name} · ${of} on ${w.subtask}`;
   }
   if (/^Lannon /.test(line.text)) return "Lannon";
-  if (/^The manager /.test(line.text)) return "you (the manager)";
+  if (/^The (manager|task lead) /.test(line.text)) return "you (the task lead)";
   return line.subtask ? `Mission Control · ${line.subtask}` : "Mission Control";
 }
 
@@ -105,7 +112,7 @@ function managerWindow(key: string): string | null {
   return null;
 }
 
-type Beat = { key: string; lines: string[]; told: boolean; closed: string[] };
+type Beat = { key: string; lines: string[]; told: boolean; closed: string[]; loop?: Pick<LoopBeat, "merged" | "started"> };
 
 // A reviewer that sent work back waits for the second round; after this long with no
 // resubmission it's finished, and its window goes. (The worker can still resubmit: a new
@@ -185,6 +192,68 @@ export function beatCrew(c: Crew, io: {
   return { key: c.key, lines: fresh.map((e) => e.text), told: sent, closed };
 }
 
+/** One line of what the Builder did since `since`: new commits on the ticket's branch, and its last words. */
+function loopProgress(c: Crew & { loop: Loop }, item: Item, since: string): string | null {
+  const l = c.loop;
+  let commits: string[] = [];
+  try { const o = execFileSync("git", ["-C", l.worktree, "log", `--since=${since}`, "--format=%s", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); commits = o ? o.split("\n") : []; } catch {}
+  const seg = listTickets().flatMap((t) => t.segments).filter((g) => g.seat_id === l.seats.builder.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  const ref = seg?.session_ref ?? (seg?.session_id ? findTranscript(seg.session_id) : null);
+  const turn = ref && fs.existsSync(ref) ? transcriptTurns(ref, since, null).filter((x) => x.role === "assistant" && x.text.trim()).at(-1) : undefined;
+  const said = turn ? turn.text.replace(/\s+/g, " ").trim().slice(0, 160) : null;
+  if (!commits.length && !said) return null;
+  const parts: string[] = [];
+  if (commits.length) parts.push(`${commits.length} new commit${commits.length === 1 ? "" : "s"} (${commits.slice(0, 2).map((x) => `"${x}"`).join(", ")}${commits.length > 2 ? ", …" : ""})`);
+  if (said) parts.push(`last said: "${said}"`);
+  return `Builder on ${item.key}: ${parts.join("; ")}`;
+}
+
+/** When the Builder last did anything: its newest commit on the ticket's branch, or its last word in its chat. */
+function builderLastActive(c: Crew & { loop: Loop }): string | null {
+  const l = c.loop;
+  let commit: string | null = null;
+  try { commit = execFileSync("git", ["-C", l.worktree, "log", "-1", "--format=%cI", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch {}
+  const seg = listTickets().flatMap((t) => t.segments).filter((g) => g.seat_id === l.seats.builder.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  const ref = seg?.session_ref ?? (seg?.session_id ? findTranscript(seg.session_id) : null);
+  const said = ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
+  return [commit && new Date(commit).toISOString(), said].filter((x): x is string => !!x).sort().at(-1) ?? null;
+}
+
+/** The V2 department tab a ticket opens in, from its Mission Control project's name. */
+function deptOfKey(key: string): string | null {
+  const t = listTickets().find((x) => x.aliases.some((a) => a.toUpperCase() === key));
+  const name = (t?.project_id ? listProjects().find((p) => p.id === t.project_id)?.name : null)?.toLowerCase();
+  return deptOfProject(name)?.id ?? null;
+}
+
+/** The loop's beat for one ticket, with the real world wired in: GitHub, git, WezTerm, the task lead. */
+function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
+  const l = c.loop;
+  const slug = repoSlug(l.worktree);
+  return beatLoop(c, {
+    // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
+    // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
+    spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
+    tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
+    alive: (s) => !!s && open.has(s),
+    close: (s) => { if (s) closePane(s, open); },
+    brief: () => "",
+    openPr: () => { throw new Error("the beat never opens a PR"); },
+    baseOnMain: () => ({ ok: true, basedOn: null }),
+    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: p.subtask, title: p.title, body: p.body }),
+    nudge: () => { /* the beat tells the task lead itself, below */ },
+    prState: (n) => (slug ? prState(slug, n) : null),
+    reset: (sub, merged, held) => {
+      const r = resetToMain(l.worktree, c.key, sub, merged, held);
+      if (!l.items.some((i) => ["queued", "building", "in review", "changes", "pr-open"].includes(i.state))) removeWorktree(l.repo, l.worktree); // nothing left for this ticket: the worktree goes
+      return r;
+    },
+    progress: (item, since) => loopProgress(c, item, since),
+    lastActive: () => builderLastActive(c),
+    lead: () => managerWindow(c.key),
+  });
+}
+
 /** Every crew on this machine, one beat each. */
 export function beatAllCrews(): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
@@ -193,13 +262,20 @@ export function beatAllCrews(): Beat[] {
   const out: Beat[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
     const c = readCrew(f.slice(0, -5));
+    // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
+    if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
+      const r = beatLoopFor(c as Crew & { loop: Loop }, open);
+      saveCrew(c);
+      out.push({ key: c.key, lines: r.lines, told: r.told, closed: [], loop: { merged: r.merged, started: r.started } });
+      continue;
+    }
     const lingering = c.workers.some((w) => isDone(w) && w.surface && open.has(w.surface));
     if (!lingering && !c.workers.some((w) => ACTIVE.includes(w.state)) && !c.log.some((e) => e.ts > (c.told ?? "")) && !c.pendingAsk?.length && !c.following?.length) continue;
     const r = beatCrew(c, {
       alive: (w) => !!w.surface && open.has(w.surface),
       progress: (w, since) => progressLine(w, since),
       manager: managerWindow,
-      tell: (s, text) => typeIntoWezPane(s, text) === "sent",
+      tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
       close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
       reply: latestReply,
       sessionName,

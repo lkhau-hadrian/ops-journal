@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Conversation } from "./conversation";
 import type { Report } from "@/lib/chain";
+import { deptColor } from "@v2/lib/depts";
 
 type Lead = { at: number; report: Report | null; session: { ticketId: string; segmentId: string; live: boolean } | null };
 const HEALTH: Record<Report["health"], string> = { "on-track": "on track", "at-risk": "at risk", blocked: "blocked", done: "done" };
@@ -57,7 +58,7 @@ export function LeadButton({ level, scope, label, dark, compact }: { level: "dir
       {open && lead?.session && (
         <div className="lead-panel">
           <Conversation key={lead.session.segmentId} label={label} ticketId={lead.session.ticketId} segmentId={lead.session.segmentId}
-            station={level === "vp" ? "The VP · every department" : `The director · ${label.replace(/^Director · /, "")}`} onClose={() => setOpen(false)} />
+            station={level === "vp" ? "The VP · every department" : `The director · ${label.replace(/^Director · /, "")}`} onClose={() => setOpen(false)} color={level === "director" ? deptColor(scope) : null} />
         </div>
       )}
     </>

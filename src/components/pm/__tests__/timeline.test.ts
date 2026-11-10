@@ -1,12 +1,12 @@
 import { describe, expect, it } from './expect.ts';
-import { barSpan, dayAt, dragPlan, fmtDay, groupByTheme, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, weekStart, windowFor } from '../timeline.ts';
+import { barSpan, dayAt, byRank, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, weekStart, windowFor } from '../timeline.ts';
 import type { Task } from '@/lib/pm/types';
 
 const task = (over: Partial<Task>): Task => ({
-  key: 'X-1', url: '', title: 't', theme: '', project: 'LITT', projectSource: 'derived', status: 'To Do',
+  key: 'X-1', url: '', title: 't', theme: '', epic: '', isEpic: false, project: 'LITT', projectSource: 'derived', status: 'To Do',
   statusCategory: 'todo', priority: '', jiraPriority: '', owner: '', requester: '',
   start: '2026-10-12', startSource: 'today', end: '2026-10-19', endSource: 'placeholder',
-  scheduled: false, actualStart: '', actualEnd: '', planStart: '', planEnd: '', rank: '', children: 0, childrenDone: 0, missing: null, ...over,
+  scheduled: false, actualStart: '', actualEnd: '', planStart: '', planEnd: '', rank: '', children: 0, childrenDone: 0, comments: 0, unread: 0, milestones: [], missing: null, ...over,
 });
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const today = parseDay('2026-10-14');
@@ -166,6 +166,52 @@ describe('timeline', () => {
     const withUnthemed = groupByTheme([task({ theme: '' })], eight);
     expect(withUnthemed.find((x) => x.theme.id === 'pm-theme-7')!.tasks).toHaveLength(1);
     expect(withUnthemed.find((x) => x.theme.id === 'pm-theme-8')!.tasks).toHaveLength(0);
+  });
+
+  it('groups by project: epics in their order, tickets by rank, the rest last; empty done epics drop out', () => {
+    const e1 = task({ key: 'E-1', isEpic: true }), e2 = task({ key: 'E-2', isEpic: true, statusCategory: 'done' }), e3 = task({ key: 'E-3', isEpic: true });
+    const g = groupByEpic([
+      e1,
+      task({ key: 'B', epic: 'E-1', rank: '0|b' }),
+      task({ key: 'A', epic: 'E-1', rank: '0|a', statusCategory: 'done' }),
+      task({ key: 'C', epic: 'GONE-1' }),
+      task({ key: 'D' }),
+    ], [e3, e1, e2]);
+    expect(g.map((x) => x.epic?.key ?? '')).toEqual(['E-3', 'E-1', '']);
+    expect(g[1].tasks.map((t) => t.key)).toEqual(['A', 'B']);
+    expect(g[1].done).toBe(1);
+    expect(g[2].tasks.map((t) => t.key)).toEqual(['C', 'D']);
+  });
+
+  it('keeps an empty No project group whenever there are projects, so a ticket can be dropped out of one', () => {
+    const e1 = task({ key: 'E-1', isEpic: true });
+    const g = groupByEpic([task({ key: 'A', epic: 'E-1' })], [e1]);
+    expect(g.map((x) => x.epic?.key ?? '')).toEqual(['E-1', '']);
+    expect(g[1].tasks).toHaveLength(0);
+    expect(groupByEpic([task({ key: 'A' })], [])).toHaveLength(1); // no projects: just the one list
+  });
+
+  it('keeps a finished project while it has a ticket showing, and drops it once empty', () => {
+    const done = task({ key: 'E-1', isEpic: true, statusCategory: 'done' });
+    expect(groupByEpic([task({ key: 'A', epic: 'E-1' })], [done]).map((x) => x.epic?.key ?? '')).toEqual(['E-1', '']);
+    expect(groupByEpic([], [done]).map((x) => x.epic?.key ?? '')).toEqual(['']);
+  });
+
+  it('groups by theme when the board has no projects, whatever was picked', () => {
+    const e = [task({ key: 'E-1', isEpic: true })];
+    expect(groupingFor('epic', [])).toBe('theme');
+    expect(groupingFor(null, [])).toBe('theme');
+    expect(groupingFor(null, e)).toBe('epic');
+    expect(groupingFor('theme', e)).toBe('theme');
+  });
+
+  it('sorts by rank with unranked tickets last, the same way every time', () => {
+    const keys = (ts: Task[]) => [...ts].sort(byRank).map((t) => t.key);
+    const a = task({ key: 'A', rank: '0|b' }), b = task({ key: 'B', rank: '' }), c = task({ key: 'C', rank: '0|a' }), d = task({ key: 'D', rank: '' });
+    expect(keys([b, a, d, c])).toEqual(['C', 'A', 'B', 'D']);
+    expect(keys([d, c, b, a])).toEqual(['C', 'A', 'D', 'B']);
+    expect(byRank(a, b)).toBe(-1);
+    expect(byRank(b, a)).toBe(1);
   });
 
   it('counts days past the planned end for open work only', () => {

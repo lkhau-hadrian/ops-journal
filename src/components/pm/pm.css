@@ -213,6 +213,13 @@
 .pm .g .actual.reopenable .h.r { position: absolute; right: -9px; top: -4px; bottom: -4px; width: 18px; cursor: ew-resize; touch-action: none; }
 .pm .g .actual.reopenable .h.r::after { content: ''; position: absolute; top: 8px; bottom: 8px; left: 7px; width: 2px; border-radius: 1px; background: #fff; opacity: 0; }
 .pm .g .actual.reopenable:hover .h.r::after { opacity: .85; }
+/* Milestones: a dated sub-task is a diamond on its parent's row at that day, above the bars (ENTAPPS-398). */
+.pm .g .milestone { position: absolute; top: 50%; width: 12px; height: 12px; margin-left: -6px; transform: translateY(-50%) rotate(45deg); border: 2px solid var(--ink); border-radius: 2px; background: var(--sheet); box-shadow: 0 0 0 2px var(--sheet); padding: 0; cursor: pointer; z-index: 3; }
+/* One border for every state, dark with a light halo, so a green or red diamond still reads on a blue bar. Only the fill says the state. */
+.pm .g .milestone.done { background: var(--ok); }
+.pm .g .milestone.late { background: var(--block); }
+.pm .g .milestone:hover { transform: translateY(-50%) rotate(45deg) scale(1.25); }
+.pm .g .milestone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pm .g .plan.ghost { border-style: dashed; border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); pointer-events: none; z-index: 1; }
 .pm .g .track { overflow: visible; }
 
@@ -224,7 +231,9 @@
 /* the bar */
 .pm .g .actual { position: absolute; top: 50%; transform: translateY(-50%); height: 26px; border: 0; padding: 0 10px; border-radius: 6px; cursor: pointer; z-index: 2; min-width: 16px; color: #fff; font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; display: flex; align-items: center; }
 .pm .g .actual.inprog { background: var(--bar); box-shadow: inset -2px 0 var(--bar-edge); }
-.pm .g .actual.done { background: var(--ok); }
+/* A finished bar has its own edge, darker than its fill and ringed in the sheet colour, so it
+   stands apart from in-progress and to-do bars and from the grid behind it (ENTAPPS-503). */
+.pm .g .actual.done { background: var(--ok); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ok) 62%, #000), 0 0 0 1.5px var(--sheet), 0 0 0 3px color-mix(in srgb, var(--ok) 45%, transparent); }
 /* with a plan bar on the row, the plan takes the drag; the fill is paint only */
 .pm .g .actual.under { pointer-events: none; z-index: 2; }
 .pm .g .actual.inprog.late { background: var(--block); box-shadow: inset -2px 0 color-mix(in srgb, var(--block) 70%, #000); }
@@ -291,13 +300,13 @@
 .pm .new-form .actions button:disabled { opacity: .6; cursor: default; }
 
 /* work section */
-.pm .detail .work { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.pm .detail .work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 .pm .detail .work label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .pm .detail .work select.inline { width: 100%; padding: 7px 10px; }
 .pm .detail .primary.wide { margin-top: 12px; width: 100%; font: inherit; font-size: 13px; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .pm .detail .primary.wide.done { background: var(--ok); }
 .pm .detail .primary.wide.todo { background: var(--plan); color: var(--ink); border: 1px solid var(--plan-edge); }
-.pm .detail .state-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pm .detail .state-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .pm .detail .state-actions .primary.wide { margin-top: 12px; }
 .pm .detail .primary.wide:hover { filter: brightness(.94); }
 .pm .detail .primary.wide:hover { filter: brightness(1.08); }
@@ -319,9 +328,13 @@
 /* requirements, sub-tasks, files */
 .pm .g .lbl .kids { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 9px; background: var(--unk-soft); color: var(--ink-2); }
 .pm .g .lbl .kids.all { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+/* The red bubble: comments this viewer hasn't read. Per person, from the API. */
+.pm .unread { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--block); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 1; letter-spacing: 0; }
+.pm .card small .unread { margin-left: 8px; vertical-align: middle; }
+.pm .tabs-bar .unread { min-width: 16px; height: 16px; font-size: 10px; }
 .pm .detail h4.sub { margin: 14px 0 6px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
 .pm .kids-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.pm .kids-list li { display: grid; grid-template-columns: 18px 1fr auto auto auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; position: relative; }
+.pm .kids-list li { display: grid; grid-template-columns: 18px 1fr auto auto auto auto auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; position: relative; }
 .pm .kids-list li:hover { background: var(--paper); }
 .pm .kids-list input { width: 16px; height: 16px; accent-color: var(--ok); cursor: pointer; margin: 0; }
 .pm .kids-list .t { font: inherit; font-size: var(--fs-sm); color: var(--ink); text-align: left; background: none; border: 0; padding: 0; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
@@ -416,10 +429,51 @@
 /* comments */
 .pm .comments h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-3); margin-left: 4px; }
 .pm .thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.pm .thread li { display: grid; grid-template-columns: 28px 1fr; gap: 10px; }
+/* > li: a comment's own bullets are <li>s too and must stay list items, not take the avatar grid (ENTAPPS-393). */
+.pm .thread > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
 .pm .thread .who { width: 28px; height: 28px; border-radius: 50%; background: var(--unk-soft); color: var(--ink-2); font-size: 11px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
-.pm .thread .meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 3px; }
+.pm .thread .meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 3px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
 .pm .thread .meta b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+/* Who said it: the name and its bubble open the speaker picker (ENTAPPS-316). */
+.pm .thread .who.speaker { border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+.pm .thread .who.speaker:hover, .thread .who.speaker:focus-visible { background: var(--accent-soft); color: var(--accent); outline: none; }
+.pm .thread .who.speaker.set { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pm .thread .meta .author { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.pm .thread .meta .author .caret { font-size: 9px; color: var(--ink-3); opacity: 0; }
+.pm .thread .meta .author:hover { color: var(--accent); } .pm .thread .meta .author:hover .caret { opacity: 1; }
+.pm .thread .meta .posted-by { font-size: 11.5px; color: var(--ink-3); }
+.pm .thread .msg { position: relative; min-width: 0; }
+.pm .pop.speaker-pop { position: absolute; z-index: 30; top: 20px; left: 0; width: 300px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .14); padding: 10px; display: grid; gap: 6px; }
+.pm .speaker-pop .speaker-why { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.pm .speaker-pop .speaker-new { margin: 2px 0 0; font-size: 12px; color: var(--ink-2); background: var(--accent-soft); border-radius: 6px; padding: 7px 9px; line-height: 1.4; }
+.pm .speaker-pop input { font: inherit; font-size: var(--fs-sm); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; width: 100%; }
+.pm .speaker-pop input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.pm .speaker-pop .grp-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-top: 2px; }
+.pm .speaker-pop ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+.pm .speaker-pop li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: var(--fs-sm); color: var(--ink); cursor: pointer; }
+.pm .speaker-pop li .who { width: 22px; height: 22px; font-size: 10px; flex: none; }
+.pm .speaker-pop li.hi { background: var(--accent-soft); }
+.pm .speaker-pop li[aria-selected="true"] { font-weight: 600; }
+.pm .speaker-pop li small { color: var(--ink-3); }
+.pm .speaker-pop li.empty { color: var(--ink-3); cursor: default; }
+.pm .speaker-pop .unassign { font: inherit; font-size: 12.5px; color: var(--ink-2); background: none; border: 0; border-top: 1px solid var(--rule-soft); padding: 8px 4px 2px; text-align: left; cursor: pointer; }
+.pm .speaker-pop .unassign:hover { color: var(--accent); }
+/* Emoji reactions under a comment: a chip per emoji with its count, blue when one is yours.
+   The add button stays quiet until the comment is hovered, unless the comment has none yet
+   and is focused, so a thread with no reactions looks as it did. */
+.pm .reactions { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.pm .reactions .reaction { font: inherit; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; }
+.pm .reactions .reaction .e { font-size: 14px; line-height: 1; }
+.pm .reactions .reaction:hover { border-color: var(--ink-3); }
+.pm .reactions .reaction.mine { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pm .reactions .react-add { font: inherit; display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 7px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--ink-3); font-size: 14px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.pm .reactions .react-add .plus { font-size: 11px; font-weight: 700; margin-top: -6px; }
+.pm .reactions.has .react-add, .pm .thread > li:hover .react-add, .pm .reactions .react-add:focus-visible, .pm .reactions .react-add[aria-expanded="true"] { opacity: 1; }
+.pm .reactions .react-add:hover, .pm .reactions .react-add[aria-expanded="true"] { border-color: var(--rule); background: var(--paper); color: var(--ink); }
+.pm .react-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; display: grid; grid-template-columns: repeat(6, 36px); gap: 2px; padding: 6px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .14); }
+.pm .react-pop button { font: inherit; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; font-size: 20px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.pm .react-pop button:hover, .pm .react-pop button:focus-visible { background: var(--paper); outline: none; transform: scale(1.12); }
+.pm .react-pop button.on { background: var(--accent-soft); }
 .pm .rich { font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
 .pm .rich p { margin: 0 0 6px; } .pm .rich p:last-child { margin-bottom: 0; }
 .pm .rich a { color: var(--accent); }
@@ -434,6 +488,12 @@
 .pm .reply textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .pm .reply .actions { display: flex; justify-content: space-between; align-items: center; }
 .pm .reply .actions small { color: var(--ink-3); font-size: 12px; }
+.pm .reply .as { position: relative; display: flex; align-items: center; gap: 10px; }
+.pm .reply .as .as-chip { font: inherit; font-size: 12.5px; color: var(--ink-2); background: var(--paper); border: 1px solid var(--rule); border-radius: 999px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.pm .reply .as .as-chip b { color: var(--ink); font-weight: 600; }
+.pm .reply .as .as-chip .caret { font-size: 9px; color: var(--ink-3); }
+.pm .reply .as .as-chip:hover { border-color: var(--accent); }
+.pm .reply .as .pop.speaker-pop { top: auto; bottom: calc(100% + 6px); }
 .pm .reply .primary { font: inherit; font-size: var(--fs-sm); font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
 .pm .reply .primary:disabled { opacity: .5; cursor: default; }
 
@@ -441,7 +501,7 @@
 .pm .scrim { position: fixed; inset: 0; background: rgb(10 14 24 / .35); z-index: 40; }
 .pm .detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(500px, 100vw); background: var(--sheet); border-left: 1px solid var(--rule); padding: 0; overflow-y: auto; z-index: 41; box-shadow: -12px 0 40px rgb(0 0 0 / .12); display: flex; flex-direction: column; }
 .pm .detail .head { padding: 22px 28px 18px; border-bottom: 1px solid var(--rule-soft); }
-.pm .detail .body { padding: 18px 28px 28px; display: grid; gap: 22px; }
+.pm .detail .body { padding: 18px 28px 28px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .pm .detail .close { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--ink-3); font-size: 22px; line-height: 1; cursor: pointer; }
 .pm .detail .close:hover { background: var(--unk-soft); color: var(--ink); }
 .pm .detail .eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -452,11 +512,11 @@
 .pm .pill.done { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); } .pm .pill.done::before { background: var(--ok); }
 .pm .detail h2 { font-size: 20px; line-height: 1.25; letter-spacing: -.02em; padding-right: 28px; }
 .pm .detail .sec h3 { margin: 0 0 10px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
-.pm .detail dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 16px; margin: 0; font-size: var(--fs-sm); }
+.pm .detail dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: var(--fs-sm); }
 .pm .detail dt { color: var(--ink-3); }
 .pm .detail dd { margin: 0; color: var(--ink); }
 .pm .detail dd small { color: var(--ink-3); font-size: 12.5px; }
-.pm .detail .dates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pm .detail .dates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .pm .detail .dates label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .pm .detail .dates input { font: inherit; font-size: var(--fs-sm); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; }
 .pm .detail .dates input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
@@ -525,3 +585,31 @@
 /* MC V2: from the side panel to the ticket's sub-task map */
 .pm .map-open { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin-right: 10px; border: 0; border-radius: 8px; background: var(--accent, #3456d1); color: #fff; font: 600 13px/1 inherit; cursor: pointer; }
 .pm .map-open:hover { filter: brightness(1.08); }
+
+/* MC: a project (Jira epic) heads its group: name, key, progress, due, owner on the left,
+   the epic's own planned span on the calendar, so its tickets read against it. */
+.pm .g .grp.epic { grid-column: 1; position: sticky; left: 0; z-index: 4; height: auto; min-height: 56px; padding: 8px 16px 8px 18px; border: 0; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); border-top: 2px solid var(--ink); flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; text-align: left; cursor: pointer; font: inherit; text-transform: none; letter-spacing: 0; }
+.pm .g .grp.epic .num { position: absolute; left: -2px; top: 50%; transform: translate(-50%, -50%); display: none; }
+.pm .g .grp.epic .en { font-weight: 700; font-size: 14px; line-height: 1.3; color: var(--ink); text-transform: uppercase; letter-spacing: .03em; }
+.pm .g .grp.epic:hover .en { color: var(--accent); }
+.pm .g .grp.epic small { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--ink-3); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.pm .g .grp.epic small .late { color: var(--late, #c0392b); font-weight: 700; }
+.pm .g .grp.epic small .who { margin-left: auto; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--unk-soft); color: var(--ink-2); font-size: 9.5px; font-weight: 700; }
+.pm .g .track.epic { background: var(--sheet-2); border-bottom: 1px solid var(--rule); border-top: 2px solid var(--ink); min-height: 56px; }
+.pm .g .track.epic > i { border-left: 1px solid var(--rule-soft); }
+.pm .g .track.epic.over, .pm .g .grp.epic.over { background: var(--accent-soft); }
+/* The milestone date on a sub-task row: quiet until set, then it reads as a date. */
+.pm .kids-list .when { font: inherit; font-size: 12px; color: transparent; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; width: 30px; cursor: pointer; }
+.pm .kids-list .when.set, .pm .kids-list li:hover .when, .pm .kids-list .when:focus { width: auto; color: var(--ink); border-color: var(--rule); background: var(--paper); }
+.pm .kids-list .when::-webkit-datetime-edit { color: inherit; }
+.pm .kids-list .when::-webkit-calendar-picker-indicator { opacity: .6; }
+
+/* MC: on a laptop-width screen the toolbar's legend and its controls don't fit one row (the
+   legend ran under "Sessions since…"): wrap the controls to a second row instead. Not part
+   of the LITT stylesheet. */
+@media (max-width: 1640px) {
+  .pm .timeline-toolbar { height: auto; min-height: 66px; flex-wrap: wrap; row-gap: 10px; column-gap: 16px; padding-top: 12px; padding-bottom: 12px; }
+  .pm .timeline-toolbar > div:first-child { flex: 1 1 auto; }
+  .pm .timeline-toolbar .toolbar-actions { flex-wrap: wrap; margin-left: auto; }
+  .pm .legend { height: 22px; }
+}

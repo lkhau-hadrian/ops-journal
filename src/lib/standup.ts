@@ -5,6 +5,7 @@
 // sentences. One file per day under ~/.ops/standups; Generate replaces it.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { askClaude, extractJson } from "./claude.ts";
 import { OPS_HOME, listProjects, listTickets } from "./store.ts";
 import { openFlags } from "./loop.ts";
@@ -80,7 +81,7 @@ export const todayDate = () => localDate();
 export function readStandup(date = localDate()): Standup | null {
   try { return JSON.parse(fs.readFileSync(path.join(DIR, `${date}.json`), "utf8")); } catch { return null; }
 }
-function writeStandup(s: Standup) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(path.join(DIR, `${s.date}.json`), JSON.stringify(s, null, 2) + "\n"); }
+function writeStandup(s: Standup) { fs.mkdirSync(DIR, { recursive: true }); writeJson(path.join(DIR, `${s.date}.json`), s); }
 
 // Everything that happened to a ticket since `since`, as plain lines the model can read.
 function factsFor(t: Ticket, since: number): { lines: string[]; entries: number; closed: boolean; prs: number; commits: number } {

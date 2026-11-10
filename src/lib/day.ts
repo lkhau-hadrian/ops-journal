@@ -12,6 +12,7 @@
 // never re-runs the model.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { askClaude, extractJson } from "./claude.ts";
 import { transcriptTurns } from "./harvest.ts";
 import { OPS_HOME, listProjects, listTickets } from "./store.ts";
@@ -26,7 +27,7 @@ const bounds = (date: string) => { const a = new Date(`${date}T00:00:00`); retur
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 export function readDay(date: string): Day | null { try { return JSON.parse(fs.readFileSync(path.join(DIR, `${date}.json`), "utf8")); } catch { return null; } }
-function writeDay(d: Day) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(path.join(DIR, `${d.date}.json`), JSON.stringify(d, null, 2) + "\n"); }
+function writeDay(d: Day) { fs.mkdirSync(DIR, { recursive: true }); writeJson(path.join(DIR, `${d.date}.json`), d); }
 export type DaySummary = { date: string; built: string; minutes: number; tickets: number; closed: number; projects: { name: string; color: string; minutes: number }[]; lead: string | null };
 // Every built day, newest first, with what the history list shows for it.
 export function daySummaries(): DaySummary[] {

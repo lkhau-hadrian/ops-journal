@@ -1,40 +1,57 @@
 "use client";
 // The flow map: the whole org on one plane you can pan, zoom and rearrange, n8n-style.
-// You at the top, the VP, a director per department, each ticket's manager, and the agents
+// You at the top, the VP, a director per department, each project, each ticket's task lead, and the agents
 // and sessions under them, wired as they report. Every message between two seats travels
 // its wire as a pulse: down the chain for an ask, an order or a hand-off, up for a report,
 // an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
 // back at speed so you can watch a status request fan out and the reports come back.
-// Click a card for what it's on and its last messages; Talk opens its chat beside the map.
+// Click a card for what it's on and its last messages; its chat opens beside the map.
+// The chat and the side panel are columns you size by dragging their left edge (kept per
+// browser), and the side panel folds to a strip; on a laptop-width screen it folds by itself
+// while a chat is open, so the map keeps room to read.
+// Draw turns the map into a workshop (sketch-layer.tsx): stickies, shapes, text, a pen and
+// arrows on the same grid, pinned to cards when an arrow is dropped on one.
+import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
+import { deptColor } from "@v2/lib/depts";
+import { colorsFor, initials, peopleOf, personColor } from "@v2/lib/people";
+
+/** Everyone's colour on this map (colorsFor), so no two owners share one. */
+const Colors = React.createContext<Map<string, string> | undefined>(undefined);
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
 import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
+import { BranchFilter, useHiddenBranches } from "./branch-filter";
+import { SketchLayer, useSketch, type Tool } from "./sketch-layer";
 import { GanttTab, timing } from "./gantt-tab";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
 
-const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session", issue: "GitHub issue" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
+const FOLDED = "mc-v3-flow-folded";
+const COLS = "mc-v3-flow-cols"; // { chat, side } widths, and whether the side panel is folded
+const NARROW = 1600; // below this, a chat folds the side panel away (a 15" MacBook is 1440–1512)
+const clampW = (w: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, w)));
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
-const colorOf = (s: Seat | undefined) => (s?.dept ? DEPT_COLOR[s.dept] ?? "var(--ink-3)" : "var(--ink)");
-// A seat's name in a sentence: a manager by its ticket's title (short), never by its number.
+const colorOf = (s: Seat | undefined) => (s?.dept ? deptColor(s.dept) ?? "var(--ink-3)" : "var(--ink)");
+// A seat's name in a sentence: a task lead by its ticket's title (short), never by its number.
 const nameOf = (s: Seat | undefined) => {
   if (!s) return "?";
-  if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} manager`; }
+  if (s.kind === "builder" || s.kind === "reviewer") return `${s.parent?.slice(4) ?? ""} ${LEVEL[s.kind]}${s.seat?.agent ? ` (${s.seat.agent})` : ""}`;
+  if (s.kind === "manager") { const t = s.task.split(/[:.]\s/)[0].trim(); return `${t.length > 48 ? `${t.slice(0, 46)}…` : t} task lead`; }
   return s.title;
 };
 
@@ -51,17 +68,52 @@ export function FlowMap() {
   const [resized, setResized] = useState<Record<string, Size>>(() => { try { return JSON.parse(localStorage.getItem(SIZES) ?? "{}"); } catch { return {}; } });
   useEffect(() => { try { localStorage.setItem(SIZES, JSON.stringify(resized)); } catch { /* storage blocked */ } }, [resized]);
   const sizeOf = useCallback((id: string, kind: string): Size => {
-    const r = resized[id]; if (r) return r;
     const c = cardOf(kind);
+    // A hand-sized card keeps its width; its height never clips its words (the saved size may
+    // predate a line the card gained, like a task lead's loop summary).
+    const r = resized[id]; if (r) return { w: r.w, h: Math.max(r.h, measured[id] ?? 0) };
     return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
   }, [resized, measured]);
   const [sel, setSel] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
-  const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string } } | null>(null);
+  const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null } | null>(null);
   const [toast, setToast] = useState("");
   useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
   const [hideIdle, setHideIdle] = useState(false);
+  // The workshop: Lannon's notes on the map, and the tool in hand (Select when not drawing).
+  const sketch = useSketch();
+  const [drawOn, setDrawOn] = useState(() => { try { return localStorage.getItem("mc-v3-draw") === "1"; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem("mc-v3-draw", drawOn ? "1" : "0"); } catch { /* storage blocked */ } }, [drawOn]);
+  const [tool, setTool] = useState<Tool>("select");
+  // Department branches Lannon hid under the VP: off the map, and out of the VP's questions.
+  const [hiddenDepts, setHiddenDepts] = useHiddenBranches();
+  // Projects folded shut: their managers (and everything under them) leave the map.
+  const [folded, setFolded] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { return new Set(); } });
+  useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* storage blocked */ } }, [folded]);
+  const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
+  // Column widths and the side panel's fold. "auto" folds it while a chat is open on a narrow
+  // screen; picking a tab or the fold button makes it yours (open or shut) until you change it.
+  const [cols, setCols] = useState<{ chat: number; side: number; fold: "auto" | "open" | "shut" }>(() => {
+    try { return { chat: 480, side: 360, fold: "auto", ...JSON.parse(localStorage.getItem(COLS) ?? "{}") }; } catch { return { chat: 480, side: 360, fold: "auto" }; }
+  });
+  useEffect(() => { try { localStorage.setItem(COLS, JSON.stringify(cols)); } catch { /* storage blocked */ } }, [cols]);
+  const [vw, setVw] = useState(1920);
+  useEffect(() => { const on = () => setVw(window.innerWidth); on(); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
+  const sizing = useRef<{ col: "chat" | "side"; x: number; w: number } | null>(null);
+  const sizeCol = (e: React.PointerEvent, col: "chat" | "side") => {
+    e.preventDefault(); e.stopPropagation();
+    sizing.current = { col, x: e.clientX, w: cols[col] };
+    const moveCol = (ev: PointerEvent) => {
+      const g = sizing.current; if (!g) return;
+      // Dragging the left edge left widens the column; the map always keeps 360px.
+      const room = window.innerWidth - 360 - (g.col === "chat" ? (sideShut ? 44 : cols.side) : (chat ? cols.chat : 0));
+      const w = clampW(g.w + (g.x - ev.clientX), g.col === "chat" ? 340 : 280, Math.min(g.col === "chat" ? 900 : 640, room));
+      setCols((c) => ({ ...c, [g.col]: w }));
+    };
+    const stop = () => { sizing.current = null; window.removeEventListener("pointermove", moveCol); window.removeEventListener("pointerup", stop); setTimeout(fit, 0); };
+    window.addEventListener("pointermove", moveCol); window.addEventListener("pointerup", stop);
+  };
   const [ganttDept, setGanttDept] = useState<string>("legal");
   const [ask, setAsk] = useState(false);
   useEffect(() => {
@@ -70,6 +122,14 @@ export function FlowMap() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const showWindows = side === "windows";
+  const sideShut = cols.fold === "shut" || (cols.fold === "auto" && !!chat && vw < NARROW);
+  const openSide = (tab: typeof side) => { setSide(tab); setCols((c) => ({ ...c, fold: chat && vw < NARROW ? "open" : "auto" })); };
+  // Picking a card opens its chat beside the side panel; picking nothing closes it.
+  const pick = (id: string | null) => {
+    setSel(id);
+    const s = id ? flow?.seats.find((x) => x.id === id) : null;
+    setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
+  };
 
   const since = useMemo(() => new Date(Date.now() - RANGES.find((r) => r.id === range)!.ms).toISOString(), [range]);
   const load = useCallback(async () => {
@@ -85,16 +145,31 @@ export function FlowMap() {
 
   // ── seats on the plane ────────────────────────────────────────────────────
   const seats = useMemo(() => {
-    const all = flow?.seats ?? [];
+    const parentIn = new Map((flow?.seats ?? []).map((s) => [s.id, s.parent]));
+    const underFold = (id: string) => { let c = parentIn.get(id); while (c) { if (folded.has(c)) return true; c = parentIn.get(c); } return false; };
+    const off = new Set(hiddenDepts);
+    const all = (flow?.seats ?? []).filter((s) => !(s.dept && off.has(s.dept)) && !underFold(s.id));
     if (!hideIdle) return all;
     const spoke = new Set((flow?.messages ?? []).flatMap((m) => [m.from, m.to]));
-    return all.filter((s) => s.kind === "you" || s.kind === "vp" || s.kind === "director" || s.live || spoke.has(s.id));
-  }, [flow, hideIdle]);
+    // A project stays while anything under it is showing, so a live manager keeps its branch.
+    const shown = all.filter((s) => s.kind === "you" || s.kind === "vp" || s.kind === "director" || s.live || spoke.has(s.id));
+    const keep = new Set(shown.map((s) => s.id));
+    for (const s of shown) { let c = s.parent; while (c) { keep.add(c); c = parentIn.get(c) ?? null; } }
+    return all.filter((s) => keep.has(s.id));
+  }, [flow, hideIdle, folded, hiddenDepts]);
   const byId = useMemo(() => new Map(seats.map((s) => [s.id, s])), [seats]);
+  // Everyone's owner colour on this map, most tickets first, so no two people share one.
+  const colors = useMemo(() => colorsFor((flow?.seats ?? []).flatMap((s) => (s.kind === "manager" && s.ticket && !s.ticket.done ? [s.ticket.owner] : []))), [flow]);
   const base = useMemo(() => layout(seats, sizeOf), [seats, sizeOf]);
   const pos = useCallback((id: string): Pt => moved[id] ?? base.get(id) ?? { x: 0, y: 0 }, [moved, base]);
   const parentOf = useCallback((id: string) => byId.get(id)?.parent ?? null, [byId]);
   const messages = useMemo(() => (flow?.messages ?? []).filter((m) => byId.has(m.from) && byId.has(m.to)), [flow, byId]);
+  // A card's box, for the workshop's arrows pinned to it; and the card under a map point.
+  const seatBox = useCallback((id: string) => { const s = byId.get(id); if (!s) return null; const p = pos(id), c = sizeOf(id, s.kind); return { x: p.x - c.w / 2, y: p.y - c.h / 2, w: c.w, h: c.h }; }, [byId, pos, sizeOf]);
+  const seatAt = useCallback((q: { x: number; y: number }) => {
+    for (const s of seats) { const p = pos(s.id), c = sizeOf(s.id, s.kind); if (Math.abs(q.x - p.x) <= c.w / 2 && Math.abs(q.y - p.y) <= c.h / 2) return s.id; }
+    return null;
+  }, [seats, pos, sizeOf]);
 
   // ── pan and zoom ──────────────────────────────────────────────────────────
   const wrap = useRef<HTMLDivElement>(null);
@@ -177,7 +252,7 @@ export function FlowMap() {
   };
   const up = () => {
     const d = drag.current; drag.current = null;
-    if (d && !d.moved && d.kind !== "size") { setSel(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
+    if (d && !d.moved && d.kind !== "size") { pick(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
   };
 
   // ── pulses: live arrivals, or a replay ────────────────────────────────────
@@ -255,8 +330,11 @@ export function FlowMap() {
   const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
   const picked = sel ? byId.get(sel) ?? null : null;
   const edges = seats.filter((s) => s.parent && byId.has(s.parent));
+  // Builder → Reviewer: one light stub per task lead, between its two leaves.
+  const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
 
   return (
+    <Colors.Provider value={colors}>
     <div className="fm">
       <div className="fm-board" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
         <svg className="fm-svg" width="100%" height="100%">
@@ -280,23 +358,29 @@ export function FlowMap() {
                 </g>
               );
             })}
+            {stubs.map(({ b, r }) => {
+              const d = linkPath(pos(b.id), sizeOf(b.id, b.kind), b.kind, pos(r.id), sizeOf(r.id, r.kind), r.kind);
+              const busy = lastMsgBetween.has(edgeKey(b.id, r.id)) || lastMsgBetween.has(edgeKey(r.id, b.id));
+              return <path key={`${b.id}~${r.id}`} d={d} className={`fm-wire stub${busy ? " used" : ""}`} style={{ "--c": colorOf(b) } as React.CSSProperties} />;
+            })}
             {pulses.map((p) => <PulseDot key={p.id} p={p} pos={pos} sizeOf={sizeOf} byId={byId} />)}
           </g>
         </svg>
 
+        <SketchLayer part="under" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} />
         <div className="fm-cards" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
           {seats.map((s) => {
             const p = pos(s.id), c = sizeOf(s.id, s.kind);
             const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
             const dim = !!litPath && !litPath.has(s.id);
             return (
-              <div key={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+              <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
                 onPointerDown={(e) => down(e, s.id)}
-                onDoubleClick={(e) => { e.stopPropagation(); setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
-                title={resized[s.id] ? "Double-click to snap back to its text" : undefined}>
-                <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={!!resized[s.id]}>
-                  <Card s={s} />
+                onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { fold(s.id); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
+                title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its task leads" : "Double-click to fold its task leads away") : undefined}>
+                <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={false}>
+                  <Card s={s} folded={folded.has(s.id)} />
                 </Measured>
                 <span className="fm-grip" onPointerDown={(e) => sizeDown(e, s.id, s.kind)} aria-label="Resize" title="Drag to resize · double-click the card to snap back" />
               </div>
@@ -304,6 +388,7 @@ export function FlowMap() {
           })}
         </div>
 
+        {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} />}
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
             <b>{counts.live} running</b>
@@ -329,6 +414,10 @@ export function FlowMap() {
             ) : (
               <button type="button" className="fm-pri" onClick={startReplay} disabled={!messages.length} title={`Play the last ${RANGES.find((r) => r.id === range)!.label} back in about 45 seconds`}>▶ Replay</button>
             )}
+            <BranchFilter depts={flow.depts} hidden={hiddenDepts} onChange={(h) => { setHiddenDepts(h); setTimeout(fit, 0); }} />
+            <button type="button" className={`fm-draw-b${drawOn ? " on" : ""}`} onClick={() => { setDrawOn((v) => !v); setTool("select"); }} title="Your own notes on the map: stickies, shapes, text, a pen and arrows (pin one to a card)" aria-pressed={drawOn}>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3" /></svg>Draw{sketch.shapes.length > 0 && <em>{sketch.shapes.length}</em>}
+            </button>
             <label className="fm-check" title="Hide seats that are off and haven't spoken in this window"><input type="checkbox" checked={hideIdle} onChange={(e) => { setHideIdle(e.target.checked); setTimeout(fit, 0); }} />Active only</label>
             <button type="button" className="fm-ask-b" onClick={() => setAsk((v) => !v)}>Ask<kbd>⌘K</kbd></button>
 
@@ -350,26 +439,50 @@ export function FlowMap() {
         {err && <div className="fm-err">{err}</div>}
         <AskBar open={ask} onClose={() => setAsk(false)} onToast={setToast} targets={[
           { to: "vp", scope: "all", label: "VP" },
-          ...flow.seats.filter((s) => s.kind === "director" && s.dept).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),
-          ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} manager` })),
+          ...flow.seats.filter((s) => s.kind === "director" && s.dept && !hiddenDepts.includes(s.dept)).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),
+          ...flow.seats.filter((s) => s.kind === "project" && s.live && s.project?.epic).map((s) => ({ to: "pm" as const, scope: s.project!.epic!, label: `${s.project!.epic} project manager` })),
+          ...flow.seats.filter((s) => s.kind === "manager" && s.live).map((s) => ({ to: "manager" as const, scope: s.title, label: `${s.task.split(/[:.]\s/)[0].slice(0, 40)} task lead` })),
         ]} />
       </div>
 
-      <aside className="fm-side">
+      {chat && (
+        <div className="fm-chat" style={{ width: cols.chat }}>
+          <span className="fm-colgrip" onPointerDown={(e) => sizeCol(e, "chat")} onDoubleClick={() => setCols((c) => ({ ...c, chat: 480 }))} role="separator" aria-orientation="vertical" aria-label="Drag to size the chat" title="Drag to size · double-click to reset" />
+          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} />
+        </div>
+      )}
+      {sideShut ? (
+        <aside className="fm-rail" aria-label="Side panel, folded">
+          <button type="button" onClick={() => { setCols((c) => ({ ...c, fold: "open" })); setTimeout(fit, 0); }} title="Open the side panel" aria-label="Open the side panel">«</button>
+          {([["inbox", "Needs you", flow.inbox], ["feed", "Messages", 0], ["gantt", "Gantt", 0], ["windows", "Windows", 0]] as const).map(([id, label, n]) => (
+            <button key={id} type="button" className={side === id ? "on" : ""} onClick={() => { setSide(id); setCols((c) => ({ ...c, fold: "open" })); setTimeout(fit, 0); }} title={label}>
+              <span>{label}</span>{n > 0 && <b>{n}</b>}
+            </button>
+          ))}
+        </aside>
+      ) : (
+      <aside className="fm-side" style={{ width: cols.side }}>
+        <span className="fm-colgrip" onPointerDown={(e) => sizeCol(e, "side")} onDoubleClick={() => setCols((c) => ({ ...c, side: 360 }))} role="separator" aria-orientation="vertical" aria-label="Drag to size the side panel" title="Drag to size · double-click to reset" />
         <nav className="fm-tabs" aria-label="Side panel">
-          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); setSel(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
-          <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
-          <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
-          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); setSel(null); }}>Windows</button>
+          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { openSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
+          <button type="button" className={side === "feed" ? "on" : ""} onClick={() => openSide("feed")}>Messages</button>
+          <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { openSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
+          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { openSide("windows"); pick(null); }}>Windows</button>
+          <button type="button" className="fm-fold" onClick={() => { setCols((c) => ({ ...c, fold: "shut" })); setTimeout(fit, 0); }} title="Fold the side panel away" aria-label="Fold the side panel away">»</button>
         </nav>
         {showWindows ? (
-          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); setSel(id); }} />
+          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
         ) : side === "gantt" ? (
-          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { setSel(seat); }} />
+          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
+        ) : picked?.kind === "issue" ? (
+          <IssuePanel key={picked.id} s={picked} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
+        ) : picked?.kind === "project" ? (
+          <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+            talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
         ) : picked ? (
-          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => setSel(null)} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
         ) : side === "inbox" ? (
-          <InboxPanel onSeat={(id) => { setSide("feed"); setSel(id); }} onTalk={(label, ticketId, segmentId) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId } })} onToast={setToast} />
+          <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId, dept) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId }, dept })} onToast={setToast} />
         ) : (
           <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
         )}
@@ -390,14 +503,11 @@ export function FlowMap() {
           {!feed.length && <li className="fm-none quiet">Nothing passed between seats in this window.</li>}
         </ol>}
       </aside>
-
-      {chat && (
-        <div className="lead-panel">
-          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} />
-        </div>
       )}
+
       {toast && <div className="fm-toast">{toast}</div>}
     </div>
+    </Colors.Provider>
   );
 }
 
@@ -421,11 +531,15 @@ function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h:
 }
 
 // What a card says, in one glance: who it is, whether it's working, waiting on you or
-// stuck, what it's on. A manager leads with its ticket's title and shows its sub-tasks as a
+// stuck, what it's on. A task lead leads with its ticket's title and shows its sub-tasks as a
 // strip of boxes (done, in progress, to do) and a due badge; an agent leads with the
 // sub-task it holds.
-function Card({ s }: { s: Seat }) {
-  const crew = s.kind === "worker" || s.kind === "reviewer" || s.kind === "session";
+function Card({ s, folded }: { s: Seat; folded: boolean }) {
+  if (s.kind === "project" && s.project) return <ProjectCard s={s} folded={folded} />;
+  if (s.kind === "issue" && s.issue) return <IssueCard s={s} />;
+  if (s.kind === "director" && s.dept === "mc") return <McCard s={s} />;
+  if ((s.kind === "builder" || s.kind === "reviewer") && s.seat) return <SeatCard s={s} />;
+  const crew = s.kind === "worker" || s.kind === "session";
   const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
   const done = subs.filter((x) => x.status === "done").length;
   return (
@@ -436,8 +550,9 @@ function Card({ s }: { s: Seat }) {
       </div>
       {s.kind === "manager" ? (
         <>
-          <div className="fm-c-name wrap">{s.task}</div>
-          <div className="fm-c-key">{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
+          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}
         </>
       ) : crew && s.subtask ? (
         <>
@@ -450,17 +565,199 @@ function Card({ s }: { s: Seat }) {
           <div className={`fm-c-task${crew ? " one" : ""}`}>{s.task}</div>
         </>
       )}
+      {s.pr && <PrChip pr={s.pr} />}
+      {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
       {s.kind === "manager" && subs.length > 0 && (
         <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
           {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}
           <span>{done}/{subs.length}</span>
         </div>
       )}
+      {s.kind !== "manager" && s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
+      {s.kind !== "manager" && s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
+    </>
+  );
+}
+
+// A project (a Jira epic) is its project manager's seat: PROJECT MANAGER and its state (not
+// running until Lannon starts one), the epic's name and dates, how many of its tickets are
+// open, and the worst of them. "No project" is a group, not an agent: no state line.
+function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
+  const p = s.project!;
+  const worst = [p.blocked && `${p.blocked} blocked`, p.late && `${p.late} late${p.lateDays ? ` · worst ${p.lateDays}d` : ""}`, p.waiting && `${p.waiting} waiting`].filter(Boolean).join(" · ") || (p.open ? "on time" : "");
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">{p.epic ? "Project manager" : "No project"}</span>
+        {p.epic && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>}
+        {folded && <span className="fm-c-fold">folded</span>}
+      </div>
+      <div className="fm-c-name wrap">{p.epic ? s.title : s.task}</div>
+      <div className="fm-c-key">
+        {p.epic && <>{p.epic} · </>}{p.planEnd ? `${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : p.epic ? "no end date" : ""}
+      </div>
+      <div className="fm-c-proj">
+        <b>{p.open} open</b>{worst && <span className={p.blocked ? "bad" : p.late ? "late" : p.waiting ? "wait" : undefined}>{worst}</span>}
+      </div>
+      {p.owners.length > 0 && <People owners={p.owners} />}
+    </>
+  );
+}
+
+// A leaf's open pull request, one line: its number, and who it waits on (the PRs page's lanes).
+function PrChip({ pr }: { pr: NonNullable<Seat["pr"]> }) {
+  const mark = pr.waits.on === "you" ? "→ you" : pr.waits.on === "ci" ? "● checks" : pr.ci === "failure" ? "✕ checks" : pr.review === "changes" ? "changes" : pr.draft ? "draft" : "agent";
+  return <div className={`fm-c-pr on-${pr.waits.on}`} title={`PR #${pr.number} · ${pr.waits.why} · +${pr.size.add} −${pr.size.del} lines`}><b>PR #{pr.number}</b><span>{mark}</span>{pr.size.over && <em className="fm-c-big">over 600 lines</em>}</div>;
+}
+
+// Mission Control's own branch head: its project manager (ops lead mc), over the app's
+// GitHub issues. Not running until Lannon starts it, like a director.
+function McCard({ s }: { s: Seat }) {
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">Project manager · GitHub</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+      </div>
+      <div className="fm-c-name">{s.title}</div>
+      <div className="fm-c-task one">{s.task}</div>
       {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>
   );
 }
+
+// One of Mission Control's GitHub issues, a leaf to hand to an agent: its number and title,
+// its labels, and, once a session has worked on it, that session's state.
+function IssueCard({ s }: { s: Seat }) {
+  const i = s.issue!;
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">Issue #{i.number}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "no session yet"}</span>
+      </div>
+      <div className="fm-c-name wrap">{i.assignee ? <Owner name={i.assignee} /> : null}{i.title}</div>
+      {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.slice(0, 3).map((l) => <span key={l}>{l}</span>)}</div>}
+      {s.pr && <PrChip pr={s.pr} />}
+      {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
+      {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
+    </>
+  );
+}
+
+// Where a ticket falls in its project's order: a small step number before its key (tickets
+// that can run side by side share one). From Jira's Blocks links: green when it can start
+// now; muted when the project has no links yet and the number is only its planned-date order.
+// The detail (what it waits on, what it unblocks) is in the tooltip and the project's panel.
+function Step({ o }: { o: NonNullable<Seat["order"]> }) {
+  const tip = o.by === "dates" ? `Step ${o.step} by planned date: no Blocks links between this project's tickets in Jira yet`
+    : `Step ${o.step}${o.ready ? ": can start now" : `: after ${o.waitsOn.join(", ")}`}${o.unblocks.length ? ` · unblocks ${o.unblocks.join(", ")}` : ""}`;
+  return <i className={`fm-step${o.by === "dates" ? " guess" : o.ready ? " ready" : ""}`} title={tip}>{o.step}</i>;
+}
+
+// Who a ticket belongs to: its Jira assignee, as initials on that person's colour (the same
+// colour on every card). An unassigned ticket shows an empty dashed circle, so it stands out.
+function Owner({ name, size }: { name: string; size?: "s" }) {
+  const who = name.trim();
+  const colors = React.useContext(Colors);
+  return who
+    ? <i className={`fm-who${size ? ` ${size}` : ""}`} style={{ "--who": personColor(who, colors) } as React.CSSProperties} title={`${who}'s ticket`} aria-label={`Owner: ${who}`}>{initials(who)}</i>
+    : <i className={`fm-who none${size ? ` ${size}` : ""}`} title="No one owns this ticket in Jira yet" aria-label="Unassigned">?</i>;
+}
+
+// A project's people: a circle each, most tickets first, with how many they hold.
+function People({ owners }: { owners: string[] }) {
+  const ps = peopleOf(owners);
+  const shown = ps.slice(0, 4), more = ps.length - shown.length;
+  return (
+    <div className="fm-c-people" title={ps.map((x) => `${x.name || "Unassigned"}: ${x.n}`).join("\n")}>
+      {shown.map((x) => <span key={x.name || "-"}><Owner name={x.name} size="s" />{x.n > 1 && <b>{x.n}</b>}</span>)}
+      {more > 0 && <em>+{more}</em>}
+    </div>
+  );
+}
+const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+// The side panel for a project: what it is, its task leads (worst first), and the way to its group on the Gantt.
+// A project with a live project manager is that agent too: the panel shows its state and
+// report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
+function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast }: { s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+  const p = s.project!;
+  const r = s.report;
+  const [busy, setBusy] = useState("");
+  const rank = (m: Seat) => (m.report?.health === "blocked" ? 0 : m.state === "waiting" ? 1 : (m.ticket?.lateDays ?? 0) > 0 ? 2 : (m.report?.blocked?.length ?? 0) > 0 ? 3 : m.live ? 4 : 5);
+  // In the project's order (its Blocks links, else planned dates); within a step, worst first.
+  const mgrs = [...byId.values()].filter((m) => m.parent === s.id && m.kind === "manager").sort((a, b) => (a.order?.step ?? 99) - (b.order?.step ?? 99) || rank(a) - rank(b));
+  const act = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { await fn(); toast(label); } catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
+    setBusy("");
+  };
+  const sess = s.chat;
+  return (
+    <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
+      <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
+      <div className="fm-p-k">{p.epic ? "Project manager" : "No project"} · under the {byId.get(s.parent ?? "")?.title ?? "director"}</div>
+      <h2>{p.epic ? s.title : "Tickets with no project"}</h2>
+      <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
+      <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
+      {p.epic && p.open > 0 && <p className={`fm-p-order${p.orderBy === "dates" ? " guess" : ""}`}>{p.orderBy === "links" ? "In order: from the tickets' Blocks links in Jira" : "In planned-date order: no Blocks links between its tickets in Jira yet"}{p.loops?.length ? ` · ⚠ links go in a circle: ${p.loops.join(", ")}` : ""}</p>}
+      {p.epic && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{!s.live && !sess ? " · start it to talk to this project" : ""}</p>}
+      {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      <div className="fm-p-acts">
+        {p.epic && sess && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {p.epic && !s.live && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${p.epic} project manager`, () => post(`/api/lead/pm/${p.epic}`))} title="Open a project manager for this epic: it reads its tickets' reports and reports to the director">Start a project manager</button>}
+        {p.epic && !s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening the ${p.epic} project manager`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
+        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
+        <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
+        <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>
+        {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
+      </div>
+      {r && (
+        <>
+          <h4>Its report · {ago(r.at, now)}{r.by === "rollup" ? " · rolled up" : ""}</h4>
+          <p><span className={`fm-h ${r.health}`}>{HEALTH[r.health]}</span> {r.headline}</p>
+          {r.needsLannon.length > 0 && <><h5>Needs you</h5><ul>{r.needsLannon.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
+          {r.blocked.length > 0 && <><h5>Blocked</h5><ul>{r.blocked.map((b, i) => <li key={i}>{b.what} <span className="quiet">on {b.on}</span></li>)}</ul></>}
+        </>
+      )}
+      {!folded && (
+        <ul className="fm-p-mgrs">
+          {mgrs.map((m) => (
+            <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
+              <b>{m.order && <Step o={m.order} />}{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
+              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""}{m.order?.waitsOn.length ? ` · after ${m.order.waitsOn.join(", ")}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
+            </button></li>
+          ))}
+          {!mgrs.length && <li className="quiet">No open tickets in it.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// A seat, a leaf under its task lead: BUILDER or REVIEWER, its state (from its window and
+// session, never from the card), the item it's on with its stage, who fills it, and for how
+// long. Click → its chat (the card's pick opens it, like any card).
+const SEAT_WORD: Record<NonNullable<Seat["seat"]>["state"], string> = { live: "● working", waiting: "◐ asking you", idle: "○ idle", "dead-auth": "⚠ logged out", off: "○ off" };
+function SeatCard({ s }: { s: Seat }) {
+  const v = s.seat!;
+  const since = v.since ? agoShort(v.since) : null;
+  const [key, ...rest] = s.task.split(" · ");
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
+        <span className={`fm-c-st s-${v.state === "dead-auth" ? "stuck" : s.state}`}>{SEAT_WORD[v.state]}</span>
+      </div>
+      <div className="fm-c-item">{s.subtask ? <><span className="mono">{key}</span>{rest.length > 0 && <span className="fm-c-stage">{rest.join(" · ")}</span>}</> : <span className="fm-c-free">{s.task}</span>}</div>
+      <div className="fm-c-who">{v.agent ?? (v.session ? "its session" : "no session yet")}{since ? ` · ${since}` : ""}</div>
+    </>
+  );
+}
+const agoShort = (iso: string) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 
 // The ticket's timing in two words, on the card: late is bold, due soon plain.
 function DueBadge({ t }: { t: Ticket }) {
@@ -484,9 +781,39 @@ async function post(url: string, body?: unknown) {
   return b;
 }
 
+// One of Mission Control's GitHub issues: what it asks, and one button to start a session on
+// it (ops launch gh#N, in its own worktree, like a task lead) or to talk to the one that's on it.
+function IssuePanel({ s, onClose, talking, onTalk, toast }: { s: Seat; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+  const i = s.issue!;
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    setBusy(true);
+    try { const r = await post("/api/launch", { issue: i.number }) as { already_open?: boolean }; toast(r.already_open ? `#${i.number}'s session is already open: brought it to the front` : `Starting a session on #${i.number} · its chat opens here once it's up`); }
+    catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
+    setBusy(false);
+  };
+  return (
+    <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
+      <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
+      <div className="fm-p-k">GitHub issue · Mission Control</div>
+      <h2>{i.title}</h2>
+      <p className="fm-p-task"><span className="mono">#{i.number}</span>{i.assignee ? ` · ${i.assignee}` : " · unassigned"}{i.milestone ? ` · ${i.milestone}` : ""} · opened {new Date(i.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</p>
+      {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.map((l) => <span key={l}>{l}</span>)}</div>}
+      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "No session has worked on it yet"}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>
+      {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
+      <div className="fm-p-acts">
+        {s.chat && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {!s.live && <button type="button" className={s.chat ? undefined : "fm-pri"} disabled={busy} onClick={() => void start()} title="Opens a session on this issue in its own worktree and branch">{s.chat ? "Start another session" : "Start a session on it"}</button>}
+        <a href={i.url} target="_blank" rel="noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  );
+}
+
 // Everything about one seat, and every control for it, in one place. Each button runs the
 // same `ops` command a terminal would, so the crew log reads the same whoever pressed it.
-function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
+function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
   const r = s.report;
   const parent = s.parent ? byId.get(s.parent) : null;
   const [busy, setBusy] = useState("");
@@ -504,12 +831,13 @@ function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { 
   return (
     <div className="fm-panel" style={{ "--c": colorOf(s) } as React.CSSProperties}>
       <button type="button" className="sm-x" onClick={onClose} aria-label="Close">×</button>
-      <div className="fm-p-k">{LEVEL[s.kind]}{parent ? ` · reports to ${parent.kind === "manager" ? `the ${parent.task.split(/[:.]/)[0].slice(0, 40)} manager` : parent.title}` : ""}</div>
+      <div className="fm-p-k">{s.kind === "director" && s.dept === "mc" ? "Project manager" : LEVEL[s.kind]}{parent ? ` · reports to ${parent.kind === "manager" ? `the ${parent.task.split(/[:.]/)[0].slice(0, 40)} task lead` : parent.title}` : ""}</div>
       {s.kind === "manager" ? <><h2>{s.task}</h2><p className="fm-p-task mono">{s.title}</p></>
         : s.subtask ? <><h2>{s.subtask.title}</h2><p className="fm-p-task">{s.title} · <span className="mono">{s.subtask.key}</span>{s.kind === "reviewer" ? " · reviewing" : ""}</p></>
         : <><h2>{s.title}</h2><p className="fm-p-task">{s.task}</p></>}
       <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{s.workerState ? ` · ${s.workerState.replace("-", " ")}` : ""}{s.window ? ` · window ${s.window.split(":")[1]}` : ""}</p>
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
       {(() => {
         // The ticket's timing in one line, with the way to its row on the Gantt tab.
         const m = s.kind === "manager" ? s : parent?.kind === "manager" ? parent : null;
@@ -523,19 +851,22 @@ function SeatPanel({ s, now, byId, onClose, onTalk, toast, onGantt, gantts }: { 
         );
       })()}
       <div className="fm-p-acts">
-        {sess && s.kind !== "you" && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
+        {sess && s.kind !== "you" && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
         {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all"))}>Start it</button>}
-        {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title}`, () => post(`/api/lead/director/${s.dept}`))}>Start it</button>}
-        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} manager`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a manager</button>}
+        {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} · its chat opens here once it's up`, () => post(`/api/lead/director/${s.dept}`))}>{sess ? "Start a new one" : "Start it"}</button>}
+        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} task lead`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a task lead</button>}
         {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))} title="Press the keys that answer the startup prompt it's stopped at">Answer the prompt</button>}
         {s.live && sess && s.state === "working" && <button type="button" disabled={!!busy} onClick={() => void act(`Interrupted ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits">Interrupt</button>}
         {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
         {workerId && key && s.workerState === "needs-you" && <button type="button" className="fm-pri" onClick={() => setAnswer(answer === null ? "" : null)}>Answer</button>}
         {workerId && key && s.workerState === "approved" && s.kind === "worker" && <><button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Pull request opened", () => post(`/api/crew/${key}`, { action: "merge", agent: workerId }))}>Open a pull request</button><button type="button" disabled={!!busy} onClick={() => void act("Merged locally", () => post(`/api/crew/${key}`, { action: "merge-local", agent: workerId }))}>Merge locally</button></>}
         {workerId && key && s.live && s.workerState && ["working", "needs-you", "review", "changes", "approved"].includes(s.workerState) && <button type="button" disabled={!!busy} onClick={() => void act(`Stopped ${s.title}`, () => post(`/api/crew/${key}`, { action: "stop", agent: workerId }))} title="Closes its window; its branch keeps whatever it committed">Stop</button>}
         {s.ticket && <a href={s.ticket.url} target="_blank" rel="noreferrer">Jira ↗</a>}
-        {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}`}>Its map →</a>}
-        {s.kind === "director" && s.dept && <a href={s.dept === "legal" ? "/" : `/d/${s.dept}`}>Its Gantt →</a>}
+        {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}${s.loop ? "?tab=loop" : ""}`}>{s.loop ? "Its workspace →" : "Its map →"}</a>}
+        {(s.kind === "builder" || s.kind === "reviewer") && parent?.dept && <a href={`/t/${parent.dept}/${parent.title}?tab=loop`}>The ticket’s workspace →</a>}
+        {s.kind === "director" && s.dept && s.dept !== "mc" && <a href={s.dept === "legal" ? "/" : `/d/${s.dept}`}>Its Gantt →</a>}
+        {s.kind === "director" && s.dept === "mc" && <a href="https://github.com/lkhau-hadrian/ops-journal/issues" target="_blank" rel="noreferrer">Its issues ↗</a>}
       </div>
       {answer !== null && workerId && key && (
         <form className="ib-answer" onSubmit={(e) => { e.preventDefault(); const t = answer.trim(); if (!t) return; void act(`Sent to ${s.title}`, () => post(`/api/crew/${key}`, { action: "tell", agent: workerId, text: t })).then(() => setAnswer(null)); }}>
@@ -585,8 +916,9 @@ function PulseDot({ p, pos, sizeOf, byId }: { p: Pulse; pos: (id: string) => Pt;
   const a = p.path[h], b = p.path[h + 1];
   const A = byId.get(a), B = byId.get(b);
   if (!A || !B) return null;
-  // Walk the same curve the wire draws: parent → child, reversed when travelling up.
-  const parentFirst = B.parent === a;
+  // Walk the same curve the wire draws: parent → child, reversed when travelling up. Between
+  // the two seats (siblings) the wire is the short horizontal one, drawn Builder → Reviewer.
+  const parentFirst = B.parent === a || (A.parent === B.parent && A.kind === "builder");
   const [P, C] = parentFirst ? [A, B] : [B, A];
   const d = linkPath(pos(P.id), sizeOf(P.id, P.kind), P.kind, pos(C.id), sizeOf(C.id, C.kind), C.kind);
   const pt = onCurve(d, parentFirst ? u : 1 - u);

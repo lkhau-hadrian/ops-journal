@@ -9,21 +9,23 @@ import fs from "node:fs";
 import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
-import { wezPanes, isWezSurface } from "./surface.ts";
+import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
+import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
-export type AgentKind = "vp" | "director" | "manager" | "worker" | "reviewer";
+export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer";
 export type LiveAgent = {
   id: string; // segment id
   ticketId: string;
   kind: AgentKind;
-  name: string; // "VP" · "Legal director" · "ENTAPPS-99 manager" · "Agent 3"
+  name: string; // "VP" · "Legal director" · "ENTAPPS-292 project manager" · "ENTAPPS-99 task lead" · "Agent 3"
   scope: string; // "all" · "legal" · "ENTAPPS-99" · "ENTAPPS-143"
   parent: string | null; // the Jira key a worker's manager owns
   live: boolean; // its window is open
   busy: boolean; // wrote to its transcript in the last 90s
   state: "working" | "waiting" | "idle" | "closed"; // waiting = it ended its turn on a real question for you
-  stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error"
+  stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error", "Waiting at the trust-this-folder question"
+  prompt?: { prompt: string; answer: string } | null; // a startup prompt its window is stopped at, with the keys that answer it
   ask: string | null; // the question it ended on, when it's waiting
   doing: string; // one line: what it's doing right now
   lastSaid: string; // its last words, a line
@@ -36,7 +38,7 @@ export type LiveAgent = {
 };
 
 const BUSY_MS = 90_000;
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 const VERB: Record<string, string> = { Edit: "Editing", Write: "Writing", Read: "Reading", Bash: "Running", Grep: "Searching", Glob: "Finding files", Agent: "Delegating", WebFetch: "Fetching", WebSearch: "Searching the web", TodoWrite: "Planning", Skill: "Using a skill" };
 
 type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
@@ -126,7 +128,7 @@ export function askIn(text: string): string | null {
 }
 
 function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
-  if (g.role === "vp" || g.role === "director" || g.role === "manager") return g.role;
+  if (g.role === "vp" || g.role === "director" || g.role === "pm" || g.role === "manager") return g.role;
   if (w) return w.role;
   return null;
 }
@@ -169,16 +171,20 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     // Ended its turn, but on what? Only a real question for Lannon counts as waiting; a
     // report filed, an echo or a status line is just idle. Stuck beats both.
     const ask = tail?.waiting ? askIn(tail.lastText) : null;
-    const stuck = !live ? null : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
+    // A live window with no transcript yet, or none for minutes, may be stopped at a prompt
+    // (the trust question, a login): read its screen rather than call it "starting up".
+    const quiet = live && (!tail?.lastAt || at - Date.parse(tail.lastAt) > 3 * 60_000);
+    const prompt = quiet && !tail?.waiting ? promptOn(paneScreen(g.surface_id!)) : null;
+    const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
-    const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "manager" ? `${key} manager` : ag!.w.name;
+    const name = kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
     out.push({
       id: g.id, ticketId: t.id, kind, name,
-      scope: kind === "vp" ? "all" : kind === "director" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
+      scope: kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
       parent: kind === "worker" || kind === "reviewer" ? key : null,
       live, busy,
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
-      stuck, ask,
+      stuck, ask, prompt,
       doing: !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
       lastSaid: tail?.lastSaid ?? "", lastAt: tail?.lastAt ?? null, started: from,
       metrics: { ...(tail?.m ?? { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 }), minutes: Math.round(((live ? at : Date.parse(g.ended_at ?? from)) - Date.parse(from)) / 60_000) },
@@ -186,6 +192,6 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
       ...(ag ? { workerState: ag.w.state, ...(ag.w.pr ? { pr: ag.w.pr } : {}) } : {}),
     });
   }
-  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, manager: 2, worker: 3, reviewer: 4 };
+  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, pm: 2, manager: 3, worker: 4, reviewer: 5 };
   return out.sort((a, b) => Number(b.live) - Number(a.live) || RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
 }

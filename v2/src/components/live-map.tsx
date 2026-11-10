@@ -11,7 +11,7 @@ export function LiveMap({ ticket, dept, proposals, managerSession }: { ticket: L
   // Keep the map current while anything is moving: agents working, waiting on you or in
   // review, or a live session. Re-reads the page's data in place; nothing you've opened closes.
   const moving = ticket.stations.some((s) => s.crew) || ticket.dots.some((d) => d.live);
-  // Just started a manager: look every 3s until it's live, so its chat opens without a reload.
+  // Just started a task lead: look every 3s until it's live, so its chat opens without a reload.
   const [starting, setStarting] = useState(false);
   useEffect(() => {
     if (!starting) return;
@@ -47,13 +47,13 @@ export function LiveMap({ ticket, dept, proposals, managerSession }: { ticket: L
       catch (e) { return `Couldn't ${action} it: ${(e as Error).message}`; }
     },
     resumeManager: async () => {
-      const m = managerSession; if (!m) return "No earlier manager to reopen";
-      try { const b = await post("/api/resume", { ticket: m.ticketId, segment: m.segmentId }); router.refresh(); return b.already_open ? "The manager is open" : "Reopening the manager where it left off · its chat opens here in a few seconds"; }
-      catch (e) { return `Couldn't reopen the manager: ${(e as Error).message}`; }
+      const m = managerSession; if (!m) return "No earlier task lead to reopen";
+      try { const b = await post("/api/resume", { ticket: m.ticketId, segment: m.segmentId }); router.refresh(); return b.already_open ? "The task lead is open" : "Reopening the task lead where it left off · its chat opens here in a few seconds"; }
+      catch (e) { return `Couldn't reopen the task lead: ${(e as Error).message}`; }
     },
     openManager: async () => {
-      try { const b = await post("/api/launch", { key: ticket.key, manager: true }); setStarting(true); router.refresh(); return b.already_open ? "The manager is open · its chat is here" : "The manager is reading the whole ticket · its chat opens here in a moment"; }
-      catch (e) { return `Couldn't open the manager: ${(e as Error).message}`; }
+      try { const b = await post("/api/launch", { key: ticket.key, manager: true }); setStarting(true); router.refresh(); return b.already_open ? "The task lead is open · its chat is here" : "The task lead is reading the whole ticket · its chat opens here in a moment"; }
+      catch (e) { return `Couldn't open the task lead: ${(e as Error).message}`; }
     },
     launch: async (key, general) => {
       try { const b = await post("/api/launch", { key, general }); router.refresh(); return `Terminal open in ${String(b.cwd).split("/").pop()} · ${general ? "general session" : `on ${b.subtask ?? key}`}`; }
@@ -61,7 +61,7 @@ export function LiveMap({ ticket, dept, proposals, managerSession }: { ticket: L
     },
     runManager: async () => {
       try { const b = await post(`/api/manager/${dept}/${ticket.key}`, { action: "run" }); router.refresh(); return b.placed || b.proposed ? `Placed ${b.placed} session${b.placed === 1 ? "" : "s"}${b.proposed ? ` · proposed ${b.proposed} new step${b.proposed === 1 ? "" : "s"}` : ""}` : "Nothing to place yet: a session needs a few exchanges first"; }
-      catch (e) { return `Manager agent failed: ${(e as Error).message}`; }
+      catch (e) { return `The task lead couldn't place them: ${(e as Error).message}`; }
     },
     accept: async (id) => { await post(`/api/manager/${dept}/${ticket.key}`, { action: "accept", proposal: id }); router.refresh(); },
     dismiss: async (id) => { await post(`/api/manager/${dept}/${ticket.key}`, { action: "dismiss", proposal: id }); router.refresh(); },

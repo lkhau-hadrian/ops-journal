@@ -1,11 +1,18 @@
-// The reporting chain: managers report to their department's director, directors report to
-// the VP, and Lannon (the CTO) can ask any of them anything. Each report is a short status
-// in one shape, written on a cadence and whenever something material changes, so every
-// level above always has a current picture without rereading transcripts.
+// The reporting chain: managers report to their project's manager (a PM, one per Jira epic)
+// when it has a session, else to their department's director; PMs report to their director;
+// directors report to the VP; and Lannon (the CTO) can ask any of them anything. Each report
+// is a short status in one shape, written on a cadence and whenever something material
+// changes, so every level above always has a current picture without rereading transcripts.
 //
 //   manager  (one per Jira ticket)  → ~/.ops/reports-chain/manager/<KEY>.json
+//   pm       (one per Jira epic)    → ~/.ops/reports-chain/pm/<EPIC>.json
 //   director (one per department)   → ~/.ops/reports-chain/director/<dept>.json
 //   vp       (one, every department) → ~/.ops/reports-chain/vp.json
+//
+// A PM slot exists for every epic (from Jira's Epic Link); it has a session only when Lannon
+// opens one, so idle projects cost nothing. Each level reads only the level below it: a
+// director's roll-up is its PMs' reports plus the managers of tickets with no live PM, so a
+// ticket is never counted twice and never orphaned.
 //
 // The heartbeat asks each live agent for its report when one is due (see dueFor), and the
 // agent writes it with `ops report`. A level that has no live window still reports: the
@@ -13,9 +20,10 @@
 // Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, now } from "./store.ts";
 
-export type Level = "manager" | "director" | "vp";
+export type Level = "manager" | "pm" | "director" | "vp";
 
 /** One status report, the same shape at every level. */
 export type Report = {
@@ -43,7 +51,7 @@ export function readReport(level: Level, scope: string): Report | null {
 export function writeReport(r: Report) {
   const f = file(r.level, r.scope);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(r, null, 2) + "\n");
+  writeJson(f, r);
 }
 export function listReports(level: Exclude<Level, "vp">): Report[] {
   const dir = path.join(ROOT(), level);
@@ -69,7 +77,7 @@ export function validate(r: Partial<Report>): string[] {
  * something below it moved since (a child report is newer), so a quiet ticket costs nothing
  * and a busy one reports as soon as it changes.
  */
-export const CADENCE_MS: Record<Level, number> = { manager: 60 * 60_000, director: 2 * 60 * 60_000, vp: 4 * 60 * 60_000 };
+export const CADENCE_MS: Record<Level, number> = { manager: 60 * 60_000, pm: 90 * 60_000, director: 2 * 60 * 60_000, vp: 4 * 60 * 60_000 };
 
 export function dueFor(r: Report | null, newestBelow: string | null, at = now()): "missing" | "stale" | "changed" | null {
   if (!r) return "missing";
@@ -86,12 +94,16 @@ export function dueFor(r: Report | null, newestBelow: string | null, at = now())
 export function rollup(level: Exclude<Level, "manager">, scope: string, children: Report[], at = now()): Report {
   const by = (h: Report["health"]) => children.filter((c) => c.health === h).length;
   const open = children.filter((c) => c.health !== "done");
-  const noun = level === "vp" ? ["department", "departments"] : ["ticket", "tickets"];
-  const n = (k: number) => `${k} ${noun[k === 1 ? 0 : 1]}`;
+  const n = (k: number, noun: [string, string]) => `${k} ${noun[k === 1 ? 0 : 1]}`;
+  // A director's children may be project managers' reports (each standing for its tickets) and
+  // tickets' own reports: "1 project and 3 tickets reporting", so each is counted once, as itself.
+  const pms = children.filter((c) => c.level === "pm").length;
+  const who = level === "vp" ? n(children.length, ["department", "departments"])
+    : [pms && n(pms, ["project", "projects"]), children.length - pms && n(children.length - pms, ["ticket", "tickets"])].filter(Boolean).join(" and ");
   const parts = [by("blocked") && `${by("blocked")} blocked`, by("at-risk") && `${by("at-risk")} at risk`, by("on-track") && `${by("on-track")} on track`, by("done") && `${by("done")} done`].filter(Boolean);
   const headline = children.length
-    ? `${n(children.length)} reporting: ${parts.join(", ")}.`
-    : `Nothing to report yet: no ${noun[1]} have reported.`;
+    ? `${who} reporting: ${parts.join(", ")}.`
+    : `Nothing to report yet: no ${level === "vp" ? "departments" : "tickets"} have reported.`;
   return {
     level, scope, at, by: "rollup", health: worst(open.map((c) => c.health)),
     headline,
@@ -102,6 +114,19 @@ export function rollup(level: Exclude<Level, "manager">, scope: string, children
     due: children.map((c) => c.due).filter(Boolean).sort()[0] ?? null,
     children: children.map((c) => ({ scope: c.scope, health: c.health, headline: c.headline, at: c.at })),
   };
+}
+
+/**
+ * What a director rolls up: each live PM's report stands for its tickets, and every other
+ * ticket's manager report stands for itself. `pmLive(epic)` says whether that PM has a
+ * session: a PM slot with no session reports nothing, so its tickets fall straight through
+ * to the director. Each ticket is counted once.
+ */
+export function directorChildren(managers: Report[], pms: Report[], epicOf: (key: string) => string | null, pmLive: (epic: string) => boolean): Report[] {
+  const covered = new Set(pms.filter((p) => pmLive(p.scope)).map((p) => p.scope));
+  const viaPm = pms.filter((p) => covered.has(p.scope));
+  const direct = managers.filter((m) => { const e = epicOf(m.scope); return !e || !covered.has(e); });
+  return [...viaPm, ...direct];
 }
 
 /** The report as an agent reads it, in plain text. */

@@ -59,6 +59,12 @@ class FakeJira {
   }
   async rank(key: string, anchor: string, before: boolean) { this.ranked.push(`${key} ${before ? "before" : "after"} ${anchor}`); }
   async assignableUsers() { return [{ name: "greg@x", displayName: "Greg" }, { name: "monica@hadrian.co", displayName: "Monica Callas" }]; }
+  filed: Record<string, unknown>[] = [];
+  async createIssue(fields: Record<string, unknown>) {
+    this.filed.push(fields);
+    this.add(mk("ENTAPPS-950", "new", { issuetype: { name: "Epic", subtask: false }, labels: fields.labels as string[] }), false);
+    return "ENTAPPS-950";
+  }
   async createSubtask(_p: string, parent: string, _t: string, summary: string, labels: string[], assignee: string) {
     if (assignee === "ghost@x") throw new Error("HTTP 400: user does not exist");
     this.created.push(`${parent}|${summary}|${labels.join(",")}|${assignee}`);
@@ -98,6 +104,84 @@ test("board: theme order, then Jira rank, unlabelled under General, all eight th
   assert.deepEqual(b.tasks.map((t) => t.key), ["A-4", "A-3", "A-2", "A-1"]); // sub-task A-5 never becomes a row
   assert.deepEqual(b.themes.map((t) => t.id), ["pm-theme-1", "pm-theme-2", "pm-theme-3", "pm-theme-4", "pm-theme-5", "pm-theme-6", "pm-theme-7", "pm-theme-8"]);
   assert.equal(b.tasks[3].theme, GENERAL_ID);
+});
+
+test("board: projects are the epics tickets link to, on the board or fetched by key, in rank order", async () => {
+  const j = new FakeJira()
+    .add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false }, [IDS.rank]: "0|b" }))
+    .add(mk("E-2", "new", { issuetype: { name: "Epic", subtask: false }, [IDS.rank]: "0|a" }), false) // off the board's search
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-1" }))
+    .add(mk("A-2", "new", { [IDS.epicLink]: "E-2" }))
+    .add(mk("A-3", "new"));
+  const b = await svc(j).board();
+  assert.deepEqual(b.epics.map((e) => [e.key, e.isEpic]), [["E-2", true], ["E-1", true]]);
+  assert.deepEqual(b.tasks.map((t) => [t.key, t.epic]).sort(), [["A-1", "E-1"], ["A-2", "E-2"], ["A-3", ""], ["E-1", ""]]);
+});
+
+test("board: without its off-board epics it fails or serves the last full copy stale, never a partial board", async () => {
+  const j = new FakeJira()
+    .add(mk("E-2", "new", { issuetype: { name: "Epic", subtask: false } }), false)
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-2" }));
+  const realSearch = j.search.bind(j); let fail = true;
+  j.search = async (jql: string) => { if (fail && jql.startsWith("key in (")) throw new Error("HTTP 503"); return realSearch(jql); };
+  let now = today; const s = svc(j); s.now = () => now;
+  await assert.rejects(s.board());
+  fail = false;
+  assert.deepEqual((await s.board()).epics.map((e) => e.key), ["E-2"]);
+  now += 60_000; fail = true;
+  const b = await s.board();
+  assert.deepEqual([b.stale, b.epics.map((e) => e.key)], [true, ["E-2"]]);
+});
+
+test("board: epics in rank order, unranked last", async () => {
+  const ep = (k: string, rank?: string) => mk(k, "new", { issuetype: { name: "Epic", subtask: false }, ...(rank ? { [IDS.rank]: rank } : {}) });
+  const j = new FakeJira().add(ep("E-1")).add(ep("E-2", "0|b")).add(ep("E-3", "0|a")).add(ep("E-4"));
+  assert.deepEqual((await svc(j).board()).epics.map((e) => e.key), ["E-3", "E-2", "E-1", "E-4"]);
+});
+
+test("epic: sets the Epic Link and ranks; out of a project clears it; refuses what isn't ours", async () => {
+  const j = new FakeJira()
+    .add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false } }))
+    .add(mk("A-1", "new", { [IDS.epicLink]: "E-1" }))
+    .add(mk("A-2", "new"))
+    .add(mk("X-9", "new"), false);
+  const s = svc(j);
+  await s.setEpic("A-2", { epic: "E-1", before: "A-1" });
+  assert.deepEqual([j.updates["A-2"], j.ranked], [{ [IDS.epicLink]: "E-1" }, ["A-2 before A-1"]]);
+  await s.setEpic("A-1", { epic: "" });
+  assert.deepEqual(j.updates["A-1"], { [IDS.epicLink]: null });
+  await s.setEpic("A-1", { epic: "", after: "A-2" }); // same project: only a rerank
+  assert.equal(Object.keys(j.updates).length, 2);
+  for (const bad of [["X-9", "E-1"], ["A-2", "NOPE-1"], ["E-1", "E-1"]] as const) await assert.rejects(s.setEpic(bad[0], { epic: bad[1] }), Refused);
+});
+
+test("project: files a Legal epic with Epic Name, the board label and its dates", async () => {
+  const j = new FakeJira(); j.editable = { [IDS.targetStart]: true, [IDS.targetEnd]: true, duedate: true };
+  const res = await svc(j).createProject({ title: "Contract repository", description: "why", start: "2026-11-02", end: "2026-11-30" });
+  assert.equal(res.key, "ENTAPPS-950");
+  assert.deepEqual(j.filed[0], { project: { key: "ENTAPPS" }, issuetype: { id: "10000" }, summary: "[Legal] Contract repository", [IDS.epicName]: "Contract repository", labels: [BOARD_LABEL], description: "why" });
+  assert.deepEqual(j.updates["ENTAPPS-950"], { [IDS.targetStart]: "2026-11-02", [IDS.targetEnd]: "2026-11-30", duedate: "2026-11-30" });
+  assert.equal(res.partial, undefined);
+  assert.equal(res.task?.isEpic, true);
+});
+
+test("project: tags once, puts the board label back if automation drops it, refuses bad forms", async () => {
+  const j = new FakeJira(); const s = svc(j);
+  const realGet = j.get.bind(j); let dropped = false;
+  j.get = async (k: string) => { const is = await realGet(k); if (k === "ENTAPPS-950" && !dropped) { dropped = true; is.fields.labels = ["keep-me"]; } return is; };
+  await s.createProject({ title: "[Legal] Already tagged", description: "", start: "", end: "" });
+  assert.equal(j.filed[0].summary, "[Legal] Already tagged");
+  assert.deepEqual(j.updates["ENTAPPS-950"], { labels: ["keep-me", BOARD_LABEL] });
+  for (const bad of [{ title: " " }, { title: "x", start: "2026-11-02" }, { title: "x", start: "2026-11-09", end: "2026-11-02" }, { title: "x", end: "soon" }])
+    await assert.rejects(s.createProject({ description: "", start: "", end: "", ...bad }), Refused);
+});
+
+test("create: a ticket in a project gets its Epic Link; an unknown project is refused", async () => {
+  const j = new FakeJira().add(mk("E-1", "indeterminate", { issuetype: { name: "Epic", subtask: false } }));
+  const s = svc(j);
+  await s.create("me@x", { title: "t", description: "", theme: "", epic: "E-1", priority: "", owner: "", start: "", end: "" });
+  assert.equal(j.updates["ENTAPPS-900"][IDS.epicLink], "E-1");
+  await assert.rejects(s.create("me@x", { title: "t", description: "", theme: "", epic: "NOPE-1", priority: "", owner: "", start: "", end: "" }), Refused);
 });
 
 test("plan: saves the end when the start isn't on the edit screen", async () => {
@@ -335,4 +419,61 @@ test("people ops JQL: green board work only, never Recruiting or Nexus", () => {
   assert.match(PEOPLE_OPS_JQL, /summary !~ "Recruiting"/);
   assert.match(PEOPLE_OPS_JQL, /summary !~ "Nexus"/);
   assert.match(PEOPLE_OPS_JQL, /subTaskIssueTypes/);
+});
+
+// ── departments by label: every department page is a slice of the one board ─────────────
+import { departmentsOnBoard as _unused } from "../service.ts";
+void _unused;
+test("a department's page keeps only its own tickets: by title tag, else a department label; Legal keeps its markers", async () => {
+  const j = new FakeJira();
+  const add = (key: string, summary: string, labels: string[] = [], components: string[] = []) =>
+    j.add(normalize({ key, fields: { summary, labels: ["feature-req-entapps", ...labels], components: components.map((name) => ({ name })), issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  add("E-1", "[Finance] - AP Shared Inbox", ["finance"]);
+  add("E-2", "[People Ops] - Manager PTO");
+  add("E-3", "[QM] Web UI refetch");
+  add("E-4", "Clause library", ["pm-theme-1"]);
+  add("E-5", "NDA wording", [], ["Internal Legal Ops"]);
+  add("E-6", "[Legal] Intake");
+  add("E-7", "Untagged and unlabelled");
+  const board = async (dept: string) => { const s = svc(j); s.dept = dept; s.themes = { themes: [{ id: "", name: dept, summary: "" }], generalId: "", labelled: false }; return (await s.board()).tasks.map((t) => t.key); };
+  assert.deepEqual(await board("finance"), ["E-1"]);
+  assert.deepEqual(await board("people-ops"), ["E-2"]);
+  assert.deepEqual(await board("qm"), ["E-3"], "a found department's own board");
+  assert.deepEqual((await board("legal")).sort(), ["E-4", "E-5", "E-6"], "Legal: its tag, its theme labels, its components");
+  assert.deepEqual(await board("entapps"), [], "a ticket that names no department isn't anyone's");
+});
+
+test("the departments' pages share one board search when they load together", async () => {
+  const j = new FakeJira();
+  j.add(normalize({ key: "S-1", fields: { summary: "[Finance] - AP", labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  j.add(normalize({ key: "S-2", fields: { summary: "[QM] Web UI", labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false }, status: { name: "To Do", statusCategory: { key: "new" } } } } as never));
+  const one = (dept: string) => { const s = svc(j); s.dept = dept; s.themes = { themes: [{ id: "", name: dept, summary: "" }], generalId: "", labelled: false }; return s; };
+  const before = j.searches;
+  const [a, b, c] = await Promise.all([one("finance").board(), one("qm").board(), one("legal").board()]);
+  assert.deepEqual([a.tasks.map((t) => t.key), b.tasks.map((t) => t.key), c.tasks.length], [["S-1"], ["S-2"], 0]);
+  assert.equal(j.searches - before, 1, "three departments, one search");
+  const s = one("finance"); s.invalidate();
+  await s.board();
+  assert.equal(j.searches - before, 2, "an edit's invalidate makes the next load search again");
+});
+
+// ── ordering a project's tickets: a Jira Blocks link, same project only, never a circle ──
+test("order: then waits on first, both in one project; a repeat does nothing; a circle or another project is refused", async () => {
+  const j = new FakeJira();
+  const links: [string, string][] = [];
+  (j as unknown as { linkBlocks: (a: string, b: string) => Promise<void> }).linkBlocks = async (a, b) => { links.push([a, b]); };
+  const add = (key: string, epic: string, blockedBy: string[] = [], done = false) =>
+    j.add(mk(key, done ? "done" : "new", { summary: `[Finance] - ${key}`, labels: ["feature-req-entapps"], issuetype: { name: "Task", subtask: false },
+      [IDS.epicLink]: epic, issuelinks: blockedBy.map((k) => ({ type: { name: "Blocks" }, inwardIssue: { key: k } })) }));
+  add("O-365", "O-364"); add("O-366", "O-364", ["O-365"]); add("O-367", "O-364"); add("O-900", "O-999"); add("O-901", "O-364", [], true);
+  const s = svc(j); s.dept = "finance"; s.themes = { themes: [{ id: "", name: "Finance", summary: "" }], generalId: "", labelled: false };
+  const b = await s.board();
+  assert.deepEqual(b.tasks.find((t) => t.key === "O-366")!.blockedBy, ["O-365"], "the board reads Blocks links");
+  assert.deepEqual(await s.order("O-366", "O-367").then((r) => r.linked), true);
+  assert.deepEqual(links, [["O-366", "O-367"]]);
+  assert.equal((await s.order("O-365", "O-366")).linked, false, "already linked: nothing written");
+  await assert.rejects(s.order("O-366", "O-365"), /circle/, "365 → 366 exists, so 366 → 365 would loop");
+  await assert.rejects(s.order("O-365", "O-900"), /same project/);
+  await assert.rejects(s.order("O-365", "O-901"), /done/);
+  assert.equal(links.length, 1, "nothing refused was written");
 });

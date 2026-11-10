@@ -4,6 +4,7 @@
 // and read by the app; the app marks them seen. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
 export type PingKind = "complete" | "question" | "stuck" | "manager";
@@ -30,7 +31,7 @@ export function readPings(): Ping[] {
 function save(p: Ping[]) {
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
   // Keep the last 200: the bell is for what's current, the crew log keeps the history.
-  fs.writeFileSync(FILE(), JSON.stringify(p.slice(-200), null, 2) + "\n");
+  writeJson(FILE(), p.slice(-200));
 }
 
 export function addPing(p: Omit<Ping, "id" | "ts">): Ping {

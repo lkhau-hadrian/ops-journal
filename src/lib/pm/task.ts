@@ -147,8 +147,16 @@ export function categoryOf(key: string): Task["statusCategory"] {
 export const displayName = (u: User | null | undefined) => u?.displayName ?? "";
 
 /** Hadrian Jira's instance-specific custom fields. */
-export type FieldIDs = { targetStart: string; targetEnd: string; rank: string };
-export const DEFAULT_FIELD_IDS: FieldIDs = { targetStart: "customfield_10109", targetEnd: "customfield_10110", rank: "customfield_10101" };
+export type FieldIDs = { targetStart: string; targetEnd: string; rank: string; epicLink: string; epicName: string };
+/** A milestone's day from a sub-task's fields: Target end, else Due; "" when neither. */
+export function milestoneDate(f: Fields, ids: FieldIDs): string {
+  const te = parseDay(customString(f, ids.targetEnd));
+  if (ok(te)) return ymd(te);
+  const due = parseDay(f.duedate);
+  return ok(due) ? ymd(due) : "";
+}
+
+export const DEFAULT_FIELD_IDS: FieldIDs = { targetStart: "customfield_10109", targetEnd: "customfield_10110", rank: "customfield_10101", epicLink: "customfield_10102", epicName: "customfield_10104" };
 
 // Date sources, shown in the UI so a reader knows which dates are real.
 export const SRC = {
@@ -160,13 +168,20 @@ export const SRC = {
 const PLACEHOLDER_DAYS = 7;
 
 /** Builds a Task. now anchors bars for tickets with no dates. */
+/** The tickets an issue waits on: its Jira "Blocks" links read inward ("is blocked by"). */
+export function blockedByOf(f: Record<string, unknown>): string[] {
+  const links = (Array.isArray(f.issuelinks) ? f.issuelinks : []) as { type?: { name?: string }; inwardIssue?: { key?: string } }[];
+  return links.filter((l) => l.type?.name === "Blocks" && l.inwardIssue?.key).map((l) => l.inwardIssue!.key!);
+}
+
 export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: ProjectRule[], now: number, set: ThemeSet = LEGAL_THEMES): Task {
   const f = is.fields;
   const today = dayOf(now);
   const created = jiraTime(f.created), updated = jiraTime(f.updated);
   const [project, projectSource] = projectOf(f, rules);
   const t: Task = {
-    key: is.key, url: browseURL, title: cleanTitle(f.summary), theme: themeOf(f.labels, set).id, project, projectSource,
+    key: is.key, url: browseURL, title: cleanTitle(f.summary), theme: themeOf(f.labels, set).id,
+    epic: customString(f, ids.epicLink), isEpic: f.issuetype.name === "Epic", project, projectSource,
     status: f.status.name, statusCategory: categoryOf(f.status.statusCategory.key),
     priority: f.priority ? normalizePriority(f.priority.name) : "", jiraPriority: f.priority?.name ?? "",
     owner: displayName(f.assignee), requester: displayName(f.reporter),
@@ -174,6 +189,10 @@ export function fromIssue(is: Issue, browseURL: string, ids: FieldIDs, rules: Pr
     actualStart: "", actualEnd: "", planStart: "", planEnd: "", missing: null,
     rank: customString(f, ids.rank),
     children: f.subtasks.length, childrenDone: f.subtasks.filter((s) => s.fields?.status?.statusCategory?.key === "done").length,
+    comments: Math.max(f.comment?.total ?? 0, f.comment?.comments?.length ?? 0), unread: 0,
+    milestones: [], subtaskKeys: f.subtasks.map((s) => s.key),
+    commentTimes: (f.comment?.comments ?? []).map((c) => jiraTime(c.created)).filter(ok).map((t) => new Date(t).toISOString()),
+    blockedBy: blockedByOf(f),
     created: ok(created) ? new Date(created).toISOString() : "", updated: ok(updated) ? new Date(updated).toISOString() : "",
   };
   const desc = f.description ?? "";

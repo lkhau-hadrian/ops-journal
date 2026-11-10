@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { Unauthorized } from "@/lib/pm/jira";
-import { Refused, service, type Service } from "@/lib/pm/service";
+import { Refused, departmentsOnBoard, service, type Service } from "@/lib/pm/service";
 import { isSourceId } from "@/lib/pm/sources";
+import type { Speaker } from "@/lib/pm/types";
+import { forViewer, markRead, readMarks } from "@/lib/pm/reads";
 export const dynamic = "force-dynamic";
 
 // The tracker's API, the same routes LITT serves under /pm/api (http.go @
@@ -30,6 +32,11 @@ function log(msg: string, f: Record<string, unknown>) { console.log(`[pm] ${msg}
 
 async function route(req: Request, ctx: Ctx): Promise<Response> {
   const [source, ...parts] = (await ctx.params).path.map(decodeURIComponent);
+  // GET /api/pm/departments: every department on the Feature Request board (listed, or found
+  // by its title tag), for the heartbeat and `ops`, which read boards from here too.
+  if (req.method === "GET" && source === "departments" && parts.length === 0) {
+    return json(200, { departments: (await departmentsOnBoard()).map((d) => ({ id: d.id, name: d.name, color: d.color, project: d.project, known: d.known })) }, { "Cache-Control": "no-store" });
+  }
   if (!isSourceId(source)) return fail(404, "not a tracker source");
   const svc = service(source);
   if (!svc) return fail(503, "Jira not configured: write your PAT to ~/.ops/jira.token");
@@ -39,7 +46,12 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
 
   // GET /board
   if (m === "GET" && a === "board" && parts.length === 1) {
-    try { return json(200, await svc.board(), { "Cache-Control": "no-store" }); } catch (e) {
+    try {
+      // Unread counts are the viewer's own, filled on the way out; the cached board never carries them.
+      const b = await svc.board();
+      const who = await me(svc).catch(() => "");
+      return json(200, forViewer(b, who ? readMarks(who) : {}), { "Cache-Control": "no-store" });
+    } catch (e) {
       log("board load failed", { err: String(e) });
       return fail(502, e instanceof Unauthorized ? "Jira token rejected — it may have expired" : "Jira unreachable");
     }
@@ -47,8 +59,29 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   if (m === "GET" && a === "me" && parts.length === 1) {
     try { return json(200, { email: await me(svc) }); } catch { return fail(502, "Jira didn't say who you are"); }
   }
+  // GET /people/search?q=: anyone in Jira, for a speaker who isn't on the team list yet.
+  if (m === "GET" && a === "people" && key === "search" && parts.length === 2) {
+    try { return json(200, { people: await svc.findPeople(new URL(req.url).searchParams.get("q") ?? "") }); } catch { return fail(502, "Jira didn't return people"); }
+  }
   if (m === "GET" && a === "people" && parts.length === 1) {
     try { return json(200, { people: await svc.people() }, { "Cache-Control": "private, max-age=300" }); } catch { return fail(502, "Jira didn't return the people list"); }
+  }
+  // POST /order { first, then }: "then" waits on "first" in its project (a Jira Blocks link).
+  if (m === "POST" && a === "order" && parts.length === 1) {
+    if (process.env.OPS_PREVIEW === "1") return fail(403, "Preview: actions are off");
+    const r = await body<{ first?: string; then?: string }>(req);
+    if (r instanceof Response) return r;
+    const first = (r.first ?? "").trim().toUpperCase(), then = (r.then ?? "").trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(first) || !/^[A-Z][A-Z0-9]+-\d+$/.test(then)) return fail(400, "first and then must be Jira keys");
+    try {
+      const res = await svc.order(first, then);
+      log("ordered", { first, then, linked: res.linked });
+      return json(200, { ok: true, linked: res.linked, first, then });
+    } catch (e) {
+      if (e instanceof Refused) return fail(400, strip(e, "update") || "can't order those two");
+      log("order failed", { first, then, err: String(e) });
+      return fail(502, "Jira didn't save the link");
+    }
   }
   // POST /tasks
   if (m === "POST" && a === "tasks" && parts.length === 1) {
@@ -62,6 +95,21 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       if (e instanceof Refused) return fail(400, e.message);
       log("create failed", { err: String(e) });
       return fail(502, "Jira didn't create the ticket");
+    }
+  }
+
+  // POST /epics — a new project
+  if (m === "POST" && a === "epics" && parts.length === 1) {
+    const r = await body<Parameters<Service["createProject"]>[0]>(req);
+    if (r instanceof Response) return r;
+    try {
+      const res = await svc.createProject(r);
+      log("project created", { key: res.key, partial: res.partial });
+      return json(201, res);
+    } catch (e) {
+      if (e instanceof Refused) return fail(400, e.message);
+      log("project create failed", { err: String(e) });
+      return fail(502, "Jira didn't create the project");
     }
   }
 
@@ -91,6 +139,20 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       } catch (e) {
         if (e instanceof Refused) return fail(400, "pick a roadmap theme for a ticket on the tracker");
         log("theme move failed", { key, err: String(e) });
+        return fail(502, "Jira didn't save the move");
+      }
+    }
+    // PUT /tasks/{key}/epic
+    if (m === "PUT" && b === "epic" && parts.length === 3) {
+      const r = await body<{ epic?: string; before?: string; after?: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const task = await svc.setEpic(key, r);
+        log("ticket moved to project", { key, ...r });
+        return json(200, { task });
+      } catch (e) {
+        if (e instanceof Refused) return fail(400, "pick a project on the tracker for a ticket that isn't one itself");
+        log("project move failed", { key, err: String(e) });
         return fail(502, "Jira didn't save the move");
       }
     }
@@ -176,6 +238,59 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         } });
       } catch { return fail(404, "file not found"); }
     }
+    // POST /tasks/{key}/read { through? }: this viewer has read the comments through the newest
+    // one they saw (or now). The next board they load drops the bubble; nobody else's changes.
+    if (m === "POST" && b === "read" && parts.length === 3) {
+      // application/json like every other write, so another site can't post it; {} means "through now".
+      if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return fail(415, "send application/json");
+      let through = new Date().toISOString();
+      const raw = await req.text();
+      if (raw.trim()) {
+        let r: { through?: string };
+        try { r = JSON.parse(raw) as { through?: string }; } catch { return fail(400, "bad JSON"); }
+        if (r.through) {
+          if (Number.isNaN(Date.parse(r.through))) return fail(400, "through must be an RFC 3339 time");
+          through = r.through;
+        }
+      }
+      try {
+        if (!(await svc.onBoard(key))) return fail(404, "not a ticket on the tracker");
+        const who = await me(svc);
+        markRead(who, key, through);
+        return new NextResponse(null, { status: 204 });
+      } catch (e) {
+        log("mark read failed", { key, err: String(e) });
+        return fail(502, "couldn't save the read mark");
+      }
+    }
+    // PUT /tasks/{key}/comments/{id}/speaker { name, display }: who said it ("" clears it).
+    if (m === "PUT" && b === "comments" && id && parts.length === 5 && parts[4] === "speaker") {
+      const r = await body<Speaker>(req);
+      if (r instanceof Response) return r;
+      try {
+        const c = await svc.setSpeaker(key, id, { ...r, setBy: await me(svc).catch(() => "") });
+        log("comment speaker set", { key, id, speaker: r.name });
+        return json(200, c);
+      } catch (e) {
+        if (e instanceof Refused) return e.message ? fail(400, e.message) : fail(404, "not a comment on a ticket on the tracker");
+        log("comment speaker failed", { key, id, err: String(e) });
+        return fail(502, "Jira didn't save who said it");
+      }
+    }
+    // POST /tasks/{key}/comments/{id}/reactions { emoji }: toggles mine (the token's owner) on it.
+    if (m === "POST" && b === "comments" && id && parts.length === 5 && parts[4] === "reactions") {
+      const r = await body<{ emoji: string }>(req);
+      if (r instanceof Response) return r;
+      try {
+        const who = await me(svc);
+        const display = (await svc.people().catch(() => [])).find((p) => p.name === who)?.display ?? who;
+        return json(200, await svc.react(key, id, r.emoji, { name: who, display }));
+      } catch (e) {
+        if (e instanceof Refused) return e.message ? fail(400, e.message) : fail(404, "not a comment on a ticket on the tracker");
+        log("comment reaction failed", { key, id, err: String(e) });
+        return fail(502, "Jira didn't save the reaction");
+      }
+    }
     // GET|POST /tasks/{key}/comments
     if (b === "comments" && parts.length === 3) {
       if (m === "GET") {
@@ -186,10 +301,10 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         }
       }
       if (m === "POST") {
-        const r = await body<{ body: string }>(req);
+        const r = await body<{ body: string; as?: Speaker }>(req);
         if (r instanceof Response) return r;
         try {
-          const c = await svc.addComment(key, r.body);
+          const c = await svc.addComment(key, r.body, r.as, await me(svc).catch(() => ""));
           log("comment added", { key, id: c.id });
           return json(201, c);
         } catch (e) {
@@ -204,7 +319,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   if (a === "children" && key && parts.length === 2) {
     // PATCH /children/{key}
     if (m === "PATCH") {
-      const r = await body<{ title?: string; requirement?: boolean; owner?: string }>(req);
+      const r = await body<{ title?: string; requirement?: boolean; owner?: string; date?: string }>(req);
       if (r instanceof Response) return r;
       try {
         await svc.editChild(key, r);

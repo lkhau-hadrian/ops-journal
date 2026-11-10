@@ -6,8 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Seat } from "@v2/lib/flow";
 
 type Win = { surface: string; pane: number; title: string; duplicate: boolean; seat: { kind: string; id: string | null; title: string } };
-const ORDER: Record<string, number> = { vp: 0, director: 1, manager: 2, worker: 3, reviewer: 4, session: 5, untracked: 6 };
-const WORD: Record<string, string> = { vp: "VP", director: "Director", manager: "Manager", worker: "Agent", reviewer: "Reviewer", session: "Your session", untracked: "Not tracked" };
+const ORDER: Record<string, number> = { vp: 0, director: 1, pm: 2, manager: 3, worker: 4, reviewer: 5, session: 6, untracked: 7 };
+const WORD: Record<string, string> = { vp: "VP", director: "Director", pm: "Project manager", manager: "Task lead", worker: "Agent", reviewer: "Reviewer", session: "Your session", untracked: "Not tracked" };
 
 export function WindowsPanel({ seats, onClose, onPick }: { seats: Map<string, Seat>; onClose: () => void; onPick: (seatId: string) => void }) {
   const [wins, setWins] = useState<Win[] | null>(null);

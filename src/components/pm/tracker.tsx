@@ -7,11 +7,11 @@
 // are marked "MC:" so a later LITT change can be ported on purpose.
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { SOURCES, type Source, type SourceId } from '@/lib/pm/sources';
-import { addChild, addComment, useSource, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
-import { applyTheme, loadTheme, loadScale, saveScale, type ThemeChoice } from './theme';
-import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByTheme, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
-import type { Board, Child, Comment, CreateRequest, Detail as DetailData, FileRec, Person, PlanResult, StatusCategory, Task, Theme } from '@/lib/pm/types';
+import { SOURCES, sourceOf, type Source, type SourceId } from '@/lib/pm/sources';
+import { addChild, addComment, react, searchPeople, setSpeaker, useSource, createProject, createTask, deleteChild, deleteTask, editChild, fetchBoard, fetchComments, fetchDetail, fetchMe, fetchPeople, markRead, moveEpic, moveTheme, savePlan, updateTask, uploadFile, type Move, type Update } from './api';
+import { applyTheme, loadGroup, loadTheme, loadScale, saveGroup, saveScale, type GroupChoice, type ThemeChoice } from './theme';
+import { addDays, barSpan, dayAt, daysFor, dragPlan, fmtDay, groupByEpic, groupByTheme, groupingFor, iso, isWeekend, lateDays, onTimeline, parseDay, spansFor, statusFor, todayUTC, windowFor, type Drag, type Range, type Scale } from './timeline';
+import type { Board, Child, Comment, CreateRequest, ProjectRequest, Detail as DetailData, FileRec, Milestone, Person, PlanResult, StatusCategory, Task, Theme, Speaker, Reaction } from '@/lib/pm/types';
 import { sanitize } from './sanitize';
 import { docxHtml, previewKind, textBody, viewUrl, type PreviewKind } from './preview';
 import './pm.css';
@@ -71,7 +71,7 @@ const HostCtx = React.createContext<Host>({ chrome: true });
 
 export function Tracker({ source = 'legal', onOpen, chrome = true }: { source?: SourceId; onOpen?: (t: Task) => void; chrome?: boolean }) {
   useSource(source);
-  return <HostCtx.Provider value={{ onOpen, chrome }}><SourceCtx.Provider value={SOURCES[source]}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider></HostCtx.Provider>;
+  return <HostCtx.Provider value={{ onOpen, chrome }}><SourceCtx.Provider value={sourceOf(source)}><SessionsProvider><Board_ key={source} /></SessionsProvider></SourceCtx.Provider></HostCtx.Provider>;
 }
 
 function Board_() {
@@ -93,7 +93,8 @@ function Board_() {
     if (p) window.clearTimeout(p.timer);
     pending.current = { key: t.key, timer: window.setTimeout(() => { pending.current = null; setSelectedState(t); }, 260) };
   };
-  const [creating, setCreating] = useState(false);
+  // What the create panel is making: a ticket, or a project (a Jira epic).
+  const [creating, setCreating] = useState<false | 'ticket' | 'project'>(false);
   const [landed, setLanded] = useState<string | null>(null);
   useEffect(() => {
     if (!landed) return;
@@ -178,6 +179,33 @@ function Board_() {
     }
   };
 
+  // Into another project: the Epic Link changes in Jira; the row lands where it was dropped.
+  const moveToEpic = async (t: Task, mv: { epic: string; before?: string; after?: string }) => {
+    const anchor = mv.before ?? mv.after;
+    if (mv.epic === t.epic && (!anchor || anchor === t.key)) return;
+    const prev = board?.tasks ?? [];
+    setBoard((b) => {
+      if (!b) return b;
+      const moved = { ...t, epic: mv.epic };
+      const rest = b.tasks.filter((x) => x.key !== t.key);
+      let at = rest.length;
+      if (mv.before) at = rest.findIndex((x) => x.key === mv.before);
+      else if (mv.after) at = rest.findIndex((x) => x.key === mv.after) + 1;
+      if (at < 0) at = rest.length;
+      return { ...b, tasks: [...rest.slice(0, at), moved, ...rest.slice(at)] };
+    });
+    setLanded(t.key);
+    const name = (k: string) => board?.epics.find((e) => e.key === k)?.title ?? 'No project';
+    try {
+      const fresh = await moveEpic(t.key, mv);
+      if (fresh) setBoard((b) => b && { ...b, tasks: b.tasks.map((x) => (x.key === t.key ? { ...x, ...fresh, epic: mv.epic } : x)) });
+      setFlash({ text: mv.epic === t.epic ? `${t.key} reordered in Jira.` : mv.epic ? `${t.key} moved into ${name(mv.epic)} in Jira.` : `${t.key} taken out of ${name(t.epic)} in Jira.` });
+    } catch (e) {
+      setBoard((b) => b && { ...b, tasks: prev });
+      setFlash({ text: `${t.key} not moved: ${(e as Error).message}`, error: true });
+    }
+  };
+
   const update = async (t: Task, up: Update, opt: { undo?: boolean } = {}) => {
     const prev = board?.tasks ?? [];
     const patch = (over: Partial<Task>) =>
@@ -215,6 +243,16 @@ function Board_() {
   // Nothing is assumed: the row stays until Jira confirms, then the board is
   // re-read from Jira so the page can never show a ticket Jira no longer has.
   const [deleting, setDeleting] = useState<string | null>(null);
+  // The viewer has read a ticket's comments: drop its bubble here and now, and record it so
+  // the next board load agrees. Nobody else's bubble moves.
+  const read = React.useCallback((t: Task, through: string) => {
+    setBoard((b) => b && {
+      ...b,
+      tasks: b.tasks.map((x) => (x.key === t.key ? { ...x, unread: 0 } : x)),
+      epics: b.epics.map((x) => (x.key === t.key ? { ...x, unread: 0 } : x)),
+    });
+    markRead(t.key, through).catch(() => undefined);
+  }, []);
   const remove = async (t: Task) => {
     setDeleting(t.key);
     try {
@@ -229,6 +267,17 @@ function Board_() {
     } finally {
       setDeleting(null);
     }
+  };
+
+  const newProject = async (req: ProjectRequest) => {
+    const res = await createProject(req);
+    // The new epic is its own project group straight away; Jira's search catches up on the next load.
+    if (res.task) setBoard((b) => b && { ...b, epics: [...b.epics.filter((e) => e.key !== res.task!.key), res.task!] });
+    setCreating(false);
+    setFlash({
+      text: `${res.key} created in Jira${res.partial?.length ? `, but these didn't save: ${res.partial.join(', ')}. Fix them in Jira.` : ' as a new project.'}`,
+      error: !!res.partial?.length,
+    });
   };
 
   const create = async (req: CreateRequest) => {
@@ -297,9 +346,10 @@ function Board_() {
           {flash.undo && <button type="button" className="undo" onClick={flash.undo}>Undo</button>}
         </div>
       )}
-      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating(true)} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
-      {creating && board && <NewTicket themes={board.themes} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
-      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
+      {board && (view === 'timeline' ? <Timeline tasks={board.tasks} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} canCreate={board.canCreate} landed={landed} onPlan={plan} onMove={move} onUpdate={update} onSelect={setSelected} onCreate={() => setCreating('ticket')} onCreateProject={() => setCreating('project')} /> : <Kanban tasks={board.tasks} themes={board.themes} onSelect={setSelected} />)}
+      {creating === 'ticket' && board && <NewTicket themes={board.themes} epics={board.epics} people={board.people} canPlan={board.canPlan} onCreate={create} onClose={() => setCreating(false)} />}
+      {creating === 'project' && board && <NewProject canPlan={board.canPlan} onCreate={newProject} onClose={() => setCreating(false)} />}
+      {selected && board && <Detail task={board.tasks.find((t) => t.key === selected.key) ?? selected} themes={board.themes} epics={board.epics} onMoveEpic={moveToEpic} canPlan={board.canPlan} people={board.people} onPlan={plan} onMove={move} onUpdate={update} onOpenChild={(c) => window.open(c.url, '_blank', 'noreferrer')} onRemove={remove} onRead={read} onChanged={() => void reload()} deleting={deleting === selected.key} onClose={() => setSelected(null)} />}
     </div>
     </div>
   );
@@ -376,14 +426,78 @@ function colLabel(t: number, i: number, r: Range, today: number): { top: string;
   return { top: monday || i === 0 ? fmtDay(t) : '', sub: DOW[d.getUTCDay()], now: t === today };
 }
 
+/** The red bubble: comments this viewer hasn't read on a ticket. Nothing when none. */
+function Unread({ n }: { n: number }) {
+  if (!n) return null;
+  return <span className="unread" title={`${n} new comment${n === 1 ? '' : 's'}`} aria-label={`${n} new comment${n === 1 ? '' : 's'}`}>{n > 9 ? '9+' : n}</span>;
+}
+
+/** A milestone: a dated sub-task, drawn as a diamond on its parent's row at its day.
+ *  Green when done, red when the day has passed and it isn't, neutral otherwise.
+ *  Clicking it opens the ticket, where the date can be changed. */
+/** Where a milestone sits on the track, as a fraction of the window: the middle of its day.
+ *  null when its day is outside the window. Shared by the diamond and the bar label. */
+function milestoneX(date: string, range: Range): number | null {
+  const d = parseDay(date);
+  if (d < range.from || d >= range.to) return null;
+  return (d + 43_200_000 - range.from) / (range.to - range.from);
+}
+
+function MilestoneMark({ m, range, today, onOpen }: { m: Milestone; range: Range; today: number; onOpen: () => void }) {
+  const d = parseDay(m.date);
+  const left = milestoneX(m.date, range);
+  if (left === null) return null;
+  const state = m.statusCategory === 'done' ? 'done' : d < today ? 'late' : 'todo';
+  const says = state === 'done' ? ' · done' : state === 'late' ? ' · past due' : '';
+  return (
+    <button type="button" className={`milestone ${state}`} style={{ left: `${left * 100}%` }} onClick={(e) => { e.stopPropagation(); onOpen(); }}
+      onPointerDown={(e) => e.stopPropagation()} title={`${m.title} · ${fmtDay(d)}${says}`} aria-label={`Milestone ${m.key}: ${m.title}, ${fmtDay(d)}${says}`} />
+  );
+}
+
 type CanPlan = Board['canPlan'];
 type OnPlan = (t: Task, start: string, end: string) => void;
 type OnMove = (t: Task, mv: Move) => void;
+type OnMoveEpic = (t: Task, mv: { epic: string; before?: string; after?: string }) => void;
+
+/** A project's header row: the epic's name, key, how far along its tickets are, its due
+ *  date (red when late) and owner. No bar on the calendar: its tickets' bars are the plan. */
+function EpicHead({ epic, number, tasks, done, range, cols, today, todayX, over, onSelect }: { epic: Task; number: number; tasks: Task[]; done: number; range: Range; cols: React.CSSProperties; today: number; todayX: number; over: boolean; onSelect: (t: Task) => void }) {
+  const late = lateDays(epic, today) > 0;
+  const due = epic.planEnd ? `due ${fmtDay(parseDay(epic.planEnd))}` : 'no end date';
+  return (
+    <>
+      <button type="button" className={['grp', 'epic', over && 'over'].filter(Boolean).join(' ')} data-theme={epic.key} data-key={epic.key} onClick={() => onSelect(epic)} title={`${epic.title} · open the epic`}>
+        <span className="num">{number}</span>
+        <span className="en">{epic.title}</span>
+        <small>
+          {epic.key}
+          <span className={`kids${tasks.length && done === tasks.length ? ' all' : ''}`} title={`${done} of ${tasks.length} tickets done`}>{done}/{tasks.length}</span>
+          <span className={late ? 'late' : undefined}>{due}{late ? ` · ${lateDays(epic, today)}d late` : ''}</span>
+          <Unread n={epic.unread} />
+          <span className="who" title={epic.owner || 'Unassigned'}>{initials(epic.owner)}</span>
+        </small>
+      </button>
+      <div className={['track', 'epic', over && 'over'].filter(Boolean).join(' ')} style={cols} aria-hidden>
+        {range.cols.map((c) => <i key={c} />)}
+        <span className="today" style={{ left: `${todayX * 100}%` }} />
+      </div>
+    </>
+  );
+}
 type OnUpdate = (t: Task, up: Update) => void;
 
-function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate }: { tasks: Task[]; themes: Theme[]; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void }) {
+function Timeline({ tasks, themes, epics, onMoveEpic, canPlan, canCreate, landed, onPlan, onMove, onUpdate, onSelect, onCreate, onCreateProject }: { tasks: Task[]; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; canCreate: boolean; landed: string | null; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onSelect: (t: Task) => void; onCreate: () => void; onCreateProject: () => void }) {
   const copy = useCopy();
-  const [hideDone, setHideDone] = useState(false);
+  const offersProjects = React.useContext(SourceCtx).projects;
+  // Mission Control starts with done tickets hidden (Lannon, 29 Oct: "we dont want to show done
+  // tickets"); LITT's own page (chrome on) starts with them shown, as LITT does.
+  const { chrome } = React.useContext(HostCtx);
+  const [hideDone, setHideDone] = useState(!chrome);
+  // Rows grouped by project (Jira epic) when the board has any, else by theme. Your pick is kept.
+  const [groupPick, setGroupPick] = useState<GroupChoice | null>(loadGroup);
+  const by: GroupChoice = groupingFor(groupPick, epics);
+  const pickGroup = (g: GroupChoice) => { setGroupPick(g); saveGroup(g); };
   // Moving a ticket between themes: pointer-driven so a drop anywhere inside a
   // group counts, with a line showing where it will land.
   const [dragging, setDragging] = useState<Task | null>(null);
@@ -408,7 +522,7 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
         groups.push({ theme, top: r.top, bottom: r.bottom, lastBottom: r.bottom });
         continue;
       }
-      if (el.classList.contains('empty')) { groups[groups.length - 1].lastBottom = r.bottom; continue; }
+      if (el.classList.contains('empty') || (el.classList.contains('track') && el.classList.contains('epic'))) { groups[groups.length - 1].lastBottom = r.bottom; continue; }
       if (el.classList.contains('sess-line')) { groups[groups.length - 1].lastBottom = r.bottom; continue; } // MC: belongs to the row above
       if (el.classList.contains('lbl')) {
         const key = el.dataset.key ?? '';
@@ -451,7 +565,10 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
     const l = lifted.current;
     lifted.current = null;
     if (!l) return false;
-    if (l.live && target) onMove(l.task, { theme: target.theme, before: target.before, after: target.after });
+    if (l.live && target) {
+      if (by === 'epic') onMoveEpic(l.task, { epic: target.theme, before: target.before, after: target.after });
+      else onMove(l.task, { theme: target.theme, before: target.before, after: target.after });
+    }
     setDragging(null);
     setTarget(null);
     return l.live;
@@ -461,7 +578,11 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
   useEffect(() => saveScale(scale), [scale]);
   const range = useMemo(() => windowFor(tasks, today, scale), [tasks, today, scale]);
   const shown = useMemo(() => tasks.filter((t) => onTimeline(t, range) && !(hideDone && t.statusCategory === 'done')), [tasks, range, hideDone]);
-  const groups = useMemo(() => groupByTheme(shown, themes), [shown, themes]);
+  // One shape for both groupings: a header (a theme, or a project with its own dates) and its rows.
+  const groups = useMemo(() => by === 'epic'
+    ? groupByEpic(shown.filter((t) => !t.isEpic), epics).map((g, i) => ({ id: g.epic?.key ?? '', number: g.epic ? i + 1 : 0, name: g.epic?.title ?? 'No project', summary: g.epic ? '' : 'Tickets with no epic in Jira. Drag one onto a project to put it there.', epic: g.epic, tasks: g.tasks, done: g.done }))
+    : groupByTheme(shown, themes).map((g) => ({ id: g.theme.id, number: g.number, name: g.theme.name, summary: g.theme.summary, epic: null as Task | null, tasks: g.tasks, done: g.done })),
+  [by, shown, themes, epics]);
   const minCol = scale === 'day' ? 30 : 72;
   const cols = { gridTemplateColumns: `repeat(${range.cols.length}, minmax(${minCol}px, 1fr))` };
   // The now line marks the end of today, so a bar ending today sits fully to its left.
@@ -476,6 +597,7 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
           <p>{copy.blurb}</p>
         </div>
         <div className="heading-actions">
+          {canCreate && offersProjects && <button className="secondary-button" onClick={onCreateProject}><Icon name="plus" size={17} /> New project</button>}
           {canCreate && <button className="primary-button" onClick={onCreate}><Icon name="plus" size={17} /> New ticket</button>}
         </div>
       </section>
@@ -497,6 +619,15 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
           </div>
           <div className="toolbar-actions">
             <SessionsControl />
+            {epics.length > 0 && (
+              <div className="segmented" role="radiogroup" aria-label="Group rows by">
+                {(['epic', 'theme'] as const).map((g) => (
+                  <button key={g} role="radio" aria-checked={by === g} className={by === g ? 'selected' : ''} onClick={() => pickGroup(g)}>
+                    {g === 'epic' ? 'Projects' : 'Themes'}
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="checkbox-label">
               <input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
               Hide completed
@@ -515,10 +646,10 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
         <div className={`g scale-${scale}`} ref={gridRef} style={{ position: 'relative' }}>
           {dragging && target && (
             <div className="dropline" style={{ top: target.y }} aria-hidden>
-              <span>{dragging.key} → {themes.find((th) => th.id === target.theme)?.name ?? 'General'}</span>
+              <span>{dragging.key} → {groups.find((g) => g.id === target.theme)?.name ?? (by === 'epic' ? 'No project' : 'General')}</span>
             </div>
           )}
-          <div className="hd">Workstream</div>
+          <div className="hd">{by === 'epic' ? 'Project' : 'Workstream'}</div>
           <div className="hd weeks" style={cols}>
             {range.cols.map((c, i) => {
               const l = colLabel(c, i, range, today);
@@ -531,13 +662,18 @@ function Timeline({ tasks, themes, canPlan, canCreate, landed, onPlan, onMove, o
             })}
           </div>
           {groups.map((g) => (
-            <React.Fragment key={g.theme.id || 'unthemed'}>
-              <div className={['grp', dragging && target?.theme === g.theme.id && 'over'].filter(Boolean).join(' ')} data-theme={g.theme.id} title={g.theme.summary}>
-                {g.number ? <span className="num">{g.number}</span> : null}
-                {g.theme.name}
-                <span className="sum">{g.theme.summary}</span>
-              </div>
-              {g.tasks.length === 0 && <div className="empty">{dragging ? 'Drop here' : 'No tickets in Jira yet'}</div>}
+            <React.Fragment key={g.id || 'unthemed'}>
+              {g.epic ? (
+                <EpicHead epic={g.epic} number={g.number} tasks={g.tasks} done={g.done} range={range} cols={cols} today={today} todayX={todayX}
+                  over={!!dragging && target?.theme === g.id} onSelect={onSelect} />
+              ) : (
+                <div className={['grp', dragging && target?.theme === g.id && 'over'].filter(Boolean).join(' ')} data-theme={g.id} title={g.summary}>
+                  {g.number ? <span className="num">{g.number}</span> : null}
+                  {g.name}
+                  <span className="sum">{g.summary}</span>
+                </div>
+              )}
+              {g.tasks.length === 0 && <div className="empty">{dragging ? 'Drop here' : by === 'epic' ? 'No tickets in this project yet. Drag one in.' : 'No tickets in Jira yet'}</div>}
               {g.tasks.map((t) => (
                 <React.Fragment key={t.key}>
                 <Row task={t} range={range} cols={cols} today={today} todayX={todayX} canPlan={canPlan} onPlan={onPlan} onUpdate={onUpdate} onSelect={onSelect}
@@ -686,7 +822,13 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
   // One rule for finished work: the green bar says done, and the date is on hover. Text inside
   // some done bars and beside others (by bar width) read as noise.
   const doneBar = !!actual?.done && !plan;
-  const inside = !plan && actual && !doneBar && dayPx(actual.span) >= (day ? 6 : 21);
+  // A milestone diamond drawn on the bar would sit on its words, so the label leaves the bar for
+  // the caption beside it, and the hover carries it too (ENTAPPS-503).
+  const onBar = (sp: { left: number; width: number }) => (task.milestones ?? []).some((m) => {
+    const x = milestoneX(m.date, range);
+    return x !== null && x >= sp.left && x <= sp.left + sp.width;
+  });
+  const inside = !plan && actual && !doneBar && dayPx(actual.span) >= (day ? 6 : 21) && !onBar(actual.span);
 
   return (
     <>
@@ -703,6 +845,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
               {task.childrenDone}/{task.children}
             </span>
           )}
+          <Unread n={task.unread} />
           <span className="who" title={task.owner || 'Unassigned'} aria-label={task.owner || 'Unassigned'}>{initials(task.owner)}</span>
         </small>
       </button>
@@ -714,7 +857,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
         {actual && (
           <button className={['actual', actual.done ? 'done' : 'inprog', late && 'late', plan && 'under', actual.open && 'arrow', actual.span.clipLeft && 'clip-l', done && 'reopenable', stretchSpan && 'stretching'].filter(Boolean).join(' ')}
             style={at(actual.span)} data-key={task.key} onClick={() => onSelect(task)}
-            title={done ? `${label} · pull the right end past today to reopen` : undefined}
+            title={done ? `${label} · pull the right end past today to reopen` : label}
             aria-label={`${task.key}: worked ${fmtDay(parseDay(task.actualStart))} to ${actual.done ? fmtDay(parseDay(task.actualEnd)) : 'today'}${done ? '. Pull the right end past today to reopen.' : ''}`}>
             {inside ? label : ''}
             {done && <span className="h r" onPointerDown={reopenBegin} onPointerMove={reopenMove} onPointerUp={reopenEnd}
@@ -751,6 +894,7 @@ function Row({ task, range, cols, today, todayX, canPlan, onPlan, onUpdate, onSe
         {!actual && !plan && (
           <span className={`mark ${task.statusCategory === 'inprogress' ? 'inprog' : 'todo'}`} style={{ left: `calc(${todayX * 100}% - 11px)` }} aria-hidden />
         )}
+        {(task.milestones ?? []).map((m) => <MilestoneMark key={m.key} m={m} range={range} today={today} onOpen={() => onSelect(task)} />)}
         {(draft || (!inside && !doneBar)) && !stretchSpan && (
           <span className={['after', draft && 'live', late && !draft && 'late', !draft && !late && tail && 'quiet'].filter(Boolean).join(' ')} style={{ left: tail ? `calc(${(tail.span.left + tail.span.width) * 100}% + ${late && editable && plan && !draft ? 30 : 12}px)` : `calc(${todayX * 100}% + 14px)` }}>
             {draft ? `${lockStart ? 'Due ' : fmtDay(parseDay(draft.start)) + ' – '}${fmtDay(parseDay(draft.end))}${(() => { const to = statusFor(draft.start, draft.end, today); return to !== task.statusCategory ? ` · ${to === 'done' ? 'done' : to === 'todo' ? 'not started' : 'in progress'}` : ''; })()}` : label}
@@ -789,6 +933,7 @@ function Kanban({ tasks, themes, onSelect }: { tasks: Task[]; themes: Theme[]; o
                   <small>
                     {[t.key, firstName(t.owner), t.statusCategory === 'done' ? `done ${fmtDay(parseDay(t.end))}` : t.scheduled ? `due ${fmtDay(parseDay(t.end))}` : '']
                       .filter(Boolean).join(' · ')}
+                    <Unread n={t.unread} />
                   </small>
                 </button>
               ))}
@@ -804,9 +949,9 @@ const PRIORITIES: { v: CreateRequest['priority']; label: string }[] = [
   { v: '', label: 'Not set' }, { v: 'P1', label: 'P1 · urgent' }, { v: 'P2', label: 'P2 · high' }, { v: 'P3', label: 'P3 · normal' }, { v: 'P4', label: 'P4 · low' },
 ];
 
-function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: Theme[]; people: Board['people']; canPlan: Board['canPlan']; onCreate: (r: CreateRequest) => Promise<void>; onClose: () => void }) {
+function NewTicket({ themes, epics, people, canPlan, onCreate, onClose }: { themes: Theme[]; epics: Task[]; people: Board['people']; canPlan: Board['canPlan']; onCreate: (r: CreateRequest) => Promise<void>; onClose: () => void }) {
   const copy = useCopy(); const themed = themes.some((t) => t.id);
-  const [form, setForm] = useState<CreateRequest>({ title: '', description: '', theme: themes[0]?.id ?? '', priority: '', owner: '', start: '', end: '' });
+  const [form, setForm] = useState<CreateRequest>({ title: '', description: '', theme: themes[0]?.id ?? '', epic: '', priority: '', owner: '', start: '', end: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = <K extends keyof CreateRequest>(k: K) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
@@ -838,7 +983,12 @@ function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: The
         <form className="new-form body" onSubmit={submit}>
           <label>Title<input value={form.title} onChange={set('title')} maxLength={250} autoFocus required placeholder="What needs doing, in one line" /></label>
           <label>Details<textarea value={form.description} onChange={set('description')} rows={4} placeholder={copy.detailsHint} /></label>
-          {themed && <label>Theme
+          {epics.length > 0 ? <label>Project
+            <select value={form.epic} onChange={set('epic')}>
+              <option value="">No project</option>
+              {epics.filter((e) => e.statusCategory !== 'done').map((e) => <option key={e.key} value={e.key}>{e.title}</option>)}
+            </select>
+          </label> : themed && <label>Theme
             <select value={form.theme} onChange={set('theme')}>
               {themes.filter((t) => t.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
@@ -869,6 +1019,53 @@ function NewTicket({ themes, people, canPlan, onCreate, onClose }: { themes: The
   );
 }
 
+/** A new project: files a Jira epic on the Feature Req board, which becomes its own group. */
+function NewProject({ canPlan, onCreate, onClose }: { canPlan: Board['canPlan']; onCreate: (r: ProjectRequest) => Promise<void>; onClose: () => void }) {
+  const [form, setForm] = useState<ProjectRequest>({ title: '', description: '', start: '', end: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = <K extends keyof ProjectRequest>(k: K) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim()) return setError('Give it a name.');
+    if (form.start && !form.end) return setError('A start date needs an end date.');
+    if (form.start && form.end && form.end < form.start) return setError('The end date is before the start.');
+    setBusy(true);
+    setError('');
+    try {
+      await onCreate({ ...form, title: form.title.trim(), start: canPlan.start ? form.start : '' });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="scrim" onClick={busy ? undefined : onClose} aria-hidden />
+      <aside className="detail" role="dialog" aria-label="New project">
+        <button className="close" onClick={onClose} aria-label="Close" disabled={busy}>×</button>
+        <div className="head">
+          <div className="eyebrow"><span className="key">New project</span></div>
+          <h2>Start a Legal project</h2>
+          <p className="foot">Creates a Jira epic on the Feature Req board. It shows here as its own project; put tickets in it from New ticket, or drag them onto it.</p>
+        </div>
+        <form className="new-form body" onSubmit={submit}>
+          <label>Name<input value={form.title} onChange={set('title')} maxLength={240} autoFocus required placeholder="One owned piece of work with an end date" /></label>
+          <label>Details<textarea value={form.description} onChange={set('description')} rows={4} placeholder="The goal, who it's for, and the milestones you expect" /></label>
+          <div className="two">
+            {canPlan.start && <label>Target start<input type="date" value={form.start} onChange={set('start')} /></label>}
+            <label>Target end<input type="date" value={form.end} onChange={set('end')} min={form.start || undefined} /></label>
+          </div>
+          {error && <p className="fix" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+            <button type="submit" className="primary" disabled={busy}>{busy ? 'Creating in Jira…' : 'Create project'}</button>
+          </div>
+        </form>
+      </aside>
+    </>
+  );
+}
 
 const STATUS: { v: StatusCategory; label: string }[] = [
   { v: 'todo', label: 'Not started' }, { v: 'inprogress', label: 'In progress' }, { v: 'done', label: 'Done' },
@@ -880,7 +1077,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 const tabMemory = new Map<string, Tab>(); // last tab per ticket, for this page load
 
-function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, deleting, onClose }: { task: Task; themes: Theme[]; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; deleting: boolean; onClose: () => void }) {
+function Detail({ task, themes, epics, onMoveEpic, canPlan, people: boardPeople, onPlan, onMove, onUpdate, onOpenChild, onRemove, onRead, onChanged, deleting, onClose }: { task: Task; themes: Theme[]; epics: Task[]; onMoveEpic: OnMoveEpic; canPlan: CanPlan; people: Person[]; onPlan: OnPlan; onMove: OnMove; onUpdate: OnUpdate; onOpenChild: (c: Child) => void; onRemove: (t: Task) => void; onRead: (t: Task, through: string) => void; onChanged: () => void; deleting: boolean; onClose: () => void }) {
   const host = React.useContext(HostCtx);
   const copy = useCopy(); const themed = themes.some((th) => th.id);
   const confirmDelete = () => {
@@ -895,7 +1092,7 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
   const [people, setPeople] = useState<Person[]>(boardPeople);
   const [me, setMe] = useState('');
   useEffect(() => { fetchMe().then(setMe).catch(() => undefined); }, []);
-  const kids = useChildren(task.key);
+  const kids = useChildren(task.key, onChanged);
   const [commentCount, setCommentCount] = useState<number | null>(null);
   useEffect(() => { setStart(task.planStart || task.actualStart || ''); setEnd(task.planEnd); }, [task.planStart, task.planEnd, task.actualStart]);
   useEffect(() => { fetchPeople().then(setPeople).catch(() => undefined); }, []);
@@ -924,10 +1121,10 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
   const d = kids.data;
   const mySessions = useSessions().byKey[task.key] ?? [];
   const count = (n: number | null | undefined) => (n == null ? '' : ` · ${n}`);
-  const tabLabel = (t: Tab) => {
+  const tabLabel = (t: Tab): React.ReactNode => {
     if (t === 'requirements') return d ? `Requirements · ${d.met}/${d.total}` : 'Requirements';
     if (t === 'files') return `Files${count(d?.files.length)}`;
-    if (t === 'comments') return `Comments${count(commentCount)}`;
+    if (t === 'comments') return <>Comments{count(commentCount)}<Unread n={task.unread} /></>;
     if (t === 'sessions') return `Sessions${count(mySessions.length)}`;
     return 'Overview';
   };
@@ -1038,6 +1235,13 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
             <section className="sec">
               <h3>Details</h3>
               <dl>
+                {(epics.length > 0 || task.epic) && !task.isEpic && <><dt>Project</dt>
+                <dd>
+                  <select className="inline" value={task.epic} onChange={(e) => onMoveEpic(task, { epic: e.target.value })} aria-label="Move to project">
+                    <option value="">Not in a project</option>
+                    {epics.map((ep) => <option key={ep.key} value={ep.key}>{ep.title} · {ep.key}</option>)}
+                  </select>
+                </dd></>}
                 {themed && <><dt>Theme</dt>
                 <dd>
                   <select className="inline" value={task.theme} onChange={(e) => onMove(task, { theme: e.target.value })} aria-label="Move to theme">
@@ -1071,7 +1275,7 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
 
         {tab === 'comments' && (
           <div className="body" role="tabpanel">
-            <Comments key={task.key} taskKey={task.key} onCount={setCommentCount} />
+            <Comments key={task.key} taskKey={task.key} onCount={setCommentCount} onRead={(through) => onRead(task, through)} />
           </div>
         )}
 
@@ -1087,6 +1291,13 @@ function Detail({ task, themes, canPlan, people: boardPeople, onPlan, onMove, on
 
 const COMMENT_POLL_MS = 30_000;
 
+/** The newest comment's time, or now for an empty thread, as the "read through" mark. */
+function newest(list: Comment[]): string {
+  let max = '';
+  for (const c of list) if (c.created > max) max = c.created;
+  return max || new Date().toISOString();
+}
+
 function when(iso: string): string {
   const d = new Date(iso);
   const today = new Date();
@@ -1095,19 +1306,180 @@ function when(iso: string): string {
   return sameDay ? `Today ${time}` : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/**
+ * Who said it. Every comment from the Gantt reaches Jira under the token's account, so the thread
+ * would show "Lannon Khau" on words Christen said. Clicking the name or its bubble opens
+ * this: the team first, then anyone in the company by name. Picking someone stores them
+ * on the Jira comment (a property beside it; the text is never changed) for everyone.
+ */
+function SpeakerPicker({ value, team, me, onPick, onClose }: { value: Speaker | null; team: Person[]; me: string; onPick: (p: Person | null) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<Person[] | null>(null);
+  const [hi, setHi] = useState(0);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey, true); };
+  }, [onClose]);
+  // Anyone in Jira, once two letters are typed: for someone who isn't on the team yet.
+  useEffect(() => {
+    const t = q.trim();
+    setFound(null); // the last query's people are gone the moment the query changes
+    if (t.length < 2) return;
+    let alive = true;
+    const id = window.setTimeout(() => { searchPeople(t).then((p) => alive && setFound(p)).catch(() => alive && setFound([])); }, 200);
+    return () => { alive = false; window.clearTimeout(id); };
+  }, [q]);
+  const norm = (x: string) => x.toLowerCase();
+  const onTeam = q.trim() ? team.filter((p) => norm(p.display).includes(norm(q)) || norm(p.name).includes(norm(q))) : team;
+  const teamNames = new Set(team.map((p) => p.name));
+  const others = (found ?? []).filter((p) => !teamNames.has(p.name));
+  const list = [...onTeam.slice(0, q.trim() ? 6 : 12), ...others.slice(0, 6)];
+  const pick = (p: Person | null) => { onPick(p); onClose(); };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, list.length - 1)); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+    if (e.key === 'Enter') { e.preventDefault(); if (list[hi]) pick(list[hi]); }
+  };
+  const row = (p: Person, i: number) => (
+    <li key={p.name} role="option" aria-selected={p.name === value?.name} className={i === hi ? 'hi' : ''} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(p); }}>
+      <span className="who">{initials(p.display)}</span>{p.display}{p.name === me ? <small> · me</small> : null}
+    </li>
+  );
+  return (
+    <div className="pop speaker-pop" ref={boxRef} role="listbox" aria-label="Who said this">
+      <p className="speaker-why">Who said this? Comments from the Gantt post to Jira under one account; pick the person whose words they are.</p>
+      <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} onKeyDown={onKey} placeholder="Type a name… anyone at Hadrian" aria-label="Search people" />
+      {onTeam.length > 0 && <><div className="grp-label">Team</div><ul>{onTeam.slice(0, q.trim() ? 6 : 12).map((p, i) => row(p, i))}</ul></>}
+      {q.trim().length >= 2 && (
+        <>
+          <div className="grp-label">Everyone else at Hadrian</div>
+          <ul>
+            {found === null && <li className="empty">Searching Jira…</li>}
+            {found !== null && others.length === 0 && <li className="empty">No one else matches “{q.trim()}”</li>}
+            {others.slice(0, 6).map((p, i) => row(p, onTeam.slice(0, 6).length + i))}
+          </ul>
+        </>
+      )}
+      {q.trim().length < 2 && <p className="speaker-new">Someone new? Type two letters of their name to find anyone at Hadrian. Admins on the Gantt can add them here; they don't need to be on the team.</p>}
+      {value && <button type="button" className="unassign" onMouseDown={(e) => { e.preventDefault(); pick(null); }} onClick={() => pick(null)}>Back to the account that posted it</button>}
+    </div>
+  );
+}
+
+/** The reactions on offer, in picker order, each with the word a screen reader and a hover say. */
+const EMOJI: { emoji: string; label: string }[] = [
+  { emoji: '👍', label: 'Like' }, { emoji: '👀', label: 'Looking' }, { emoji: '✅', label: 'Done' }, { emoji: '🎉', label: 'Celebrate' },
+  { emoji: '❤️', label: 'Love' }, { emoji: '🙏', label: 'Thanks' }, { emoji: '😂', label: 'Funny' }, { emoji: '🤔', label: 'Thinking' },
+  { emoji: '👏', label: 'Nice work' }, { emoji: '🔥', label: 'Great' }, { emoji: '⚠️', label: 'Heads up' }, { emoji: '❓', label: 'Question' },
+];
+const emojiLabel = (e: string) => EMOJI.find((x) => x.emoji === e)?.label ?? e;
+
+/** Who reacted, for the hover: "Lannon Khau and Christoph Bathon reacted with Like". */
+function reactedBy(r: Reaction, me: string): string {
+  const names = r.by.map((b) => (b.name === me ? 'You' : b.display));
+  const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${list} reacted with ${emojiLabel(r.emoji)}`;
+}
+
+/**
+ * Emoji reactions under a comment, like Slack's: a chip per emoji with how many
+ * chose it, highlighted when one of them is you; click a chip to add or take back
+ * yours. The smiley opens the full set. Saved on the Jira comment, so everyone sees them.
+ */
+function Reactions({ c, me, meDisplay, onReact }: { c: Comment; me: string; meDisplay: string; onReact: (emoji: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setOpen(false); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey, true); };
+  }, [open]);
+  const mine = (r: Reaction) => r.by.some((b) => b.name === me);
+  const list = c.reactions ?? [];
+  return (
+    <div className={`reactions${list.length ? ' has' : ''}`} ref={boxRef}>
+      {list.map((r) => (
+        <button key={r.emoji} type="button" className={`reaction${mine(r) ? ' mine' : ''}`} onClick={() => onReact(r.emoji)}
+          title={reactedBy(r, me)} aria-label={`${emojiLabel(r.emoji)}, ${r.by.length}. ${reactedBy(r, me)}. ${mine(r) ? 'Click to remove yours' : 'Click to add yours'}`} aria-pressed={mine(r)}>
+          <span className="e" aria-hidden>{r.emoji}</span><span className="n">{r.by.length}</span>
+        </button>
+      ))}
+      <button type="button" className="react-add" onClick={() => setOpen((o) => !o)} title="Add a reaction" aria-label="Add a reaction" aria-expanded={open}>
+        <span aria-hidden>☺</span><span className="plus" aria-hidden>+</span>
+      </button>
+      {open && (
+        <div className="react-pop" role="menu" aria-label={`React as ${meDisplay || 'you'}`}>
+          {EMOJI.map((o) => {
+            const on = list.some((r) => r.emoji === o.emoji && mine(r));
+            return (
+              <button key={o.emoji} type="button" role="menuitemcheckbox" aria-checked={on} className={on ? 'on' : ''} title={o.label} aria-label={o.label}
+                onClick={() => { onReact(o.emoji); setOpen(false); }}>{o.emoji}</button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The ticket's Jira comment thread, live: reads from Jira, writes back to it. */
-function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number) => void }) {
+function Comments({ taskKey, onCount, onRead }: { taskKey: string; onCount?: (n: number) => void; onRead?: (through: string) => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = React.useRef<HTMLDivElement>(null);
+  const [team, setTeam] = useState<Person[]>([]);
+  const [me, setMe] = useState('');
+  const [picking, setPicking] = useState<string | null>(null); // comment id whose speaker is being chosen, or 'new'
+  const [as, setAs] = useState<Speaker | null>(null); // who the next comment is from, when not the posting account
+  useEffect(() => { fetchPeople().then(setTeam).catch(() => undefined); fetchMe().then(setMe).catch(() => undefined); }, []);
+  const meDisplay = team.find((p) => p.name === me)?.display ?? me;
+  const toggleReaction = async (c: Comment, emoji: string) => {
+    const prev = list;
+    // Show it at once; Jira's answer replaces it.
+    setList((l) => l && l.map((x) => {
+      if (x.id !== c.id) return x;
+      const rs = (x.reactions ?? []).map((r) => ({ ...r, by: [...r.by] }));
+      const r = rs.find((y) => y.emoji === emoji);
+      if (!r) rs.push({ emoji, by: [{ name: me, display: meDisplay }] });
+      else if (r.by.some((b) => b.name === me)) r.by = r.by.filter((b) => b.name !== me);
+      else r.by.push({ name: me, display: meDisplay });
+      return { ...x, reactions: rs.filter((y) => y.by.length).sort((a, b) => EMOJI.findIndex((e) => e.emoji === a.emoji) - EMOJI.findIndex((e) => e.emoji === b.emoji)) };
+    }));
+    try {
+      const fresh = await react(taskKey, c.id, emoji);
+      setList((l) => l && l.map((x) => (x.id === c.id ? fresh : x)));
+    } catch (err) { setList(prev); setError(`Couldn't save the reaction: ${(err as Error).message}`); }
+  };
+  const choose = async (c: Comment, p: Person | null) => {
+    const prev = list;
+    // Show it at once; Jira's answer replaces it.
+    setList((l) => l && l.map((x) => (x.id === c.id ? (p ? { ...x, author: p.display, postedBy: x.postedBy ?? x.author, speaker: { name: p.name, display: p.display } } : { ...x, author: x.postedBy ?? x.author, postedBy: undefined, speaker: undefined }) : x)));
+    try {
+      const fresh = await setSpeaker(taskKey, c.id, p && { name: p.name, display: p.display });
+      setList((l) => l && l.map((x) => (x.id === c.id ? fresh : x)));
+      setError('');
+    } catch (err) { setList(prev); setError(`Couldn't change who said it: ${(err as Error).message}`); }
+  };
+
 
   useEffect(() => {
     let alive = true;
     const load = () =>
       fetchComments(taskKey)
-        .then((c) => alive && (setList(c), setError(''), onCount?.(c.length)))
+        .then((c) => {
+          if (!alive) return;
+          setList(c); setError(''); onCount?.(c.length);
+          onRead?.(newest(c)); // seen: everything on screen, through the newest comment's time
+        })
         .catch((e: Error) => alive && setError(e.message));
     load();
     const id = window.setInterval(load, COMMENT_POLL_MS);
@@ -1119,10 +1491,11 @@ function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number)
     if (!text.trim() || busy) return;
     setBusy(true);
     try {
-      const c = await addComment(taskKey, text.trim());
-      setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); return next; });
+      const c = await addComment(taskKey, text.trim(), as);
+      setList((l) => { const next = [...(l ?? []), c]; onCount?.(next.length); onRead?.(newest(next)); return next; });
       setText('');
-      setError('');
+      // Posted, but the name didn't stick: say so, so it can be fixed from the comment's name.
+      setError(as && !c.speaker ? `Posted, but not as ${as.display}: click the name on the comment to set who said it.` : '');
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'nearest' }));
     } catch (err) {
       setError((err as Error).message);
@@ -1142,10 +1515,21 @@ function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number)
       <ol className="thread">
         {list?.map((c) => (
           <li key={c.id}>
-            <div className="who" aria-hidden>{initials(c.author)}</div>
+            <button type="button" className={`who speaker${c.postedBy ? ' set' : ''}`} onClick={() => setPicking(picking === c.id ? null : c.id)}
+              title={c.postedBy ? `${c.author} · posted from ${c.postedBy}'s account. Click to change who said it.` : 'Click to change who said it'} aria-label={`Who said this: ${c.author}. Change`}>
+              {initials(c.author)}
+            </button>
             <div className="msg">
-              <div className="meta"><b>{c.author}</b> <span>{when(c.created)}{c.edited ? ' · edited' : ''}</span></div>
+              <div className="meta">
+                <button type="button" className="author" onClick={() => setPicking(picking === c.id ? null : c.id)} title="Click to change who said it">{c.author}<span className="caret" aria-hidden>▾</span></button>
+                <span>{when(c.created)}{c.edited ? ' · edited' : ''}</span>
+                {c.postedBy && <small className="posted-by">posted by {c.postedBy}</small>}
+              </div>
+              {picking === c.id && (
+                <SpeakerPicker value={c.speaker ?? null} team={team} me={me} onPick={(p) => void choose(c, p)} onClose={() => setPicking(null)} />
+              )}
               <div className="rich" dangerouslySetInnerHTML={{ __html: sanitize(c.html) }} />
+              <Reactions c={c} me={me} meDisplay={meDisplay} onReact={(e) => void toggleReaction(c, e)} />
             </div>
           </li>
         ))}
@@ -1155,8 +1539,14 @@ function Comments({ taskKey, onCount }: { taskKey: string; onCount?: (n: number)
         <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={3} placeholder="Add a comment… it posts to Jira" disabled={busy} />
         {error && <p className="fix" role="alert">{error}</p>}
         <div className="actions">
-          <small>⌘↵ to post</small>
-          <button type="submit" className="primary" disabled={busy || !text.trim()}>{busy ? 'Posting…' : 'Comment'}</button>
+          <div className="as">
+            <button type="button" className="as-chip" onClick={() => setPicking(picking === 'new' ? null : 'new')} title="Whose words is this comment? Pick someone if it isn't yours">
+              From <b>{as ? as.display : 'me'}</b><span className="caret" aria-hidden>▾</span>
+            </button>
+            {picking === 'new' && <SpeakerPicker value={as} team={team} me={me} onPick={(p) => setAs(p && { name: p.name, display: p.display })} onClose={() => setPicking(null)} />}
+            <small>⌘↵ to post</small>
+          </div>
+          <button type="submit" className="primary" disabled={busy || !text.trim()}>{busy ? 'Posting…' : as ? `Comment as ${as.display.split(' ')[0]}` : 'Comment'}</button>
         </div>
       </form>
     </section>
@@ -1229,7 +1619,9 @@ const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.roun
  * `requirement`) are what Legal must provide before the ticket can land; the
  * rest are build steps.
  */
-function useChildren(taskKey: string) {
+/** onChanged is called after any edit that can move a diamond on the parent's row: a date, a
+ *  done/undone, a rename or a delete of a sub-task. The board reloads so the row agrees. */
+function useChildren(taskKey: string, onChanged?: () => void) {
   const [data, setData] = useState<DetailData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -1256,7 +1648,7 @@ function useChildren(taskKey: string) {
     const prev = data;
     setBusy(c.key);
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, statusCategory: to, status: to === 'done' ? 'Done' : 'To Do' } : x)), met: d.met + (c.requirement ? (to === 'done' ? 1 : -1) : 0) });
-    try { await updateTask(c.key, { status: to }); } catch (err) { setData(prev); setError(`Couldn't update ${c.key}: ${(err as Error).message}`); } finally { setBusy(null); }
+    try { await updateTask(c.key, { status: to }); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError(`Couldn't update ${c.key}: ${(err as Error).message}`); } finally { setBusy(null); }
   };
   const flip = async (c: Child) => {
     const to = !c.requirement;
@@ -1270,17 +1662,25 @@ function useChildren(taskKey: string) {
     if (!t || t === c.title) return;
     const prev = data;
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, title: t } : x)) });
-    try { await editChild(c.key, { title: t }); } catch (err) { setData(prev); setError((err as Error).message); }
+    try { await editChild(c.key, { title: t }); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); }
   };
   const reassign = async (c: Child, owner: string, display: string) => {
     const prev = data;
     setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, owner: display } : x)) });
     try { await editChild(c.key, { owner }); } catch (err) { setData(prev); setError((err as Error).message); }
   };
+  // A date makes the sub-task a milestone on the parent's row; clearing it takes it off.
+  const schedule = async (c: Child, date: string) => {
+    if (date === c.date) return;
+    const prev = data;
+    setBusy(c.key);
+    setData((d) => d && { ...d, children: d.children.map((x) => (x.key === c.key ? { ...x, date } : x)) });
+    try { await editChild(c.key, { date }); onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); } finally { setBusy(null); }
+  };
   const remove = async (c: Child) => {
     const prev = data;
     setData((d) => d && { ...d, children: d.children.filter((x) => x.key !== c.key), total: d.total - (c.requirement ? 1 : 0), met: d.met - (c.requirement && c.statusCategory === 'done' ? 1 : 0) });
-    try { await deleteChild(c.key); } catch (err) { setData(prev); setError((err as Error).message); }
+    try { await deleteChild(c.key); if (c.date) onChanged?.(); } catch (err) { setData(prev); setError((err as Error).message); }
   };
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -1293,7 +1693,7 @@ function useChildren(taskKey: string) {
       setError('');
     } catch (err) { setError((err as Error).message); } finally { setBusy(null); }
   };
-  return { data, error, busy, add, toggle, flip, rename, reassign, remove, upload, parentKey: taskKey, clearError: () => setError('') };
+  return { data, error, busy, add, toggle, flip, rename, reassign, schedule, remove, upload, parentKey: taskKey, clearError: () => setError('') };
 }
 type Kids = ReturnType<typeof useChildren>;
 
@@ -1341,6 +1741,8 @@ function ChildRow({ c, kids, people, suggested, me, onOpen }: { c: Child; kids: 
       )}
       <SubtaskSessions parent={kids.parentKey} child={c.key} />
       {c.files > 0 && <span className="clip" title={`${c.files} file${c.files === 1 ? '' : 's'}`}>📎{c.files > 1 ? c.files : ''}</span>}
+      <input type="date" className={`when${c.date ? ' set' : ''}`} value={c.date} onChange={(e) => kids.schedule(c, e.target.value)} disabled={kids.busy === c.key}
+        aria-label={`Milestone date for ${c.key}`} title={c.date ? `Milestone ${fmtDay(parseDay(c.date))} · drawn on the row; clear to remove` : 'Set a date to make this a milestone on the row'} />
       <PersonPicker compact value={c.owner} people={people} suggested={suggested} me={me} ariaLabel={`Owner of ${c.key}`} onPick={(p) => kids.reassign(c, p?.name ?? '', p?.display ?? '')} />
       <RowMenu label={`More for ${c.key}`} items={[
         { text: c.requirement ? 'Make it a sub-task' : 'Make it a requirement', onPick: () => kids.flip(c) },

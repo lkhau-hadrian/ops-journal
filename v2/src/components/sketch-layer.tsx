@@ -1,0 +1,399 @@
+"use client";
+// The workshop on the flow map, Excalidraw-style: sticky notes, rectangles, ellipses,
+// diamonds, text, a pen, and arrows, drawn on the map's grid in its own space so they pan and
+// zoom with the tree. An arrow dropped on a card (an agent seat) or a note is pinned to it and
+// follows it when it moves. Saved to ~/.ops/sketch.json a moment after each change.
+//
+// Two layers: the drawing, just above the cards so an arrow pointing at one stays visible
+// (it takes no clicks), and the controls over that (the selection, handles, the note being
+// typed in). With no tool picked only a note's own outline or line takes a click: every card
+// and the grid around them work as before.
+//
+// Keys, as in Excalidraw: V select · S sticky · R rectangle · O ellipse · D diamond · T text
+// · P pen · A arrow · Esc back to select · Delete removes · ⌘Z / ⇧⌘Z undo / redo · ⌘D
+// duplicate · ⌘C / ⌘V copy and paste · double-click a note to write in it.
+import * as React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, thin, type Box, type Color, type Kind, type Pt, type Resolve, type Shape } from "@v2/lib/sketch";
+
+export type Tool = "select" | Kind;
+type View = { x: number; y: number; k: number };
+type Boxed = Extract<Shape, { box: Box }>;
+type Arrow = Extract<Shape, { kind: "arrow" }>;
+
+const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] = [
+  { id: "select", key: "v", label: "Select", icon: <path d="M5 3l14 8-6 1.5L10 19z" /> },
+  { id: "sticky", key: "s", label: "Sticky note", icon: <path d="M4 4h16v11l-5 5H4zM15 20v-5h5" /> },
+  { id: "rect", key: "r", label: "Rectangle", icon: <rect x="4" y="6" width="16" height="12" rx="1.5" /> },
+  { id: "ellipse", key: "o", label: "Ellipse", icon: <ellipse cx="12" cy="12" rx="8.5" ry="6.5" /> },
+  { id: "diamond", key: "d", label: "Diamond", icon: <path d="M12 3l9 9-9 9-9-9z" /> },
+  { id: "arrow", key: "a", label: "Arrow (drop it on a card to point at it)", icon: <path d="M4 20L20 4M11 4h9v9" /> },
+  { id: "pen", key: "p", label: "Pen", icon: <path d="M4 20c4-1 6-4 8-8s5-7 8-8M14 4l6 6" /> },
+  { id: "text", key: "t", label: "Text", icon: <path d="M5 5h14M12 5v14M9 19h6" /> },
+];
+const KEY_TOOL = Object.fromEntries(TOOLS.map((t) => [t.key, t.id]));
+const STORE_TOOL = "mc-v3-sketch-tool";
+
+export function useSketch() {
+  const [shapes, setShapesRaw] = useState<Shape[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const undo = useRef<Shape[][]>([]), redo = useRef<Shape[][]>([]);
+  useEffect(() => { fetch("/api/sketch", { cache: "no-store" }).then((r) => r.json()).then((b: { shapes: unknown }) => { setShapesRaw(clean(b.shapes)); setLoaded(true); }).catch(() => setLoaded(true)); }, []);
+  // Save a moment after the last change, so a drag is one write, not hundreds; and at once
+  // when the tab hides or closes, so a note drawn just before leaving is never lost.
+  const timer = useRef(0), pending = useRef<Shape[] | null>(null);
+  const flush = useCallback((keepalive = false) => {
+    const body = pending.current; if (!body) return;
+    pending.current = null; window.clearTimeout(timer.current);
+    void fetch("/api/sketch", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shapes: body }), keepalive }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    pending.current = shapes;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => flush(), 400);
+  }, [shapes, loaded, flush]);
+  useEffect(() => {
+    const hide = () => { if (document.visibilityState === "hidden") flush(true); };
+    const leave = () => flush(true);
+    document.addEventListener("visibilitychange", hide); window.addEventListener("pagehide", leave);
+    return () => { document.removeEventListener("visibilitychange", hide); window.removeEventListener("pagehide", leave); flush(true); };
+  }, [flush]);
+  /** Change the board. `mark` records an undo step (false while a drag is still going). */
+  const setShapes = useCallback((fn: (s: Shape[]) => Shape[], mark = true) => {
+    setShapesRaw((cur) => { const next = fn(cur); if (mark && next !== cur) { undo.current = [...undo.current.slice(-80), cur]; redo.current = []; } return next; });
+  }, []);
+  const checkpoint = useCallback((before: Shape[]) => { undo.current = [...undo.current.slice(-80), before]; redo.current = []; }, []);
+  const doUndo = useCallback(() => setShapesRaw((cur) => { const p = undo.current.pop(); if (!p) return cur; redo.current.push(cur); return p; }), []);
+  const doRedo = useCallback(() => setShapesRaw((cur) => { const n = redo.current.pop(); if (!n) return cur; undo.current.push(cur); return n; }), []);
+  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw };
+}
+
+type Drag =
+  | { kind: "create"; tool: "sticky" | "rect" | "ellipse" | "diamond" | "text"; start: Pt; id: string }
+  | { kind: "pen"; id: string }
+  | { kind: "arrow"; id: string }
+  | { kind: "move"; start: Pt; from: Shape[]; ids: string[]; dup: boolean }
+  | { kind: "resize"; id: string; start: Pt; box: Box; corner: "nw" | "ne" | "sw" | "se" }
+  | { kind: "end"; id: string; which: "from" | "to"; before: Shape[] }
+  | { kind: "marquee"; start: Pt; at: Pt };
+
+export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part }: {
+  view: View; wrap: React.RefObject<HTMLDivElement | null>; tool: Tool; setTool: (t: Tool) => void;
+  /** A card's box on the map, by seat id, for pinned arrows. */
+  seatBox: (id: string) => Box | null;
+  /** The card under a map point, if any (for dropping an arrow's end on it). */
+  seatAt: (p: Pt) => string | null;
+  sketch: ReturnType<typeof useSketch>;
+  part: "under" | "over";
+}) {
+  const { shapes, setShapes, checkpoint } = sketch;
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [editing, setEditing] = useState<string | null>(null);
+  const [color, setColor] = useState<Color>("yellow");
+  const drag = useRef<Drag | null>(null);
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [hoverPin, setHoverPin] = useState<string | null>(null);
+
+  const byId = useMemo(() => new Map(shapes.map((s) => [s.id, s])), [shapes]);
+  const resolve: Resolve = useCallback((id) => {
+    const s = byId.get(id);
+    if (s && isBoxed(s)) return { box: s.box, shape: s.kind === "ellipse" ? "ellipse" : s.kind === "diamond" ? "diamond" : "rect" };
+    const b = seatBox(id);
+    return b ? { box: b, shape: "rect" } : null;
+  }, [byId, seatBox]);
+  const top = useCallback(() => Math.max(0, ...shapes.map((s) => s.z)) + 1, [shapes]);
+  // A screen point (the board's own coordinates) as a map point.
+  const toMap = useCallback((e: { clientX: number; clientY: number }): Pt => {
+    const r = wrap.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k };
+  }, [wrap, view]);
+  // What an arrow's end lands on: a note (not the arrow itself), else a card.
+  const pinAt = useCallback((p: Pt, self: string) => {
+    const n = hit(shapes.filter((s) => s.id !== self && isBoxed(s)), p, resolve);
+    return n ? n.id : seatAt(p);
+  }, [shapes, resolve, seatAt]);
+
+  // ── keys ───────────────────────────────────────────────────────────────────
+  const clip = useRef<Shape[]>([]);
+  useEffect(() => {
+    if (part !== "over") return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable=true]")) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) sketch.redo(); else sketch.undo(); return; }
+      if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); sketch.redo(); return; }
+      if (mod && e.key.toLowerCase() === "c" && sel.size) { clip.current = shapes.filter((s) => sel.has(s.id)); return; }
+      if (mod && (e.key.toLowerCase() === "v" || e.key.toLowerCase() === "d") && (e.key.toLowerCase() === "d" ? sel.size : clip.current.length)) {
+        e.preventDefault();
+        const src = e.key.toLowerCase() === "d" ? shapes.filter((s) => sel.has(s.id)) : clip.current;
+        const z = top(), ids = new Map(src.map((s) => [s.id, newId()]));
+        const copies = src.map((s, i) => { const c = moved(s, 24, 24); return { ...c, id: ids.get(s.id)!, z: z + i, ...(c.kind === "arrow" ? { from: "to" in c.from && ids.has(c.from.to) ? { to: ids.get(c.from.to)! } : c.from, to: "to" in c.to && ids.has(c.to.to) ? { to: ids.get(c.to.to)! } : c.to } : {}) } as Shape; });
+        setShapes((cur) => [...cur, ...copies]);
+        setSel(new Set(copies.map((c) => c.id)));
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "a" && tool === "select" && shapes.length) { e.preventDefault(); setSel(new Set(shapes.map((s) => s.id))); return; }
+      if (mod || e.altKey) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && sel.size) { e.preventDefault(); setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); return; }
+      if (e.key === "Escape") { setTool("select"); setSel(new Set()); setEditing(null); return; }
+      if (e.key === "Enter" && sel.size === 1) { const s = byId.get([...sel][0]); if (s && (isBoxed(s) || s.kind === "arrow")) { e.preventDefault(); setEditing(s.id); } return; }
+      const k = KEY_TOOL[e.key.toLowerCase()];
+      if (k) { setTool(k as Tool); if (k !== "select") setSel(new Set()); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [part, sel, shapes, byId, tool, setTool, setShapes, resolve, sketch, top]);
+
+  // ── pointer ────────────────────────────────────────────────────────────────
+  const down = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const p = toMap(e);
+    if (tool === "select") {
+      const h = hit(shapes, p, resolve);
+      if (!h) {
+        // Empty grid with the select tool: a marquee when ⇧ is held, else the map pans as usual.
+        if (!e.shiftKey) { setSel(new Set()); setEditing(null); return; }
+        e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        drag.current = { kind: "marquee", start: p, at: p }; return;
+      }
+      e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      const ids = sel.has(h.id) ? [...sel] : e.shiftKey ? [...sel, h.id] : [h.id];
+      setSel(new Set(ids));
+      if (editing && editing !== h.id) setEditing(null);
+      // ⌥-drag copies, as in Excalidraw.
+      drag.current = { kind: "move", start: p, from: shapes, ids, dup: e.altKey };
+      return;
+    }
+    e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    const id = newId(), z = top();
+    checkpoint(shapes);
+    if (tool === "pen") { setShapes((cur) => [...cur, { id, kind: "pen", pts: [p], color: color === "yellow" ? "grey" : color, z }], false); drag.current = { kind: "pen", id }; return; }
+    if (tool === "arrow") {
+      const pin = pinAt(p, id);
+      setShapes((cur) => [...cur, { id, kind: "arrow", from: pin ? { to: pin } : { at: p }, to: { at: p }, text: "", color: color === "yellow" ? "grey" : color, z }], false);
+      drag.current = { kind: "arrow", id }; return;
+    }
+    const kind = tool as "sticky" | "rect" | "ellipse" | "diamond" | "text";
+    setShapes((cur) => [...cur, { id, kind, box: { x: p.x, y: p.y, w: 1, h: 1 }, text: "", color: kind === "rect" || kind === "ellipse" || kind === "diamond" ? (color === "yellow" ? "blue" : color) : color, z }], false);
+    drag.current = { kind: "create", tool: kind, start: p, id };
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current; if (!d) { if (tool === "arrow") setHoverPin(pinAt(toMap(e), "")); return; }
+    const p = toMap(e);
+    if (d.kind === "create") setShapes((cur) => cur.map((s) => (s.id === d.id && isBoxed(s) ? { ...s, box: normBox(d.start, p) } : s)), false);
+    else if (d.kind === "pen") setShapes((cur) => cur.map((s) => (s.id === d.id && s.kind === "pen" ? { ...s, pts: thin(s.pts, p, 2 / view.k) } : s)), false);
+    else if (d.kind === "arrow" || d.kind === "end") {
+      const which = d.kind === "end" ? d.which : "to";
+      const pin = pinAt(p, d.id); setHoverPin(pin);
+      setShapes((cur) => cur.map((s) => (s.id === d.id && s.kind === "arrow" ? { ...s, [which]: { at: p } } : s)), false);
+    }
+    else if (d.kind === "move") {
+      const dx = p.x - d.start.x, dy = p.y - d.start.y, ids = new Set(d.ids);
+      if (d.dup && Math.hypot(dx, dy) > 3) {
+        // First move of an ⌥-drag: the originals stay, the copies move.
+        const z = Math.max(0, ...d.from.map((s) => s.z)) + 1, map = new Map(d.ids.map((i) => [i, newId()]));
+        const copies = d.from.filter((s) => ids.has(s.id)).map((s, i) => ({ ...s, id: map.get(s.id)!, z: z + i } as Shape));
+        drag.current = { kind: "move", start: d.start, from: [...d.from, ...copies], ids: copies.map((c) => c.id), dup: false };
+        setSel(new Set(copies.map((c) => c.id)));
+        setShapes(() => [...d.from, ...copies.map((c) => moved(c, dx, dy))], false);
+        return;
+      }
+      setShapes(() => d.from.map((s) => (ids.has(s.id) ? moved(s, dx, dy) : s)), false);
+    }
+    else if (d.kind === "resize") {
+      const b = d.box, dx = p.x - d.start.x, dy = p.y - d.start.y;
+      const x1 = d.corner.includes("w") ? b.x + dx : b.x, x2 = d.corner.includes("e") ? b.x + b.w + dx : b.x + b.w;
+      const y1 = d.corner.includes("n") ? b.y + dy : b.y, y2 = d.corner.includes("s") ? b.y + b.h + dy : b.y + b.h;
+      setShapes((cur) => cur.map((s) => (s.id === d.id && isBoxed(s) ? { ...s, box: normBox({ x: x1, y: y1 }, { x: x2, y: y2 }) } : s)), false);
+    }
+    else if (d.kind === "marquee") { d.at = p; setMarquee(normBox(d.start, p)); }
+  };
+  const up = (e: React.PointerEvent) => {
+    const d = drag.current; drag.current = null; setHoverPin(null);
+    if (!d) return;
+    const p = toMap(e);
+    if (d.kind === "create") {
+      // A click (no drag) drops the note at its default size, centred on the click.
+      setShapes((cur) => cur.map((s) => {
+        if (s.id !== d.id || !isBoxed(s)) return s;
+        const z = SIZE[d.tool];
+        return s.box.w < 12 && s.box.h < 12 ? { ...s, box: { x: d.start.x - z.w / 2, y: d.start.y - z.h / 2, w: z.w, h: z.h } } : { ...s, box: { ...s.box, w: Math.max(30, s.box.w), h: Math.max(24, s.box.h) } };
+      }), false);
+      setSel(new Set([d.id]));
+      if (d.tool === "sticky" || d.tool === "text") setEditing(d.id);
+      setTool("select");
+    }
+    else if (d.kind === "pen") setShapes((cur) => cur.filter((s) => !(s.id === d.id && s.kind === "pen" && s.pts.length < 2)), false);
+    else if (d.kind === "arrow" || d.kind === "end") {
+      const which = d.kind === "end" ? d.which : "to";
+      const pin = pinAt(p, d.id);
+      setShapes((cur) => cur.flatMap((s) => {
+        if (s.id !== d.id || s.kind !== "arrow") return [s];
+        const next = { ...s, [which]: pin ? { to: pin } : { at: p } } as Arrow;
+        const ends = arrowEnds(next, resolve);
+        // A click with the arrow tool and no drag isn't an arrow.
+        return d.kind === "arrow" && ends && Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y) < 8 && !pin ? [] : [next];
+      }), false);
+      if (d.kind === "arrow") { setSel(new Set([d.id])); setTool("select"); }
+    }
+    else if (d.kind === "move") { if (d.from !== shapes) checkpoint(d.from); }
+    else if (d.kind === "resize") checkpoint(shapes);
+    else if (d.kind === "marquee") {
+      const m = normBox(d.start, d.at);
+      setSel(new Set(shapes.filter((s) => { const b = bounds(s, resolve); return b && inBox({ x: b.x, y: b.y }, m) && inBox({ x: b.x + b.w, y: b.y + b.h }, m); }).map((s) => s.id)));
+      setMarquee(null);
+    }
+  };
+  const onDouble = (e: React.MouseEvent) => {
+    const p = toMap(e);
+    const h = hit(shapes, p, resolve);
+    if (h && (isBoxed(h) || h.kind === "arrow")) { e.stopPropagation(); setSel(new Set([h.id])); setEditing(h.id); }
+  };
+  const startResize = (e: React.PointerEvent, s: Boxed, corner: "nw" | "ne" | "sw" | "se") => {
+    e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    checkpoint(shapes);
+    drag.current = { kind: "resize", id: s.id, start: toMap(e), box: s.box, corner };
+  };
+  const startEnd = (e: React.PointerEvent, a: Arrow, which: "from" | "to") => {
+    e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    checkpoint(shapes);
+    drag.current = { kind: "end", id: a.id, which, before: shapes };
+  };
+  const recolor = (c: Color) => { setColor(c); if (sel.size) setShapes((cur) => cur.map((s) => (sel.has(s.id) ? { ...s, color: c } : s))); };
+  const order = (front: boolean) => setShapes((cur) => { const zs = cur.map((s) => s.z); const z = front ? Math.max(...zs) + 1 : Math.min(...zs) - 1; return cur.map((s) => (sel.has(s.id) ? { ...s, z } : s)); });
+  const setText = (id: string, text: string) => setShapes((cur) => cur.map((s) => (s.id === id && (isBoxed(s) || s.kind === "arrow") ? { ...s, text } : s)), false);
+
+  const sorted = useMemo(() => [...shapes].sort((a, b) => a.z - b.z), [shapes]);
+  const t = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+  const drawing = tool !== "select";
+
+  if (part === "under") {
+    return (
+      <svg className="sk-under" width="100%" height="100%">
+        <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} />)}
+        </g>
+      </svg>
+    );
+  }
+  const one = sel.size === 1 ? byId.get([...sel][0]) ?? null : null;
+  const selBox = sel.size ? (() => { const bs = [...sel].map((i) => byId.get(i)).filter((s): s is Shape => !!s).map((s) => bounds(s, resolve)).filter((b): b is Box => !!b); if (!bs.length) return null; const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y)); return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y }; })() : null;
+  const pinBox = hoverPin ? resolve(hoverPin)?.box ?? null : null;
+  const edit = editing ? byId.get(editing) ?? null : null;
+  return (
+    <>
+      {/* The catch layer: takes the grid while a tool is picked; with Select, only its notes. */}
+      <div className={`sk-over${drawing ? " drawing" : ""}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setMarquee(null); }} onDoubleClick={onDouble}
+        style={{ cursor: drawing ? (tool === "text" ? "text" : "crosshair") : undefined }}>
+      </div>
+      {!drawing && (
+        <svg className="sk-hits" width="100%" height="100%">
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+            {sorted.map((s) => {
+              const on = { onPointerDown: down, onPointerMove: move, onPointerUp: up, onDoubleClick: onDouble, className: "sk-hit" };
+              if (isBoxed(s)) return <rect key={s.id} x={s.box.x} y={s.box.y} width={s.box.w} height={s.box.h} fill="transparent" pointerEvents="all" {...on} />;
+              const d = s.kind === "pen" ? penPath(s.pts) : (() => { const e = arrowEnds(s, resolve); return e ? arrowPath(e[0], e[1]) : ""; })();
+              return d ? <path key={s.id} d={d} fill="none" stroke="transparent" strokeWidth={16 / view.k} pointerEvents="stroke" {...on} /> : null;
+            })}
+          </g>
+        </svg>
+      )}
+      <svg className="sk-top" width="100%" height="100%">
+        <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          {pinBox && <rect x={pinBox.x - 6} y={pinBox.y - 6} width={pinBox.w + 12} height={pinBox.h + 12} rx={14} className="sk-pin" />}
+          {marquee && <rect x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} className="sk-marquee" />}
+          {selBox && <rect x={selBox.x - 6} y={selBox.y - 6} width={selBox.w + 12} height={selBox.h + 12} className="sk-sel" style={{ strokeWidth: 1.5 / view.k }} />}
+        </g>
+      </svg>
+      {/* Handles: corners on a boxed note, both ends on an arrow. */}
+      <div className="sk-handles" style={{ transform: t }}>
+        {one && isBoxed(one) && (["nw", "ne", "sw", "se"] as const).map((c) => (
+          <span key={c} className={`sk-h ${c}`} style={{ left: (c.includes("w") ? one.box.x : one.box.x + one.box.w) - 6 / view.k - 6, top: (c.includes("n") ? one.box.y : one.box.y + one.box.h) - 6 / view.k - 6, width: 12 / view.k, height: 12 / view.k }} onPointerDown={(e) => startResize(e, one, c)} onPointerMove={move} onPointerUp={up} />
+        ))}
+        {one && one.kind === "arrow" && (() => { const ends = arrowEnds(one, resolve); if (!ends) return null; return (["from", "to"] as const).map((w, i) => (
+          <span key={w} className={`sk-h end${"to" in one[w] ? " pinned" : ""}`} style={{ left: ends[i].x - 7 / view.k, top: ends[i].y - 7 / view.k, width: 14 / view.k, height: 14 / view.k }} title={"to" in one[w] ? "Pinned: it follows what it points at. Drag to move it." : "Drag onto a card or a note to pin it"} onPointerDown={(e) => startEnd(e, one, w)} onPointerMove={move} onPointerUp={up} />
+        )); })()}
+        {edit && (isBoxed(edit) || edit.kind === "arrow") && <Editor s={edit} resolve={resolve} onText={(v) => setText(edit.id, v)} onDone={() => { setEditing(null); checkpoint(shapes); if (edit.kind === "text" && !edit.text.trim()) setShapes((cur) => cur.filter((x) => x.id !== edit.id)); }} />}
+      </div>
+      <Toolbar tool={tool} setTool={(x) => { setTool(x); if (x !== "select") setSel(new Set()); }} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size}
+        onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} count={shapes.length} />
+    </>
+  );
+}
+
+// ── drawing one note ─────────────────────────────────────────────────────────
+function ShapeView({ s, resolve, editing }: { s: Shape; resolve: Resolve; editing: boolean }) {
+  if (s.kind === "pen") return <path d={penPath(s.pts)} className={`sk-pen c-${s.color}`} />;
+  if (s.kind === "arrow") {
+    const e = arrowEnds(s, resolve); if (!e) return null;
+    const mid = { x: (e[0].x + e[1].x) / 2, y: (e[0].y + e[1].y) / 2 };
+    return (
+      <g className={`sk-arrow c-${s.color}`}>
+        <path d={arrowPath(e[0], e[1])} /><path d={headPath(e[0], e[1])} />
+        {s.text && !editing && <foreignObject x={mid.x - 110} y={mid.y - 18} width={220} height={36}><div className="sk-alabel"><span>{s.text}</span></div></foreignObject>}
+      </g>
+    );
+  }
+  const b = s.box;
+  const outline = s.kind === "ellipse" ? <ellipse cx={b.x + b.w / 2} cy={b.y + b.h / 2} rx={b.w / 2} ry={b.h / 2} />
+    : s.kind === "diamond" ? <path d={`M${b.x + b.w / 2},${b.y} L${b.x + b.w},${b.y + b.h / 2} L${b.x + b.w / 2},${b.y + b.h} L${b.x},${b.y + b.h / 2}Z`} />
+    : s.kind === "sticky" ? <><rect x={b.x + 3} y={b.y + 5} width={b.w} height={b.h} rx={4} className="sk-shadow" /><rect x={b.x} y={b.y} width={b.w} height={b.h} rx={4} /></>
+    : s.kind === "rect" ? <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={10} /> : null;
+  return (
+    <g className={`sk-${s.kind} c-${s.color}`}>
+      {outline}
+      {!editing && s.text && (
+        <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}>
+          <div className={`sk-text k-${s.kind}`}><span>{s.text}</span></div>
+        </foreignObject>
+      )}
+      {!editing && !s.text && s.kind === "sticky" && <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}><div className="sk-text k-sticky ph"><span>Double-click to write</span></div></foreignObject>}
+    </g>
+  );
+}
+
+function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Resolve; onText: (v: string) => void; onDone: () => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, []);
+  const box: Box | null = isBoxed(s) ? s.box : (() => { const e = arrowEnds(s, resolve); if (!e) return null; const c = { x: (e[0].x + e[1].x) / 2, y: (e[0].y + e[1].y) / 2 }; return { x: c.x - 110, y: c.y - 18, w: 220, h: 36 }; })();
+  if (!box) return null;
+  return (
+    <textarea ref={ref} className={`sk-edit k-${s.kind} c-${s.color}`} value={s.text} placeholder={s.kind === "arrow" ? "Label" : s.kind === "sticky" ? "A reminder, a note…" : "Text"}
+      style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+      onChange={(e) => onText(e.target.value)} onBlur={onDone} onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }} />
+  );
+}
+
+// ── the toolbar ─────────────────────────────────────────────────────────────
+function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, count }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; count: number }) {
+  return (
+    <div className="sk-bar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} role="toolbar" aria-label="Draw on the map">
+      <div className="sk-tools">
+        {TOOLS.map((t) => (
+          <button key={t.id} type="button" className={tool === t.id ? "on" : ""} onClick={() => setTool(t.id)} title={`${t.label} · ${t.key.toUpperCase()}`} aria-label={t.label} aria-pressed={tool === t.id}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{t.icon}</svg>
+            <kbd>{t.key.toUpperCase()}</kbd>
+          </button>
+        ))}
+      </div>
+      <span className="sk-sep" />
+      <div className="sk-colors" role="radiogroup" aria-label="Colour">
+        {COLORS.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} className={`sk-sw c-${c}${color === c ? " on" : ""}`} onClick={() => onColor(c)} title={c} aria-label={c} />)}
+      </div>
+      <span className="sk-sep" />
+      <button type="button" className="sk-act" onClick={onUndo} title="Undo · ⌘Z" aria-label="Undo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></svg></button>
+      <button type="button" className="sk-act" onClick={onRedo} title="Redo · ⇧⌘Z" aria-label="Redo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" /></svg></button>
+      {sel > 0 && <>
+        <button type="button" className="sk-act" onClick={onFront} title="Bring to front" aria-label="Bring to front"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="8" y="8" width="12" height="12" rx="2" fill="currentColor" fillOpacity=".25" /><path d="M4 16V5a1 1 0 0 1 1-1h11" /></svg></button>
+        <button type="button" className="sk-act" onClick={onBack} title="Send to back" aria-label="Send to back"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="4" width="12" height="12" rx="2" /><path d="M20 8v11a1 1 0 0 1-1 1H8" /></svg></button>
+        <button type="button" className="sk-act del" onClick={onDelete} title="Delete · ⌫" aria-label="Delete"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
+      </>}
+      {count > 0 && <span className="sk-count" title="Notes on the map">{count}</span>}
+    </div>
+  );
+}
+
+export { centre };

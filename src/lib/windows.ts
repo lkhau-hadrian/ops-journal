@@ -8,24 +8,26 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { readCrew } from "./crew.ts";
 import { listTickets } from "./store.ts";
-import { wezPanes } from "./surface.ts";
+import { paneScreen, wezPanes } from "./surface.ts";
+import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type WindowSeat =
-  | { kind: "vp" | "director" | "manager" | "worker" | "reviewer" | "session"; id: string; title: string; ticketId: string; segmentId: string; dept: string | null }
+  | { kind: "vp" | "director" | "pm" | "manager" | "worker" | "reviewer" | "session"; id: string; title: string; ticketId: string; segmentId: string; dept: string | null }
   | { kind: "untracked"; id: null; title: string; ticketId: null; segmentId: null; dept: null };
 export type Win = { surface: string; pane: number; tty: string; title: string; seat: WindowSeat; duplicate: boolean };
 
 const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
+const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 
 /** The seat a live segment is, and the name its window should carry. */
 export function seatOf(t: Ticket, g: Segment, crewWorker: (workerId: string) => { key: string; name: string; role: "worker" | "reviewer"; subtask: string } | null): WindowSeat {
   const key = g.jira_key ?? t.aliases.find((a) => JIRA.test(a)) ?? null;
   if (g.role === "vp") return { kind: "vp", id: "vp", title: "VP", ticketId: t.id, segmentId: g.id, dept: null };
   if (g.role === "director") return { kind: "director", id: `dir:${g.chain_scope}`, title: `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director`, ticketId: t.id, segmentId: g.id, dept: g.chain_scope ?? null };
-  if (g.role === "manager" && key) return { kind: "manager", id: `mgr:${key}`, title: `${key} manager`, ticketId: t.id, segmentId: g.id, dept: null };
+  if (g.role === "pm" && g.chain_scope) return { kind: "pm", id: `proj:${g.chain_scope}`, title: `${g.chain_scope} project manager`, ticketId: t.id, segmentId: g.id, dept: null };
+  if (g.role === "manager" && key) return { kind: "manager", id: `mgr:${key}`, title: `${key} task lead`, ticketId: t.id, segmentId: g.id, dept: null };
   if (g.worker_id) {
     const w = crewWorker(g.worker_id);
     if (w) return { kind: w.role, id: `agent:${g.worker_id}`, title: `${w.name} · ${w.role === "reviewer" ? "reviews" : "on"} ${w.subtask} · ${w.key}`, ticketId: t.id, segmentId: g.id, dept: null };
@@ -73,6 +75,12 @@ export function listWindows(): Win[] {
     if (seen.has(w.seat.id)) w.duplicate = true; else seen.set(w.seat.id, w);
   }
   return wins;
+}
+
+/** Every window's input line now, for the unsent scan: its seat's name (or WezTerm's title)
+ *  and the bottom of its screen. */
+export function windowScreens(wins = listWindows()): { surface: string; title: string; screen: string | null }[] {
+  return wins.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, screen: paneScreen(w.surface, 30) }));
 }
 
 /** Pin each tracked window's name to its seat, through the ops_seat user var the WezTerm

@@ -12,18 +12,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
+import type { LoopSummary, SeatView } from "@/lib/build-loop";
+import { readLoops } from "@/lib/loop-read";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
+import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
+import { readPrs, type Pr } from "@/lib/prs";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
-import { DEPTS } from "./depts";
+import { MC, deptName as nameOfDept } from "./depts";
+import { liveDepts } from "./depts-live";
+import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
+import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
-import { YOU, VP, agentId, dirId, mgrId, parseCrewLine, parseLeadRead, parseLeadTurn, type Dir, type Kind, type Parsed } from "./flow-parse";
+import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "manager" | "worker" | "reviewer" | "session";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -33,7 +40,8 @@ export type Seat = {
   task: string; // what it's on, in words
   live: boolean;
   state: "working" | "waiting" | "idle" | "off";
-  stuck: string | null; // why it can't go on by itself ("Logged out", "Echo loop")
+  stuck: string | null; // why it can't go on by itself ("Logged out", "Echo loop", "Waiting at the trust-this-folder question")
+  canAnswer?: boolean; // the stuck prompt can be answered from the app
   ask: string | null; // the question it ended on, when waiting
   doing: string;
   lastSaid: string;
@@ -44,23 +52,37 @@ export type Seat = {
   workerState?: Worker["state"];
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
+  project?: Project; // a project seat: its epic and what's under it
+  /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
+  order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
+  loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
+  seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
+  issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
+  /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
+  pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
 };
+export type { Project } from "./flow-projects";
+import type { Project } from "./flow-projects";
 /** A ticket as the Gantt knows it: status, the dates that place its bar, and how late it is. */
-export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string;
+export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string; owner: string;
   planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
 /** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
-export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; subtasks: { done: number; total: number } };
+export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
-export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[] };
+export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[];
+  /** Mission Control's own branch (its GitHub issues): when gh last answered, and why not when it couldn't. */
+  mc: { at: number; error: string | null } };
+
+export { MC };
+export const issueId = (n: number) => `issue:${n}`;
 
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
-const DEPT_NAME = Object.fromEntries(DEPTS.map((d) => [d.id, d.name]));
 
 // ── transcripts, read incrementally ──────────────────────────────────────────
 // A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
 // session labels, segment ids), so the file cache keeps them raw.
-type Raw = Omit<Message, "id"> & { gather?: { level: "vp" } | { level: "director"; dept: string } | { level: "brief"; key: string }; tellSeg?: string; sessLabel?: string };
+type Raw = Omit<Message, "id"> & { gather?: { level: "vp" } | { level: "director"; dept: string } | { level: "pm"; epic: string } | { level: "brief"; key: string }; tellSeg?: string; sessLabel?: string };
 type FileState = { off: number; size: number; carry: string; out: Raw[]; pendingAsk: boolean };
 const files = new Map<string, FileState>();
 
@@ -105,12 +127,12 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
         if (/--dry\b|--help\b/.test(cmd)) continue;
         const read = parseLeadRead(cmd);
         if (read) f.out.push({ ts, from: "", to: self, dir: "up", kind: "report", text: "", gather: read });
-        const rep = cmd.match(/\bops\b["']?\s+report\s+(manager|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+        const rep = cmd.match(/\bops\b["']?\s+report\s+(task-lead|manager|pm|director|vp)\b[\s\S]*?"headline"\s*:\s*"((?:[^"\\]|\\.)*)"/);
         if (rep) f.out.push({ ts, from: self, to: parent, dir: "up", kind: "report", text: rep[2].replace(/\\(.)/g, "$1") });
         const tell = cmd.match(/\bops\b["']?\s+tell\s+(s_[a-z0-9]+)\s+([\s\S]*?)\s+--because\b/);
         if (tell) f.out.push({ ts, from: self, to: "", dir: "down", kind: "order", text: unq(tell[2]), tellSeg: tell[1] });
-        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--manager\b/);
-        if (launch) f.out.push({ ts, from: self, to: mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a manager for ${launch[1]}` });
+        const launch = cmd.match(/\bops\b["']?\s+launch\s+([A-Z]+-\d+)\s+--(task-lead|manager|pm)\b/);
+        if (launch) f.out.push({ ts, from: self, to: launch[2] === "pm" ? projId("", launch[1]) : mgrId(launch[1]), dir: "down", kind: "handoff", text: `Open a ${launch[2] === "pm" ? "project manager" : "task lead"} for ${launch[1]}` });
       }
     }
     if (j.message?.stop_reason === "end_turn" && f.pendingAsk) {
@@ -121,19 +143,30 @@ function readLead(ref: string, self: string, parent: string): Raw[] {
   return f.out;
 }
 
+/** An old per-agent seat id (agent:<worker id>) as the loop seat that agent filled; anything else unchanged. */
+function toSeat(c: { key: string; workers: Worker[] }, id: string): string {
+  if (!id.startsWith("agent:")) return id;
+  const w = c.workers.find((x) => x.id === id.slice(6));
+  return w ? `seat:${c.key}:${w.role === "reviewer" ? "reviewer" : "builder"}` : id;
+}
+
 // ── departments, from each Gantt (Jira, cached by the tracker for a minute) ──
-type BoardTicket = Ticket & { dept: string; owner: string };
+// `epic` is the same Epic Link the Gantt groups by, so the tree and the Gantt can't disagree.
+// `isEpic` marks the epics themselves: they become project seats, not managers.
+type BoardTicket = Ticket & { dept: string; owner: string; epic: string; isEpic: boolean; rank: string; blockedBy: string[] };
 const DAY = 86_400_000;
 const dayOf = (s: string) => Date.parse(s.slice(0, 10) + "T00:00:00Z");
-export async function boards(at = Date.now()): Promise<BoardTicket[]> {
+export async function boards(at = Date.now(), depts?: Awaited<ReturnType<typeof liveDepts>>): Promise<BoardTicket[]> {
   const out: BoardTicket[] = [];
   const today = dayOf(new Date(at).toISOString());
-  await Promise.all(DEPTS.filter((d) => d.source).map(async (d) => {
+  await Promise.all((depts ?? (await liveDepts())).filter((d) => d.source).map(async (d) => {
     const b = await service(d.source!)?.board().catch(() => null);
-    for (const t of b?.tasks ?? []) {
+    // The epics fetched by key (off the board's own search) are projects too.
+    const extra = (b?.epics ?? []).filter((e) => !(b?.tasks ?? []).some((t) => t.key === e.key));
+    for (const t of [...(b?.tasks ?? []), ...extra]) {
       const done = t.statusCategory === "done";
       const end = t.planEnd || t.end || null;
-      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme,
+      out.push({ key: t.key, title: t.title, status: t.status, done, due: end, url: t.url, dept: d.id, owner: t.owner, theme: t.theme, epic: t.epic ?? "", isEpic: !!t.isEpic, rank: t.rank ?? "", blockedBy: t.blockedBy ?? [],
         planStart: t.planStart || null, planEnd: t.planEnd || null, actualStart: t.actualStart || null, actualEnd: t.actualEnd || null,
         lateDays: done || !end ? 0 : Math.max(0, Math.round((today - dayOf(end)) / DAY)), scheduled: !!t.scheduled });
     }
@@ -154,16 +187,16 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
 /** A department's Gantt for the side panel: every open ticket (and what finished in the
  *  last two weeks), in due-date order, with its bar, owner, lateness and sub-task count.
  *  The window runs from a week before the earliest bar to a week after the latest. */
-export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now()): DeptGantt {
+export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
-  const recent = new Date(at - 14 * DAY).toISOString().slice(0, 10);
+
   const rows: GanttRow[] = [];
   for (const t of board) {
-    if (t.dept !== dept) continue;
-    if (t.done && (t.actualEnd ?? "") < recent) continue;
+    if (t.dept !== dept || t.isEpic) continue;
+    if (t.done) continue; // open work only: done tickets stay in Jira and on each department's Gantt
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
-    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
+    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
   }
   // Open first, soonest due first; then undated; then recently done.
   rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.end ?? "9").localeCompare(y.end ?? "9") || (x.start ?? "9").localeCompare(y.start ?? "9"));
@@ -180,11 +213,15 @@ const stateOf = (a: LiveAgent | undefined): Seat["state"] => (!a || !a.live ? "o
 /** The whole org and its messages since `since` (ISO). */
 export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const tickets = listTickets();
-  const board = await boards(at);
+  // Every department on the board right now, listed or found by its title tag: one branch each.
+  const DEPTS = await liveDepts();
+  const board = await boards(at, DEPTS);
   const deptOf = new Map(board.map((t) => [t.key, t.dept]));
   const onBoard = new Map(board.map((t) => [t.key, t]));
   const agents = liveAgents(at);
   const agentBySeg = new Map(agents.map((a) => [a.id, a]));
+  // Tickets on the build loop: their two seats draw as one widget on the task lead, never as
+  // agent cards; their old crew records are the seats' history. Read once for every ticket.
 
   // Every segment, and the seat it is.
   const seatOfSeg = new Map<string, string>();
@@ -200,12 +237,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const alias = t.aliases.find((a) => JIRA.test(a)) ?? null;
     for (const g of t.segments) {
       const key = g.jira_key ?? alias;
-      let seat: string | null = null;
-      if (g.role === "vp") seat = VP;
-      else if (g.role === "director" && g.chain_scope) seat = dirId(g.chain_scope);
-      else if (g.role === "manager" && key) seat = mgrId(key);
-      else if (g.worker_id) seat = agentId(g.worker_id);
-      else if (key) {
+      let seat: string | null = chainSeatOf(g, key);
+      if (!seat && key) {
         const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
         if (!label) continue;
         seat = `sess:${label}`;
@@ -221,8 +254,10 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const workers = new Map<string, { w: Worker; key: string }>();
   const raws: Raw[] = [];
   const crewDir = path.join(OPS_HOME, "crew");
+  const loopTickets = new Set<string>(); // every ticket with crew records: all draw as the two-seat widget
   for (const f of fs.existsSync(crewDir) ? fs.readdirSync(crewDir).filter((x) => x.endsWith(".json")) : []) {
     const c = readCrew(f.replace(/\.json$/, ""));
+    if (c.loop || c.workers.length) loopTickets.add(c.key);
     for (const w of c.workers) workers.set(w.id, { w, key: c.key });
     const byName = (n: string) => {
       // Names repeat after a worker finishes; pick the one alive at that line's time.
@@ -231,28 +266,43 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     };
     for (const line of c.log) {
       if (line.ts < since) continue;
+      // A loop ticket's lines are between its task lead and its seats (drawn along the ring); the old per-agent lines name agents.
+      const p = c.loop ? parseLoopLine(c.key, line.text) : null;
+      if (p) { raws.push({ ...p, ts: line.ts }); continue; }
       const named = (n: string) => (line.worker && c.workers.find((w) => w.id === line.worker)?.name === n ? line.worker : byName(n));
-      const p = parseCrewLine(c.key, line.text, named);
-      if (p) raws.push({ ...p, ts: line.ts });
+      const q = parseCrewLine(c.key, line.text, named);
+      // An old agent's line lands on the seat it filled (worker → Builder, reviewer → Reviewer), the leaf that's on the map now.
+      if (q) raws.push({ ...q, from: toSeat(c, q.from), to: toSeat(c, q.to), ts: line.ts });
     }
   }
 
-  // Leads' transcripts.
-  const parentOf = (seat: string): string =>
-    seat === VP ? YOU : seat.startsWith("dir:") ? VP : seat.startsWith("mgr:") ? (deptOf.has(seat.slice(4)) ? dirId(deptOf.get(seat.slice(4))!) : VP) : YOU;
+  // Leads' transcripts, each read against the seat it reports to: a manager reports to its
+  // project's manager when that PM has a live session, else to its director (reportsTo).
+  const projects = projectsOf(board, DEPTS.filter((d) => d.source).map((d) => d.id));
+  const pmLive = (epic: string) => (segsOf.get(projId("", epic)) ?? []).some(({ g }) => agentBySeg.get(g.id)?.live);
+  const parentOf = (seat: string): string => {
+    if (seat === VP) return YOU;
+    if (seat.startsWith("dir:")) return VP;
+    if (seat.startsWith("proj:")) { const p = projects.find((x) => x.id === seat); return p ? dirId(p.dept) : VP; }
+    if (seat.startsWith("mgr:")) { const key = seat.slice(4), dept = deptOf.get(key); return dept ? reportsTo(dept, onBoard.get(key)?.epic ?? "", pmLive) : VP; }
+    return YOU;
+  };
   const refs = new Map<string, string>();
   for (const [seat, list] of segsOf) {
-    if (!(seat === VP || seat.startsWith("dir:") || seat.startsWith("mgr:"))) continue;
+    if (!(seat === VP || seat.startsWith("dir:") || seat.startsWith("proj:") || seat.startsWith("mgr:"))) continue;
     for (const { g } of list) if (g.session_ref && (g.ended_at ?? "9") >= since) refs.set(g.session_ref, seat);
   }
   const reportsOn = new Set(listReports("manager").map((r) => r.scope));
+  const dirReports = new Set(listReports("director").map((r) => r.scope));
   for (const [ref, seat] of refs) {
     for (const r of readLead(ref, seat, parentOf(seat))) {
       if (r.ts < since) continue;
       if (r.gather) {
         const g = r.gather;
-        const from = g.level === "vp" ? DEPTS.filter((d) => d.source).map((d) => dirId(d.id))
+        // The VP reads the directors that have a report; a department with none gave it nothing to read.
+        const from = g.level === "vp" ? DEPTS.filter((d) => d.source && dirReports.has(d.id)).map((d) => dirId(d.id))
           : g.level === "director" ? board.filter((t) => t.dept === g.dept && reportsOn.has(t.key)).map((t) => mgrId(t.key))
+          : g.level === "pm" ? board.filter((t) => t.epic === g.epic && reportsOn.has(t.key)).map((t) => mgrId(t.key))
           : [mgrId(g.key)];
         const what = g.level === "brief" ? "Read its ticket brief" : "Read its latest report";
         for (const s of from) if (s !== seat) raws.push({ ts: r.ts, from: s, to: seat, dir: "up", kind: "read", text: what });
@@ -280,7 +330,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const fill = (id: string, kind: SeatKind, parent: string | null, dept: string | null, title: string, task: string, report: Report | null, extra: Partial<Seat> = {}) => {
     const a = liveOf(id);
     const win = (segsOf.get(id) ?? []).find(({ g }) => g.ended_at === null && g.surface_id)?.g.surface_id ?? null;
-    return add({ id, kind, parent, dept, title, task, live: !!a?.live, state: stateOf(a), stuck: a?.live ? a.stuck : null, ask: a?.live ? a.ask : null, doing: a?.live ? a.doing : "", lastSaid: a?.lastSaid ?? "", report: brief(report), chat: chatOf(id, a), window: a?.live ? win : null, ...extra });
+    return add({ id, kind, parent, dept, title, task, live: !!a?.live, state: stateOf(a), stuck: a?.live ? a.stuck : null, canAnswer: !!(a?.live && a.prompt?.answer), ask: a?.live ? a.ask : null, doing: a?.live ? a.doing : "", lastSaid: a?.lastSaid ?? "", report: brief(report), chat: chatOf(id, a), window: a?.live ? win : null, ...extra });
   };
   const vpR = readReport("vp", "all");
   fill(YOU, "you", null, null, "You", "Every seat below reports up to you.", null);
@@ -288,36 +338,75 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   fill(VP, "vp", YOU, null, "VP", vpR?.headline ?? "Sees every department.", vpR);
   for (const d of DEPTS.filter((x) => x.source)) {
     const r = readReport("director", d.id);
-    fill(dirId(d.id), "director", VP, d.id, `${d.name} director`, r?.headline ?? `${board.filter((t) => t.dept === d.id && !t.done).length} open tickets.`, r);
+    fill(dirId(d.id), "director", VP, d.id, `${d.name} director`, r?.headline ?? `${board.filter((t) => t.dept === d.id && !t.done && !t.isEpic).length} open tickets.`, r);
   }
 
-  // Managers: every open ticket on a board (with or without a manager), plus any ticket
-  // whose manager is running or spoke in the window.
+  // Projects: one seat per epic a department's board knows, plus its "No project". A project
+  // is a group until Lannon opens its project manager: then the seat is that agent, with its
+  // session, chat and report (a segment with role "pm" and the epic as its chain_scope), and
+  // the project's managers report through it (parentOf above).
+  for (const p of projects) {
+    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
+  }
+
+  // Task leads: every open ticket on a board (with or without a task lead), plus any ticket
+  // off the boards whose task lead is running or spoke in the window. A done ticket never
+  // draws, even with its window still open (Lannon, 29 Oct: "we dont want to show done
+  // tickets"); its chat stays a click away in the Windows tab. Epics are projects.
   const spoke = new Set(raws.flatMap((m) => [m.from, m.to]));
   const keys = new Set<string>([
-    ...board.filter((t) => !t.done).map((t) => t.key),
+    ...board.filter((t) => !t.done && !t.isEpic).map((t) => t.key),
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
-  ]);
+  ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await subtasksOf([...keys]);
   for (const key of keys) {
     const t = onBoard.get(key);
     const r = readReport("manager", key);
     const dept = t?.dept ?? deptOf.get(key) ?? null;
-    fill(mgrId(key), "manager", dept ? dirId(dept) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
+    fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
       { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
   }
+  // The order each project's tickets are done in: Jira's Blocks links between them, else their
+  // planned dates. Every task lead gets its step; "No project" has no order.
+  for (const p of projects) {
+    if (!p.project.epic) continue;
+    const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
+    // Jira's own planned dates only: an unscheduled ticket's placeholder end (today) is not a plan.
+    const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd, done: t.done })));
+    p.project.orderBy = o.by;
+    p.project.loops = o.loops;
+    for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
+  }
+  // A project's worst state: how many of its open tickets are blocked, and how many are
+  // waiting on something (late is counted from the board in projectsOf, open tickets only too).
+  for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
   const subOf = (key: string) => { for (const l of subs.values()) for (const x of l) if (x.key === key) return { key: x.key, title: x.title, status: x.status }; return null; };
 
-  // Agents: running, still holding work, or spoke in the window.
-  for (const [id, { w, key }] of workers) {
-    const seat = agentId(id);
-    const a = liveOf(seat);
-    const holding = ["working", "needs-you", "review", "changes", "approved"].includes(w.state);
-    if (!a?.live && !holding && !spoke.has(seat)) continue;
-    const mgr = mgrId(key);
-    if (!seats.has(mgr)) continue;
-    const of = w.role === "reviewer" ? `Reviewing ${workers.get(w.for ?? "")?.w.name ?? "a worker"} on ${w.subtask}` : `${w.subtask}${w.summary ? `: ${w.summary.split(/(?<=\.)\s/)[0]}` : ""}`;
-    fill(seat, w.role, mgr, seats.get(mgr)!.dept, w.name, of, null, { workerState: w.state, subtask: subOf(w.subtask) ?? { key: w.subtask, title: w.subtask, status: "todo" } });
+  // The two seats of every task lead with crew records, as two leaves under it: Builder left,
+  // Reviewer right, always exactly two, so no ticket ever grows a train of agent cards again
+  // (ENTAPPS-221 drew sixteen, 28 Oct). On the loop they are the loop's seats; on the old path
+  // the newest worker and reviewer records stand in them, each with its real window/session
+  // state and its chat (Agent 14 is one click away). The old commands still run the old path.
+  const loops = readLoops([...loopTickets], agents);
+  for (const [key, { summary }] of loops) {
+    const mgr = seats.get(mgrId(key));
+    if (!mgr) continue;
+    mgr.loop = summary;
+    for (const role of ["builder", "reviewer"] as const) {
+      const v = summary.seats[role];
+      const id = `seat:${key}:${role}`;
+      const cur = summary.current;
+      // The Builder names the item on the ring and its stage; the Reviewer names the same item and
+      // where the review stands (reviewing now, or its last verdict), so both leaves read the one item.
+      const onIt = cur?.key ?? v.item ?? null;
+      const stageWord = cur?.stage ? { build: "Build", review: "Review", fix: "Fix", pr: "PR" }[cur.stage] : null;
+      const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
+      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
+      const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
+      add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
+        stuck: v.state === "dead-auth" ? "Logged out" : null, ask: null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
+        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null });
+    }
   }
 
   // Your own sessions: the ones the chain messaged, or running.
@@ -338,8 +427,45 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     .filter((m) => { const k = `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 80)}`; return once.has(k) ? false : (once.add(k), true); })
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
-  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at));
-  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts };
+  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
+
+  // Mission Control's own branch, beside the departments: its GitHub issues, one leaf each.
+  // Not in Jira, so no director reports for it; the branch head is a group, the leaves are
+  // the work. A leaf whose issue has a ticket in ~/.ops (alias gh#N) carries that ticket's
+  // latest session, so its chat opens from the map like a task lead's.
+  const gh = openIssues(at);
+  if (gh.issues.length) {
+    // Its head is Mission Control's project manager (ops lead mc): a lead like a director,
+    // in the director's slot, so its window, chat and state come the same way.
+    fill(dirId(MC.id), "director", VP, MC.id, `${MC.name} project manager`, `${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null);
+    const mcTickets = tickets.filter((t) => t.status === "open");
+    for (const i of gh.issues) {
+      const t = mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.context.resources.some((r) => r.includes(`/issues/${i.number}`)))
+        ?? mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.project_id && x.context.resources.length === 0);
+      const last = t?.segments.slice().sort((x, y) => y.started_at.localeCompare(x.started_at))[0];
+      const live = last ? agentBySeg.get(last.id) : undefined;
+      add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
+        live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "", report: null,
+        chat: t && last ? { ticketId: t.id, segmentId: last.id } : undefined, issue: { ...i, ticket: t?.id ?? null } });
+    }
+  }
+  // Every leaf's open PR, from open to merge (#77): a task lead's by its Jira key, an issue's by gh#N.
+  // A PR names the ticket or one of its sub-tasks in its title, and its branch is often the
+  // ticket's own (agent/entapps-407 for [ENTAPPS-475], a 407 sub-task): any of those finds it.
+  const prOf = new Map<string, Pr>();
+  for (const p of readPrs(MC_REPO, at).prs) {
+    if (p.state !== "open") continue;
+    const branchKey = p.branch.match(/([a-z][a-z0-9]+-\d+)/i)?.[1]?.toUpperCase();
+    for (const k of [p.ticket, branchKey]) if (k && !prOf.has(k)) prOf.set(k, p);
+  }
+  for (const s of seats.values()) {
+    const p = s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean)
+      : s.kind === "issue" && s.issue ? prOf.get(`gh#${s.issue.number}`) : undefined;
+    if (p) s.pr = { repo: p.repo, number: p.number, url: p.url, ci: p.ci, review: p.review, draft: p.draft, waits: p.waits, size: p.size };
+  }
+  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts,
+    depts: [...DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })), ...(gh.issues.length ? [{ id: MC.id, name: MC.name, color: MC.color }] : [])],
+    mc: { at: gh.at, error: gh.error } };
 }
 
-export const deptName = (id: string | null) => (id ? DEPT_NAME[id] ?? "Unsorted" : "");
+export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");

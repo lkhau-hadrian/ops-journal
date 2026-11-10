@@ -4,11 +4,11 @@
 // directors, then the seat itself, and its answer lands here. While it runs, the bar shows
 // each hop as it's asked and as it answers, and the map's pulses draw the same thing.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deptName } from "@v2/lib/depts";
 import type { Request } from "@/lib/requests";
 
-type Target = { to: "vp" | "director" | "manager"; scope: string; label: string };
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
-const STATE: Record<Request["state"], string> = { "fanning-out": "Reaching the managers…", gathering: "Managers are reporting…", answering: "Writing the answer…", answered: "Answered", "timed-out": "Timed out; last reports used" };
+type Target = { to: "vp" | "director" | "pm" | "manager"; scope: string; label: string };
+const STATE: Record<Request["state"], string> = { "fanning-out": "Reaching the task leads…", gathering: "Task leads are reporting…", answering: "Writing the answer…", answered: "Answered", "timed-out": "Timed out; last reports used" };
 const ago = (iso: string) => { const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 
 export function AskBar({ targets, open, onClose, onToast }: { targets: Target[]; open: boolean; onClose: () => void; onToast: (t: string) => void }) {
@@ -67,7 +67,7 @@ export function AskBar({ targets, open, onClose, onToast }: { targets: Target[];
         <ol className="ask-list">
           {reqs.slice(0, 3).map((r) => {
             const asked = r.hops.filter((h) => h.asked).length, answered = r.hops.filter((h) => h.answered).length;
-            const who = r.to === "vp" ? "VP" : r.to === "director" ? `${DEPT_NAME[r.scope] ?? r.scope} director` : `${r.scope} manager`;
+            const who = r.to === "vp" ? "VP" : r.to === "director" ? `${deptName(r.scope)} director` : r.to === "pm" ? `${r.scope} project manager` : `${r.scope} task lead`;
             return (
               <li key={r.id} className={`st-${r.state}`}>
                 <div className="ask-q"><b>You asked {who}:</b> “{r.question}” <time>{ago(r.ts)}</time></div>

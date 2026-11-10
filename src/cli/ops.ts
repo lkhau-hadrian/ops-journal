@@ -23,8 +23,17 @@ import { askClaude, extractJson } from "../lib/claude.ts";
 import { addRule, readPlaybook, removeRule, renderPlaybook } from "../lib/playbook.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../lib/report.ts";
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
+import { deliver, went } from "../lib/undelivered.ts";
+import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { windowScreens } from "../lib/windows.ts";
+import { orderOf } from "../../v2/src/lib/order.ts";
+import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
+import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
+import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
+import * as loop from "../lib/loop-cli.ts";
+import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
@@ -72,7 +81,7 @@ const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_subtask?: string; created: boolean } | null {
   const key = ref.toUpperCase();
   if (!JIRA_KEY.test(key) || !jiraConfig()) return null;
-  const is = jiraGet<{ key: string; fields: { summary: string; issuetype: { subtask: boolean }; parent?: { key: string; fields?: { summary?: string } } } }>(`/issue/${key}`, { fields: "summary,issuetype,parent" });
+  const is = jiraGet<{ key: string; fields: { summary: string; labels?: string[]; issuetype: { subtask: boolean }; parent?: { key: string; fields?: { summary?: string } } } }>(`/issue/${key}`, { fields: "summary,labels,issuetype,parent" });
   const parent = is.fields.issuetype.subtask && is.fields.parent ? is.fields.parent : null;
   const jiraKey = parent?.key ?? is.key;
   const title = (parent?.fields?.summary ?? is.fields.summary).replace(/^\s*\[[^\]]+\]\s*-?\s*/, "").trim();
@@ -80,8 +89,10 @@ function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_subtask?:
   let t = listTickets().filter((x) => x.status === "open" && has(x)).sort((a, b) => b.id.localeCompare(a.id))[0];
   let created = false;
   if (!t) {
-    const tag = (parent?.fields?.summary ?? is.fields.summary).match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase() ?? "";
-    const project = tag === "people ops" ? "people ops" : tag === "legal" || tag === "litt" || tag === "terms" ? "legal" : tag === "nexus" ? "nexus" : "entapps";
+    // Its department's project, from its title tag or a department label ([Finance] → finance);
+    // a ticket that names no department is EntApps' own work.
+    const did = deptIdOf(parent?.fields?.summary ?? is.fields.summary, (is.fields as { labels?: string[] }).labels ?? []);
+    const project = did ? departmentOf(did).project : "entapps";
     t = createTicket({ title, situation: `Work on Jira ${jiraKey}: ${title}`, project, aliases: [jiraKey] });
     created = true;
   }
@@ -105,7 +116,7 @@ function sessionLine(x: Ticket, g: Segment): string {
   const said = x.journal.filter((e) => e.segment_id === g.id).map((e) => e.headline);
   if (said.length) return said.slice(-2).join("; ");
   if (g.session_ref && fs.existsSync(g.session_ref)) {
-    const first = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "user" && u.text.trim() && !u.text.startsWith("You're starting a session from Mission Control") && !u.text.startsWith("You're the manager for Jira ticket"));
+    const first = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "user" && u.text.trim() && !u.text.startsWith("You're starting a session from Mission Control") && !/^You're the (manager|task lead) for Jira ticket/.test(u.text));
     if (first) return `started with: "${first.text.replace(/\s+/g, " ").slice(0, 140)}"`;
     const reply = transcriptTurns(g.session_ref, g.started_at, g.ended_at).find((u) => u.role === "assistant" && u.text.trim());
     if (reply) return `Claude said: "${reply.text.replace(/\s+/g, " ").slice(0, 160)}…"`;
@@ -142,7 +153,7 @@ function sessionBrief(t: Ticket, key: string | null, sub: string | null, general
   return L.join("\n");
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; role?: "manager" | "director" | "vp"; chain_scope?: string } = {}) {
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   // Many sessions per ticket, one per window. Starting a ticket again in a window that's
   // already on it (or in the same conversation) just puts the badge back; starting it in a
@@ -173,6 +184,7 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key
     ...(opts.jira_key ? { jira_key: opts.jira_key } : null),
     ...(opts.jira_subtask ? { jira_subtask: opts.jira_subtask } : null),
     ...(opts.worker_id ? { worker_id: opts.worker_id } : null),
+    ...(opts.seat_id ? { seat_id: opts.seat_id } : null),
     ...(opts.role ? { role: opts.role } : null),
     ...(opts.chain_scope ? { chain_scope: opts.chain_scope } : null),
   };
@@ -271,9 +283,9 @@ function repoGuides(t: Ticket | undefined): string[] {
   return dirs.flatMap((d) => ["CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md", "README.md"].map((f) => path.join(d, f))).filter((f) => fs.existsSync(f));
 }
 
-// The manager's standing instructions, the same for every ticket: agents/manager.md in this
-// repo. Edit that file (and review it like code) to change how every manager works.
-const MANAGER_MD = path.join(import.meta.dirname, "../../agents/manager.md");
+// The task lead's standing instructions, the same for every ticket: agents/task-lead.md in this
+// repo (it was manager.md). Edit that file (and review it like code) to change how every task lead works.
+const MANAGER_MD = path.join(import.meta.dirname, "../../agents/task-lead.md");
 
 function managerBrief(key: string): string {
   const ops = opsBinPath();
@@ -283,7 +295,7 @@ function managerBrief(key: string): string {
   const guides = repoGuides(t);
   const rules = renderPlaybook(project);
   return [
-    `You're the manager for Jira ticket ${key}${project ? ` (${project})` : ""}, opened from Mission Control. Your standing instructions follow; every manager has the same ones.`,
+    `You're the task lead for Jira ticket ${key}${project ? ` (${project})` : ""}, opened from Mission Control. Your standing instructions follow; every task lead has the same ones.`,
     "",
     standing.trim(),
     "",
@@ -302,14 +314,14 @@ function managerBrief(key: string): string {
 }
 
 
-/** The first message for a manager reopened later: what changed while it was closed. */
+/** The first message for a task lead reopened later: what changed while it was closed. */
 function managerReturn(key: string, since: string): string {
   const crew = readCrew(key);
   const moved = crew.log.filter((e) => e.ts > since).map((e) => `- ${e.ts.slice(0, 16).replace("T", " ")} ${e.text}`);
   const segs = listTickets().flatMap((x) => x.segments.filter((g) => (g.jira_key ?? x.aliases.find((al) => al.toUpperCase() === key)) === key && g.role !== "manager" && (g.started_at > since || (g.ended_at ?? "") > since)).map((g) => ({ x, g })));
   const sess = segs.map(({ x, g }) => `- ${g.ended_at === null ? "live" : "ended"} · ${subtaskOf(g, key) ?? "general"}: ${sessionLine(x, g)}`);
   return [
-    `Mission Control reopened you as the manager for ${key}. You were closed at ${since.slice(0, 16).replace("T", " ")} UTC.`,
+    `Mission Control reopened you as the task lead for ${key} (it used to be called the manager; same seat, same commands). You were closed at ${since.slice(0, 16).replace("T", " ")} UTC.`,
     sess.length || moved.length ? "Since then:" : "Nothing recorded on the ticket has moved since then.",
     ...sess, ...moved,
     "",
@@ -341,7 +353,7 @@ function nudgeManager(key: string, what: string, subtask?: string, from?: string
 /** The V2 department tab a ticket opens in, from its Mission Control project. */
 function deptOf(ticketId: string): string | null {
   const name = projectName(getTicket(ticketId))?.toLowerCase();
-  return name === "legal" ? "legal" : name === "people ops" ? "people-ops" : name === "entapps" ? "entapps" : null;
+  return deptOfProject(name)?.id ?? null;
 }
 /** The worker's own session, so a ping can open how it did the work. */
 function workerSession(w: Worker): { ticketId: string; segmentId: string } | undefined {
@@ -371,65 +383,282 @@ function closeAgentWindow(surface: string | null | undefined, delaySec = 6) {
 }
 
 
-// ── the reporting chain: directors and the VP ───────────────────────────────
-// A department's director and the VP are sessions like a manager, each on a standing
-// "office" ticket in Mission Control, so windows, chat and memory work the same way.
+// ── the reporting chain: project managers, directors and the VP ─────────────
+// A project's manager (one per Jira epic, only when Lannon opens one), a department's
+// director and the VP are sessions like a manager, each on a standing "office" ticket in
+// Mission Control, so windows, chat and memory work the same way.
 
-const DEPT_NAMES: Record<string, { name: string; project: string }> = {
-  legal: { name: "Legal", project: "legal" }, "people-ops": { name: "People Ops", project: "people ops" }, entapps: { name: "EntApps", project: "entapps" },
-};
+/** Every department on the Feature Request board (listed in lib/departments.ts, or found by a
+ *  title tag), read from the app once per command; the listed ones when it can't be reached. */
+const DEPT_NAMES: Record<string, { name: string; project: string }> = (() => {
+  const out: Record<string, { name: string; project: string }> = Object.fromEntries(DEPARTMENTS.filter((d) => d.always).map((d) => [d.id, { name: d.name, project: d.project }]));
+  if (process.env.OPS_BOARD_URL === "none") return out;
+  try {
+    const raw = execFileSync("curl", ["-sS", "-m", "20", `${process.env.OPS_BOARD_URL || "http://localhost:3010"}/api/pm/departments`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    for (const d of (JSON.parse(raw) as { departments: { id: string; name: string; project: string }[] }).departments) out[d.id] = { name: d.name, project: d.project };
+  } catch { /* the app is down */ }
+  return out;
+})();
 const DIRECTOR_MD = path.join(import.meta.dirname, "../../agents/director.md");
 const VP_MD = path.join(import.meta.dirname, "../../agents/vp.md");
+const PROJECT_MANAGER_MD = path.join(import.meta.dirname, "../../agents/project-manager.md");
+const MC_MANAGER_MD = path.join(import.meta.dirname, "../../agents/mc-manager.md");
+/** Mission Control's own branch (v2/src/lib/depts.ts MC): its lead sits in the director slot under the VP. */
+const MC_SCOPE = "mc";
+/** The levels above a manager that open in their own office window. */
+type Lead = "pm" | "director" | "vp";
+const leadMd = (level: Lead, scope = "") => (level === "vp" ? VP_MD : level === "pm" ? PROJECT_MANAGER_MD : scope === MC_SCOPE ? MC_MANAGER_MD : DIRECTOR_MD);
+const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : scope === MC_SCOPE ? "Mission Control project manager" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
+/** A role as a sentence says it ("pm" is a project manager). */
+const roleWord = (role: string | null | undefined) => (role === "pm" ? "project manager" : role ?? null);
 
-/** The role of the session running this command, from the launch env (manager/director/vp). */
+/**
+ * "manager" was the task lead's old name (Lannon, 28 Oct: "the Managers to be task leads").
+ * The old spellings keep working (open sessions were briefed with them) and print this once
+ * per process. They go once no open session says manager.
+ */
+let warnedOldName = false;
+function oldName(was: string, now: string) {
+  if (warnedOldName) return;
+  warnedOldName = true;
+  console.error(`ops: "${was}" is the old name for "${now}": it still works, and goes once no open session says manager.`);
+}
+
+/** The role of the session running this command, from the launch env (task lead/pm/director/vp). */
 function currentSessionRole(): string | null {
   return process.env.OPS_ROLE || null;
 }
 
-/** The office ticket a director or the VP lives on; made the first time it's needed. */
-function officeTicket(level: "director" | "vp", scope: string): Ticket {
-  const alias = level === "vp" ? "chain:vp" : `chain:director:${scope}`;
+/**
+ * Where a lead (VP, director) or a manager opens: this repo's checkout, which Claude already
+ * trusts, not $HOME. Started in $HOME, Claude stopped at "Is this a project you trust?" and
+ * waited for a keypress nobody gave; the app saw no live session and opened another window
+ * each time (three frozen EntApps directors, 2026-10-26). The brief is passed on the command
+ * line, so the folder only has to be one Claude will run in.
+ */
+function leadHome(): string {
+  return path.resolve(import.meta.dirname, "../..");
+}
+
+/**
+ * A session on one of Mission Control's GitHub issues, started from its leaf on the flow map.
+ * The ticket is the issue's (alias gh#N, the same join key `ops pull` writes), made here the
+ * first time. The session runs in the issue's own worktree, ~/repos/<repo>-<N> on a branch
+ * of its own made from origin/main, so several issues are worked at once without sharing a
+ * branch. The SessionStart hook binds it to the ticket, as for any launched session.
+ */
+function launchIssue(n: number, dry: boolean) {
+  const repo = leadHome();
+  const raw = (() => { try { return execFileSync("gh", ["issue", "view", String(n), "--json", "number,title,body,url,labels,state"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return die(`gh couldn't read issue #${n} here (run gh auth login?)`); } })();
+  const is = JSON.parse(raw) as { number: number; title: string; body: string; url: string; labels: { name: string }[]; state: string };
+  if (is.state !== "OPEN") die(`#${n} is ${is.state.toLowerCase()}`);
+  const proj = listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(repo)) ?? null;
+  const alias = `gh#${n}`;
+  let t = listTickets().find((x) => x.status === "open" && x.aliases.some((y) => y.toLowerCase() === alias) && (x.context.resources.includes(is.url) || (!!proj && x.project_id === proj.id)));
+  if (!t && !dry) t = createTicket({ title: is.title, situation: `GitHub issue #${n} on Mission Control itself, started from its leaf on the flow map.`, project: proj?.id, aliases: [alias], source: "github", resources: [is.url] });
+  // Its worktree: one per issue, named the way bind.ts finds it again (a trailing issue number).
+  const worktree = path.join(process.env.HOME!, "repos", `${path.basename(repo)}-${String(n).padStart(3, "0")}`);
+  const branch = `issue/${n}-${is.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+  const brief = [
+    `You're starting a session from Mission Control on its own GitHub issue #${n}: "${is.title}".`,
+    "", is.url, "", "The issue:", (is.body || "(no description)").trim().slice(0, 4000),
+    "", `This worktree (${worktree}) and its branch (${branch}) are this issue's alone; other issues run in their own at the same time.`,
+    "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first.",
+    "", "Start by saying in two lines what you understand the issue needs, then ask whether to begin.",
+  ].join("\n");
+  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief });
+  if (!fs.existsSync(worktree)) {
+    try { execFileSync("git", ["fetch", "--quiet", "origin", "main"], { cwd: repo, timeout: 60_000 }); } catch { /* offline: from local main */ }
+    const base = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", "origin/main"], { cwd: repo }); return "origin/main"; } catch { return "main"; } })();
+    const has = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: repo }); return true; } catch { return false; } })();
+    execFileSync("git", has ? ["worktree", "add", worktree, branch] : ["worktree", "add", "-b", branch, worktree, base], { cwd: repo, stdio: "ignore" });
+  }
+  const panes = wezPanes() ?? [];
+  const run = runningSegments(t!).find((x) => isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
+  if (run) { focusWezPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
+  const file = path.join(OPS_HOME, "briefs", `${t!.id}-${Date.now()}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, brief);
+  const opsBin = path.join(import.meta.dirname, "../../bin/ops");
+  const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t!.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB=`;
+  const title = `${t!.id} · #${n} · starting…`;
+  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting #${n}, loading context…"; cd ${JSON.stringify(worktree)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+  const front = frontApp();
+  const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", worktree, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  if (front) refocus(front);
+  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, pane_id: r, brief_file: file, background: !!front });
+}
+
+/** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
+function officeTicket(level: Lead, scope: string): Ticket {
+  const alias = level === "vp" ? "chain:vp" : `chain:${level}:${scope}`;
   const found = listTickets().find((x) => x.aliases.includes(alias));
   if (found) return found;
-  const title = level === "vp" ? "VP · every department" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`;
-  return createTicket({ title, situation: `The ${level === "vp" ? "VP's" : `${DEPT_NAMES[scope]?.name} director's`} office: its sessions, chat and memory live here.`, project: level === "vp" ? undefined : DEPT_NAMES[scope]?.project, aliases: [alias] });
+  const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
+  const title = level === "vp" ? "VP · every department" : leadTitle(level, scope);
+  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : scope === MC_SCOPE ? "Mission Control project manager's" : `${DEPT_NAMES[scope]?.name} director's`;
+  const project = scope === MC_SCOPE ? listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(leadHome()))?.id : dept ? DEPT_NAMES[dept]?.project : undefined;
+  return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project, aliases: [alias] });
 }
 
-/** Every Jira ticket in a department: the ones on its Gantt, from the tracker's own list. */
-function deptKeys(dept: string): string[] {
-  try {
-    const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
-    return (JSON.parse(raw) as { tasks: { key: string; statusCategory: string }[] }).tasks.map((t) => t.key);
-  } catch { return []; }
+/** A department's board as the tracker serves it: its tickets and its projects (epics), each
+ *  ticket with the epic Jira links it to (Epic Link, the field the Gantt groups by). Read once
+ *  per command. Empty when the app on :3010 can't be reached. */
+type BoardRow = { key: string; title: string; status: string; statusCategory: string; owner: string; epic: string; isEpic: boolean; planStart: string; planEnd: string; blockedBy: string[] };
+const boardCache = new Map<string, BoardRow[]>();
+const BOARD_URL = process.env.OPS_BOARD_URL || "http://localhost:3010"; // the app's tracker; tests point it at a closed port
+function boardRows(dept: string): BoardRow[] {
+  if (!boardCache.has(dept)) {
+    try {
+      const raw = execFileSync("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${dept}/board`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const b = JSON.parse(raw) as { tasks: BoardRow[]; epics?: BoardRow[] };
+      const rows = [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))];
+      boardCache.set(dept, rows.map((t) => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, blockedBy: t.blockedBy ?? [], planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" })));
+    } catch { boardCache.set(dept, []); }
+  }
+  return boardCache.get(dept)!;
+}
+const allRows = () => Object.keys(DEPT_NAMES).flatMap((d) => boardRows(d).map((r) => ({ ...r, dept: d })));
+/** A ticket's project: the epic Jira links it to, or null. */
+function epicOf(key: string): string | null { return allRows().find((r) => r.key === key && !r.isEpic)?.epic || null; }
+/** The epic itself, as its department's board knows it. */
+function epicRow(epic: string) { return allRows().find((r) => r.key === epic && r.isEpic) ?? null; }
+/** A project's tickets, in the board's order. */
+function epicTickets(epic: string) { return allRows().filter((r) => r.epic === epic && !r.isEpic); }
+/** The department a project belongs to: the board that knows it (Legal, until another department has epics). */
+function epicDept(epic: string): string { return epicRow(epic)?.dept ?? epicTickets(epic)[0]?.dept ?? "legal"; }
+/** Whether some board knows the epic. True when no board can be reached: the key is trusted then. */
+function knownEpic(epic: string): boolean { return !allRows().length || !!epicRow(epic) || epicTickets(epic).length > 0; }
+/** The scopes (departments, epics) whose project manager or director has a live window right now. */
+function liveChainScopes(role: "pm" | "director"): Set<string> {
+  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
+  return new Set(listTickets().flatMap((t) => t.segments.filter((g) => g.role === role && g.chain_scope && g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!)).map((g) => g.chain_scope!)));
 }
 
-/** What a director or the VP reads: every report below it, then its own last one. */
-function chainPicture(level: "director" | "vp", scope: string): string {
+/** What a project manager, a director or the VP reads: every report below it, then its own last one. */
+function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
+  const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
+  if (level === "director" && scope === MC_SCOPE) {
+    L.push(...mcPicture());
+    return L.join("\n");
+  }
   if (level === "director") {
-    const keys = deptKeys(scope);
-    L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${keys.length} tickets on its Gantt`, "");
-    for (const k of keys) L.push(renderReport(readReport("manager", k), k));
+    const rows = boardRows(scope).filter((r) => !r.isEpic);
+    L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${rows.length} tickets on its Gantt`, "");
+    if (!rows.length) L.push("(No tickets found: Mission Control's board on :3010 may be down. Try `ops chain` again in a minute.)");
+    // By project: the project manager's report first (when it has a session it stands for its
+    // tickets), then each ticket's own; tickets with no project last.
+    const live = liveChainScopes("pm");
+    const epics = [...new Set(rows.map((r) => r.epic).filter(Boolean))];
+    for (const e of epics) {
+      const er = epicRow(e);
+      L.push(`### Project ${e}${er ? ` · ${er.title}` : ""}${span(er)}${live.has(e) ? " · project manager live" : " · no project manager open"}`);
+      L.push(renderReport(readReport("pm", e), "  Its project manager"));
+      for (const r of rows.filter((x) => x.epic === e)) L.push(renderReport(readReport("manager", r.key), `  ${r.key}`));
+      L.push("");
+    }
+    const loose = rows.filter((r) => !r.epic);
+    if (loose.length && epics.length) L.push("### No project");
+    for (const r of loose) L.push(renderReport(readReport("manager", r.key), r.key));
     L.push("", renderReport(readReport("director", scope), "Your last report"));
+  } else if (level === "pm") {
+    const er = epicRow(scope), rows = epicTickets(scope);
+    L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
+    if (!rows.length) L.push("(No tickets found: either the epic has none linked in Jira yet, or Mission Control's board on :3010 is down. Try `ops chain pm` again in a minute.)");
+    // In the project's order: Jira's Blocks links between its tickets, else planned dates.
+    const ord = orderOf(rows.map((r) => ({ key: r.key, blockedBy: r.blockedBy, planStart: r.planStart || null, planEnd: r.planEnd || null, done: r.statusCategory === "done" })));
+    L.push(ord.by === "links" ? "Order: from the tickets' Blocks links in Jira." : "Order: by planned date only; no Blocks links between these tickets in Jira yet (propose them to Lannon, then `ops jira order`).", "");
+    if (ord.loops.length) L.push(`⚠ These links go in a circle, fix them in Jira: ${ord.loops.join(", ")}`, "");
+    const stepOf = (k: string) => ord.steps.get(k);
+    for (const r of [...rows].sort((x, y) => (stepOf(x.key)?.step ?? 99) - (stepOf(y.key)?.step ?? 99))) {
+      const st = stepOf(r.key);
+      const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
+      L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+    }
+    L.push("", renderReport(readReport("pm", scope), "Your last report"));
   } else {
-    for (const d of Object.keys(DEPT_NAMES)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
+    // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
+    const hidden = hiddenBranches();
+    for (const d of shownBranches(Object.keys(DEPT_NAMES), hidden)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
+    const off = hidden.filter((d) => DEPT_NAMES[d]);
+    if (off.length) L.push(`(Hidden by Lannon today, leave out of your report: ${off.map((d) => DEPT_NAMES[d].name).join(", ")}.)`, "");
     L.push(renderReport(readReport("vp", "all"), "Your last report"));
   }
   return L.join("\n");
 }
 
-function chainBrief(level: "director" | "vp", scope: string): string {
+/**
+ * Mission Control's backlog as its project manager reads it: every open GitHub issue on this
+ * repo, and for each the session that worked on it (live or not, and its last journal line)
+ * and the worktree it runs in. Facts from gh and ~/.ops only.
+ */
+function mcPicture(): string[] {
+  const repo = leadHome();
+  const raw = (() => { try { return execFileSync("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,assignees,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return null; } })();
+  if (!raw) return ["(gh couldn't list this repo's issues: offline, or run gh auth login.)"];
+  const issues = (JSON.parse(raw) as { number: number; title: string; labels: { name: string }[]; assignees: { login: string }[]; url: string }[]).sort((a, b) => a.number - b.number);
+  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const prs = (() => { try { return JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 })) as { number: number; title: string; headRefName: string }[]; } catch { return []; } })();
+  const L = [`## Mission Control: ${issues.length} open issue${issues.length === 1 ? "" : "s"} on ${repoSlug(repo)}`, ""];
+  for (const i of issues) {
+    const t = listTickets().find((x) => x.status === "open" && x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && (x.context.resources.includes(i.url) || x.context.resources.length === 0));
+    const segs = (t?.segments ?? []).slice().sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const live = segs.find((g) => g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!));
+    const pr = prs.find((p) => new RegExp(`(^|[^0-9])${i.number}([^0-9]|$)`).test(p.headRefName));
+    const labels = i.labels.map((l) => l.name).join(", ");
+    L.push(`- #${i.number} ${i.title}${labels ? ` [${labels}]` : ""}${i.assignees[0] ? ` · ${i.assignees[0].login}` : ""}`);
+    L.push(`  ${live ? `session live (${live.id}) in ${live.cwd}` : segs.length ? `${segs.length} session${segs.length === 1 ? "" : "s"}, none open; last ${segs[0].started_at.slice(0, 10)}` : "no session yet"}${pr ? ` · PR #${pr.number} open (${pr.headRefName})` : ""}`);
+    const j = t?.journal.at(-1);
+    if (j) L.push(`  last: ${j.ts.slice(0, 10)} ${j.headline}`);
+  }
+  return L;
+}
+
+function chainBrief(level: Lead, scope: string): string {
   const ops = opsBinPath();
-  const standing = fs.readFileSync(level === "vp" ? VP_MD : DIRECTOR_MD, "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", scope);
-  const rules = renderPlaybook(level === "vp" ? null : DEPT_NAMES[scope]?.project ?? null);
+  if (level === "director" && scope === MC_SCOPE) {
+    const standing = fs.readFileSync(MC_MANAGER_MD, "utf8").replaceAll("{ops}", ops);
+    const rules = renderPlaybook(null);
+    return ["You're Mission Control's project manager, opened from its branch on the flow map. Your standing instructions follow.", "", standing.trim(), "", "---", "",
+      rules || "Lannon's playbook has no rules for this scope yet.", "", "The backlog now:", "", chainPicture(level, scope),
+      "", "Start with three lines: where the backlog stands, what needs Lannon today, and the one issue you'd do next. Then wait for him."].join("\n");
+  }
+  const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
+  const standing = fs.readFileSync(leadMd(level, scope), "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", dept ?? "").replaceAll("{epic}", scope);
+  const rules = renderPlaybook(dept ? DEPT_NAMES[dept]?.project ?? null : null);
+  const epic = level === "pm" ? epicRow(scope) : null;
   return [
-    level === "vp" ? "You're the VP, opened from Mission Control. Your standing instructions follow." : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
+    level === "vp" ? "You're the VP, opened from Mission Control. Your standing instructions follow."
+      : level === "pm" ? `You're the project manager of ${scope}${epic ? ` (${epic.title})` : ""}, a ${DEPT_NAMES[dept!]?.name ?? dept} project, opened from Mission Control. Your standing instructions follow; every project manager has the same ones.`
+      : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
     "", standing.trim(), "", "---", "",
     rules || "Lannon's playbook has no rules for this scope yet.",
-    "", level === "vp" ? "Every department now:" : "Your department now:", "",
+    "", level === "vp" ? "Every department now:" : level === "pm" ? "Your project now:" : "Your department now:", "",
     chainPicture(level, scope),
     "", "Start with three lines: where things stand, what needs Lannon today, and the one thing you'd do next. Then wait for him.",
   ].join("\n");
+}
+
+/** Open (or bring forward) a lead's window: the VP, a department's director or a project's manager. */
+function openLead(level: Lead, scope: string, dry: boolean) {
+  if (level === "pm" && !knownEpic(scope)) die(`${scope} isn't a project any department's board knows (a project is a Jira epic the Gantt shows)`);
+  const t = officeTicket(level, scope);
+  const panes = wezPanes() ?? [];
+  const run = runningSegments(t).find((x) => x.role === level && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
+  if (run) return out({ ok: true, ticket_id: t.id, segment: run.id, already_open: true });
+  const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, chainBrief(level, scope));
+  if (dry) return out({ ok: true, dry: true, ticket_id: t.id, level, scope, brief_file: file });
+  const home = leadHome();
+  const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
+  const title = leadTitle(level, scope);
+  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+  const front = frontApp();
+  const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  if (front) refocus(front);
+  return out({ ok: true, ticket_id: t.id, pane_id: pane, level, scope });
 }
 
 // ── the crew: worker and reviewer agents ────────────────────────────────────
@@ -455,7 +684,35 @@ function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
 
-const typeInto = (surface: string, text: string) => typeIntoWezPane(surface, text) === "sent";
+/**
+ * Reopens a seat's own Claude conversation (claude --resume <session>) in a new window, the
+ * way `ops resume` does for a session: same cwd, same env, so the SessionStart hook binds it
+ * to the same seat. Null when that conversation has no transcript any more.
+ */
+function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
+  if (!findTranscript(session)) return null;
+  const vars = Object.entries({ OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: t.id, OPS_ROLE: "", ...env }).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+  const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
+  return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+}
+
+/** The window a surface is, in words, for a receipt: its seat's name, else its pane. */
+function seatName(surface: string): string {
+  for (const t of listTickets()) for (const g of t.segments) if (g.surface_id === surface && g.ended_at === null) {
+    const key = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x));
+    if (g.role === "manager" && key) return `${key} task lead`;
+    if (g.role === "pm") return `${g.chain_scope} project manager`;
+    if (g.role === "director") return `${DEPT_NAMES[g.chain_scope ?? ""]?.name ?? g.chain_scope} director`;
+    if (g.role === "vp") return "VP";
+    if (g.worker_id && key) return readCrew(key).workers.find((w) => w.id === g.worker_id)?.name ?? `an agent on ${key}`;
+    return `${key ?? t.id} session`;
+  }
+  return surface;
+}
+/** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
+const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }));
+/** What a failed typeInto means, for the one who ran the command. */
+const notDelivered = (surface: string) => `it was typed into ${seatName(surface)}'s window but its input box still holds it, so it didn't go; it's in Lannon's inbox with a Send button`;
 
 function workerBrief(t: Ticket, key: string, w: Worker): string {
   const base = sessionBrief(t, key, w.subtask, false).split("\n");
@@ -536,7 +793,7 @@ function managerVerdict(key: string, w: Worker, r: Worker): Worker["verdict"] {
     "Ready only if there are commits, tests were actually run with a result, and the reviewer checked them. Evidence = facts from above, not opinions.",
   ].join("\n");
   const ans = extractJson(askClaude(prompt, 120_000) ?? "");
-  if (!ans) return { ready: !!commits, why: "The manager couldn't be reached; this is the reviewer's approval alone.", evidence: [commits ? `${commits.split("\n").length} commit(s)` : "no commits", r.notes ?? ""].filter(Boolean) };
+  if (!ans) return { ready: !!commits, why: "The task lead couldn't be reached; this is the reviewer's approval alone.", evidence: [commits ? `${commits.split("\n").length} commit(s)` : "no commits", r.notes ?? ""].filter(Boolean) };
   return { ready: ans.ready === true, why: String(ans.why ?? "").slice(0, 300), evidence: (Array.isArray(ans.evidence) ? ans.evidence : []).map(String).slice(0, 6) };
 }
 
@@ -599,6 +856,144 @@ function resumeNote(w: Worker, instructions: string, who: string): string {
   ].join("\n");
 }
 
+// ── the two-seat loop: briefs and the outside world for loop-cli ────────────
+// A ticket is on the loop once its crew file has one (`ops agent loop <KEY>` makes it, or the
+// first hand on a ticket with no old agents in flight). Tickets with old agents still holding
+// work (ENTAPPS-221's Agent 14) stay on the per-agent path above until those finish.
+
+function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): string {
+  const base = sessionBrief(t, key, item.key, false).split("\n");
+  base.pop();
+  const me = `${opsBinPath()} agent`;
+  const round = item.rounds.length;
+  return [
+    ...base,
+    "",
+    `You are the Builder for ${key}: the one seat that writes code on this ticket. Lannon queued sub-task ${item.key} for you${item.because ? ` (his words: "${item.because}")` : ""}. Work on it on your own; he checks in through Mission Control.`,
+    `- Your worktree is ${l.worktree}, on branch ${l.branch}: the ticket's one branch, which you keep from sub-task to sub-task. Work only here. Never touch other checkouts.`,
+    "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
+    "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
+    "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
+    ...(round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
+    ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
+    "",
+    "Report through Mission Control with these commands (run them with Bash):",
+    `- Stuck, or need a decision only Lannon can make:  ${me} ask ${item.key} "<your question, one or two lines>"   then wait for his answer here.`,
+    `- Finished, tested and committed:  ${me} done ${item.key} --report ~/.ops/drafts/${key}/${item.key}/report.json`,
+    "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in this window: fix them, commit, update the report, run done again.",
+    ...(note ? ["", note] : []),
+    "",
+    "Start now: say in two lines what you'll do, then do it.",
+  ].join("\n");
+}
+
+function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): string {
+  const me = `${opsBinPath()} agent`;
+  return [
+    `You are the Reviewer for ${key}: the one seat that checks the Builder's work on this ticket, and never writes code. The Builder says it finished sub-task ${item.key}${item.rounds.length ? ` (round ${item.rounds.length + 1}: you sent it back before)` : ""} and asks for a review.`,
+    "",
+    `Its report (read it; it's what Lannon will read): ${item.report ? `${item.report}/index.html` : "(none)"}`,
+    `Its summary: ${item.summary ?? "(none)"}`, `What it says it tested: ${item.tests ?? "(none)"}`,
+    "",
+    `Its work is on branch ${l.branch} in ${l.worktree}, starting from ${l.base.slice(0, 10)}.`,
+    `See it with: git -C ${l.worktree} log --oneline ${l.base}..HEAD   and   git -C ${l.worktree} diff ${l.base}...HEAD`,
+    "",
+    "Your job is to find problems, not to approve. Read the repo's CLAUDE.md and any docs it points to. Check that it does what the sub-task asks and nothing it doesn't; that it fits the code around it; that the tests it claims really pass (run them yourself); and that its report is true, screenshots included.",
+    "Read only. Don't edit, commit, push or post anything.",
+    ...(note ? ["", note] : []),
+    "",
+    "Give your verdict with one of:",
+    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"`,
+    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"`,
+    "",
+    "Start now.",
+  ].join("\n");
+}
+
+/** The real world for loop-cli on one ticket: WezTerm windows, GitHub, the inbox, the task lead. */
+function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
+  const cwd = (() => { const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null; const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : ""; return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree; })();
+  return {
+    spawn: (role, brief, title) => `wezterm:${spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id })}`,
+    // The Builder comes back to its own conversation (it knows the branch and the earlier items);
+    // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
+    resume: (role, session, title) => { const p = resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }); return p ? `wezterm:${p}` : null; },
+    tell: (surface, text) => typeInto(surface, text),
+    alive: (surface) => !!surface && (wezPanes() ?? []).some((p) => p.surface === surface),
+    close: (surface) => closeAgentWindow(surface),
+    brief: (role, item, note) => (role === "builder" ? builderBrief(t, key, l, item, note) : reviewerBriefLoop(key, l, item, note)),
+    openPr: (title, body) => {
+      const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
+      try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
+      const bodyFile = path.join(OPS_HOME, "briefs", `pr-${key}-${Date.now().toString(36)}.md`);
+      fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
+      fs.writeFileSync(bodyFile, body);
+      let url = "";
+      try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", l.branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
+      catch (e) { die(`pushed ${l.branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
+      return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+    },
+    baseOnMain: () => baseOnMain(l.worktree, l.base),
+    ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: p.subtask, title: p.title, body: p.body }),
+    nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
+  };
+}
+
+/** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
+const loopReset = (l: Loop, key: string) => (sub: string, merged: boolean) => resetToMain(l.worktree, key, sub, merged, loopCurrent(l)?.key ?? null);
+
+/** The PR's title and body from the item's delivery report, the same shape the old path wrote. */
+function loopPrText(l: Loop, item: Item): { title: string; body: string } {
+  const input = item.report && fs.existsSync(path.join(item.report, "report.json")) ? (JSON.parse(fs.readFileSync(path.join(item.report, "report.json"), "utf8")) as { input: ReportInput }).input : null;
+  const slug = repoSlug(l.worktree);
+  const sha = (() => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return ""; } })();
+  const img = (f: string) => `![](https://github.com/${slug}/blob/${sha}/docs/pr-assets/${item.key.toLowerCase()}/${path.basename(f)}?raw=true)`;
+  const pairs = (input?.before_after ?? []).map((p) => `| ${img(p.before.file)} | ${img(p.after.file)} |\n| ${p.before.caption} | ${p.after.caption} |`).join("\n");
+  const body = [
+    "## What", "", input?.summary ?? item.summary ?? "", "",
+    ...(input?.why ? [input.why, ""] : []),
+    ...(input?.changes?.length ? ["## Changes", "", ...input.changes.map((c) => `- ${c.where ? `\`${c.where}\`: ` : ""}${c.what}`), ""] : []),
+    ...(pairs ? ["## Before and after", "", "| Before | After |", "|---|---|", pairs, ""] : []),
+    ...((input?.shots ?? []).length ? ["## Screenshots", "", ...input!.shots!.map((x) => `${img(x.file)}\n${x.caption}\n`)] : []),
+    ...(input?.checks?.length ? ["## Tests", "", ...input.checks.map((c) => `- ${c.passed ? "✓" : "✗"} ${c.name}: ${c.result}`), "", `Reviewed by the ticket's Reviewer seat (${item.rounds.length} round${item.rounds.length === 1 ? "" : "s"})${item.verdict ? `; task lead's verdict: ${item.verdict.ready ? "ready" : "not ready"}, ${item.verdict.why}` : ""}.`, ""] : []),
+    ...(input?.notes?.length ? ["## Not in this PR / notes", "", ...input.notes.map((n) => `- ${n}`), ""] : []),
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n");
+  return { title: `[${item.key}] ${(input?.title ?? item.summary ?? item.key).replace(/\s+/g, " ").slice(0, 90)}`, body };
+}
+
+/** The screenshots from the item's report go on the branch, so the PR body can show them. */
+function commitPrAssets(l: Loop, item: Item) {
+  if (!item.report || !fs.existsSync(path.join(item.report, "report.json")) || !fs.existsSync(l.worktree)) return;
+  const input = (JSON.parse(fs.readFileSync(path.join(item.report, "report.json"), "utf8")) as { input: ReportInput }).input;
+  const shots = [...(input.before_after ?? []).flatMap((p) => [p.before, p.after]), ...(input.shots ?? [])];
+  if (!shots.length) return;
+  const assets = path.join(l.worktree, "docs", "pr-assets", item.key.toLowerCase());
+  fs.mkdirSync(assets, { recursive: true });
+  for (const x of shots) { const src = path.join(item.report, path.basename(x.file)); if (fs.existsSync(src)) fs.copyFileSync(src, path.join(assets, path.basename(x.file))); }
+  try { git(l.worktree, "add", assets); git(l.worktree, "commit", "-q", "-m", `[${item.key}] docs: before/after screenshots for the PR\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`); } catch {}
+}
+
+/** The ticket's loop, made on first use from the project's repo: one branch and one worktree for the ticket. */
+function loopFor(t: Ticket, key: string, crew: Crew, dry: boolean): Loop {
+  if (crew.loop) return crew.loop;
+  const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null;
+  const repo = projRepo && fs.existsSync(projRepo) ? projRepo : die(`ticket ${t.id}'s project has no repo to make a worktree from`);
+  const top = git(repo, "rev-parse", "--show-toplevel");
+  if (dry) return fromWorkers(key, crew.workers, { repo: top, worktree: `${process.env.HOME}/repos/${path.basename(top)}-${key.toLowerCase()}`, base: "(made on first hand)" });
+  const wt = (() => { try { return ensureWorktree(top, key); } catch (e) { return die((e as Error).message); } })();
+  const l = fromWorkers(key, crew.workers, { repo: top, worktree: wt.worktree, base: wt.base });
+  crew.loop = l;
+  log(crew, `The ticket's build loop started: branch ${l.branch}, worktree ${l.worktree}${crew.workers.length ? `; ${crew.workers.length} earlier agent record${crew.workers.length === 1 ? "" : "s"} read as the seats' history` : ""}.`);
+  return l;
+}
+
+/** Why a ticket can't move to the loop yet: an old agent still holds work on its own branch. */
+function oldPathHolds(crew: Crew): string | null {
+  const live = crew.workers.filter((w) => w.role === "worker" && ["working", "needs-you", "review", "changes", "approved"].includes(w.state));
+  return live.length ? `${live.map((w) => `${w.name} (${w.subtask}, ${w.state})`).join(", ")} still ${live.length === 1 ? "holds" : "hold"} work on the old per-agent path; finish or stop ${live.length === 1 ? "it" : "them"} first` : null;
+}
+
 const cmds: Record<string, (a: Args) => void> = {
   create(a) {
     const title = a._[0] ?? die("usage: ops create \"<title>\" [--situation ..] [--project ..] [--alias ..] [--priority P1] [--urgency today] [--resource ..] [--note ..] [--file ..]");
@@ -628,7 +1023,12 @@ const cmds: Record<string, (a: Args) => void> = {
   // and what earlier sessions on it did. Sessions start here so they always have a home.
   // --dry prints what it would open without opening anything.
   launch(a) {
-    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general] [--dry]");
+    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--task-lead|--pm] [--dry]");
+    // ops launch <EPIC> --pm: a project manager for a Jira epic, in its own office window.
+    if (a.pm === true) { if (!JIRA_KEY.test(ref.toUpperCase())) die("a project is a Jira epic: ops launch <EPIC-KEY> --pm"); return openLead("pm", ref.toUpperCase(), a.dry === true); }
+    // ops launch gh#73: one of Mission Control's own GitHub issues (a leaf on the flow map).
+    // Its ticket is made the first time, and its session gets the issue's own worktree.
+    if (/^gh#\d+$/i.test(ref)) return launchIssue(Number(ref.slice(3)), a.dry === true);
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
     const t = viaJira?.t ?? must(ref);
     const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
@@ -636,10 +1036,11 @@ const cmds: Record<string, (a: Args) => void> = {
     // ticket's last worktree. A session started from the app never lands in the wrong repo
     // just because an earlier session ran somewhere else.
     const projRepo = t.project_id ? repoOf(t.project_id) : null;
-    const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? process.env.HOME!;
+    const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? leadHome(); // never $HOME: Claude stops at the trust question there
     const key = viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
-    const asManager = a.manager === true;
-    if (asManager && !key) die("the manager works on a Jira ticket: ops launch <JIRA-KEY> --manager");
+    if (a.manager === true) oldName("--manager", "--task-lead");
+    const asManager = a["task-lead"] === true || a.manager === true;
+    if (asManager && !key) die("the task lead works on a Jira ticket: ops launch <JIRA-KEY> --task-lead");
     const sub = a.general === true || asManager ? null : viaJira?.jira_subtask ?? null;
     const brief = asManager ? managerBrief(key!) : sessionBrief(t, key, sub, a.general === true);
     const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
@@ -653,23 +1054,23 @@ const cmds: Record<string, (a: Args) => void> = {
     // OPS_BIN: the SessionStart hook runs this same ops (this branch's), not whatever is on PATH.
     const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${key ?? ""} OPS_LAUNCH_SUB=${sub ?? ""}${asManager ? " OPS_ROLE=manager" : ""}`;
-    const title = `${t.id} · ${asManager ? `${key} manager` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
-    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} manager` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+    const title = `${t.id} · ${asManager ? `${key} task lead` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
+    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} task lead` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, jira: key, subtask: sub, cwd: home, brief_file: file, brief, command: script });
     const panes = wezPanes() ?? [];
-    // One window per sub-task, and one manager per ticket: a second click brings it forward.
+    // One window per sub-task, and one task lead per ticket: a second click brings it forward.
     const run = sub || asManager ? runningSegments(t).find((x) => (asManager ? x.role === "manager" && x.jira_key === key : x.jira_subtask === sub && x.role !== "manager") && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id)) : undefined;
     if (run) {
       focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       fs.rmSync(file, { force: true });
       return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, cwd: run.cwd, focused: run.surface_id, already_open: true });
     }
-    // A manager is talked to in the app, not its terminal: start its window behind whatever
+    // A task lead is talked to in the app, not its terminal: start its window behind whatever
     // is in front (WezTerm brings new windows forward; put the app back on top right after).
     const front = asManager ? frontApp() : null;
     const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
     if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
+    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
   },
   // ops brief <JIRA-KEY> — the whole ticket as it stands now, for the manager window (and
   // anyone else). Read-only: Jira, every session on it and what each did, the crew and its log.
@@ -678,46 +1079,38 @@ const cmds: Record<string, (a: Args) => void> = {
     if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
     console.log(ticketPicture(key));
   },
-  // ops report <manager|director|vp> <KEY|dept|all> --json '<report>' — write a status report.
+  // ops report <task-lead|pm|director|vp> <KEY|epic|dept|all> --json '<report>' — write a status report.
+  // A task lead's reports keep their folder (reports-chain/manager/), so old and new read as one.
   report(a) {
-    const level = a._[0] as Report["level"];
-    if (!["manager", "director", "vp"].includes(level)) die("usage: ops report <manager|director|vp> <scope> --json '<report>'");
-    const scope = level === "vp" ? "all" : (a._[1] ?? die("which ticket or department?"));
+    if (a._[0] === "manager") oldName("ops report manager", "ops report task-lead");
+    const level = (a._[0] === "task-lead" ? "manager" : a._[0]) as Report["level"];
+    if (!["manager", "pm", "director", "vp"].includes(level)) die("usage: ops report <task-lead|pm|director|vp> <scope> --json '<report>'");
+    const scope = level === "vp" ? "all" : (a._[1] ?? die("which ticket, project or department?"));
     const input = (() => { try { return JSON.parse(str(a.json) ?? "{}"); } catch (e) { return die(`not JSON: ${(e as Error).message}`); } })() as Partial<Report>;
     const problems = validateChain(input);
     if (problems.length) die(`the report isn't ready:\n- ${problems.join("\n- ")}`);
-    const r: Report = { level, scope: level === "manager" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
+    const r: Report = { level, scope: level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
     writeReport(r);
-    return out({ ok: true, saved: `${level} ${r.scope}`, at: r.at });
+    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at });
   },
-  // ops chain <director dept|vp> — what that level sees right now. Read-only.
+  // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
   chain(a) {
     const level = a._[0];
     if (level === "vp") return console.log(chainPicture("vp", "all"));
+    if (level === MC_SCOPE || (level === "director" && a._[1] === MC_SCOPE)) return console.log(chainPicture("director", MC_SCOPE));
     if (level === "director" && a._[1] && DEPT_NAMES[a._[1]]) return console.log(chainPicture("director", a._[1]));
-    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain vp`);
+    if (level === "pm" && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(chainPicture("pm", a._[1].toUpperCase()));
+    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC> | ops chain mc | ops chain vp`);
   },
-  // ops lead <director dept|vp> [--dry] — open (or bring forward) a director's or the VP's window.
+  // ops lead <director dept|pm EPIC|vp> [--dry] — open (or bring forward) a director's, a
+  // project manager's or the VP's window. `ops launch <EPIC> --pm` is the same for a project.
   lead(a) {
-    const level = a._[0] as "director" | "vp";
-    const scope = level === "vp" ? "all" : a._[1];
-    if (level !== "vp" && (level !== "director" || !scope || !DEPT_NAMES[scope])) die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead vp`);
-    const t = officeTicket(level, scope!);
-    const panes = wezPanes() ?? [];
-    const run = runningSegments(t).find((x) => x.role === level && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
-    if (run) return out({ ok: true, ticket_id: t.id, segment: run.id, already_open: true });
-    const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, chainBrief(level, scope!));
-    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, brief_file: file });
-    const home = process.env.HOME!;
-    const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
-    const title = level === "vp" ? "VP" : `Director · ${DEPT_NAMES[scope!].name}`;
-    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
-    const front = frontApp();
-    const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
-    if (front) refocus(front);
-    return out({ ok: true, ticket_id: t.id, pane_id: pane, level, scope });
+    const level = a._[0], scope = a._[1];
+    if (level === "vp") return openLead("vp", "all", a.dry === true);
+    if (level === MC_SCOPE || (level === "director" && scope === MC_SCOPE)) return openLead("director", MC_SCOPE, a.dry === true);
+    if (level === "director" && scope && DEPT_NAMES[scope]) return openLead("director", scope, a.dry === true);
+    if (level === "pm" && scope && JIRA_KEY.test(scope.toUpperCase())) return openLead("pm", scope.toUpperCase(), a.dry === true);
+    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC> | ops lead mc | ops lead vp`);
   },
   // ops tell <session> "<message>" --because "<Lannon's words>"
   // The manager passing Lannon's answer on to one of the ticket's own sessions (his, not an
@@ -729,29 +1122,38 @@ const cmds: Record<string, (a: Args) => void> = {
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     const t = listTickets().find((x) => x.segments.some((g) => g.id === id)) ?? die(`no session ${id}`);
     const g = t.segments.find((x) => x.id === id)!;
-    if (g.role === "manager" || g.role === "director") {
-      // A director or the VP may message a manager or director below it, on Lannon's word.
+    if (g.role === "manager" || g.role === "pm" || g.role === "director") {
+      // On Lannon's word, a level may message the ones below it: the VP anyone, a director its
+      // project managers and managers, a project manager only the managers of its own epic's tickets.
       const sender = currentSessionRole();
-      if (!(sender === "vp" || (sender === "director" && g.role === "manager"))) die(`that's a ${g.role}; talk to it in its own chat`);
+      const tkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
+      const ok = sender === "vp" || (sender === "director" && g.role !== "director")
+        || (sender === "pm" && g.role === "manager" && !!tkey && epicOf(tkey) === process.env.OPS_CHAIN_SCOPE);
+      if (!ok) {
+        if (sender === "pm" && g.role === "manager" && !allRows().length) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
+        if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && epicOf(tkey) ? `in ${epicOf(tkey)}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
+        die(`that's a ${g.role === "manager" ? "task lead" : roleWord(g.role)}; talk to it in its own chat`);
+      }
     }
     if (g.role === "vp") die("that's the VP; talk to it in its own chat");
     if (g.worker_id) die("that's an agent; use `ops agent tell`");
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
     const win = same.filter((x) => x.ended_at === null && isWezSurface(x.surface_id)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0]?.surface_id;
-    if (!win || !typeInto(win, text)) die(`session ${id} isn't open in a window; Lannon can reopen it with "Continue this conversation"`);
+    if (!win) die(`session ${id} isn't open in a window; Lannon can reopen it with "Continue this conversation"`);
+    if (!typeInto(win!, text, "ops tell")) die(`not delivered to session ${id}: ${notDelivered(win!)}`);
     const key = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x));
     // A director's message to a manager is logged on the manager's crew but never followed:
     // following the manager's own window fed every reply it wrote back to it as a "session
     // update", an echo loop on every manager a director had spoken to (2026-10-25).
     if (key && !g.role) {
       const c = readCrew(key);
-      log(c, `The manager told ${subtaskOf(g, key) ?? "the"} session ${id}: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`, null, subtaskOf(g, key) ?? undefined);
+      log(c, `The task lead told ${subtaskOf(g, key) ?? "the"} session ${id}: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`, null, subtaskOf(g, key) ?? undefined);
       // Follow it: the heartbeat brings its replies back to the manager.
       c.following = [...(c.following ?? []).filter((f) => f.segmentId !== id), { segmentId: id, ticketId: t.id, since: now() }];
       saveCrew(c);
     } else if (key) {
       const c = readCrew(key);
-      log(c, `The ${currentSessionRole() ?? "director"} told the manager: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
+      log(c, `The ${roleWord(currentSessionRole()) ?? "director"} told the task lead: "${text.slice(0, 160)}", on Lannon's word ("${because.slice(0, 80)}")`);
       saveCrew(c);
     }
     logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: id, by: "manager", because } });
@@ -804,12 +1206,122 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops agent list <JIRA-KEY>                       the crew and its log
   agent(a) {
     const sub = a._.shift();
+    // ── the two-seat loop ──────────────────────────────────────────────────────
+    // A ticket on the loop (its crew file has one) takes every command here; the per-agent
+    // path below is untouched for tickets whose old agents still hold work.
+    {
+      const sel = (ref: string | undefined): { t: Ticket; key: string; crew: Crew; subtask: string | null } | null => {
+        if (!ref) return null;
+        const up = ref.toUpperCase();
+        if (!JIRA_KEY.test(up)) return null;
+        const j = resolveJira(up);
+        if (!j) return null;
+        return { t: j.t, key: j.jira_key, crew: readCrew(j.jira_key), subtask: j.jira_subtask ?? null };
+      };
+      const byLead = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
+      const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof loop.Refused || (e as Error).constructor?.name === "Refused") die((e as Error).message); throw e; } };
+      // ops agent loop <KEY> [--dry]: put the ticket on the loop (its one branch and worktree), or show it.
+      if (sub === "loop") {
+        const x = sel(a._[0]) ?? die("usage: ops agent loop <JIRA-KEY> [--dry]");
+        const hold = x.crew.loop ? null : oldPathHolds(x.crew);
+        if (hold) die(hold);
+        const l = loopFor(x.t, x.key, x.crew, a.dry === true);
+        if (a.dry !== true) saveCrew(x.crew);
+        console.error(renderLoop(l));
+        return out({ ok: true, dry: a.dry === true, key: x.key, loop: l });
+      }
+      const x = sel(a._[0]);
+      if (x && (x.crew.loop || (sub === "hand" && !str(a.on) && !oldPathHolds(x.crew)))) {
+        const dry = a.dry === true;
+        const l = loopFor(x.t, x.key, x.crew, dry);
+        const c = x.crew as Crew & { loop: Loop };
+        const io = loopIo(x.t, x.key, l);
+        const subtask = x.subtask ?? die(`${x.key} is a ticket, not a sub-task: name the sub-task`);
+        const save = () => { if (!dry) saveCrew(c); };
+        switch (sub) {
+          case "hand": {
+            if (dry) return out({ ok: true, dry: true, key: x.key, subtask, loop: renderLoop(l), would: loopCurrent(l) ? `queue behind ${loopCurrent(l)!.key}` : "start the builder now" });
+            const r = run(() => loop.hand(c, subtask, byLead, io));
+            save();
+            return out({ ok: true, key: x.key, item: r.item, started: r.started, builder: l.seats.builder.surface });
+          }
+          case "ask": {
+            const q = a._.slice(1).join(" ").trim() || die(`usage: ops agent ask ${subtask} "<question>"`);
+            run(() => loop.ask(c, subtask, q, io)); save();
+            return out({ ok: true, waiting: true, note: "Lannon sees this on the map. Wait for his answer in this window." });
+          }
+          case "done": {
+            const file = str(a.report) ?? die('done needs your report: --report <path to report.json> (see "Your report" in your brief)');
+            const input = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(file), "utf8")) as ReportInput; } catch (e) { return die(`can't read ${file}: ${(e as Error).message}`); } })();
+            const problems = validateReport(input, path.dirname(path.resolve(file)));
+            if (problems.length) die(`your report isn't ready:\n- ${problems.join("\n- ")}`);
+            const nothingToDo = input.outcome === "already-done" || input.outcome === "blocked";
+            let commitList: { sha: string; subject: string }[] = [], diffstat = "";
+            try {
+              const raw = git(l.worktree, "log", "--format=%H%x09%s", `${l.base}..HEAD`);
+              commitList = raw ? raw.split("\n").map((ln) => { const [sha, ...rest] = ln.split("\t"); return { sha, subject: rest.join("\t") }; }) : [];
+              diffstat = git(l.worktree, "diff", "--shortstat", `${l.base}...HEAD`);
+            } catch {}
+            if (!nothingToDo && !commitList.length) die("nothing committed on the branch yet: commit your work, then run done again (if the sub-task was already done, say outcome \"already-done\")");
+            let dirty = ""; try { dirty = git(l.worktree, "status", "--porcelain"); } catch {}
+            if (dirty) die(`uncommitted changes in the worktree:\n${dirty}\ncommit them (or drop them), then run done again`);
+            const sj = jiraGet<{ fields: { summary: string } }>(`/issue/${subtask}`, { fields: "summary" });
+            const dir = publishReport(input, { key: x.key, subtask, subtaskTitle: sj?.fields.summary ?? subtask, agent: "Builder", branch: l.branch, commits: commitList, diffstat, at: now() }, path.dirname(path.resolve(file)), `${subtask.toLowerCase()}-${Date.now().toString(36)}`);
+            const checks = (input.checks ?? []).map((ch) => `${ch.name}: ${ch.result}`).join("; ");
+            const r = run(() => loop.done(c, subtask, { summary: input.summary, tests: checks, report: dir, outcome: input.outcome }, io, loopReset(l, x.key)));
+            save();
+            return out(r.closed
+              ? { ok: true, closed: true, report: `${dir}/index.html`, note: "Thanks. Your report is on the sub-task." }
+              : { ok: true, in_review: true, report: `${dir}/index.html`, note: "The Reviewer is looking. Wait here: if it sends notes, they arrive in this window." });
+          }
+          case "review": {
+            const verdict = a._[1] === "approve" ? "approve" : a._[1] === "changes" ? "changes" : die("say approve or changes");
+            const notes = (str(a.notes) ?? "").slice(0, 1200);
+            const i = run(() => loop.review(c, subtask, verdict, notes, io));
+            if (verdict === "approve" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "approve", notes } });
+            if (verdict === "changes" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "changes", notes } });
+            save();
+            return out(verdict === "approve"
+              ? { ok: true, approved: true, note: "Approved. The task lead opens the PR on Lannon's word. This window stays for the next round or item." }
+              : { ok: true, sent_back: true, note: "Sent back. Stay here: when the Builder resubmits, the next round comes to you." });
+          }
+          case "merge": {
+            if (a.local === true) die("the loop opens pull requests only; a local merge isn't on this path");
+            const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
+            if (dry) { const b = baseOnMain(l.worktree, l.base); return out({ ok: true, dry: true, pr: true, branch: l.branch, repo: repoSlug(l.worktree), base_on_main: b.ok, state: i.state }); }
+            commitPrAssets(l, i);
+            const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), io));
+            save();
+            return out({ ok: true, already: r.already ?? false, pr: r.pr, branch: l.branch, note: "The branch and worktree stay until GitHub reports the merge; fixes land on the same PR." });
+          }
+          case "close": {
+            const r = run(() => loop.close(c, subtask, byLead, io, loopReset(l, x.key))); save();
+            return out({ ok: true, closed: r.item.key, next: r.next?.key ?? null });
+          }
+          case "tell": {
+            const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
+            const text = a._.slice(2).join(" ").trim() || die(`usage: ops agent tell ${subtask} <builder|reviewer> "<message>"`);
+            run(() => loop.tell(c, role, text, io)); save();
+            return out({ ok: true, seat: role, sent: text });
+          }
+          case "wake": {
+            const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
+            const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
+            const note = a._.slice(2).join(" ").trim() || undefined;
+            const surface = run(() => loop.wake(c, role, i, io, note)); save();
+            return out({ ok: true, seat: role, surface });
+          }
+          case "list": return out({ key: x.key, loop: l, picture: renderLoop(l) });
+          default: die(`unknown: ops agent ${sub} on the loop. commands: loop, hand, ask, done, review, merge, close, tell, wake, list`);
+        }
+      }
+    }
     if (sub === "hand") {
-      const ref = (a._[0] ?? die("usage: ops agent hand <SUB-TASK> [--on <agent>] [--by manager --because \"<Lannon's words>\"] [--dry]")).toUpperCase();
-      // Who asked: Lannon from the map, or the manager on his word in its chat (quoted).
-      const byManager = a.by === "manager";
+      const ref = (a._[0] ?? die("usage: ops agent hand <SUB-TASK> [--on <agent>] [--by task-lead --because \"<Lannon's words>\"] [--dry]")).toUpperCase();
+      // Who asked: Lannon from the map, or the task lead on his word in its chat (quoted).
+      const byManager = a.by === "task-lead" || a.by === "manager";
       const because = str(a.because)?.trim();
-      if (byManager && !because) die('the manager hands out work only on Lannon\'s word: pass --because "<what he said>"');
+      if (byManager && !because) die('the task lead hands out work only on Lannon\'s word: pass --because "<what he said>"');
 
       const j = resolveJira(ref) ?? die(`${ref} isn't a Jira sub-task`);
       if (!j.jira_subtask) die(`${ref} is a ticket, not a sub-task: hand an agent one sub-task`);
@@ -832,7 +1344,7 @@ const cmds: Record<string, (a: Args) => void> = {
         // Two Claudes in one checkout would fight: an approved worker's idle window goes.
         if (alive) closeAgentWindow(on.w.surface);
         const w = addWorker(crew, { role: "worker", subtask, ticketId: t.id, state: "working", branch: on.w.branch, worktree: on.w.worktree, repo: on.w.repo, base: head, surface: null, onTopOf: on.w.id });
-        log(crew, `${byManager ? `The manager handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`} on ${on.w.name}'s branch ${on.w.branch}, building on its ${on.w.subtask} work. ${on.w.name}'s merge waits for ${w.name}.`, w);
+        log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`} on ${on.w.name}'s branch ${on.w.branch}, building on its ${on.w.subtask} work. ${on.w.name}'s merge waits for ${w.name}.`, w);
         saveCrew(crew);
         const pane = spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + `\n\nYou build on ${on.w.name}'s ${on.w.subtask} work, already on this branch and not merged yet. Leave it as it is unless your sub-task needs it changed.`, `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
         const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
@@ -856,7 +1368,7 @@ const cmds: Record<string, (a: Args) => void> = {
       if (a.dry === true) return out({ ok: true, dry: true, key, subtask, repo: top, base_branch: baseBranch, base, branch, worktree });
       git(top, "worktree", "add", "-b", branch, worktree, base);
       const w = addWorker(crew, { role: "worker", subtask, ticketId: t.id, state: "working", branch, worktree, repo: top, base, surface: null });
-      log(crew, `${byManager ? `The manager handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`}. It works on its own copy of the code, branch ${branch}, from ${baseBranch}.`, w);
+      log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`}. It works on its own copy of the code, branch ${branch}, from ${baseBranch}.`, w);
       saveCrew(crew);
       const cwd = sub_ ? path.join(worktree, sub_) : worktree;
       const pane = spawnClaude(t, cwd, workerBrief(t, key, w), `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
@@ -867,12 +1379,12 @@ const cmds: Record<string, (a: Args) => void> = {
     if (sub === "resume") {
       // Reopen a worker on its own branch and worktree with new instructions: a follow-on to
       // the same sub-task (a rename, a rebase). Same id, name, history and report.
-      const usage = 'usage: ops agent resume <agent> "<instructions>" [--key <JIRA-KEY>] [--by manager --because "<Lannon\'s words>"] [--dry]';
+      const usage = 'usage: ops agent resume <agent> "<instructions>" [--key <JIRA-KEY>] [--by task-lead --because "<Lannon\'s words>"] [--dry]';
       const ref = a._.shift() ?? die(usage);
       const instructions = a._.join(" ").trim() || die(usage);
-      const byManager = a.by === "manager";
+      const byManager = a.by === "task-lead" || a.by === "manager";
       const because = str(a.because)?.trim();
-      if (byManager && !because) die('the manager reopens an agent only on Lannon\'s word: pass --because "<what he said>"');
+      if (byManager && !because) die('the task lead reopens an agent only on Lannon\'s word: pass --because "<what he said>"');
       const { key, crew, w } = crewWorker(ref, (str(a.key) ?? process.env.OPS_LAUNCH_JIRA)?.toUpperCase() || undefined);
       const why = resumeRefusal(crew, w);
       if (why) die(why);
@@ -880,12 +1392,12 @@ const cmds: Record<string, (a: Args) => void> = {
       const alive = !!w.surface && (wezPanes() ?? []).some((p) => p.surface === w.surface);
       const t = getTicket(w.ticketId) ?? die(`ticket ${w.ticketId} is gone`);
       if (a.dry === true) return out({ ok: true, dry: true, key, agent: w.name, subtask: w.subtask, state: w.state, branch: w.branch, worktree: w.worktree, base: w.base, head, window: alive ? `open (${w.surface}): the instructions are typed into it` : "closed: a new one opens" });
-      const who = byManager ? `the manager, on Lannon's word ("${because!.slice(0, 120)}")` : "Lannon";
-      const note = resumeNote(w, instructions, byManager ? "the manager, on Lannon's word" : "Lannon");
+      const who = byManager ? `the task lead, on Lannon's word ("${because!.slice(0, 120)}")` : "Lannon";
+      const note = resumeNote(w, instructions, byManager ? "the task lead, on Lannon's word" : "Lannon");
       // Its window still open (an approved worker idles in it): type into that conversation.
       // Otherwise a new window with its brief and what it did. State changes only once it's in.
       let surface = w.surface;
-      if (alive) { if (!typeInto(w.surface!, note.trim())) die(`couldn't type into ${w.name}'s window`); }
+      if (alive) { if (!typeInto(w.surface!, note.trim(), "ops agent resume")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`); }
       else surface = `wezterm:${spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + "\n" + note, `${t.id} · ${w.name} · ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: w.id })}`;
       const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
       // New work means a new review: the old verdict and any open reviewer go.
@@ -915,7 +1427,8 @@ const cmds: Record<string, (a: Args) => void> = {
     switch (sub) {
       case "tell": {
         if (!text) die("usage: ops agent tell <agent> \"<message>\"");
-        if (!w.surface || !typeInto(w.surface, text)) die(`${w.name}'s window is closed`);
+        if (!w.surface || !(wezPanes() ?? []).some((p) => p.surface === w.surface)) die(`${w.name}'s window is closed`);
+        if (!typeInto(w.surface!, text, "ops agent tell")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`);
         if (w.state === "needs-you") {
           set(w, { state: "working", question: undefined });
           markSeenWhere({ key, subtask: w.subtask, kind: "question" }); // answered: the bell stops counting it
@@ -992,7 +1505,7 @@ const cmds: Record<string, (a: Args) => void> = {
         }
         for (const x of crew.workers.filter((x) => x.role === "reviewer" && x.for === w.id && !isDone(x))) set(x, { state: "finished" }); // one reviewer at a time
         const r = addWorker(crew, { role: "reviewer", subtask: w.subtask, ticketId: w.ticketId, for: w.id, state: "working", branch: w.branch, worktree: w.worktree, repo: w.repo, base: w.base, surface: null });
-        log(crew, `The manager assigned ${r.name} to review ${w.name}'s work on ${w.subtask}.`, r);
+        log(crew, `The task lead assigned ${r.name} to review ${w.name}'s work on ${w.subtask}.`, r);
         saveCrew(crew);
         // The reviewer opens where the worker works (the project folder inside its worktree).
         const cwd = process.cwd().startsWith(w.worktree) ? process.cwd() : w.worktree;
@@ -1024,7 +1537,7 @@ const cmds: Record<string, (a: Args) => void> = {
         const c2 = readCrew(key); const wk = c2.workers.find((x) => x.id === worker.id)!;
         set(wk, { state: "approved", verdict: v });
         if (wk.report) updateReport(wk.report, { review: { by: w.name, verdict: "approve", notes }, manager: v });
-        log(c2, `Manager's verdict on ${wk.subtask}: ${v!.ready ? "ready to merge" : "not ready"}. ${v!.why}${v!.evidence.length ? ` Evidence: ${v!.evidence.join("; ")}.` : ""}`, wk);
+        log(c2, `Task lead's verdict on ${wk.subtask}: ${v!.ready ? "ready to merge" : "not ready"}. ${v!.why}${v!.evidence.length ? ` Evidence: ${v!.evidence.join("; ")}.` : ""}`, wk);
         saveCrew(c2);
         closeAgentWindow(w.surface); // approved: this reviewer is done
         return out({ ok: true, approved: true, verdict: v, note: "Approved. Thanks: this window closes in a few seconds." });
@@ -1043,15 +1556,15 @@ const cmds: Record<string, (a: Args) => void> = {
         //   --pr (default): push the agent's branch and open a pull request, its report's
         //        screenshots committed for the description. Nothing local changes.
         //   --local: merge into the repo's checked-out branch, if nothing else works there.
-        // The manager runs it only on his word (--by manager --because "<his words>").
+        // The task lead runs it only on his word (--by task-lead --because "<his words>").
         if (w.role !== "worker") die("merge a worker's branch, not a reviewer's");
         if (w.state !== "approved") die(`${w.name} is ${w.state}; merge after the review approves it`);
         const later = buildingOnTop(crew, w);
         if (later) die(`${later.name} is building ${later.subtask} on ${w.name}'s branch (${later.state}); merging now would ship its unfinished work. Merge ${later.name} when it's approved: that carries ${w.name}'s work too.`);
-        const byManager = a.by === "manager";
+        const byManager = a.by === "task-lead" || a.by === "manager";
         const because = str(a.because)?.trim();
-        if (byManager && !because) die('the manager merges only on Lannon\'s word: pass --because "<what he said>"');
-        const who = byManager ? `The manager, on Lannon's word ("${because!.slice(0, 80)}"),` : "Lannon";
+        if (byManager && !because) die('the task lead merges only on Lannon\'s word: pass --because "<what he said>"');
+        const who = byManager ? `The task lead, on Lannon's word ("${because!.slice(0, 80)}"),` : "Lannon";
         const finish = (how: string, extra: Record<string, unknown>) => {
           for (const x of crew.workers.filter((x) => x.id === w.id || x.for === w.id)) { if (x.role === "reviewer" && !isDone(x)) set(x, { state: "finished" }); closeAgentWindow(x.surface); }
           set(w, { state: "merged" });
@@ -1122,7 +1635,7 @@ const cmds: Record<string, (a: Args) => void> = {
         return finish(`merged ${w.name}'s ${w.subtask} work into ${into}, not pushed`, { merged: w.branch, into, pushed: false });
       }
     }
-    die(`unknown: ops agent ${sub}. commands: hand, resume, tell, stop, merge, ask, done, review, list`);
+    die(`unknown: ops agent ${sub}. commands: hand, resume, tell, stop, merge, ask, done, review, list (and on the loop: loop, close, wake)`);
   },
   // ops resume <ticket> <segment> [--dry] — the app's "Continue this conversation".
   // Reopens that exact Claude conversation (claude --resume <session id>) in a new badged
@@ -1136,22 +1649,24 @@ const cmds: Record<string, (a: Args) => void> = {
       focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       return out({ ok: true, ticket_id: t.id, focused: run.surface_id, already_open: true });
     }
-    const home = g.cwd && fs.existsSync(g.cwd) ? g.cwd : process.env.HOME!;
+    // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
+    // trusted checkout (see leadHome), so it never stops at the trust question again.
+    const home = g.cwd && fs.existsSync(g.cwd) && g.cwd !== process.env.HOME ? g.cwd : leadHome();
     const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const jkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     const gsub = subtaskOf(g, jkey);
-    // A manager comes back as the manager: same conversation, same role, and a first message
+    // A task lead comes back as the task lead: same conversation, same role, and a first message
     // with what moved on while it was closed, so it doesn't answer from a stale picture.
     const asManager = g.role === "manager" && !!jkey;
-    // A director or the VP comes back in its role too, with the chain as it stands now.
-    const asLead = (g.role === "director" || g.role === "vp") && !!g.chain_scope;
-    const label = asManager ? `${jkey} manager` : asLead ? (g.role === "vp" ? "VP" : `Director · ${DEPT_NAMES[g.chain_scope!]?.name ?? g.chain_scope}`) : gsub ?? jkey ?? t.id;
+    // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
+    const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
+    const label = asManager ? `${jkey} task lead` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
     const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${asLead ? "" : jkey ?? ""} OPS_LAUNCH_SUB=${asManager || asLead ? "" : gsub ?? ""}${asManager ? " OPS_ROLE=manager" : asLead ? ` OPS_ROLE=${g.role} OPS_CHAIN_SCOPE=${g.chain_scope}` : ""}`;
     let first = "";
     if (asLead && a.dry !== true) {
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}-back.md`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, [`Mission Control reopened you as the ${label}. Your standing instructions may have changed: re-read ${g.role === "vp" ? VP_MD : DIRECTOR_MD}. Here's the chain now:`, "", chainPicture(g.role as "director" | "vp", g.chain_scope!), "", "Say in one line that you're back and the one thing that changed most, then wait for him."].join("\n"));
+      fs.writeFileSync(file, [`Mission Control reopened you as the ${label}. Your standing instructions may have changed: re-read ${leadMd(g.role as Lead)}. Here's the chain now:`, "", chainPicture(g.role as Lead, g.chain_scope!), "", "Say in one line that you're back and the one thing that changed most, then wait for him."].join("\n"));
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
     if (asManager && a.dry !== true) {
@@ -1162,7 +1677,7 @@ const cmds: Record<string, (a: Args) => void> = {
       fs.writeFileSync(file, managerReturn(jkey!, since));
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
-    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo "Mission Control · reopening ${asManager ? "the manager" : `your conversation on ${label}`}…"; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
+    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo "Mission Control · reopening ${asManager ? "the task lead" : `your conversation on ${label}`}…"; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, command: script });
     const front = asManager || asLead ? frontApp() : null;
     const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
@@ -1181,9 +1696,17 @@ const cmds: Record<string, (a: Args) => void> = {
     if (launched) {
       const sid = currentSessionId();
       if (!sid) { out({ ok: true, bound: null, reason: "no Claude session id yet" }); return; }
+      // A loop seat's window: the seat remembers this conversation, so the next wake resumes it
+      // (newest segment with its seat_id, written here so wake needn't search).
+      const seatId = process.env.OPS_SEAT;
+      if (seatId && process.env.OPS_LAUNCH_JIRA) {
+        const c = readCrew(process.env.OPS_LAUNCH_JIRA.toUpperCase());
+        const seat = c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId);
+        if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
+      }
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
-        openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined,
-          role: !process.env.OPS_WORKER && ["manager", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as "manager" | "director" | "vp" : undefined,
+        openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
+          role: !process.env.OPS_WORKER && ["manager", "pm", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as Segment["role"] : undefined,
           chain_scope: process.env.OPS_CHAIN_SCOPE || undefined });
       }
       brief(getTicket(launched.id)!, "started from Mission Control", "exact");
@@ -1210,6 +1733,13 @@ const cmds: Record<string, (a: Args) => void> = {
     brief(getTicket(guess.ticket.id)!, guess.why, guess.confidence);
   },
   // ops whoami — what would bind in this directory, and why. Read-only.
+  // ops unsent [--json] — every window whose input box holds text that never went, read now.
+  unsent(a) {
+    const list = openUnsent(refreshUnsent(windowScreens()));
+    if (a.json === true) return out({ ok: true, unsent: list });
+    if (!list.length) return console.log("Nothing sitting unsent in any window.");
+    for (const u of list) console.log(`${u.surface.padEnd(13)} ${u.title.slice(0, 40).padEnd(40)}  since ${u.since.slice(11, 16)}  "${u.text.slice(0, 100)}"`);
+  },
   whoami(a) {
     const cwd = str(a.cwd) ?? process.cwd();
     const g = inferTicket(cwd);
@@ -1422,10 +1952,28 @@ const cmds: Record<string, (a: Args) => void> = {
       const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
       if (code !== 200) die(`Jira didn't move ${sub} (${code}): ${body.slice(0, 200)}`);
       const was = is.fields.status.name;
-      const c = readCrew(parent); log(c, `The manager moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
+      const c = readCrew(parent); log(c, `The task lead moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
       return out({ ok: true, moved: sub, from: was, to, parent });
     }
-    die("usage: ops jira whoami | ops jira move <SUB-TASK> <todo|inprogress|done> --because \"…\"");
+    // ops jira order <FIRST> <THEN> --because "<Lannon's words>"
+    // "then" waits on "first": a Jira Blocks link between two tickets of one project. A project
+    // manager orders its own epic's tickets only, and only on Lannon's word (its plan, approved).
+    if (a._[0] === "order") {
+      const first = (a._[1] ?? die('usage: ops jira order <FIRST-KEY> <THEN-KEY> --because "<Lannon\'s words>"')).toUpperCase();
+      const then = (a._[2] ?? die("which ticket waits on it?")).toUpperCase();
+      const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
+      const e1 = epicOf(first), e2 = epicOf(then);
+      if (!e1 || e1 !== e2) die(`${first} and ${then} aren't in the same project${e1 || e2 ? ` (${first} is in ${e1 ?? "none"}, ${then} in ${e2 ?? "none"})` : ""}`);
+      if (currentSessionRole() === "pm" && process.env.OPS_CHAIN_SCOPE !== e1) die(`${first} and ${then} are in ${e1}, not your project ${process.env.OPS_CHAIN_SCOPE}`);
+      const dept = epicDept(e1!);
+      const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "POST", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ first, then }), `${BOARD_URL}/api/pm/${dept}/order`], { encoding: "utf8" });
+      const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
+      if (code !== 200) die(`Jira didn't link them (${code}): ${body.slice(0, 200)}`);
+      const r = JSON.parse(body) as { linked: boolean };
+      logEvent({ ts: now(), type: "session.message", data: { order: { first, then }, by: currentSessionRole() ?? "lannon", because } });
+      return out({ ok: true, linked: r.linked, order: `${then} waits on ${first}`, project: e1, note: r.linked ? "linked in Jira; the map shows the new order within a minute" : "already linked" });
+    }
+    die("usage: ops jira whoami | ops jira move <SUB-TASK> <todo|inprogress|done> --because \"…\" | ops jira order <FIRST> <THEN> --because \"…\"");
   },
   doctor() {
     // everything a fresh machine needs, checked in one place

@@ -6,11 +6,11 @@
 // right, nothing that needs a wide screen.
 import { useEffect, useMemo, useRef } from "react";
 import type { DeptGantt, GanttRow } from "@v2/lib/flow";
+import { deptColor, deptName } from "@v2/lib/depts";
+import { colorsFor, initials, personColor } from "@v2/lib/people";
 
 const DAY = 86_400_000;
 const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
-const DEPT_NAME: Record<string, string> = { legal: "Legal", "people-ops": "People Ops", entapps: "EntApps" };
-const DEPT_COLOR: Record<string, string> = { legal: "#b400ff", "people-ops": "#00a86b", entapps: "#dee858" };
 const fmt = (d: string) => new Date(dayMs(d)).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const short = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -25,16 +25,20 @@ export function timing(r: GanttRow, today: string): string {
   return `Due ${fmt(r.end)} · ${d} days`;
 }
 
+// focusKey is a ticket key, or a project seat id (proj:…): a project lights up every row in it.
 export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: DeptGantt[]; dept: string; focusKey: string | null; onDept: (d: string) => void; onPick: (seat: string) => void }) {
   const g = gantts.find((x) => x.dept === dept) ?? gantts[0];
+  // The same colours as the map's cards: everyone's, across every department, most tickets first.
+  const colors = useMemo(() => colorsFor(gantts.flatMap((x) => x.rows.filter((r) => !r.done).map((r) => r.owner))), [gantts]);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (!list.current) return;
     // A department with no picked ticket starts at the top; a picked ticket is centred.
-    if (!focusKey || !list.current.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) { list.current.scrollTo({ top: 0 }); return; }
+    const sel = focusKey?.startsWith("proj:") ? `[data-project="${CSS.escape(focusKey)}"]` : focusKey ? `[data-key="${CSS.escape(focusKey)}"]` : null;
+    if (!sel || !list.current.querySelector(sel)) { list.current.scrollTo({ top: 0 }); return; }
     // Scroll the list itself (scrollIntoView would also nudge the page and the map's
     // sidebar, hiding the first rows under the header).
-    const el = list.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`);
+    const el = list.current.querySelector<HTMLElement>(sel);
     if (el) list.current.scrollTo({ top: Math.max(0, el.offsetTop - list.current.clientHeight / 2 + el.offsetHeight / 2), behavior: "smooth" });
   }, [focusKey, dept]);
   // The timeline: weeks across the window; today as a line. The bars share one scale, so
@@ -57,10 +61,10 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
   const late = open.filter((r) => r.lateDays > 0).length;
   const week = open.filter((r) => r.end && dayMs(r.end) >= dayMs(g.today) && dayMs(r.end) < dayMs(g.today) + 7 * DAY).length;
   return (
-    <div className="gt" style={{ "--c": DEPT_COLOR[g.dept] ?? "var(--ink)" } as React.CSSProperties}>
+    <div className="gt" style={{ "--c": deptColor(g.dept) ?? "var(--ink)" } as React.CSSProperties}>
       <div className="gt-h">
         <div className="gt-depts" role="tablist" aria-label="Department">
-          {gantts.map((x) => <button key={x.dept} type="button" role="tab" aria-selected={x.dept === g.dept} className={x.dept === g.dept ? "on" : ""} style={{ "--c": DEPT_COLOR[x.dept] } as React.CSSProperties} onClick={() => onDept(x.dept)}><i />{DEPT_NAME[x.dept] ?? x.dept}</button>)}
+          {gantts.map((x) => <button key={x.dept} type="button" role="tab" aria-selected={x.dept === g.dept} className={x.dept === g.dept ? "on" : ""} style={{ "--c": deptColor(x.dept) } as React.CSSProperties} onClick={() => onDept(x.dept)}><i />{deptName(x.dept)}</button>)}
         </div>
         <p className="gt-sum"><b>{open.length} open</b>{late ? <> · <b className="gt-late">{late} late</b></> : null}{week ? ` · ${week} due this week` : ""}{done.length ? ` · ${done.length} done lately` : ""}</p>
       </div>
@@ -73,14 +77,14 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
       </div>
       <ol className="gt-rows" ref={list}>
         {g.rows.map((r, i) => {
-          const me = r.key === focusKey;
+          const me = r.key === focusKey || r.project === focusKey;
           const sep = i === open.length && done.length > 0;
           return (
-            <li key={r.key} data-key={r.key} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
+            <li key={r.key} data-key={r.key} data-project={r.project} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
               {sep && <div className="gt-sep">Finished in the last two weeks</div>}
               <div className="gt-name">
-                <b>{r.title}</b>
-                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : ""}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
+                <b>{r.owner ? <i className="fm-who s" style={{ "--who": personColor(r.owner, colors) } as React.CSSProperties} title={`${r.owner}'s ticket`}>{initials(r.owner)}</i> : <i className="fm-who s none" title="No one owns this ticket in Jira yet">?</i>}{r.title}</b>
+                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
                 <em>{timing(r, g.today)}</em>
               </div>
               <div className="gt-track">

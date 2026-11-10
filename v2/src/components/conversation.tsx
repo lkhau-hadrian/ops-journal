@@ -2,15 +2,19 @@
 // One terminal session as a conversation: bubbles, newest at the bottom, the way V1's
 // desk shows them. Long replies fold to their one-line summary until opened. While the
 // session is live it re-reads every few seconds, so new turns appear as they happen.
+// It wears its department's colour (your bubbles, its name, Send), so whose chat you're in
+// is never in doubt; the VP and anything outside a department stay neutral.
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 
-type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; summary: string | null; tools: string[] };
+type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; summary: string | null; tools: string[]; images?: string[] };
 type Session = { ticket: { id: string; title: string }; live: boolean; started: string; ended: string | null; cwd: string | null; branch: string | null; noTranscript: boolean; turns: Turn[]; journal: { ts: string; headline: string; body: string }[]; window: boolean; role: string | null };
 
 const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const LONG = 420; // characters before a reply folds
+// A journal headline's **bold** as bold, not as asterisks.
+const strong = (t: string) => t.split(/\*\*(.+?)\*\*/g).map((x, i) => (i % 2 ? <b key={i}>{x}</b> : x));
 
 // The numbered options at the end of a reply ("1. Tell the main session…"): the last run of
 // numbered lines, 2-5 of them, each short. Markdown links inside keep their text.
@@ -25,7 +29,7 @@ function optionsOf(text: string): { n: string; label: string }[] {
   return run.length >= 2 && run.length <= 5 && run.every((o, i) => o.n === String(i + 1) && o.label.length <= 90) ? run : [];
 }
 
-/** The manager's numbered choices as buttons; pressing one answers with its number and words. */
+/** The task lead's numbered choices as buttons; pressing one answers with its number and words. */
 function Options({ text, busy, pick }: { text: string; busy: boolean; pick: (n: string) => void }) {
   const opts = optionsOf(text);
   if (!opts.length) return null;
@@ -57,10 +61,13 @@ function linkKeys(text: string, keys: Map<string, string>): string {
 // keys/onKey: the ticket's sub-tasks, so a key in a reply (ENTAPPS-144) becomes a link that
 // lights up its bar on the map, with its name on hover.
 // onReport: open a delivery report over the map when a reply links one.
-export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void }) {
+export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null }) {
   const [s, setS] = useState<Session | null>(null);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // The header stays one line high so the conversation keeps the panel: the station (often a
+  // whole report) and "what this session did" open on a click.
+  const [more, setMore] = useState(false);
   const [resume, setResume] = useState<{ busy: boolean; msg: string } | null>(null);
   const [watchUntil, setWatchUntil] = useState(0); // after Continue: re-read even though it's not live yet
   const reopen = async () => {
@@ -77,12 +84,26 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
   // reply shows up here on the next re-read.
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<{ busy: boolean; msg: string } | null>(null);
+  // Screenshots to go with the next message: dropped on the chat, pasted into the box, or picked.
+  const [shots, setShots] = useState<{ file: File; url: string }[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const addShots = (files: Iterable<File>) => {
+    const imgs = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (imgs.length) setShots((cur) => [...cur, ...imgs.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, 8));
+    return imgs.length;
+  };
+  const dropShot = (i: number) => setShots((cur) => { URL.revokeObjectURL(cur[i]?.url ?? ""); return cur.filter((_, j) => j !== i); });
+  useEffect(() => () => shots.forEach((x) => URL.revokeObjectURL(x.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const picker = useRef<HTMLInputElement>(null);
   const call = (body: unknown) => fetch(`/api/session/${ticketId}/${segmentId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({ ok: r.ok, b: await r.json().catch(() => ({})) }));
   const send = async (pick?: string) => {
-    const text = (pick ?? draft).trim(); if (!text) return;
-    setSent({ busy: true, msg: "Sending…" });
-    const { ok, b } = await call({ text }).catch((e) => ({ ok: false, b: { error: String(e) } }));
-    if (ok) { if (!pick) setDraft(""); setSent({ busy: false, msg: pick ? "Sent · the reply appears here in a few seconds" : "Sent · the reply appears here in a few seconds" }); stick.current = true; }
+    const text = (pick ?? draft).trim();
+    const withShots = !pick && shots.length > 0;
+    if (!text && !withShots) return;
+    setSent({ busy: true, msg: withShots ? `Sending with ${shots.length} screenshot${shots.length === 1 ? "" : "s"}…` : "Sending…" });
+    const up = () => { const f = new FormData(); f.set("text", text); for (const x of shots) f.append("image", x.file, x.file.name || "screenshot.png"); return fetch(`/api/session/${ticketId}/${segmentId}`, { method: "POST", body: f }).then(async (r) => ({ ok: r.ok, b: await r.json().catch(() => ({})) })); };
+    const { ok, b } = await (withShots ? up() : call({ text })).catch((e) => ({ ok: false, b: { error: String(e) } }));
+    if (ok) { if (!pick) { setDraft(""); shots.forEach((x) => URL.revokeObjectURL(x.url)); setShots([]); } setSent({ busy: false, msg: "Sent · the reply appears here in a few seconds" }); stick.current = true; }
     else setSent({ busy: false, msg: `Not sent: ${b.error}` });
   };
   const pickOption = (n: string) => { void send(n); };
@@ -112,22 +133,28 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return (
-    <aside className="cvs" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+    <aside className={`cvs${dropping ? " dropping" : ""}`} style={color ? ({ "--cvs": color } as React.CSSProperties) : undefined} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}
+      onDragOver={(e) => { if (!(s?.live && s.window) || ![...e.dataTransfer.types].includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!dropping) setDropping(true); }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
+      onDrop={(e) => { if (!(s?.live && s.window)) return; e.preventDefault(); setDropping(false); if (!addShots(e.dataTransfer.files)) setSent({ busy: false, msg: "Only images go in: png, jpg, gif or webp" }); }}>
+      {dropping && <div className="cvs-drop" aria-hidden><span>Drop to add to your message</span></div>}
       <header className="cvs-h">
-        <div>
+        <div className="cvs-h-l">
           <div className="cvs-k">Terminal session · <span className="mono">{label}</span>{s?.live && <span className="cvs-live">live</span>}</div>
-          <h3>{station ?? s?.ticket.title ?? ""}</h3>
-          {s && <div className="cvs-m">{time(s.started)}{s.ended ? ` – ${time(s.ended)}` : ""} · {s.cwd?.split("/").pop() ?? "?"}{s.branch ? ` · ${s.branch}` : ""} · {s.turns.length} message{s.turns.length === 1 ? "" : "s"}</div>}
+          <h3 className={more ? "open" : ""} title={more ? undefined : station ?? s?.ticket.title ?? ""}>{station ?? s?.ticket.title ?? ""}</h3>
+          {more && s && <div className="cvs-m">{time(s.started)}{s.ended ? ` – ${time(s.ended)}` : ""} · {s.cwd?.split("/").pop() ?? "?"}{s.branch ? ` · ${s.branch}` : ""} · {s.turns.length} message{s.turns.length === 1 ? "" : "s"}</div>}
         </div>
         <div className="cvs-h-r">
           {s?.live && s.window && <button type="button" className="cvs-term" onClick={focus} title="Bring its terminal window to the front">↗ Go to its terminal</button>}
           <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
         </div>
       </header>
-      {s && s.journal.length > 0 && (
-        <div className="cvs-j">
-          <b>What this session did</b>
-          {s.journal.slice(-3).map((j) => <p key={j.ts}><span>{time(j.ts)}</span> {j.headline}</p>)}
+      {s && (
+        <div className={`cvs-j${more ? " open" : ""}`}>
+          {more
+            ? <><b>What this session did</b>{s.journal.slice(-3).map((j) => <p key={j.ts}><span>{time(j.ts)}</span> {strong(j.headline)}</p>)}</>
+            : s.journal.length > 0 && <p className="cvs-j-one"><span>{time(s.journal.at(-1)!.ts)}</span> {strong(s.journal.at(-1)!.headline)}</p>}
+          <button type="button" className="cvs-j-t" onClick={() => setMore((m) => !m)} aria-expanded={more}>{more ? "Less" : "More"}</button>
         </div>
       )}
       <div className="cvs-body" onScroll={onScroll}>
@@ -137,10 +164,10 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
         {s && !s.noTranscript && s.turns.length === 0 && <p className="cvs-empty">Nothing said yet.</p>}
         {s?.turns.map((t, i) => {
           // The brief the app sent to start the session isn't something you typed: show it as one line.
-          if (i === 0 && t.role === "user" && t.text.startsWith("You're the manager for Jira ticket")) {
+          if (i === 0 && t.role === "user" && /^You're the (manager|task lead) for Jira ticket/.test(t.text)) {
             return (
               <details key={`${i}-${t.id}`} className="cvs-brief">
-                <summary>◆ Opened as the ticket&apos;s manager, holding the whole ticket · <span>show what it was given</span></summary>
+                <summary>◆ Opened as the ticket&apos;s task lead, holding the whole ticket · <span>show what it was given</span></summary>
                 <div className="cvs-b-t">{t.text}</div>
               </details>
             );
@@ -154,15 +181,16 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
               </details>
             );
           }
-          // The manager talks to you: show its replies whole. A worker's long logs still fold.
+          // The task lead talks to you: show its replies whole. A worker's long logs still fold.
           const long = t.role === "assistant" && t.text.length > LONG && s.role !== "manager";
           const shown = long && !open.has(t.id) ? t.summary ?? `${t.text.slice(0, LONG).trimEnd()}…` : t.text;
           return (
             <div key={`${i}-${t.id}`} className={`cvs-b ${t.role}`}>
               <div className="cvs-b-who">{t.role === "user" ? "You" : "Claude"} · {time(t.ts)}{t.tools.length > 0 && <span className="cvs-tools"> · {t.tools.length} tool{t.tools.length === 1 ? "" : "s"}</span>}</div>
               {/* Claude writes markdown; render it. What you typed stays as you typed it. */}
-              {t.role === "assistant" ? <div onClick={keyClick}><Markdown text={tidyLinks(keys?.size ? linkKeys(shown, keys) : shown)} className="cvs-md" /></div> : <div className="cvs-b-t">{shown}</div>}
-              {/* The manager's numbered choices, as buttons, on its latest reply while it's live. */}
+              {t.role === "assistant" ? <div onClick={keyClick}><Markdown text={tidyLinks(keys?.size ? linkKeys(shown, keys) : shown)} className="cvs-md" /></div> : <div className="cvs-b-t">{(t.images?.length ? shown.replace(/\[Image #\d+\]\s*/g, "") : shown).replace(/^\/\S+\/\.ops\/artifacts\/\d+\/drop-\S+$/gm, "").trim()}</div>}
+              {t.images && t.images.length > 0 && <div className="cvs-imgs">{t.images.map((f) => <a key={f} href={`/api/files/${ticketId}/${encodeURIComponent(f)}`} target="_blank" rel="noreferrer"><img src={`/api/files/${ticketId}/${encodeURIComponent(f)}`} alt="Screenshot" loading="lazy" /></a>)}</div>}
+              {/* The task lead's numbered choices, as buttons, on its latest reply while it's live. */}
               {t.role === "assistant" && s.role === "manager" && s.live && s.window && i === s.turns.length - 1 && <Options text={t.text} busy={!!sent?.busy} pick={pickOption} />}
               {long && <button type="button" className="cvs-more" onClick={() => toggle(t.id)}>{open.has(t.id) ? "Show less" : t.summary ? "Read the full reply" : "Show all"}</button>}
             </div>
@@ -173,11 +201,21 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
       <footer className="cvs-f">
         {s?.live && s.window && (
           <div className="cvs-send">
-            <textarea value={draft} rows={2} placeholder={`Message ${s.role === "manager" ? "the manager" : label}… (Enter to send, Shift+Enter for a new line)`}
+            {shots.length > 0 && (
+              <div className="cvs-shots">{shots.map((x, i) => (
+                <figure key={x.url}><img src={x.url} alt={x.file.name || "Screenshot"} /><button type="button" onClick={() => dropShot(i)} aria-label="Remove this screenshot">×</button></figure>
+              ))}</div>
+            )}
+            <textarea value={draft} rows={2} placeholder={`Message ${s.role === "manager" ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line, drop or paste screenshots)`}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={(e) => { const files = [...e.clipboardData.items].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter((f): f is File => !!f); if (files.length && addShots(files)) e.preventDefault(); }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
             <div className="cvs-send-r">
-              <button type="button" className="cvs-continue" disabled={sent?.busy || !draft.trim()} onClick={() => void send()}>Send</button>
+              <button type="button" className="cvs-continue" disabled={sent?.busy || (!draft.trim() && !shots.length)} onClick={() => void send()}>Send</button>
+              <button type="button" className="cvs-attach" onClick={() => picker.current?.click()} title="Add screenshots (or drop them on the chat, or paste)" aria-label="Add screenshots">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm1 12h14l-4.5-6-3.5 4.5-2.5-3L5 17Zm4-7.5A1.5 1.5 0 1 0 9 6.5a1.5 1.5 0 0 0 0 3Z" fill="currentColor" /></svg>
+              </button>
+              <input ref={picker} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => { if (e.target.files) addShots(e.target.files); e.target.value = ""; }} />
               <span>{sent?.msg ?? "Goes into its terminal as if you typed it there. If it asks permission for a command, answer in its terminal."}</span>
             </div>
           </div>

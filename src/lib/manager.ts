@@ -11,6 +11,7 @@
 // and asks headless Claude where it belongs. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, listTickets } from "./store.ts";
 import { transcriptTurns } from "./harvest.ts";
 import { askClaude, extractJson } from "./claude.ts";
@@ -29,7 +30,7 @@ export function readManager(key: string): ManagerState {
 export function saveManager(m: ManagerState) {
   fs.mkdirSync(DIR, { recursive: true });
   m.updated = new Date().toISOString();
-  fs.writeFileSync(file(m.key), JSON.stringify(m, null, 2) + "\n");
+  writeJson(file(m.key), m);
 }
 
 /** Row for a sub-task from its title alone; the agent can override it. */

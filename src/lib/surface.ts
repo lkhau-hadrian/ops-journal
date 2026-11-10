@@ -139,20 +139,165 @@ export function focusWezPane(surface: string): "focused" | "closed" | "no-wezter
   return "focused";
 }
 
-// Type a message into a WezTerm pane and press Enter, as if you'd typed it there. Claude
-// Code takes typing while it works and queues it, so this is safe mid-reply. The text goes
-// in as one bracketed paste: sent as keystrokes, a long message lost its start and arrived
-// as only its last ~600 characters (ENTAPPS-264's brief, 2026-10-22). Newlines become
-// spaces so the message reads as one line, and Enter is a separate keystroke.
-export function typeIntoWezPane(surface: string, text: string): "sent" | "closed" | "no-wezterm" {
+/** The keystroke that submits a Claude window's input box: Enter, a carriage return. Probed on
+ *  28 Oct in the VP's and the ENTAPPS-221 task lead's windows with a message sitting in each:
+ *  "\n" left it there (it only adds a line), "\r" sent it at once (both transcripts show it
+ *  arriving that second). */
+export const SUBMIT = "\r";
+/** Tried once when Enter leaves the message in the box: a build that submits on "\n" sends it,
+ *  one that doesn't adds a line to our own text. */
+export const SUBMIT_ALT = "\n";
+
+/** Claude's own hint in an empty box while a message waits its turn: not typed text. */
+export const QUEUED_HINT = /^Press up to edit queued messages$/i;
+
+/** Whether a message is waiting in this window's queue (its box shows Claude's queued hint). */
+export function hasQueued(screen: string | null): boolean {
+  const l = rawPromptLine(screen);
+  return !!l && QUEUED_HINT.test(l);
+}
+
+export function promptLine(screen: string | null): string | null {
+  const l = rawPromptLine(screen);
+  return l !== null && QUEUED_HINT.test(l) ? "" : l;
+}
+
+function rawPromptLine(screen: string | null): string | null {
+  if (!screen) return null;
+  const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
+  const rule = (l: string) => /^\s*─{3,}/.test(l);
+  let bottom = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (rule(lines[i])) { bottom = i; break; }
+  let top = -1;
+  for (let i = bottom - 1; i >= 0; i--) if (rule(lines[i])) { top = i; break; }
+  if (top < 0) return null;
+  const box = lines.slice(top + 1, bottom);
+  // Claude draws the box at the window's width, so a trailing │ on its lines is a stale border
+  // left by a resize or a dialog's redraw (pane 185, 29 Oct), not text: drop it.
+  const clean = (l: string) => l.replace(/\s*│\s*$/, "").trim();
+  const m = box[0]?.match(/^\s*❯\s?(.*)$/);
+  if (!m) return null;
+  return [m[1], ...box.slice(1)].map(clean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+/** Whether a message is still sitting in the input box: the box holds its start (wrapping can
+ *  break a line anywhere, so whitespace is ignored), or Claude's placeholder for a long paste. */
+export function stillTyped(line: string | null, text: string): boolean {
+  const strip = (x: string) => x.replace(/\s+/g, "");
+  // A pasted image path becomes Claude's "[Image #1]" chip in the box, so the box and the
+  // message are compared with images on both sides taken out.
+  const box = strip((line ?? "").replace(/\[Image #\d+\]/g, "")), msg = strip(text.replace(/(^|\s)\/\S+\.(png|jpe?g|gif|webp)(?=\s|$)/gi, " "));
+  if (!box && /\[Image #\d+\]/.test(line ?? "")) return true; // only the image chip: the paste landed
+  if (!box || !msg) return false;
+  if (/^\[Pastedtext/i.test(box)) return true;
+  return box.length >= Math.min(8, msg.length) && (msg.startsWith(box) || box.startsWith(msg));
+}
+
+/** What typing into a pane does, injected so the submit-and-check logic is testable. */
+export type PaneIO = { paste: (text: string) => void; key: (k: string) => void; screen: () => string | null; wait: (ms: number) => void };
+
+/**
+ * Paste a message into a window, submit it, and check it went. Only into an empty input box
+ * (the design's gate, pipeline §5): a box already holding text, or no box at all (a dialog
+ * over it), is "undelivered" with nothing typed, so a message is never merged with someone's
+ * draft and Enter never lands on their words. The paste must show in the box before Enter: a
+ * busy window reads a paste and an Enter sent right behind it in one go and takes the Enter as
+ * part of the paste (a new line in the box), which is how a message is left sitting there. Then
+ * Enter, and the box read back: empty is "sent"; Claude's queued hint is "queued" (mid-turn, it
+ * takes it after this turn); our text still there is one try of SUBMIT_ALT; still there after
+ * that, or the paste never showing, is "undelivered".
+ */
+export function typeAndSubmit(io: PaneIO, text: string): "sent" | "queued" | "undelivered" {
+  const one = text.replace(/\s*\n\s*/g, " ");
+  if (promptLine(io.screen()) !== "") return "undelivered";
+  io.paste(one);
+  let landed = false;
+  for (let i = 0; i < 10 && !landed; i++) { io.wait(250); landed = stillTyped(promptLine(io.screen()), one); }
+  if (!landed) return "undelivered"; // nothing in the box to send: never press Enter on an empty box and call it sent
+  for (const key of [SUBMIT, SUBMIT_ALT]) {
+    io.key(key);
+    io.wait(500);
+    const screen = io.screen(), line = promptLine(screen);
+    if (line === "") return hasQueued(screen) ? "queued" : "sent";
+    if (!stillTyped(line, one)) return "undelivered";
+  }
+  return "undelivered";
+}
+
+// Type a message into a WezTerm pane and submit it, as if you'd typed it there, then read the
+// input box back to be sure it went (typeAndSubmit). Claude Code takes typing while it works
+// and queues it, so this is safe mid-reply. The text goes in as one bracketed paste: sent as
+// keystrokes, a long message lost its start and arrived as only its last ~600 characters
+// (ENTAPPS-264's brief, 2026-10-22). Newlines become spaces so it reads as one line.
+export function typeIntoWezPane(surface: string, text: string): "sent" | "queued" | "undelivered" | "closed" | "no-wezterm" {
   const panes = wezPanes();
   if (!panes) return "no-wezterm";
   const p = panes.find((x) => x.surface === surface);
   if (!p) return "closed";
-  execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane)], { input: text.replace(/\s*\n\s*/g, " "), timeout: 4000, stdio: ["pipe", "ignore", "ignore"] });
-  sleep(400);
-  execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", "\r"], { timeout: 4000, stdio: "ignore" });
-  return "sent";
+  const pane = String(p.pane);
+  return typeAndSubmit({
+    paste: (t) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane], { input: t, timeout: 4000, stdio: ["pipe", "ignore", "ignore"] }),
+    key: (k) => execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", k], { timeout: 4000, stdio: "ignore" }),
+    screen: () => readPane(pane, 30),
+    wait: sleep,
+  }, text);
+}
+
+// The last lines on a WezTerm pane's screen, for telling a Claude that is waiting at a
+// startup prompt (the workspace trust question, a login) from one that is working.
+export function paneScreen(surface: string, lines = 40): string | null {
+  const panes = wezPanes();
+  if (!panes) return null;
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return null;
+  return readPane(String(p.pane), lines);
+}
+
+/** A pane's screen as plain text, read with its colours so Claude's faint prompt suggestion
+ *  can be dropped (withoutSuggestion). Every screen read goes through here. */
+function readPane(pane: string, lines: number): string | null {
+  try { return withoutSuggestion(execFileSync(WEZ, ["cli", "--no-auto-start", "get-text", "--pane-id", pane, "--start-line", String(-lines), "--escapes"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] })); }
+  catch { return null; }
+}
+
+/**
+ * A screen read with --escapes, as the plain text get-text gives without it, minus Claude's
+ * prompt suggestion. In an empty input box Claude shows a guess at your next message ("yes go
+ * ahead and build it", "close it") in faint text (SGR 2). As plain text it is indistinguishable
+ * from a typed, unsent message, so every window showing one read as holding text: ops tell
+ * refused to type there and the inbox listed it as unsent, 58 times on 29 Oct alone. Faint runs
+ * are dropped, so a box holding only a suggestion reads as empty; typed text is never faint.
+ * Typing replaces the suggestion, so pasting into that box sends only our message.
+ */
+export function withoutSuggestion(raw: string): string {
+  let out = "", faint = false;
+  // CSI sequences (colours, erase-line), charset designations (ESC ( B), and OSC (titles, links).
+  const re = /\x1b\[([0-9;:?]*)([A-Za-z])|\x1b[()][0-9A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+  let last = 0, m: RegExpExecArray | null;
+  // Faint runs on past the line end until the next reset, so line breaks are always kept.
+  const text = (s: string) => { out += faint ? s.replace(/[^\n]/g, "") : s; };
+  while ((m = re.exec(raw))) {
+    text(raw.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[2] !== "m") continue;
+    const ps = (m[1] ?? "").split(";").map((x) => x.split(":")[0]);
+    for (let i = 0; i < ps.length; i++) {
+      const n = Number(ps[i] || "0");
+      if (n === 0 || n === 22) faint = false; else if (n === 2) faint = true;
+      else if (n === 38 || n === 48 || n === 58) { if (ps[i + 1] === "5") i += 2; else if (ps[i + 1] === "2") i += 4; }
+    }
+  }
+  text(raw.slice(last));
+  return out.replace(/\r/g, "");
+}
+
+/** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. */
+export function promptOn(screen: string | null): { prompt: string; answer: string } | null {
+  if (!screen) return null;
+  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\r" }; // Down to "Yes", Enter
+  if (/Please run \/login|Select login method|Sign in to Claude/i.test(screen) && !/❯\s*$/m.test(screen.trimEnd())) return { prompt: "Needs a login", answer: "" };
+  if (/Do you want to proceed\?[\s\S]*❯\s*1\. Yes/.test(screen)) return { prompt: "Waiting for a permission answer", answer: "" };
+  return null;
 }
 
 // Press Escape in a WezTerm pane: Claude Code stops what it's doing and waits, keeping the

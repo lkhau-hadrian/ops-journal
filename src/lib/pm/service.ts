@@ -4,9 +4,11 @@
 // create.go, comments.go and children.go (Hadrian-MTV/litt @ 19d4b1c). Jira is
 // the only store; nothing here is persisted. Server only.
 import { Client, JiraError, Unauthorized, customString, trackerJira, type Attachment, type Comment as JiraComment, type Issue, type RequestTypeFor, type User } from "./jira.ts";
-import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, dayOf, displayName, fromIssue, isTheme, jiraPriority, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
-import { SOURCES, type SourceId } from "./sources.ts";
-import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Person, PlanResult, Task } from "./types.ts";
+import { DEFAULT_FIELD_IDS, DEFAULT_PROJECT_RULES, LEGAL_THEMES, THEME_LABEL_PREFIX, categoryOf, cleanTitle, dayOf, displayName, fromIssue, isTheme, jiraPriority, milestoneDate, parseDay, themeCount, themeOf, withPlanLine, ymd, type FieldIDs, type ProjectRule, type ThemeSet } from "./task.ts";
+import { sourceOf, type SourceId } from "./sources.ts";
+import { DEPARTMENTS, deptIdOf, deptOf, foundDept, tagOf, type Department } from "../departments.ts";
+import { viewerOf } from "./reads.ts";
+import type { Board, Child, Comment, CreateRequest, CreateResult, Detail, FileRec, Milestone, Person, PlanResult, ProjectRequest, Task, Speaker, Reaction } from "./types.ts";
 
 /**
  * Legal's slice of the Feature Req - Entapps board (rapidView 179): the
@@ -41,6 +43,16 @@ export const ENTAPPS_JQL = `project = ENTAPPS AND issuetype not in subTaskIssueT
   `AND summary !~ "Legal" AND summary !~ "LITT" AND summary !~ "People Ops" AND summary !~ "Nexus" AND summary !~ "Recruiting" ` +
   `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
 
+/**
+ * Every department's tickets, in one search: the whole Feature Request board, and anything
+ * tagged [EntApps] or labelled for its platform (ENTAPPS-215 came in without the board
+ * label). Each department's page is a slice of it (deptIdOf: title tag, else a department
+ * label), so a ticket with a tag no department knows still lands: as a department of its own.
+ */
+export const BOARD_JQL = `project = ENTAPPS AND issuetype not in subTaskIssueTypes() ` +
+  `AND (labels = "feature-req-entapps" OR summary ~ "EntApps" OR labels in ("employee-directory", "mcp", "entapps-platform")) ` +
+  `AND (statusCategory != Done OR updated >= -90d) ORDER BY Rank ASC`;
+
 export const ENTAPPS_THEMES: ThemeSet = {
   themes: [{ id: "", name: "EntApps", summary: "Enterprise Apps' own platform: the directory, MCP tools and shared infrastructure." }],
   generalId: "", labelled: false,
@@ -60,6 +72,8 @@ const DEFAULT_REQUEST_TYPE: RequestTypeFor = { serviceDesk: "18", requestType: "
 export const BOARD_LABEL = "feature-req-entapps";
 /** Marks a sub-task as one of Legal's requirements rather than a build step. */
 const REQUIREMENT_LABEL = "requirement";
+/** ENTAPPS's Epic issue type: a project. */
+const EPIC_TYPE_ID = "10000";
 /** ENTAPPS's Sub-task issue type. */
 const SUBTASK_TYPE_ID = "10003";
 
@@ -89,9 +103,13 @@ const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(par
 
 export class Service {
   jql = DEFAULT_JQL;
+  /** The department this board is (by tag or label), or null: every ticket the JQL finds. */
+  dept: string | null = null;
   themes: ThemeSet = LEGAL_THEMES;
   /** Prefixed to a new ticket's title (e.g. "[People Ops] - "), so the board colours it and the JQL finds it. */
   titleTag = "";
+  /** Prefixed to a new project's summary, so the board's search (which matches "Legal") finds the epic. */
+  epicTag = "[Legal] ";
   ids: FieldIDs = DEFAULT_FIELD_IDS;
   rules: ProjectRule[] = DEFAULT_PROJECT_RULES;
   requestType = DEFAULT_REQUEST_TYPE;
@@ -109,14 +127,24 @@ export class Service {
 
   fields(): string[] {
     return ["summary", "issuetype", "status", "priority", "assignee", "reporter", "components", "labels", "created", "updated",
-      "resolutiondate", "duedate", "description", "subtasks", this.ids.targetStart, this.ids.targetEnd, this.ids.rank];
+      "resolutiondate", "duedate", "description", "subtasks", "issuelinks", "comment", this.ids.targetStart, this.ids.targetEnd, this.ids.rank, this.ids.epicLink];
   }
 
   private task(is: Issue, key = is.key): Task {
     return fromIssue(is, this.jira.browseURL(key), this.ids, this.rules, this.now(), this.themes);
   }
 
-  invalidate() { this.last = null; }
+  invalidate() { this.last = null; boardSearch = null; }
+
+  /** Whether a ticket is this department's: its title tag or department label says so. Legal
+   *  also keeps its own markers (its components, its theme labels, pm:tracked) on a ticket
+   *  that names no department, the way its board always has. */
+  mine(is: Issue): boolean {
+    const d = deptIdOf(is.fields.summary, is.fields.labels);
+    if (d) return d === this.dept;
+    if (this.dept !== "legal") return false;
+    return is.fields.components.some((c) => ["Internal Legal Ops", "Terms and Conditions"].includes(c.name)) || is.fields.labels.some((l) => l === "pm:tracked" || l.startsWith(THEME_LABEL_PREFIX));
+  }
 
   /**
    * The cached board, refetched once the TTL has passed. On a Jira failure it
@@ -133,7 +161,7 @@ export class Service {
   private async load(now: number): Promise<Board> {
     let issues: Issue[];
     try {
-      issues = await this.jira.search(this.jql, this.fields());
+      issues = this.dept ? await sharedSearch(this.jira, this.jql, this.fields()) : await this.jira.search(this.jql, this.fields());
     } catch (err) {
       if (!this.last) throw err;
       return { ...this.last, stale: true, error: userError(err) };
@@ -142,6 +170,7 @@ export class Service {
     const projects = new Set<string>();
     for (const is of issues) {
       if (is.fields.issuetype.subtask) continue; // a row is a ticket; sub-tasks live in their parent's panel
+      if (this.dept && !this.mine(is)) continue; // another department's ticket
       const until = this.gone.get(is.key);
       if (until !== undefined) {
         if (now < until) continue; // deleted; search hasn't caught up yet
@@ -154,12 +183,58 @@ export class Service {
     const rank = new Map(this.themes.themes.map((th, i) => [th.id, i]));
     // Stable sort: theme order, then Jira's rank (the order people set by dragging), then start date.
     tasks.sort((a, c) => (rank.get(a.theme)! - rank.get(c.theme)!) || (a.rank && c.rank && a.rank !== c.rank ? (a.rank < c.rank ? -1 : 1) : a.start < c.start ? -1 : a.start > c.start ? 1 : 0));
+    // A board missing an off-board project would show its tickets under No project, and a
+    // drop there would clear their real Epic Link. So it's the stale copy or nothing.
+    // Milestones: every dated sub-task of a board ticket, one search; a failure leaves the rows bare.
+    try {
+      const ms = await this.milestonesOf(tasks);
+      for (const t of tasks) t.milestones = ms.get(t.key) ?? [];
+    } catch (err) { console.warn("[pm] milestones lookup failed", String(err)); }
+    for (const t of tasks) delete t.subtaskKeys;
+    let epics: Task[];
+    try { epics = await this.epicsOf(tasks); } catch (err) {
+      if (!this.last) throw err;
+      return { ...this.last, stale: true, error: userError(err) };
+    }
     const b: Board = {
-      tasks, themes: [...this.themes.themes], projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
+      tasks, themes: [...this.themes.themes], epics, projects: [...projects].sort(), fetchedAt: iso(now), stale: false,
       canPlan: await this.planFields(tasks), canCreate: true, people: peopleOf(issues),
     };
     this.last = b;
     return b;
+  }
+
+  /** Every epic the board's tickets link to, plus the ones on the board, in rank order
+   *  (unranked last). Failing to fetch the ones off the board throws, never a shorter list. */
+  /** Every dated sub-task of the given tickets, by parent key, in date order. Only the board's own
+   *  sub-tasks are asked for, so the token never reads anything off the board. */
+  private async milestonesOf(tasks: Task[]): Promise<Map<string, Milestone[]>> {
+    const out = new Map<string, Milestone[]>();
+    const keys = tasks.flatMap((t) => t.subtaskKeys ?? []);
+    if (!keys.length) return out;
+    const cf = this.ids.targetEnd.replace(/^customfield_/, "");
+    // Search stops after its page cap, so ask in batches of 200 keys that can't hit it.
+    const issues: Issue[] = [];
+    for (let i = 0; i < keys.length; i += 200) {
+      issues.push(...(await this.jira.search(`key in (${keys.slice(i, i + 200).join(", ")}) AND (duedate is not EMPTY OR cf[${cf}] is not EMPTY)`,
+        ["summary", "status", "assignee", "parent", "duedate", this.ids.targetEnd])));
+    }
+    for (const is of issues) {
+      const parent = is.fields.parent?.key, date = milestoneDate(is.fields, this.ids);
+      if (!parent || !date) continue;
+      const list = out.get(parent) ?? [];
+      list.push({ key: is.key, url: this.jira.browseURL(is.key), title: is.fields.summary, date, statusCategory: categoryOf(is.fields.status.statusCategory.key), owner: displayName(is.fields.assignee) });
+      out.set(parent, list);
+    }
+    for (const list of out.values()) list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return out;
+  }
+
+  private async epicsOf(tasks: Task[]): Promise<Task[]> {
+    const have = tasks.filter((t) => t.isEpic);
+    const missing = [...new Set(tasks.map((t) => t.epic).filter((k) => k && !have.some((e) => e.key === k)))];
+    const extra = missing.length ? (await this.jira.search(`key in (${missing.join(", ")})`, this.fields())).map((is) => this.task(is)) : [];
+    return [...have, ...extra].sort((a, c) => (!a.rank || !c.rank ? (a.rank ? -1 : c.rank ? 1 : 0) : a.rank < c.rank ? -1 : a.rank > c.rank ? 1 : 0));
   }
 
   /** Which planned dates the timeline may change. ENTAPPS tickets share one edit screen, so one open ticket answers for all. */
@@ -239,6 +314,25 @@ export class Service {
     try { return this.task(await this.jira.get(key, this.fields())); } catch { return null; }
   }
 
+  /**
+   * Puts a ticket in a project by setting its Epic Link, then ranks it next to the
+   * neighbour it was dropped beside. "" takes it out of every project. An epic can't go
+   * inside another, and only an epic the board knows can be picked.
+   */
+  async setEpic(key: string, req: { epic?: string; before?: string; after?: string }): Promise<Task | null> {
+    const epic = req.epic ?? "";
+    const b = await this.board();
+    const t = b.tasks.find((x) => x.key === key);
+    if (!t || t.isEpic || (epic && !b.epics.some((e) => e.key === epic)) || (req.before && req.after)) throw new Refused("move");
+    let anchor = (req.before ?? "") + (req.after ?? "");
+    if (anchor === key) anchor = "";
+    if (anchor && !(await this.onBoard(anchor))) throw new Refused("move");
+    if (t.epic !== epic) await this.jira.updateFields(key, { [this.ids.epicLink]: epic || null });
+    if (anchor) await this.jira.rank(key, anchor, !!req.before);
+    this.invalidate();
+    try { return this.task(await this.jira.get(key, this.fields())); } catch { return null; }
+  }
+
   // ── status, owner, dates ──────────────────────────────────────────────────
 
   /**
@@ -299,6 +393,28 @@ export class Service {
   }
 
   /** Who can own a ticket in ENTAPPS, for the owner picker. */
+  /**
+   * Put two tickets of one project in order: "then" waits on "first" (a Jira Blocks link). Both
+   * must be open tickets on this board in the same project (epic), and the link must not close
+   * a circle. Linking an already-linked pair does nothing. Returns what the board says now.
+   */
+  async order(first: string, then: string): Promise<{ linked: boolean; first: Task; then: Task }> {
+    const b = await this.board();
+    const a = b.tasks.find((t) => t.key === first), c = b.tasks.find((t) => t.key === then);
+    if (!a || !c) throw new Refused("update", `${!a ? first : then} isn't a ticket on this board`);
+    if (first === then) throw new Refused("update", "a ticket can't wait on itself");
+    if (!a.epic || a.epic !== c.epic) throw new Refused("update", `${first} and ${then} aren't in the same project`);
+    if (a.statusCategory === "done" || c.statusCategory === "done") throw new Refused("update", "a done ticket isn't ordered");
+    if ((c.blockedBy ?? []).includes(first)) return { linked: false, first: a, then: c };
+    // A circle: first already waits (directly or not) on then.
+    const waits = new Map(b.tasks.map((t) => [t.key, t.blockedBy ?? []]));
+    const seen = new Set<string>(), stack = [first];
+    while (stack.length) { const k = stack.pop()!; if (k === then) throw new Refused("update", `${first} already waits on ${then}; that link would go in a circle`); if (seen.has(k)) continue; seen.add(k); stack.push(...(waits.get(k) ?? [])); }
+    await this.jira.linkBlocks(first, then);
+    this.invalidate();
+    return { linked: true, first: a, then: c };
+  }
+
   async people(): Promise<Person[]> {
     const users = await this.jira.assignableUsers("ENTAPPS", ASSIGNABLE_ROLES);
     return users.filter((u) => u.name && !NOT_ASSIGNABLE.has(u.name)).map((u) => ({ name: u.name, display: u.displayName })).sort((a, b) => (a.display < b.display ? -1 : a.display > b.display ? 1 : 0));
@@ -321,6 +437,7 @@ export class Service {
     if (req.end && !isDate(req.end)) throw new Refused("create", "end must be YYYY-MM-DD");
     if (req.start && req.end && req.end < req.start) throw new Refused("create", "end is before start");
     if (req.start && !req.end) throw new Refused("create", "a start date needs an end date");
+    if (req.epic && !(await this.board()).epics.some((e) => e.key === req.epic)) throw new Refused("create", "unknown project");
 
     const tagged = this.titleTag && !title.toLowerCase().startsWith(this.titleTag.trim().split(" ")[0].toLowerCase()) ? this.titleTag + title : title;
     const key = await this.jira.createRequest(this.requestType, tagged, (req.description ?? "").trim(), reporter);
@@ -329,14 +446,8 @@ export class Service {
     const fields: Record<string, unknown> = { labels: this.themes.labelled ? [BOARD_LABEL, theme] : [BOARD_LABEL] };
     if (jiraPriority(req.priority)) fields.priority = { name: jiraPriority(req.priority) };
     if (req.owner) fields.assignee = { name: req.owner };
-    if (req.end) {
-      const editable = await this.jira.editableFields(key).catch(() => ({} as Record<string, boolean>));
-      if (req.start && editable[this.ids.targetStart]) fields[this.ids.targetStart] = req.start;
-      else if (req.start) partial.push("start date");
-      if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = req.end;
-      if (editable.duedate) fields.duedate = req.end;
-      if (!editable[this.ids.targetEnd] && !editable.duedate) partial.push("end date");
-    }
+    if (req.epic) fields[this.ids.epicLink] = req.epic;
+    partial.push(...(await this.datesInto(key, req.start, req.end, fields)));
     try { await this.jira.updateFields(key, fields); } catch {
       // Retry without the owner: an unknown username is the usual reason a whole edit is rejected.
       let failed = true;
@@ -345,7 +456,7 @@ export class Service {
         partial.push("owner");
         failed = !(await this.jira.updateFields(key, fields).then(() => true, () => false));
       }
-      if (failed) partial.push("label, theme, priority and dates");
+      if (failed) partial.push("label, theme, project, priority and dates");
     }
     // A Jira automation on new feature requests rewrites the labels a moment
     // after creation and drops the theme. Wait for it, then put the theme back.
@@ -361,6 +472,57 @@ export class Service {
     return res;
   }
 
+  /** Adds a new issue's planned span to fields, as far as its edit screen allows; returns the dates it couldn't place. */
+  private async datesInto(key: string, start: string, end: string, fields: Record<string, unknown>): Promise<string[]> {
+    if (!end) return [];
+    const partial: string[] = [];
+    const editable = await this.jira.editableFields(key).catch(() => ({} as Record<string, boolean>));
+    if (start && editable[this.ids.targetStart]) fields[this.ids.targetStart] = start;
+    else if (start) partial.push("start date");
+    if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = end;
+    if (editable.duedate) fields.duedate = end;
+    if (!editable[this.ids.targetEnd] && !editable.duedate) partial.push("end date");
+    return partial;
+  }
+
+  /**
+   * Files a project: a Jira epic in ENTAPPS. Epic Name is the title; the summary is the
+   * title tagged for the department's board search ("[Legal] " here); the board label puts
+   * it on the Feature Req board. Its planned span, if given, is set like a new ticket's.
+   * Everything after the create is best effort and reported in partial.
+   */
+  async createProject(req: ProjectRequest): Promise<CreateResult> {
+    const title = (req.title ?? "").trim();
+    if (!title || title.length > 240) throw new Refused("create", "title is required (240 characters max)");
+    if (req.start && !isDate(req.start)) throw new Refused("create", "start must be YYYY-MM-DD");
+    if (req.end && !isDate(req.end)) throw new Refused("create", "end must be YYYY-MM-DD");
+    if (req.start && req.end && req.end < req.start) throw new Refused("create", "end is before start");
+    if (req.start && !req.end) throw new Refused("create", "a start date needs an end date");
+    const tag = this.epicTag.trim().split(" ")[0].toLowerCase();
+    const summary = this.epicTag && !title.toLowerCase().startsWith(tag) ? this.epicTag + title : title;
+    const fields: Record<string, unknown> = {
+      project: { key: "ENTAPPS" }, issuetype: { id: EPIC_TYPE_ID }, summary, [this.ids.epicName]: cleanTitle(title), labels: [BOARD_LABEL],
+    };
+    if ((req.description ?? "").trim()) fields.description = req.description.trim();
+    const key = await this.jira.createIssue(fields);
+    const res: CreateResult = { key, url: this.jira.browseURL(key) };
+    const dates: Record<string, unknown> = {};
+    const partial = await this.datesInto(key, req.start, req.end, dates);
+    if (Object.keys(dates).length) await this.jira.updateFields(key, dates).catch(() => partial.push("dates"));
+    // The automation that rewrites a new ticket's labels may touch an epic too; without the
+    // board label it would drop off the Gantt, so check once it has settled.
+    await new Promise((r) => setTimeout(r, this.settleMs));
+    const after = await this.jira.get(key, ["labels"]).catch(() => null);
+    if (after && !after.fields.labels.includes(BOARD_LABEL)) {
+      await this.jira.updateFields(key, { labels: [...after.fields.labels, BOARD_LABEL] }).catch(() => partial.push("board label"));
+    }
+    this.invalidate();
+    const full = await this.jira.get(key, this.fields()).catch(() => null);
+    if (full) res.task = this.task(full);
+    if (partial.length) res.partial = partial;
+    return res;
+  }
+
   // ── comments ──────────────────────────────────────────────────────────────
 
   async comments(key: string): Promise<Comment[]> {
@@ -368,11 +530,61 @@ export class Service {
     return (await this.jira.comments(key)).map(fromComment);
   }
 
-  async addComment(key: string, body: string): Promise<Comment> {
+  async addComment(key: string, body: string, as?: Speaker | null, by = ""): Promise<Comment> {
     body = (body ?? "").trim();
     if (!body || body.length > MAX_COMMENT) throw new Refused("comment", "write something (30,000 characters max)");
     if (!(await this.onBoard(key))) throw new Refused("comment");
-    return fromComment(await this.jira.addComment(key, body));
+    const raw = await this.jira.addComment(key, body);
+    this.invalidate(); // the next board load counts the new comment
+    if (as?.name?.trim()) {
+      // The comment is posted; a failed speaker leaves it under the posting account, which the UI can fix.
+      try { return await this.setSpeaker(key, raw.id, { ...as, setBy: by }); } catch { /* fall through */ }
+    }
+    return fromComment(raw);
+  }
+
+  /** Records who said a comment on a board ticket; an empty name clears it. Stored as a Jira
+   *  comment property beside the comment, never in its text. */
+  async setSpeaker(key: string, commentId: string, sp: Speaker): Promise<Comment> {
+    const name = (sp.name ?? "").trim(), display = (sp.display ?? "").trim();
+    if (name && (!display || display.length > 120 || name.length > 200)) throw new Refused("comment", "pick a person");
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    const found = (await this.jira.comments(key)).find((c) => c.id === commentId);
+    if (!found) throw new Refused("comment"); // not a comment on this ticket
+    if (!name) {
+      await this.jira.deleteCommentProperty(commentId, SPEAKER_PROPERTY);
+      found.properties = withProperty(found.properties, SPEAKER_PROPERTY, null);
+    } else {
+      const value: Speaker = { name, display, setBy: sp.setBy ?? "", setAt: new Date(this.now()).toISOString() };
+      await this.jira.setCommentProperty(commentId, SPEAKER_PROPERTY, value);
+      found.properties = withProperty(found.properties, SPEAKER_PROPERTY, value);
+    }
+    return fromComment(found);
+  }
+
+  /** Toggles who's emoji on a comment on a board ticket. Saved on the Jira comment, so everyone sees it. */
+  async react(key: string, commentId: string, emoji: string, who: { name: string; display: string }): Promise<Comment> {
+    if (emojiRank(emoji) >= EMOJI.length) throw new Refused("comment", "not one of the reactions on offer");
+    const name = (who.name ?? "").trim();
+    if (!viewerOf(name)) throw new Refused("comment", "no one to react as");
+    if (!(await this.onBoard(key))) throw new Refused("comment");
+    const found = (await this.jira.comments(key)).find((c) => c.id === commentId);
+    if (!found) throw new Refused("comment"); // not a comment on this ticket
+    // A label on hover only, so an oversized one is cut (120 characters, as for a speaker), not refused.
+    const display = [...(who.display ?? "").trim()].slice(0, 120).join("").trim() || name;
+    const next = toggleReaction(reactionsOf(found.properties), emoji, { name, display });
+    if (next.length) await this.jira.setCommentProperty(commentId, REACTIONS_PROPERTY, next);
+    else await this.jira.deleteCommentProperty(commentId, REACTIONS_PROPERTY);
+    found.properties = withProperty(found.properties, REACTIONS_PROPERTY, next);
+    return fromComment(found);
+  }
+
+  /** Anyone active in Jira by name, for a speaker who isn't on the team. Two letters at least. */
+  async findPeople(q: string): Promise<Person[]> {
+    q = (q ?? "").trim();
+    if (q.length < 2) return [];
+    const users = await this.jira.searchUsers(q, 10);
+    return users.filter((u) => u.name && !u.name.startsWith("svc_") && !u.name.startsWith("ga_")).map((u) => ({ name: u.name, display: u.displayName }));
   }
 
   // ── sub-tasks and files ───────────────────────────────────────────────────
@@ -384,11 +596,12 @@ export class Service {
     const d: Detail = { children: [], files: filesOf(is.fields.attachment), met: 0, total: 0 };
     if (is.fields.subtasks.length) {
       const keys = is.fields.subtasks.map((s) => s.key);
-      const kids = await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "labels", "assignee", "attachment", this.ids.rank]);
+      const kids = await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "labels", "assignee", "attachment", "duedate", this.ids.rank, this.ids.targetEnd]);
       const ranked: (Child & { rank: string })[] = kids.map((k) => ({
         key: k.key, url: this.jira.browseURL(k.key), title: k.fields.summary, status: k.fields.status.name,
         statusCategory: categoryOf(k.fields.status.statusCategory.key), requirement: k.fields.labels.includes(REQUIREMENT_LABEL),
         owner: displayName(k.fields.assignee), files: k.fields.attachment.length, rank: customString(k.fields, this.ids.rank),
+        date: milestoneDate(k.fields, this.ids),
       }));
       for (const c of ranked) if (c.requirement) { d.total++; if (c.statusCategory === "done") d.met++; }
       ranked.sort((a, b) => (a.requirement !== b.requirement ? (a.requirement ? -1 : 1) : a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
@@ -421,7 +634,7 @@ export class Service {
       owner = "";
     }
     this.invalidate();
-    return { key, url: this.jira.browseURL(key), title, status: "To Do", statusCategory: "todo", requirement, owner, files: 0 };
+    return { key, url: this.jira.browseURL(key), title, status: "To Do", statusCategory: "todo", requirement, owner, files: 0, date: "" };
   }
 
   async attachFile(key: string, filename: string, data: Blob): Promise<FileRec> {
@@ -448,7 +661,9 @@ export class Service {
   }
 
   /** Renames a sub-task, flips it between requirement and plain sub-task, or reassigns it; other labels are kept. */
-  async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string }): Promise<void> {
+  async editChild(key: string, e: { title?: string; requirement?: boolean; owner?: string; date?: string }): Promise<void> {
+    // Check the input before touching Jira, so a bad date reads as Refused and never as a transport error.
+    if (e.date !== undefined && e.date.trim() && Number.isNaN(parseDay(e.date.trim()))) throw new Refused("child", "date must be YYYY-MM-DD");
     await this.childOf(key);
     const fields: Record<string, unknown> = {};
     if (e.title !== undefined) {
@@ -461,6 +676,12 @@ export class Service {
       fields.labels = [...is.fields.labels.filter((l) => l !== REQUIREMENT_LABEL), ...(e.requirement ? [REQUIREMENT_LABEL] : [])];
     }
     if (e.owner !== undefined) fields.assignee = e.owner ? { name: e.owner } : null;
+    if (e.date !== undefined) {
+      const d = e.date.trim();
+      // Both, so Jira's own views and the Gantt agree on the milestone day; "" clears both.
+      fields.duedate = d || null;
+      fields[this.ids.targetEnd] = d || null;
+    }
     if (!Object.keys(fields).length) return;
     await this.jira.updateFields(key, fields);
     this.invalidate();
@@ -505,15 +726,62 @@ function withoutThemes(labels: string[]): string[] {
 }
 
 const htmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z"); };
+// Millisecond precision, as Jira keeps it: the UI sends a thread's newest time back as the
+// viewer's read mark, and unread counts compare against the exact comment time.
+const rfc3339 = (s: string) => { const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isNaN(t) ? s : new Date(t).toISOString(); };
+
+/** The comment property naming who actually said a comment (every one posts under the token's account). */
+export const SPEAKER_PROPERTY = "litt.speaker";
+/** The comment property holding emoji reactions, beside the speaker and never in the text. */
+export const REACTIONS_PROPERTY = "litt.reactions";
+/** The reactions on offer, in picker order (the same twelve LITT offers). */
+export const EMOJI: { emoji: string; label: string }[] = [
+  { emoji: "👍", label: "Like" }, { emoji: "👀", label: "Looking" }, { emoji: "✅", label: "Done" }, { emoji: "🎉", label: "Celebrate" },
+  { emoji: "❤️", label: "Love" }, { emoji: "🙏", label: "Thanks" }, { emoji: "😂", label: "Funny" }, { emoji: "🤔", label: "Thinking" },
+  { emoji: "👏", label: "Nice work" }, { emoji: "🔥", label: "Great" }, { emoji: "⚠️", label: "Heads up" }, { emoji: "❓", label: "Question" },
+];
+const emojiRank = (e: string) => { const i = EMOJI.findIndex((x) => x.emoji === e); return i < 0 ? EMOJI.length : i; };
+
+/** The stored reactions, in picker order; unknown emoji and empty ones dropped. */
+function reactionsOf(props: { key: string; value: unknown }[] | undefined): Reaction[] {
+  const raw = props?.find((p) => p.key === REACTIONS_PROPERTY)?.value;
+  if (!Array.isArray(raw)) return [];
+  return (raw as Reaction[]).filter((r) => r && emojiRank(r.emoji) < EMOJI.length && Array.isArray(r.by) && r.by.length)
+    .sort((a, b) => emojiRank(a.emoji) - emojiRank(b.emoji));
+}
+
+/** Adds who to an emoji's reactors, or takes them off if they had it. */
+function toggleReaction(rs: Reaction[], emoji: string, who: { name: string; display: string }): Reaction[] {
+  const key = viewerOf(who.name);
+  const out = rs.map((r) => ({ ...r, by: [...r.by] }));
+  const r = out.find((x) => x.emoji === emoji);
+  if (!r) out.push({ emoji, by: [who] });
+  else if (r.by.some((b) => viewerOf(b.name) === key)) r.by = r.by.filter((b) => viewerOf(b.name) !== key);
+  else r.by.push(who);
+  return out.filter((x) => x.by.length).sort((a, b) => emojiRank(a.emoji) - emojiRank(b.emoji));
+}
+
+/** One property replaced (or removed, with an empty value), the others kept. */
+function withProperty(props: { key: string; value: unknown }[] | undefined, key: string, value: unknown) {
+  const kept = (props ?? []).filter((p) => p.key !== key);
+  const empty = value == null || (Array.isArray(value) && value.length === 0);
+  return empty ? kept : [...kept, { key, value }];
+}
 
 function fromComment(c: JiraComment): Comment {
   const created = rfc3339(c.created), updated = rfc3339(c.updated);
-  return {
+  const out: Comment = {
     id: c.id, author: c.author?.displayName ?? "", email: c.author?.emailAddress ?? "",
     html: c.renderedBody || `<p>${htmlEscape(c.body ?? "")}</p>`, text: c.body ?? "",
     created, updated, edited: Date.parse(updated) > Date.parse(created) + 60_000,
+    reactions: reactionsOf(c.properties),
   };
+  const sp = c.properties?.find((p) => p.key === SPEAKER_PROPERTY)?.value as Speaker | undefined;
+  if (sp?.display) {
+    out.speaker = sp;
+    if (sp.name !== c.author?.name) { out.postedBy = c.author?.displayName ?? ""; out.author = sp.display; out.email = sp.name; }
+  }
+  return out;
 }
 
 function fileOf(a: Attachment): FileRec {
@@ -526,19 +794,68 @@ function filesOf(as: Attachment[]): FileRec[] {
 
 // One service per source per server process, so each 60 s cache and deleted-key
 // memory is shared across requests (and survives dev hot reloads). null = no Jira token.
-const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null> };
+// An edit to this file makes a new Service class; the old instances are dropped then.
+const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null>; __pmClass?: unknown };
 export function service(id: SourceId = "legal"): Service | null {
+  if (g.__pmClass !== Service) { g.__pmServices = new Map(); g.__pmClass = Service; }
   g.__pmServices ??= new Map();
   if (!g.__pmServices.has(id)) {
     const c = trackerJira();
     let s: Service | null = null;
     if (c) {
       s = new Service(c);
-      if (id === "people-ops") { s.jql = PEOPLE_OPS_JQL; s.themes = PEOPLE_OPS_THEMES; }
-      if (id === "entapps") { s.jql = ENTAPPS_JQL; s.themes = ENTAPPS_THEMES; }
-      s.titleTag = SOURCES[id].titleTag;
+      const d = deptOf(id), src = sourceOf(id);
+      // Every department reads the whole board and keeps its own slice (by tag or label).
+      s.jql = BOARD_JQL;
+      s.dept = d.id;
+      if (!d.themed) s.themes = { themes: [{ id: "", name: d.name, summary: d.summary }], generalId: "", labelled: false };
+      s.titleTag = src.titleTag;
+      if (src.titleTag) s.epicTag = src.titleTag;
     }
     g.__pmServices.set(id, s);
   }
   return g.__pmServices.get(id)!;
 }
+
+/**
+ * One search of the whole board for every department's page: the departments load together
+ * (the flow map reads them all at once), so they share the search in flight and its answer
+ * for a few seconds, instead of one each. An edit drops it (invalidate), so a change shows.
+ */
+let boardSearch: { jira: Client; key: string; at: number; p: Promise<Issue[]> } | null = null;
+const SHARE_MS = 5_000;
+function sharedSearch(jira: Client, jql: string, fields: string[]): Promise<Issue[]> {
+  const key = `${jql}|${fields.join(",")}`;
+  if (boardSearch && boardSearch.jira === jira && boardSearch.key === key && Date.now() - boardSearch.at < SHARE_MS) return boardSearch.p;
+  const p = jira.search(jql, fields);
+  boardSearch = { jira, key, at: Date.now(), p };
+  p.catch(() => { if (boardSearch?.p === p) boardSearch = null; });
+  return p;
+}
+
+/**
+ * Every department with tickets on the Feature Request board right now, plus the ones that
+ * always show: the listed ones by name, and each found tag (one no department knows) as a
+ * department of its own, named as the tag is written. Cached for a minute.
+ */
+export async function departmentsOnBoard(): Promise<Department[]> {
+  const gg = globalThis as unknown as { __pmDepts?: { at: number; list: Department[] } };
+  if (gg.__pmDepts && Date.now() - gg.__pmDepts.at < TTL_MS) return gg.__pmDepts.list;
+  const c = trackerJira();
+  const always = DEPARTMENTS.filter((d) => d.always);
+  if (!c) return always;
+  let issues: Issue[];
+  try { issues = await c.search(BOARD_JQL, ["summary", "labels", "issuetype"]); } catch { return gg.__pmDepts?.list ?? always; }
+  const found = new Map<string, Department>();
+  for (const is of issues) {
+    if (is.fields.issuetype.subtask) continue;
+    const id = deptIdOf(is.fields.summary, is.fields.labels);
+    if (!id || found.has(id)) continue;
+    const listed = DEPARTMENTS.find((d) => d.id === id);
+    found.set(id, listed ?? foundDept(id, is.fields.summary.match(/^\s*\[([^\]]+)\]/)?.[1] ?? id));
+  }
+  const list = [...DEPARTMENTS.filter((d) => d.always || found.has(d.id)), ...[...found.values()].filter((d) => !d.known).sort((a, b) => a.name.localeCompare(b.name))];
+  gg.__pmDepts = { at: Date.now(), list };
+  return list;
+}
+export { tagOf };

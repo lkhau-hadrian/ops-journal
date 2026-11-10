@@ -16,10 +16,13 @@ import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
-import { beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
-import { nameWindows } from "../lib/windows.ts";
+import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
+import { nameWindows, windowScreens } from "../lib/windows.ts";
+import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { settleUndelivered } from "../lib/undelivered.ts";
 import { beatRequests } from "../lib/requests.ts";
-import { listReports, rollup } from "../lib/chain.ts";
+import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
+import { hiddenBranches } from "../lib/branches.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -182,6 +185,10 @@ function tick() {
   } catch (e) { console.error("idle expiry failed:", e); }
   // Every agent window wears its seat's name (VP, Legal director, ENTAPPS-99 manager,
   // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
+  // Text sitting unsent in any window's input box: an inbox line each (unsent.ts).
+  try { const u = openUnsent(refreshUnsent(windowScreens())); if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`); } catch (e) { console.error("unsent scan failed:", e); }
+  // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
+  try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
   // The crew: each working agent reports a line, and each ticket's live manager hears it.
   try {
@@ -189,27 +196,43 @@ function tick() {
       for (const l of b.lines) console.log(`[crew ${b.key}] ${l}`);
       if (b.told) console.log(`[crew ${b.key}] manager told`);
       if (b.closed.length) console.log(`[crew ${b.key}] closed windows: ${b.closed.join(", ")}`);
+      if (b.loop?.merged.length) console.log(`[loop ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`);
     }
   } catch (e) { console.error("crew beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.
   try {
-    const keys = new Map<string, string[]>();
-    const deptKeys = (dept: string) => {
-      if (!keys.has(dept)) {
+    // Each department's board, once a tick: its tickets (epics are projects, not tickets) and
+    // the epic each belongs to, which says which project manager a ticket reports through.
+    const boards = new Map<string, { key: string; epic: string }[]>();
+    const boardOf = (dept: string) => {
+      if (!boards.has(dept)) {
         try {
           const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
-          keys.set(dept, (JSON.parse(raw) as { tasks: { key: string }[] }).tasks.map((t) => t.key));
-        } catch { keys.set(dept, []); }
+          boards.set(dept, (JSON.parse(raw) as { tasks: { key: string; epic?: string; isEpic?: boolean }[] }).tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
+        } catch { boards.set(dept, []); }
       }
-      return keys.get(dept)!;
+      return boards.get(dept)!;
     };
+    // The departments on the board this tick: the listed ones, and any a title tag names.
+    let depts = CHAIN_DEPTS;
+    try {
+      const raw = execFileSync("curl", ["-sS", "-m", "60", "http://localhost:3010/api/pm/departments"], { encoding: "utf8" });
+      const ds = (JSON.parse(raw) as { departments: { id: string }[] }).departments.map((d) => d.id);
+      if (ds.length) depts = ds;
+    } catch { /* the app is down: the listed ones */ }
+    const deptKeys = (dept: string) => boardOf(dept).map((t) => t.key);
+    const epicOf = (key: string) => { for (const d of depts) { const t = boardOf(d).find((x) => x.key === key); if (t) return t.epic || null; } return null; };
+    const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
-    const c = beatChain({ deptKeys, window: chainWindows(), tell: tellWindow, asked: chainAsked }, ops);
+    const hidden = hiddenBranches();
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
-    const roll = (level: "director" | "vp", scope: string) => level === "vp" ? rollup("vp", "all", listReports("director")) : rollup("director", scope, listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)));
-    for (const q of beatRequests({ window: chainWindows(), tell: tellWindow, ops }, roll)) {
+    const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director").filter((r) => !hidden.includes(r.scope)))
+      : level === "pm" ? rollup("pm", scope, listReports("manager").filter((m) => epicOf(m.scope) === scope))
+      : rollup("director", scope, directorChildren(listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)), listReports("pm"), epicOf, (e) => !!windows("pm", e)));
+    for (const q of beatRequests({ window: windows, tell: tellWindow, ops }, roll)) {
       if (q.asked.length) console.log(`[request ${q.id}] asked: ${q.asked.join(", ")}`);
       if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
       if (q.done) console.log(`[request ${q.id}] done`);
