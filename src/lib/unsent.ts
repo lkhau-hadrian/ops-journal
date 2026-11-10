@@ -7,6 +7,7 @@
 // quiet until the box holds something else. ~/.ops/unsent.json. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { promptLine } from "./surface.ts";
 
@@ -28,7 +29,7 @@ export function readUnsent(): Unsent[] {
 }
 function save(all: Unsent[]) {
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-  fs.writeFileSync(FILE(), JSON.stringify(all, null, 2) + "\n");
+  writeJson(FILE(), all);
 }
 
 /** An input line's text, if it's text someone typed and didn't send. A bare ❯, or a line

@@ -1,0 +1,32 @@
+// Quiet too long: the build loop's stuck rule, from Trailboss (§5.4 "Stuck detection"). A seat
+// with an item on it that has shown nothing new (no commit, no word, no change of state) for
+// 90 minutes gets one nudge in its window; 30 minutes after that, still nothing, it's stuck:
+// Lannon hears in Needs you, with what it last did. Waiting on Lannon (a question open, a PR
+// waiting on his review) is never stuck: that's his turn, not the seat's. docs/trailboss.md
+// take 3. Pure: the beat hands in the times and keeps the result on the item.
+
+export const NUDGE_MIN = 90, STUCK_MIN = 30;
+
+export type Quiet = {
+  /** When the item last moved: its state changed, a commit landed, the seat said something. */
+  lastMove: string;
+  /** When the seat was nudged for this stretch of quiet, if it was. */
+  nudged?: string;
+  /** When Lannon was told it's stuck, if he was. */
+  stuck?: string;
+};
+
+export type QuietStep = { act: "none" } | { act: "nudge" } | { act: "stuck"; minutes: number };
+
+/** What to do now about an item's quiet. Its turn only: building or fixing changes, no open question. */
+export function quietStep(q: Quiet, state: string, waitingOnLannon: boolean, at: string): QuietStep {
+  if (waitingOnLannon || !["building", "changes"].includes(state)) return { act: "none" };
+  const min = (iso: string) => (Date.parse(at) - Date.parse(iso)) / 60_000;
+  if (q.stuck && q.stuck >= q.lastMove) return { act: "none" }; // told already, for this stretch
+  if (q.nudged && q.nudged >= q.lastMove) return min(q.nudged) >= STUCK_MIN ? { act: "stuck", minutes: Math.round(min(q.lastMove)) } : { act: "none" };
+  return min(q.lastMove) >= NUDGE_MIN ? { act: "nudge" } : { act: "none" };
+}
+
+/** The nudge typed into a quiet seat: what Mission Control saw, and what to do. */
+export const nudgeText = (key: string, item: string, minutes: number) =>
+  `[From Mission Control's heartbeat · not Lannon] Nothing new on ${item} for ${minutes} minutes: no commit, no message. If you're stuck, say what on, in one line: the task lead and Lannon will see it. If you're working, carry on and commit what you have. (${key} build loop)`;

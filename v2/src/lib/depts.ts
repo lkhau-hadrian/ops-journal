@@ -17,5 +17,7 @@ export const DEPTS: Dept[] = DEPARTMENTS.filter((d) => d.always).map(asDept);
 /** Any department by id: listed, or found on the board (named from its id). */
 export const deptById = (id: string): Dept | null => (/^[a-z0-9][a-z0-9-]{0,29}$/.test(id) ? asDept(deptOf(id)) : null);
 export const deptOfSource = (s: SourceId) => deptById(s)!;
-export const deptName = (id: string | null) => (id ? deptOf(id).name : "");
-export const deptColor = (id: string | null | undefined) => (id ? deptOf(id).color : null);
+/** Mission Control's own branch on the map: this app's work, from its GitHub issues, not Jira. */
+export const MC = { id: "mc", name: "Mission Control", color: "#3159de" } as const;
+export const deptName = (id: string | null) => (id === MC.id ? MC.name : id ? deptOf(id).name : "");
+export const deptColor = (id: string | null | undefined) => (id === MC.id ? MC.color : id ? deptOf(id).color : null);

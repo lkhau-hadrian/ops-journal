@@ -10,6 +10,7 @@
 // requests-beat.ts); the app reads them. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { listReports, readReport, type Level, type Report } from "./chain.ts";
 import { OPS_HOME, logEvent, newId, now } from "./store.ts";
 
@@ -45,7 +46,7 @@ export function readRequest(id: string): Request | null {
 export function saveRequest(r: Request) {
   fs.mkdirSync(DIR(), { recursive: true });
   r.updated = now();
-  fs.writeFileSync(file(r.id), JSON.stringify(r, null, 2) + "\n");
+  writeJson(file(r.id), r);
 }
 export function listRequests(): Request[] {
   if (!fs.existsSync(DIR())) return [];

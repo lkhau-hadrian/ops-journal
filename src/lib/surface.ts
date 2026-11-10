@@ -184,7 +184,10 @@ function rawPromptLine(screen: string | null): string | null {
  *  break a line anywhere, so whitespace is ignored), or Claude's placeholder for a long paste. */
 export function stillTyped(line: string | null, text: string): boolean {
   const strip = (x: string) => x.replace(/\s+/g, "");
-  const box = strip(line ?? ""), msg = strip(text);
+  // A pasted image path becomes Claude's "[Image #1]" chip in the box, so the box and the
+  // message are compared with images on both sides taken out.
+  const box = strip((line ?? "").replace(/\[Image #\d+\]/g, "")), msg = strip(text.replace(/(^|\s)\/\S+\.(png|jpe?g|gif|webp)(?=\s|$)/gi, " "));
+  if (!box && /\[Image #\d+\]/.test(line ?? "")) return true; // only the image chip: the paste landed
   if (!box || !msg) return false;
   if (/^\[Pastedtext/i.test(box)) return true;
   return box.length >= Math.min(8, msg.length) && (msg.startsWith(box) || box.startsWith(msg));

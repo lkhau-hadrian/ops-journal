@@ -22,6 +22,7 @@ import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
+import { hiddenBranches } from "../lib/branches.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -223,11 +224,12 @@ function tick() {
     const epicOf = (key: string) => { for (const d of depts) { const t = boardOf(d).find((x) => x.key === key); if (t) return t.epic || null; } return null; };
     const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
-    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked }, ops);
+    const hidden = hiddenBranches();
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
-    const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director"))
+    const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director").filter((r) => !hidden.includes(r.scope)))
       : level === "pm" ? rollup("pm", scope, listReports("manager").filter((m) => epicOf(m.scope) === scope))
       : rollup("director", scope, directorChildren(listReports("manager").filter((m) => deptKeys(scope).includes(m.scope)), listReports("pm"), epicOf, (e) => !!windows("pm", e)));
     for (const q of beatRequests({ window: windows, tell: tellWindow, ops }, roll)) {

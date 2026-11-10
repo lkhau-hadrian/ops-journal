@@ -1,29 +1,92 @@
 "use client";
-// The one bar across V2: brand, a tab per department, and the version. The departments are
-// the board's (read by the layout): a ticket tagged for a new department gives it a tab.
+// The one bar across V2: brand, one department switcher, the org views and the bell. The
+// departments are the board's (read by the layout): a ticket tagged for a new department
+// gives it a row in the switcher, so the bar stays the same width however many there are.
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dept } from "@v2/lib/depts";
 import { Bell } from "./bell";
+
+const hrefOf = (id: string) => (id === "legal" ? "/" : `/d/${id}`);
 
 export function Nav({ depts }: { depts: Dept[] }) {
   const path = usePathname();
   const on = (id: string) => (id === "legal" ? path === "/" || path.startsWith("/d/legal") || path.startsWith("/t/legal") : path.startsWith(`/d/${id}`) || path.startsWith(`/t/${id}`));
+  const current = depts.find((d) => on(d.id)) ?? null;
   return (
     <header className="v2-nav">
       <Link href="/" className="v2-brand"><span className="v2-mark">MC</span>Mission Control <small>V2</small></Link>
-      <nav aria-label="Departments">
-        {depts.map((d) => (d.source ? (
-          <Link key={d.id} href={d.id === "legal" ? "/" : `/d/${d.id}`} className={`v2-tab${on(d.id) ? " on" : ""}`} style={{ "--dept": d.color } as React.CSSProperties}>
-            <i />{d.name}
-          </Link>
-        ) : (
-          <span key={d.id} className="v2-tab soon" title="Coming next" style={{ "--dept": d.color } as React.CSSProperties}><i />{d.name}<em>soon</em></span>
-        )))}
-      </nav>
+      <DeptSwitcher depts={depts} current={current} />
       <Link href="/flow" className={`v2-org${path.startsWith("/flow") ? " on" : ""}`}>Flow map</Link>
       <Link href="/org" className={`v2-org v2-org-2${path.startsWith("/org") ? " on" : ""}`}>Control room</Link>
+      <Link href="/prs" className={`v2-org v2-org-2${path.startsWith("/prs") ? " on" : ""}`}>PRs</Link>
       <Bell />
     </header>
+  );
+}
+
+// The department you're in, and a menu of the rest: type to narrow it, arrows and Enter to
+// go, Esc or a click outside to close. "Soon" departments show but can't be picked.
+function DeptSwitcher({ depts, current }: { depts: Dept[]; current: Dept | null }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [at, setAt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return t ? depts.filter((d) => d.name.toLowerCase().includes(t) || d.id.includes(t)) : depts;
+  }, [depts, q]);
+  const pickable = shown.filter((d) => d.source);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+
+  const toggle = () => { setOpen((o) => !o); setQ(""); setAt(Math.max(0, depts.filter((d) => d.source).findIndex((d) => d.id === current?.id))); };
+  const go = (d: Dept) => { setOpen(false); router.push(hrefOf(d.id)); };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); setOpen(false); button.current?.focus(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); setAt((i) => Math.min(i + 1, pickable.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)); }
+    else if (e.key === "Enter" && pickable[at]) { e.preventDefault(); go(pickable[at]); }
+  };
+
+  return (
+    <div className="v2-dept" ref={box} onKeyDown={open ? onKey : undefined}>
+      <button ref={button} type="button" className={`v2-dept-b${current ? " on" : ""}`} onClick={toggle} aria-haspopup="listbox" aria-expanded={open}
+        style={{ "--dept": current?.color ?? "var(--nav-mut)" } as React.CSSProperties}>
+        {current && <i />}<span>{current?.name ?? "Departments"}</span>
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {open && (
+        <div className="v2-dept-p">
+          <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }} placeholder={`Find a department (${depts.length})`} aria-label="Find a department" role="combobox" aria-expanded="true" aria-controls="v2-dept-list" />
+          <ul id="v2-dept-list" role="listbox" aria-label="Departments">
+            {shown.map((d) => {
+              const i = pickable.indexOf(d);
+              return d.source ? (
+                <li key={d.id} role="option" aria-selected={d.id === current?.id}>
+                  <Link href={hrefOf(d.id)} className={`v2-dept-o${i === at ? " at" : ""}`} onClick={() => setOpen(false)} onMouseEnter={() => setAt(i)}
+                    style={{ "--dept": d.color } as React.CSSProperties}>
+                    <i />{d.name}{d.id === current?.id && <b aria-hidden="true">✓</b>}
+                  </Link>
+                </li>
+              ) : (
+                <li key={d.id} role="option" aria-disabled="true" aria-selected={false}>
+                  <span className="v2-dept-o soon" title="Coming next" style={{ "--dept": d.color } as React.CSSProperties}><i />{d.name}<em>soon</em></span>
+                </li>
+              );
+            })}
+            {!shown.length && <li className="v2-dept-none">No department matches “{q}”.</li>}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

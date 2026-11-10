@@ -8,6 +8,7 @@
 // you merge (or stop it). Every step is a line in the log; nothing happens off the log.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import type { Loop } from "./build-loop.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
@@ -65,7 +66,7 @@ export function readCrew(key: string): Crew {
 }
 export function saveCrew(c: Crew) {
   fs.mkdirSync(DIR, { recursive: true });
-  fs.writeFileSync(file(c.key), JSON.stringify(c, null, 2) + "\n");
+  writeJson(file(c.key), c);
 }
 export function log(c: Crew, text: string, w?: Pick<Worker, "id" | "subtask"> | null, subtask?: string) {
   c.log.push({ ts: now(), text, ...(w ? { worker: w.id, subtask: w.subtask } : subtask ? { subtask } : null) });

@@ -85,6 +85,10 @@ test("the input box is read from the screen: between the last two rules; empty i
   assert.equal(promptLine(null), null);
   assert.equal(stillTyped("Keep the rule: one shared", "Keep the rule: one shared pick per epic"), true, "a wrapped box shows the start");
   assert.equal(stillTyped("", "Keep the rule"), false);
+  // A screenshot dropped in the app: its path shows in the box as Claude's image chip.
+  const shot = "What colour is this? /Users/x/.ops/artifacts/238/drop-20261108T223739-1.png";
+  assert.equal(stillTyped("[Image #1]What colour is this?", shot), true, "text and the image chip");
+  assert.equal(stillTyped("[Image #1]", "/Users/x/.ops/artifacts/238/drop-1.png"), true, "an image on its own");
   assert.equal(stillTyped("something else entirely", "Keep the rule"), false, "his own typing isn't our message");
   const long = "x".repeat(400);
   assert.equal(stillTyped(long.slice(0, 120), long), true);

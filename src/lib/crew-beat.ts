@@ -208,6 +208,17 @@ function loopProgress(c: Crew & { loop: Loop }, item: Item, since: string): stri
   return `Builder on ${item.key}: ${parts.join("; ")}`;
 }
 
+/** When the Builder last did anything: its newest commit on the ticket's branch, or its last word in its chat. */
+function builderLastActive(c: Crew & { loop: Loop }): string | null {
+  const l = c.loop;
+  let commit: string | null = null;
+  try { commit = execFileSync("git", ["-C", l.worktree, "log", "-1", "--format=%cI", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch {}
+  const seg = listTickets().flatMap((t) => t.segments).filter((g) => g.seat_id === l.seats.builder.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  const ref = seg?.session_ref ?? (seg?.session_id ? findTranscript(seg.session_id) : null);
+  const said = ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
+  return [commit && new Date(commit).toISOString(), said].filter((x): x is string => !!x).sort().at(-1) ?? null;
+}
+
 /** The V2 department tab a ticket opens in, from its Mission Control project's name. */
 function deptOfKey(key: string): string | null {
   const t = listTickets().find((x) => x.aliases.some((a) => a.toUpperCase() === key));
@@ -238,6 +249,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
       return r;
     },
     progress: (item, since) => loopProgress(c, item, since),
+    lastActive: () => builderLastActive(c),
     lead: () => managerWindow(c.key),
   });
 }

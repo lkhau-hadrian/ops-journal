@@ -129,3 +129,20 @@ test("beatChain: a live project manager is asked when a task lead in its project
   assert.ok(!c.asked.some((x) => x.startsWith("pm")));
   assert.deepEqual(readReport("director", "people-ops")!.children!.map((c) => c.scope), ["ENTAPPS-7"]);
 });
+
+// ── hidden branches: a department Lannon hid is left out of the VP's report ─────────────
+test("beatChain: a hidden department still has its director rolled up, but the VP's report leaves it out", () => {
+  const io = (at: string, hidden: string[]) => ({
+    deptKeys: (d: string) => (d === "legal" ? ["LEG-1"] : d === "qm" ? ["QM-1"] : []),
+    depts: ["legal", "qm"], hidden,
+    window: () => null, tell: () => true, asked: new Map<string, string>(), at,
+  });
+  writeReport(mgr("LEG-1", { at: later(500) }));
+  writeReport(mgr("QM-1", { at: later(500), health: "blocked", blocked: [{ what: "audit", on: "QM" }] }));
+  beatChain(io(later(501), ["qm"]), "ops");
+  assert.equal(readReport("director", "qm")!.health, "blocked", "the hidden director keeps its own report");
+  const vp = readReport("vp", "all")!;
+  const under = vp.children!.map((c) => c.scope);
+  assert.ok(under.includes("legal") && !under.includes("qm"), `the VP covers legal, not qm: ${under}`);
+  assert.ok(!vp.blocked.some((b) => b.what === "audit"), "QM's block doesn't reach the VP while it's hidden");
+});

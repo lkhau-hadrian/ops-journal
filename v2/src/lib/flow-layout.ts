@@ -13,7 +13,7 @@ export type Size = { w: number; h: number };
 /** Default card sizes by kind; a card may be taller (its text) or any size (dragged). */
 export const CARD: Record<string, Size> = {
   you: { w: 260, h: 64 }, vp: { w: 400, h: 112 }, director: { w: 320, h: 112 }, project: { w: 280, h: 100 }, manager: { w: 260, h: 126 },
-  builder: { w: 216, h: 86 }, reviewer: { w: 216, h: 86 }, worker: { w: 224, h: 72 }, session: { w: 224, h: 72 },
+  builder: { w: 216, h: 86 }, reviewer: { w: 216, h: 86 }, worker: { w: 224, h: 72 }, session: { w: 224, h: 72 }, issue: { w: 260, h: 96 },
 };
 export const cardOf = (kind: string) => CARD[kind] ?? CARD.manager;
 export const MIN_CARD: Size = { w: 160, h: 56 };
@@ -41,7 +41,7 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
   const columns: Column[] = [
     ...dirs.map((d) => {
       const ps = kids(d.id).filter((k) => k.kind === "project");
-      const own = kids(d.id).filter((k) => k.kind === "manager");
+      const own = kids(d.id).filter((k) => k.kind === "manager" || k.kind === "issue"); // an issue is Mission Control's leaf
       const groups = ps.length ? [...ps.map((p) => ({ head: p, mgrs: kids(p.id).filter((m) => m.kind === "manager") })), ...(own.length ? [{ head: null, mgrs: own }] : [])] : [{ head: null, mgrs: own }];
       return { head: d as LSeat | null, groups, split: ps.length > 0 };
     }),

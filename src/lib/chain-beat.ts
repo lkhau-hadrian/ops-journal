@@ -33,6 +33,8 @@ export type ChainIO = {
   tell: (surface: string, text: string) => boolean;
   /** When this window was last asked for a report (so it isn't asked twice in a cadence). */
   asked: Map<string, string>;
+  /** Departments hidden under the VP (lib/branches.ts): the VP's report leaves them out. */
+  hidden?: string[];
   at?: string;
 };
 
@@ -95,8 +97,9 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
     // No live director: a factual roll-up keeps the VP current.
     writeReport(rollup("director", dept, below, at)); rolled.push(`director ${dept}`);
   }
-  // 4. the VP
-  const directors = listReports("director");
+  // 4. the VP, over the branches Lannon is showing (a hidden director still reports, above)
+  const hidden = io.hidden ?? [];
+  const directors = listReports("director").filter((r) => !hidden.includes(r.scope));
   const newest = directors.map((r) => r.at).sort().at(-1) ?? null;
   const vp = readReport("vp", "all");
   const d = dueFor(vp, newest, at);

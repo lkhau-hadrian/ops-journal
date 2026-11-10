@@ -165,3 +165,27 @@ test("221's real crew through one beat with #77/#79/#80 merged: 269 closed, 283/
   assert.equal(c.loop.items.find((i) => i.key === "ENTAPPS-321")!.legacy, true);
   assert.equal(w.open.has("wezterm:lead") , true, "the lead's window is untouched");
 });
+
+test("a Builder quiet for 90 minutes is nudged once; 30 more and Lannon hears it's stuck; anything new resets it", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
+  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  at("2026-10-27T13:00:00.000Z");
+  assert.ok(!w.told.some((t) => t.includes("Nothing new on A-1")), "an hour in: nothing yet");
+  at("2026-10-27T13:31:00.000Z");
+  assert.equal(w.told.filter((t) => t.includes("Nothing new on A-1 for 91 minutes")).length, 1, "nudged in the Builder's window");
+  at("2026-10-27T13:45:00.000Z");
+  assert.equal(w.told.filter((t) => t.includes("Nothing new on A-1")).length, 1, "nudged once");
+  at("2026-10-27T14:02:00.000Z");
+  assert.ok(w.events.includes("ping stuck A-1"), "30 minutes after the nudge: stuck, Lannon hears");
+  at("2026-10-27T15:00:00.000Z");
+  assert.equal(w.events.filter((e) => e === "ping stuck A-1").length, 1, "told once");
+  // The Builder commits: the clock starts again.
+  w.io.lastActive = () => "2026-10-27T15:10:00.000Z";
+  at("2026-10-27T16:00:00.000Z");
+  assert.equal(w.events.filter((e) => e === "ping stuck A-1").length, 1);
+  assert.equal(c.loop.items[0].quiet!.lastMove, "2026-10-27T15:10:00.000Z");
+});

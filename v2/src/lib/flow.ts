@@ -19,8 +19,10 @@ import { readCrew, type Worker } from "@/lib/crew";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
+import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
+import { readPrs, type Pr } from "@/lib/prs";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
-import { deptName as nameOfDept } from "./depts";
+import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
 import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { orderOf } from "./order";
@@ -28,7 +30,7 @@ import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -55,6 +57,9 @@ export type Seat = {
   order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
+  issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
+  /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
+  pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -65,7 +70,12 @@ export type Ticket = { key: string; title: string; status: string; done: boolean
 export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
-export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[] };
+export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[];
+  /** Mission Control's own branch (its GitHub issues): when gh last answered, and why not when it couldn't. */
+  mc: { at: number; error: string | null } };
+
+export { MC };
+export const issueId = (n: number) => `issue:${n}`;
 
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
 
@@ -418,7 +428,44 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
   const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
-  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts, depts: DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })) };
+
+  // Mission Control's own branch, beside the departments: its GitHub issues, one leaf each.
+  // Not in Jira, so no director reports for it; the branch head is a group, the leaves are
+  // the work. A leaf whose issue has a ticket in ~/.ops (alias gh#N) carries that ticket's
+  // latest session, so its chat opens from the map like a task lead's.
+  const gh = openIssues(at);
+  if (gh.issues.length) {
+    // Its head is Mission Control's project manager (ops lead mc): a lead like a director,
+    // in the director's slot, so its window, chat and state come the same way.
+    fill(dirId(MC.id), "director", VP, MC.id, `${MC.name} project manager`, `${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null);
+    const mcTickets = tickets.filter((t) => t.status === "open");
+    for (const i of gh.issues) {
+      const t = mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.context.resources.some((r) => r.includes(`/issues/${i.number}`)))
+        ?? mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.project_id && x.context.resources.length === 0);
+      const last = t?.segments.slice().sort((x, y) => y.started_at.localeCompare(x.started_at))[0];
+      const live = last ? agentBySeg.get(last.id) : undefined;
+      add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
+        live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "", report: null,
+        chat: t && last ? { ticketId: t.id, segmentId: last.id } : undefined, issue: { ...i, ticket: t?.id ?? null } });
+    }
+  }
+  // Every leaf's open PR, from open to merge (#77): a task lead's by its Jira key, an issue's by gh#N.
+  // A PR names the ticket or one of its sub-tasks in its title, and its branch is often the
+  // ticket's own (agent/entapps-407 for [ENTAPPS-475], a 407 sub-task): any of those finds it.
+  const prOf = new Map<string, Pr>();
+  for (const p of readPrs(MC_REPO, at).prs) {
+    if (p.state !== "open") continue;
+    const branchKey = p.branch.match(/([a-z][a-z0-9]+-\d+)/i)?.[1]?.toUpperCase();
+    for (const k of [p.ticket, branchKey]) if (k && !prOf.has(k)) prOf.set(k, p);
+  }
+  for (const s of seats.values()) {
+    const p = s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean)
+      : s.kind === "issue" && s.issue ? prOf.get(`gh#${s.issue.number}`) : undefined;
+    if (p) s.pr = { repo: p.repo, number: p.number, url: p.url, ci: p.ci, review: p.review, draft: p.draft, waits: p.waits, size: p.size };
+  }
+  return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts,
+    depts: [...DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })), ...(gh.issues.length ? [{ id: MC.id, name: MC.name, color: MC.color }] : [])],
+    mc: { at: gh.at, error: gh.error } };
 }
 
 export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");

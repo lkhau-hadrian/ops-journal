@@ -17,7 +17,7 @@ async function post(url: string, body: unknown) {
   return b;
 }
 
-export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: string) => void; onTalk: (label: string, ticketId: string, segmentId: string) => void; onToast: (t: string) => void }) {
+export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: string) => void; onTalk: (label: string, ticketId: string, segmentId: string, dept: string | null) => void; onToast: (t: string) => void }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [now, setNow] = useState(0);
   const [open, setOpen] = useState<string | null>(null); // item showing its answer box
@@ -33,7 +33,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
   const run = async (it: Item, a: Action) => {
     setBusy(it.id + a.do);
     try {
-      if (a.do === "talk") onTalk(it.who, a.ticketId, a.segmentId);
+      if (a.do === "talk") onTalk(it.who, a.ticketId, a.segmentId, it.dept);
       else if (a.do === "report" || a.do === "jira") setReport(a.url);
       else if (a.do === "resume") { await post("/api/resume", { ticket: a.ticketId, segment: a.segmentId }); onToast(`Reopening ${it.who}`); }
       else if (a.do === "resend") { await post("/api/undelivered", { id: a.id, action: "resend" }); onToast(`Sent to ${it.who}`); }

@@ -177,7 +177,7 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     const prompt = quiet && !tail?.waiting ? promptOn(paneScreen(g.surface_id!)) : null;
     const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
-    const name = kind === "vp" ? "VP" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
+    const name = kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
     out.push({
       id: g.id, ticketId: t.id, kind, name,
       scope: kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,

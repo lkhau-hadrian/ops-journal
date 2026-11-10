@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeFileAtomic, writeJson } from "./atomic.ts";
 import type { Artifact, OpsEvent, Project, Ticket } from "./types.ts";
 
 export const OPS_HOME = process.env.OPS_HOME ?? path.join(os.homedir(), ".ops");
@@ -12,7 +13,7 @@ const SUMMARIES = path.join(OPS_HOME, "summaries");
 
 export function ensureHome() {
   for (const d of [OPS_HOME, TICKETS, ARTIFACTS]) fs.mkdirSync(d, { recursive: true });
-  if (!fs.existsSync(PROJECTS)) fs.writeFileSync(PROJECTS, "[]\n");
+  if (!fs.existsSync(PROJECTS)) writeFileAtomic(PROJECTS, "[]\n");
 }
 
 export function now() {
@@ -38,7 +39,7 @@ export function updateProject(id: string, fn: (p: Project) => void): Project | u
 }
 export function saveProjects(p: Project[]) {
   ensureHome();
-  fs.writeFileSync(PROJECTS, JSON.stringify(p, null, 2) + "\n");
+  writeJson(PROJECTS, p);
 }
 const PALETTE = ["#2438ff", "#ff4d00", "#00a86b", "#b400ff", "#e0a800", "#ff2d7a", "#00a3c4", "#6b4f00"];
 export function createProject(name: string, opts: { color?: string; repo?: string; jira?: Project["jira"] } = {}): Project {
@@ -103,7 +104,7 @@ export function getTicket(ref: string): Ticket | undefined {
 }
 export function saveTicket(t: Ticket) {
   ensureHome();
-  fs.writeFileSync(ticketPath(t.id), JSON.stringify(t, null, 2) + "\n");
+  writeJson(ticketPath(t.id), t);
 }
 export function normalizeId(ref: string) {
   const n = ref.replace(/^(ticket|task|#)\s*/i, "").trim();
@@ -193,7 +194,7 @@ export function readSummaries(sessionId: string): SummaryMap {
 }
 export function writeSummaries(sessionId: string, m: SummaryMap) {
   fs.mkdirSync(SUMMARIES, { recursive: true });
-  fs.writeFileSync(path.join(SUMMARIES, sessionId + ".json"), JSON.stringify(m, null, 2) + "\n");
+  writeJson(path.join(SUMMARIES, sessionId + ".json"), m);
 }
 
 // ---------- events ----------

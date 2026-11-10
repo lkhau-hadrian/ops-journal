@@ -6,6 +6,7 @@
 // ~/.ops/undelivered.json, newest last. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, listTickets, newId, now } from "./store.ts";
 import { findTranscript } from "./harvest.ts";
 
@@ -42,7 +43,7 @@ export function readUndelivered(): Undelivered[] {
 }
 function save(all: Undelivered[]) {
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-  fs.writeFileSync(FILE(), JSON.stringify(all.slice(-200), null, 2) + "\n");
+  writeJson(FILE(), all.slice(-200));
 }
 
 /** A heartbeat message's kind, from its opening: the chain's report reminder, a crew or loop

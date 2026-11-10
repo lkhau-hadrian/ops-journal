@@ -8,6 +8,7 @@
 import { current, HOLDS_BRANCH, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, type Io } from "./loop-cli.ts";
+import { nudgeText, quietStep } from "./quiet.ts";
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
@@ -16,6 +17,8 @@ export type LoopIo = Io & {
   reset: (sub: string, merged: boolean, held: string | null) => { tag: string | null; leftovers: boolean };
   /** One line of what the Builder did since `since` (commits, last words), or null. */
   progress?: (item: Item, since: string) => string | null;
+  /** When the Builder last did anything on the branch or in its chat (newest commit or word), or null. */
+  lastActive?: () => string | null;
   /** The ticket's live task lead window, if any, and typing into it. */
   lead: () => string | null;
   at?: string;
@@ -64,7 +67,28 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     if (line) log(c, line, null, cur.key);
   }
 
-  // 4. The task lead hears what's new since it was last told, once.
+  // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the
+  //    item → one nudge in the Builder's window; 30 more → stuck, and Lannon hears. Anything
+  //    the Builder does (a commit, a word, the item changing state) starts the clock again.
+  if (cur && ["building", "changes"].includes(cur.state)) {
+    const moved = [cur.updated, cur.started, io.lastActive?.() ?? null].filter((x): x is string => !!x).sort().at(-1)!;
+    const q = cur.quiet && cur.quiet.lastMove >= moved ? cur.quiet : { ...cur.quiet, lastMove: moved };
+    const step = quietStep(q, cur.state, !!cur.question, at);
+    const seat = l.seats.builder.surface;
+    if (step.act === "nudge" && seat && io.alive(seat)) {
+      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)))) { q.nudged = at; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
+    } else if (step.act === "nudge") {
+      q.nudged = at; // no window to nudge: the next step is the same, stuck in 30 minutes
+    } else if (step.act === "stuck") {
+      q.stuck = at;
+      const last = cur.summary ?? l.seats.builder.history.at(-1)?.what ?? "nothing on record";
+      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No commit or message from the Builder since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, even after a nudge. Last on record: ${last}` });
+      log(c, `${cur.key} is stuck: nothing new for ${step.minutes} minutes, even after a nudge. Lannon has been told.`, null, cur.key);
+    }
+    cur.quiet = q;
+  }
+
+  // 5. The task lead hears what's new since it was last told, once.
   const fresh = c.log.slice(before);
   const unheard = c.log.filter((e) => e.ts > (c.told ?? ""));
   let told = false;

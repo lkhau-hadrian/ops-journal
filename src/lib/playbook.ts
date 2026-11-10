@@ -9,6 +9,7 @@
 // Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
 export type Rule = {
@@ -27,7 +28,7 @@ export function readPlaybook(file = FILE): Rule[] {
 }
 function save(rules: Rule[], file = FILE) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(rules, null, 2) + "\n");
+  writeJson(file, rules);
 }
 
 const norm = (s: string) => s.trim().toLowerCase();

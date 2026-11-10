@@ -20,6 +20,7 @@
 // Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME, now } from "./store.ts";
 
 export type Level = "manager" | "pm" | "director" | "vp";
@@ -50,7 +51,7 @@ export function readReport(level: Level, scope: string): Report | null {
 export function writeReport(r: Report) {
   const f = file(r.level, r.scope);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(r, null, 2) + "\n");
+  writeJson(f, r);
 }
 export function listReports(level: Exclude<Level, "vp">): Report[] {
   const dir = path.join(ROOT(), level);

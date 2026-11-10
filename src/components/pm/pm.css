@@ -603,3 +603,13 @@
 .pm .kids-list .when.set, .pm .kids-list li:hover .when, .pm .kids-list .when:focus { width: auto; color: var(--ink); border-color: var(--rule); background: var(--paper); }
 .pm .kids-list .when::-webkit-datetime-edit { color: inherit; }
 .pm .kids-list .when::-webkit-calendar-picker-indicator { opacity: .6; }
+
+/* MC: on a laptop-width screen the toolbar's legend and its controls don't fit one row (the
+   legend ran under "Sessions since…"): wrap the controls to a second row instead. Not part
+   of the LITT stylesheet. */
+@media (max-width: 1640px) {
+  .pm .timeline-toolbar { height: auto; min-height: 66px; flex-wrap: wrap; row-gap: 10px; column-gap: 16px; padding-top: 12px; padding-bottom: 12px; }
+  .pm .timeline-toolbar > div:first-child { flex: 1 1 auto; }
+  .pm .timeline-toolbar .toolbar-actions { flex-wrap: wrap; margin-left: auto; }
+  .pm .legend { height: 22px; }
+}

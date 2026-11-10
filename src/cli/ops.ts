@@ -28,6 +28,7 @@ import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
+import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
 import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
@@ -401,10 +402,13 @@ const DEPT_NAMES: Record<string, { name: string; project: string }> = (() => {
 const DIRECTOR_MD = path.join(import.meta.dirname, "../../agents/director.md");
 const VP_MD = path.join(import.meta.dirname, "../../agents/vp.md");
 const PROJECT_MANAGER_MD = path.join(import.meta.dirname, "../../agents/project-manager.md");
+const MC_MANAGER_MD = path.join(import.meta.dirname, "../../agents/mc-manager.md");
+/** Mission Control's own branch (v2/src/lib/depts.ts MC): its lead sits in the director slot under the VP. */
+const MC_SCOPE = "mc";
 /** The levels above a manager that open in their own office window. */
 type Lead = "pm" | "director" | "vp";
-const leadMd = (level: Lead) => (level === "vp" ? VP_MD : level === "pm" ? PROJECT_MANAGER_MD : DIRECTOR_MD);
-const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
+const leadMd = (level: Lead, scope = "") => (level === "vp" ? VP_MD : level === "pm" ? PROJECT_MANAGER_MD : scope === MC_SCOPE ? MC_MANAGER_MD : DIRECTOR_MD);
+const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : scope === MC_SCOPE ? "Mission Control project manager" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
 /** A role as a sentence says it ("pm" is a project manager). */
 const roleWord = (role: string | null | undefined) => (role === "pm" ? "project manager" : role ?? null);
 
@@ -436,6 +440,55 @@ function leadHome(): string {
   return path.resolve(import.meta.dirname, "../..");
 }
 
+/**
+ * A session on one of Mission Control's GitHub issues, started from its leaf on the flow map.
+ * The ticket is the issue's (alias gh#N, the same join key `ops pull` writes), made here the
+ * first time. The session runs in the issue's own worktree, ~/repos/<repo>-<N> on a branch
+ * of its own made from origin/main, so several issues are worked at once without sharing a
+ * branch. The SessionStart hook binds it to the ticket, as for any launched session.
+ */
+function launchIssue(n: number, dry: boolean) {
+  const repo = leadHome();
+  const raw = (() => { try { return execFileSync("gh", ["issue", "view", String(n), "--json", "number,title,body,url,labels,state"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return die(`gh couldn't read issue #${n} here (run gh auth login?)`); } })();
+  const is = JSON.parse(raw) as { number: number; title: string; body: string; url: string; labels: { name: string }[]; state: string };
+  if (is.state !== "OPEN") die(`#${n} is ${is.state.toLowerCase()}`);
+  const proj = listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(repo)) ?? null;
+  const alias = `gh#${n}`;
+  let t = listTickets().find((x) => x.status === "open" && x.aliases.some((y) => y.toLowerCase() === alias) && (x.context.resources.includes(is.url) || (!!proj && x.project_id === proj.id)));
+  if (!t && !dry) t = createTicket({ title: is.title, situation: `GitHub issue #${n} on Mission Control itself, started from its leaf on the flow map.`, project: proj?.id, aliases: [alias], source: "github", resources: [is.url] });
+  // Its worktree: one per issue, named the way bind.ts finds it again (a trailing issue number).
+  const worktree = path.join(process.env.HOME!, "repos", `${path.basename(repo)}-${String(n).padStart(3, "0")}`);
+  const branch = `issue/${n}-${is.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+  const brief = [
+    `You're starting a session from Mission Control on its own GitHub issue #${n}: "${is.title}".`,
+    "", is.url, "", "The issue:", (is.body || "(no description)").trim().slice(0, 4000),
+    "", `This worktree (${worktree}) and its branch (${branch}) are this issue's alone; other issues run in their own at the same time.`,
+    "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first.",
+    "", "Start by saying in two lines what you understand the issue needs, then ask whether to begin.",
+  ].join("\n");
+  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief });
+  if (!fs.existsSync(worktree)) {
+    try { execFileSync("git", ["fetch", "--quiet", "origin", "main"], { cwd: repo, timeout: 60_000 }); } catch { /* offline: from local main */ }
+    const base = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", "origin/main"], { cwd: repo }); return "origin/main"; } catch { return "main"; } })();
+    const has = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: repo }); return true; } catch { return false; } })();
+    execFileSync("git", has ? ["worktree", "add", worktree, branch] : ["worktree", "add", "-b", branch, worktree, base], { cwd: repo, stdio: "ignore" });
+  }
+  const panes = wezPanes() ?? [];
+  const run = runningSegments(t!).find((x) => isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
+  if (run) { focusWezPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
+  const file = path.join(OPS_HOME, "briefs", `${t!.id}-${Date.now()}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, brief);
+  const opsBin = path.join(import.meta.dirname, "../../bin/ops");
+  const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t!.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB=`;
+  const title = `${t!.id} · #${n} · starting…`;
+  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting #${n}, loading context…"; cd ${JSON.stringify(worktree)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+  const front = frontApp();
+  const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", worktree, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  if (front) refocus(front);
+  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, pane_id: r, brief_file: file, background: !!front });
+}
+
 /** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
 function officeTicket(level: Lead, scope: string): Ticket {
   const alias = level === "vp" ? "chain:vp" : `chain:${level}:${scope}`;
@@ -443,8 +496,9 @@ function officeTicket(level: Lead, scope: string): Ticket {
   if (found) return found;
   const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
   const title = level === "vp" ? "VP · every department" : leadTitle(level, scope);
-  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : `${DEPT_NAMES[scope]?.name} director's`;
-  return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project: dept ? DEPT_NAMES[dept]?.project : undefined, aliases: [alias] });
+  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : scope === MC_SCOPE ? "Mission Control project manager's" : `${DEPT_NAMES[scope]?.name} director's`;
+  const project = scope === MC_SCOPE ? listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(leadHome()))?.id : dept ? DEPT_NAMES[dept]?.project : undefined;
+  return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project, aliases: [alias] });
 }
 
 /** A department's board as the tracker serves it: its tickets and its projects (epics), each
@@ -485,6 +539,10 @@ function liveChainScopes(role: "pm" | "director"): Set<string> {
 function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
   const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
+  if (level === "director" && scope === MC_SCOPE) {
+    L.push(...mcPicture());
+    return L.join("\n");
+  }
   if (level === "director") {
     const rows = boardRows(scope).filter((r) => !r.isEpic);
     L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${rows.length} tickets on its Gantt`, "");
@@ -520,16 +578,54 @@ function chainPicture(level: Lead, scope: string): string {
     }
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
   } else {
-    for (const d of Object.keys(DEPT_NAMES)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
+    // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
+    const hidden = hiddenBranches();
+    for (const d of shownBranches(Object.keys(DEPT_NAMES), hidden)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
+    const off = hidden.filter((d) => DEPT_NAMES[d]);
+    if (off.length) L.push(`(Hidden by Lannon today, leave out of your report: ${off.map((d) => DEPT_NAMES[d].name).join(", ")}.)`, "");
     L.push(renderReport(readReport("vp", "all"), "Your last report"));
   }
   return L.join("\n");
 }
 
+/**
+ * Mission Control's backlog as its project manager reads it: every open GitHub issue on this
+ * repo, and for each the session that worked on it (live or not, and its last journal line)
+ * and the worktree it runs in. Facts from gh and ~/.ops only.
+ */
+function mcPicture(): string[] {
+  const repo = leadHome();
+  const raw = (() => { try { return execFileSync("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,assignees,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return null; } })();
+  if (!raw) return ["(gh couldn't list this repo's issues: offline, or run gh auth login.)"];
+  const issues = (JSON.parse(raw) as { number: number; title: string; labels: { name: string }[]; assignees: { login: string }[]; url: string }[]).sort((a, b) => a.number - b.number);
+  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const prs = (() => { try { return JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 })) as { number: number; title: string; headRefName: string }[]; } catch { return []; } })();
+  const L = [`## Mission Control: ${issues.length} open issue${issues.length === 1 ? "" : "s"} on ${repoSlug(repo)}`, ""];
+  for (const i of issues) {
+    const t = listTickets().find((x) => x.status === "open" && x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && (x.context.resources.includes(i.url) || x.context.resources.length === 0));
+    const segs = (t?.segments ?? []).slice().sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const live = segs.find((g) => g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!));
+    const pr = prs.find((p) => new RegExp(`(^|[^0-9])${i.number}([^0-9]|$)`).test(p.headRefName));
+    const labels = i.labels.map((l) => l.name).join(", ");
+    L.push(`- #${i.number} ${i.title}${labels ? ` [${labels}]` : ""}${i.assignees[0] ? ` · ${i.assignees[0].login}` : ""}`);
+    L.push(`  ${live ? `session live (${live.id}) in ${live.cwd}` : segs.length ? `${segs.length} session${segs.length === 1 ? "" : "s"}, none open; last ${segs[0].started_at.slice(0, 10)}` : "no session yet"}${pr ? ` · PR #${pr.number} open (${pr.headRefName})` : ""}`);
+    const j = t?.journal.at(-1);
+    if (j) L.push(`  last: ${j.ts.slice(0, 10)} ${j.headline}`);
+  }
+  return L;
+}
+
 function chainBrief(level: Lead, scope: string): string {
   const ops = opsBinPath();
+  if (level === "director" && scope === MC_SCOPE) {
+    const standing = fs.readFileSync(MC_MANAGER_MD, "utf8").replaceAll("{ops}", ops);
+    const rules = renderPlaybook(null);
+    return ["You're Mission Control's project manager, opened from its branch on the flow map. Your standing instructions follow.", "", standing.trim(), "", "---", "",
+      rules || "Lannon's playbook has no rules for this scope yet.", "", "The backlog now:", "", chainPicture(level, scope),
+      "", "Start with three lines: where the backlog stands, what needs Lannon today, and the one issue you'd do next. Then wait for him."].join("\n");
+  }
   const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
-  const standing = fs.readFileSync(leadMd(level), "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", dept ?? "").replaceAll("{epic}", scope);
+  const standing = fs.readFileSync(leadMd(level, scope), "utf8").replaceAll("{ops}", ops).replaceAll("{dept}", dept ?? "").replaceAll("{epic}", scope);
   const rules = renderPlaybook(dept ? DEPT_NAMES[dept]?.project ?? null : null);
   const epic = level === "pm" ? epicRow(scope) : null;
   return [
@@ -930,6 +1026,9 @@ const cmds: Record<string, (a: Args) => void> = {
     const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--task-lead|--pm] [--dry]");
     // ops launch <EPIC> --pm: a project manager for a Jira epic, in its own office window.
     if (a.pm === true) { if (!JIRA_KEY.test(ref.toUpperCase())) die("a project is a Jira epic: ops launch <EPIC-KEY> --pm"); return openLead("pm", ref.toUpperCase(), a.dry === true); }
+    // ops launch gh#73: one of Mission Control's own GitHub issues (a leaf on the flow map).
+    // Its ticket is made the first time, and its session gets the issue's own worktree.
+    if (/^gh#\d+$/i.test(ref)) return launchIssue(Number(ref.slice(3)), a.dry === true);
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
     const t = viaJira?.t ?? must(ref);
     const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
@@ -998,18 +1097,20 @@ const cmds: Record<string, (a: Args) => void> = {
   chain(a) {
     const level = a._[0];
     if (level === "vp") return console.log(chainPicture("vp", "all"));
+    if (level === MC_SCOPE || (level === "director" && a._[1] === MC_SCOPE)) return console.log(chainPicture("director", MC_SCOPE));
     if (level === "director" && a._[1] && DEPT_NAMES[a._[1]]) return console.log(chainPicture("director", a._[1]));
     if (level === "pm" && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(chainPicture("pm", a._[1].toUpperCase()));
-    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC> | ops chain vp`);
+    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC> | ops chain mc | ops chain vp`);
   },
   // ops lead <director dept|pm EPIC|vp> [--dry] — open (or bring forward) a director's, a
   // project manager's or the VP's window. `ops launch <EPIC> --pm` is the same for a project.
   lead(a) {
     const level = a._[0], scope = a._[1];
     if (level === "vp") return openLead("vp", "all", a.dry === true);
+    if (level === MC_SCOPE || (level === "director" && scope === MC_SCOPE)) return openLead("director", MC_SCOPE, a.dry === true);
     if (level === "director" && scope && DEPT_NAMES[scope]) return openLead("director", scope, a.dry === true);
     if (level === "pm" && scope && JIRA_KEY.test(scope.toUpperCase())) return openLead("pm", scope.toUpperCase(), a.dry === true);
-    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC> | ops lead vp`);
+    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC> | ops lead mc | ops lead vp`);
   },
   // ops tell <session> "<message>" --because "<Lannon's words>"
   // The manager passing Lannon's answer on to one of the ticket's own sessions (his, not an
