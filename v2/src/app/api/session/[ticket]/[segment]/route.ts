@@ -8,13 +8,19 @@ import { deliver } from "@/lib/undelivered";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
+import { exchangesBefore, lastExchanges, turnsFrom } from "@v2/lib/chat-slice";
 export const dynamic = "force-dynamic";
 
 // GET /api/session/<MC ticket>/<segment> → one terminal session as a conversation:
 // every turn (yours and Claude's), its one-line summary where the summarizer wrote one,
 // the tools it used, and the journal entries the heartbeat wrote for it. The same
 // transcript V1's desk reads, so both apps show the same conversation.
-export async function GET(_req: Request, { params }: { params: Promise<{ ticket: string; segment: string }> }) {
+// A long chat comes in pages (gh#84): ?last=20 → the last 20 exchanges (one of your messages
+// and every reply until the next); ?before=<turn id>&last=20 → the 20 before that turn;
+// ?after=<turn id> → that turn (it may have grown) and everything newer. `more` says whether
+// anything older is left; `reset` says the turn asked about is gone (a prompt sent twice
+// folds into its later copy), so this is the last page again. `count` = every turn.
+export async function GET(req: Request, { params }: { params: Promise<{ ticket: string; segment: string }> }) {
   const { ticket, segment } = await params;
   // A closed window ends its session now, not at the next heartbeat: the panel must never
   // offer to type into, or bring forward, a window that's gone.
@@ -38,10 +44,15 @@ export async function GET(_req: Request, { params }: { params: Promise<{ ticket:
         id: x.id, ts: x.ts, role: x.role, text: x.text, summary: sums[x.id]?.text ?? null, tools: (x.tools ?? []).map((k) => k.name), images: x.images ?? [],
       }))
     : [];
-  const journal = t.journal.filter((e) => same.some((x) => x.id === e.segment_id)).map((e) => ({ ts: e.ts, headline: e.headline, body: e.body }));
+  const q = new URL(req.url).searchParams;
+  const n = Math.max(1, Number(q.get("last")) || 20);
+  const before = q.get("before"), after = q.get("after");
+  const page = after ? turnsFrom(turns, after) : before ? exchangesBefore(turns, before, n) : q.has("last") ? lastExchanges(turns, n) : { turns, more: false };
+  const slice = page === null ? { ...lastExchanges(turns, n), reset: true } : Array.isArray(page) ? { turns: page } : page;
+  const journal = t.journal.filter((e) => same.some((x) => x.id === e.segment_id)).slice(-3).map((e) => ({ ts: e.ts, headline: e.headline, body: e.body })); // the chat shows the last three
   return NextResponse.json({
     ticket: { id: t.id, title: t.title }, live: until === null, started: from, ended: until,
-    cwd: s.cwd, branch: s.git_branch, noTranscript: !!s.no_transcript, turns, journal,
+    cwd: s.cwd, branch: s.git_branch, noTranscript: !!s.no_transcript, ...slice, count: turns.length, journal,
     window: liveWindow(t.segments, s) !== null, role: s.role ?? null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
