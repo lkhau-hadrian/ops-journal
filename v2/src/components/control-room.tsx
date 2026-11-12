@@ -159,7 +159,7 @@ export function ControlRoom({ depts }: { depts: OrgDept[] }) {
 function Line({ seat, now, on, pick, head, top }: { seat: Seat; now: number; on: boolean; pick: (t: string | null) => void; head?: boolean; top?: boolean }) {
   const a = seat.agent;
   return (
-    <button type="button" className={`cr-line ${a?.state ?? "off"}${on ? " on" : ""}${head ? " head" : ""}${top ? " top" : ""}`} onClick={() => pick(on ? null : seat.title)}>
+    <button type="button" className={`cr-line ${a?.state ?? "off"}${on ? " on" : ""}${head ? " head flex-wrap" : ""}${top ? " top" : ""}`} onClick={() => pick(on ? null : seat.title)}>
       <span className={`cr-dot ${a?.state ?? "off"}`} aria-hidden />
       <span className="cr-who"><b>{seat.title}</b>{!head && !top && <span>{seat.sub}</span>}</span>
       <span className="cr-what">{seat.lead && !a ? "Click to talk" : phrase(a, now)}</span>

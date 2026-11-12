@@ -15,6 +15,7 @@ import { stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSu
 import { sheetVerdict } from "@/lib/criteria";
 import { Conversation } from "./conversation";
 import { LoopWidget } from "./loop-widget";
+import { Drawer } from "./drawer";
 
 type Workspace = {
   at: string; key: string; loop: Loop; summary: LoopSummary;
@@ -64,7 +65,7 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
   const { loop, summary } = w;
   return (
     <div className="ws">
-      <section className="ws-grid" aria-label="The build loop">
+      <section className="ws-grid @container" aria-label="The build loop">
         <header className="ws-head">
           <div className="ws-seats">
             {(["builder", "reviewer"] as const).map((role) => {
@@ -97,22 +98,19 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
         {!summary.onLoop && <p className="ws-old">On the old per-agent path{summary.seats.builder.agent && summary.current ? ` until ${summary.seats.builder.agent} finishes ${summary.current.key}` : ""}. Its agents run the old commands; the loop takes over on the next hand-off once they’re done.</p>}
       </section>
 
-      <aside className="ws-side">
-        <Facts loop={loop} tags={w.tags} />
-        {item && <ItemPanel ticketKey={ticketKey} item={item} title={titles.get(item.key) ?? ""} checks={item.pr ? w.checks[item.pr.number] ?? null : null} summary={summary} head={w.head} onDone={load} />}
-      </aside>
-
-      {chat && (() => {
-        const s = w.sessions[chat][0] ?? (summary.seats[chat].chat ? { ...summary.seats[chat].chat!, started: "", live: false } : undefined);
-        return (
-          <div className="ws-chat">
-            {s
-              ? <Conversation key={s.segmentId} label={`${ticketKey} · ${chat === "builder" ? "Builder" : "Reviewer"}`} ticketId={s.ticketId} segmentId={s.segmentId} station={`${chat === "builder" ? "Builder" : "Reviewer"} · ${summary.seats[chat].item ?? "no item"}`} onClose={() => setChat(null)}
-                  keys={titles} onReport={(url) => window.open(url, "_self")} />
-              : <div className="cvs ws-nochat"><header><b>{chat === "builder" ? "Builder" : "Reviewer"}</b><button type="button" className="sm-x" onClick={() => setChat(null)} aria-label="Close">×</button></header><p className="quiet">{`This seat has had no session yet. It opens when its first item starts${chat === "reviewer" ? ", once the Builder says done" : ""}.`}</p></div>}
-          </div>
-        );
-      })()}
+      {/* The item's panels and a seat's chat share one drawer, so the loop keeps its six columns. */}
+      <Drawer id="workspace" name="ws" room={640} tabs={[{ id: "details", label: "Branch, item and review rounds", icon: "details" }]} tab="details"
+        chat={chat && (() => {
+          const s = w.sessions[chat][0] ?? (summary.seats[chat].chat ? { ...summary.seats[chat].chat!, started: "", live: false } : undefined);
+          return s
+            ? <Conversation key={s.segmentId} label={`${ticketKey} · ${chat === "builder" ? "Builder" : "Reviewer"}`} ticketId={s.ticketId} segmentId={s.segmentId} station={`${chat === "builder" ? "Builder" : "Reviewer"} · ${summary.seats[chat].item ?? "no item"}`} onClose={() => setChat(null)}
+                keys={titles} onReport={(url) => window.open(url, "_self")} />
+            : <div className="cvs ws-nochat"><header><b>{chat === "builder" ? "Builder" : "Reviewer"}</b><button type="button" className="sm-x" onClick={() => setChat(null)} aria-label="Close">×</button></header><p className="quiet">{`This seat has had no session yet. It opens when its first item starts${chat === "reviewer" ? ", once the Builder says done" : ""}.`}</p></div>;
+        })()}
+        side={<div className="ws-side flex min-h-0 flex-1 flex-col gap-[18px] overflow-auto">
+          <Facts loop={loop} tags={w.tags} />
+          {item && <ItemPanel ticketKey={ticketKey} item={item} title={titles.get(item.key) ?? ""} checks={item.pr ? w.checks[item.pr.number] ?? null : null} summary={summary} head={w.head} onDone={load} />}
+        </div>} />
       <span className="quiet ws-dept" hidden>{dept}</span>
     </div>
   );

@@ -6,9 +6,8 @@
 // an answer or finished work. Live by default (re-reads every 4s); Replay plays any window
 // back at speed so you can watch a status request fan out and the reports come back.
 // Click a card for what it's on and its last messages; its chat opens beside the map.
-// The chat and the side panel are columns you size by dragging their left edge (kept per
-// browser), and the side panel folds to a strip; on a laptop-width screen it folds by itself
-// while a chat is open, so the map keeps room to read.
+// The chat and the side panel are one drawer (drawer.tsx) you size by its left edge, whose
+// side panel folds to a strip of icons, by itself on a laptop while a chat is open.
 // Draw turns the map into a workshop (sketch-layer.tsx): stickies, shapes, text, a pen and
 // arrows on the same grid, pinned to cards when an arrow is dropped on one.
 import * as React from "react";
@@ -27,6 +26,7 @@ import { AskBar } from "./ask-bar";
 import { BranchFilter, useHiddenBranches } from "./branch-filter";
 import { SketchLayer, useSketch, type Tool } from "./sketch-layer";
 import { GanttTab, timing } from "./gantt-tab";
+import { Drawer } from "./drawer";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -39,9 +39,6 @@ const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
 const FOLDED = "mc-v3-flow-folded";
-const COLS = "mc-v3-flow-cols"; // { chat, side } widths, and whether the side panel is folded
-const NARROW = 1600; // below this, a chat folds the side panel away (a 15" MacBook is 1440–1512)
-const clampW = (w: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, w)));
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
@@ -92,28 +89,6 @@ export function FlowMap() {
   useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* storage blocked */ } }, [folded]);
   const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
-  // Column widths and the side panel's fold. "auto" folds it while a chat is open on a narrow
-  // screen; picking a tab or the fold button makes it yours (open or shut) until you change it.
-  const [cols, setCols] = useState<{ chat: number; side: number; fold: "auto" | "open" | "shut" }>(() => {
-    try { return { chat: 480, side: 360, fold: "auto", ...JSON.parse(localStorage.getItem(COLS) ?? "{}") }; } catch { return { chat: 480, side: 360, fold: "auto" }; }
-  });
-  useEffect(() => { try { localStorage.setItem(COLS, JSON.stringify(cols)); } catch { /* storage blocked */ } }, [cols]);
-  const [vw, setVw] = useState(1920);
-  useEffect(() => { const on = () => setVw(window.innerWidth); on(); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
-  const sizing = useRef<{ col: "chat" | "side"; x: number; w: number } | null>(null);
-  const sizeCol = (e: React.PointerEvent, col: "chat" | "side") => {
-    e.preventDefault(); e.stopPropagation();
-    sizing.current = { col, x: e.clientX, w: cols[col] };
-    const moveCol = (ev: PointerEvent) => {
-      const g = sizing.current; if (!g) return;
-      // Dragging the left edge left widens the column; the map always keeps 360px.
-      const room = window.innerWidth - 360 - (g.col === "chat" ? (sideShut ? 44 : cols.side) : (chat ? cols.chat : 0));
-      const w = clampW(g.w + (g.x - ev.clientX), g.col === "chat" ? 340 : 280, Math.min(g.col === "chat" ? 900 : 640, room));
-      setCols((c) => ({ ...c, [g.col]: w }));
-    };
-    const stop = () => { sizing.current = null; window.removeEventListener("pointermove", moveCol); window.removeEventListener("pointerup", stop); setTimeout(fit, 0); };
-    window.addEventListener("pointermove", moveCol); window.addEventListener("pointerup", stop);
-  };
   const [ganttDept, setGanttDept] = useState<string>("legal");
   const [ask, setAsk] = useState(false);
   useEffect(() => {
@@ -122,8 +97,6 @@ export function FlowMap() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const showWindows = side === "windows";
-  const sideShut = cols.fold === "shut" || (cols.fold === "auto" && !!chat && vw < NARROW);
-  const openSide = (tab: typeof side) => { setSide(tab); setCols((c) => ({ ...c, fold: chat && vw < NARROW ? "open" : "auto" })); };
   // Picking a card opens its chat beside the side panel; picking nothing closes it.
   const pick = (id: string | null) => {
     setSel(id);
@@ -350,7 +323,7 @@ export function FlowMap() {
   return (
     <Colors.Provider value={colors}>
     <div className="fm">
-      <div className="fm-board" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
+      <div className="fm-board @container" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
         <svg className="fm-svg" width="100%" height="100%">
           <defs>
             <pattern id="fm-dots" width={22 * view.k} height={22 * view.k} patternUnits="userSpaceOnUse" x={view.x % (22 * view.k)} y={view.y % (22 * view.k)}>
@@ -406,10 +379,10 @@ export function FlowMap() {
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
             <b>{counts.live} running</b>
-            <span>{counts.working ? `→ ${counts.working} working` : "none working"}</span>
+            <span className="@max-6xl:hidden">{counts.working ? `→ ${counts.working} working` : "none working"}</span>
             <span>⧗ {counts.waiting} asking you</span>
             {counts.stuck > 0 && <span className="fm-stuck">⚠ {counts.stuck} stuck</span>}
-            <span className="quiet">{messages.length} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
+            <span className="quiet @max-7xl:hidden">{messages.length} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
           </div>
           <div className="fm-ctl">
             <div className="fm-seg" role="group" aria-label="Window">
@@ -426,14 +399,14 @@ export function FlowMap() {
                 <button type="button" onClick={() => setReplay(null)}>Back to live</button>
               </div>
             ) : (
-              <button type="button" className="fm-pri" onClick={startReplay} disabled={!messages.length} title={`Play the last ${RANGES.find((r) => r.id === range)!.label} back in about 45 seconds`}>▶ Replay</button>
+              <button type="button" className="fm-pri" onClick={startReplay} disabled={!messages.length} title={`Play the last ${RANGES.find((r) => r.id === range)!.label} back in about 45 seconds`} aria-label="Replay">▶<span className="@max-4xl:hidden"> Replay</span></button>
             )}
             <BranchFilter depts={flow.depts} hidden={hiddenDepts} onChange={(h) => { setHiddenDepts(h); setTimeout(fit, 0); }} />
-            <button type="button" className={`fm-draw-b${drawOn ? " on" : ""}`} onClick={() => { setDrawOn((v) => !v); setTool("select"); }} title="Your own notes on the map: stickies, shapes, text, a pen and arrows (pin one to a card)" aria-pressed={drawOn}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3" /></svg>Draw{sketch.shapes.length > 0 && <em>{sketch.shapes.length}</em>}
+            <button type="button" className={`fm-draw-b${drawOn ? " on" : ""}`} onClick={() => { setDrawOn((v) => !v); setTool("select"); }} title="Your own notes on the map: stickies, shapes, text, a pen and arrows (pin one to a card)" aria-pressed={drawOn} aria-label="Draw">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3" /></svg><span className="@max-4xl:hidden">Draw</span>{sketch.shapes.length > 0 && <em>{sketch.shapes.length}</em>}
             </button>
             <label className="fm-check" title="Hide seats that are off and haven't spoken in this window"><input type="checkbox" checked={hideIdle} onChange={(e) => { setHideIdle(e.target.checked); setTimeout(fit, 0); }} />Active only</label>
-            <button type="button" className="fm-ask-b" onClick={() => setAsk((v) => !v)}>Ask<kbd>⌘K</kbd></button>
+            <button type="button" className="fm-ask-b" onClick={() => setAsk((v) => !v)}>Ask<kbd className="@max-5xl:hidden">⌘K</kbd></button>
 
           </div>
         </header>
@@ -459,65 +432,49 @@ export function FlowMap() {
         ]} />
       </div>
 
-      {chat && (
-        <div className="fm-chat" style={{ width: cols.chat }}>
-          <span className="fm-colgrip" onPointerDown={(e) => sizeCol(e, "chat")} onDoubleClick={() => setCols((c) => ({ ...c, chat: 480 }))} role="separator" aria-orientation="vertical" aria-label="Drag to size the chat" title="Drag to size · double-click to reset" />
-          <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} />
-        </div>
-      )}
-      {sideShut ? (
-        <aside className="fm-rail" aria-label="Side panel, folded">
-          <button type="button" onClick={() => { setCols((c) => ({ ...c, fold: "open" })); setTimeout(fit, 0); }} title="Open the side panel" aria-label="Open the side panel">«</button>
-          {([["inbox", "Needs you", flow.inbox], ["feed", "Messages", 0], ["gantt", "Gantt", 0], ["windows", "Windows", 0]] as const).map(([id, label, n]) => (
-            <button key={id} type="button" className={side === id ? "on" : ""} onClick={() => { setSide(id); setCols((c) => ({ ...c, fold: "open" })); setTimeout(fit, 0); }} title={label}>
-              <span>{label}</span>{n > 0 && <b>{n}</b>}
-            </button>
-          ))}
-        </aside>
-      ) : (
-      <aside className="fm-side" style={{ width: cols.side }}>
-        <span className="fm-colgrip" onPointerDown={(e) => sizeCol(e, "side")} onDoubleClick={() => setCols((c) => ({ ...c, side: 360 }))} role="separator" aria-orientation="vertical" aria-label="Drag to size the side panel" title="Drag to size · double-click to reset" />
-        <nav className="fm-tabs" aria-label="Side panel">
-          <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { openSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
-          <button type="button" className={side === "feed" ? "on" : ""} onClick={() => openSide("feed")}>Messages</button>
-          <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { openSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
-          <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { openSide("windows"); pick(null); }}>Windows</button>
-          <button type="button" className="fm-fold" onClick={() => { setCols((c) => ({ ...c, fold: "shut" })); setTimeout(fit, 0); }} title="Fold the side panel away" aria-label="Fold the side panel away">»</button>
-        </nav>
-        {showWindows ? (
-          <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
-        ) : side === "gantt" ? (
-          <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
-        ) : picked?.kind === "issue" ? (
-          <IssuePanel key={picked.id} s={picked} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
-        ) : picked?.kind === "project" ? (
-          <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
-            talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
-        ) : picked ? (
-          <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
-        ) : side === "inbox" ? (
-          <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId, dept) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId }, dept })} onToast={setToast} />
-        ) : (
-          <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
-        )}
-        {(side === "feed" || (picked && side !== "gantt")) && !showWindows && <ol className="fm-feed">
-          {feed.map((m) => {
-            const f = byId.get(m.from), t = byId.get(m.to);
-            return (
-              <li key={m.id} className={`d-${m.dir}${focus === m.id ? " on" : ""}`} onClick={() => { setFocus(focus === m.id ? null : m.id); fire([m]); }}>
-                <div className="fm-f-h">
-                  <span className="fm-f-arrow" aria-hidden>{m.dir === "down" ? "↓" : "↑"}</span>
-                  <b style={{ color: colorOf(f) }} title={f?.title}>{nameOf(f)}</b> <span className="quiet">{KIND_WORD[m.kind]}</span> <b style={{ color: colorOf(t) }} title={t?.title}>{nameOf(t)}</b>
-                  <time title={`${day(m.ts)} ${hhmm(m.ts)}`}>{day(m.ts) === day(new Date(now || Date.now()).toISOString()) ? hhmm(m.ts) : `${day(m.ts).split(" ")[0]} ${hhmm(m.ts)}`}</time>
-                </div>
-                {m.text && <p>{m.text}</p>}
-              </li>
-            );
-          })}
-          {!feed.length && <li className="fm-none quiet">Nothing passed between seats in this window.</li>}
-        </ol>}
-      </aside>
-      )}
+      <Drawer id="flow" name="fm" room={360} onResize={fit} tab={side} onTab={(t) => setSide(t as typeof side)}
+        tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
+        chat={chat && <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} />}
+        side={<>
+          <nav className="fm-tabs" aria-label="Side panel">
+            <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
+            <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
+            <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
+            <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); pick(null); }}>Windows</button>
+          </nav>
+          {showWindows ? (
+            <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
+          ) : side === "gantt" ? (
+            <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
+          ) : picked?.kind === "issue" ? (
+            <IssuePanel key={picked.id} s={picked} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
+          ) : picked?.kind === "project" ? (
+            <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+              talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
+          ) : picked ? (
+            <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+          ) : side === "inbox" ? (
+            <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId, dept) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId }, dept })} onToast={setToast} />
+          ) : (
+            <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
+          )}
+          {(side === "feed" || (picked && side !== "gantt")) && !showWindows && <ol className="fm-feed">
+            {feed.map((m) => {
+              const f = byId.get(m.from), t = byId.get(m.to);
+              return (
+                <li key={m.id} className={`d-${m.dir}${focus === m.id ? " on" : ""}`} onClick={() => { setFocus(focus === m.id ? null : m.id); fire([m]); }}>
+                  <div className="fm-f-h">
+                    <span className="fm-f-arrow" aria-hidden>{m.dir === "down" ? "↓" : "↑"}</span>
+                    <b style={{ color: colorOf(f) }} title={f?.title}>{nameOf(f)}</b> <span className="quiet">{KIND_WORD[m.kind]}</span> <b style={{ color: colorOf(t) }} title={t?.title}>{nameOf(t)}</b>
+                    <time title={`${day(m.ts)} ${hhmm(m.ts)}`}>{day(m.ts) === day(new Date(now || Date.now()).toISOString()) ? hhmm(m.ts) : `${day(m.ts).split(" ")[0]} ${hhmm(m.ts)}`}</time>
+                  </div>
+                  {m.text && <p>{m.text}</p>}
+                </li>
+              );
+            })}
+            {!feed.length && <li className="fm-none quiet">Nothing passed between seats in this window.</li>}
+          </ol>}
+        </>} />
 
       {toast && <div className="fm-toast">{toast}</div>}
     </div>
