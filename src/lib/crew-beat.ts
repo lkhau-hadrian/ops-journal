@@ -17,6 +17,7 @@ import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
 import { current, type Item, type Loop } from "./build-loop.ts";
 import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
+import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { addPing } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
@@ -237,7 +238,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
     // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
-    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: msg?.kind === "nudge" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
+    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
@@ -246,6 +247,11 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: p.subtask, title: p.title, body: p.body }),
     nudge: () => { /* the beat tells the task lead itself, below */ },
     prState: (n) => (slug ? prState(slug, n) : null),
+    // Review by label (#79): one gh call per open PR. Auto-merge only where Lannon turned it on.
+    facts: (n) => (slug ? prFacts(slug, n) : null),
+    autoMerge: !!slug && autoMergeOn(slug),
+    unlabel: (n, label) => !!slug && unlabel(slug, n, label),
+    squash: (n, sha) => !!slug && squashMerge(slug, n, sha),
     reset: (sub, merged, held) => {
       const r = resetToMain(l.worktree, c.key, sub, merged, held);
       if (!l.items.some((i) => ["queued", "building", "in review", "changes", "pr-open"].includes(i.state))) removeWorktree(l.repo, l.worktree); // nothing left for this ticket: the worktree goes

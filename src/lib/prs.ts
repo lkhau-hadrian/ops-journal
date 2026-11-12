@@ -34,7 +34,11 @@ export type Pr = {
   size: Size;
   /** The ticket it's for: a Jira key, or "gh#N" for one of this repo's own issues; null when it names none. */
   ticket: string | null;
+  /** Lannon's review labels on it now (#79): changes-requested, approved. */
+  labels: string[];
   waits: Waits;
+  /** Set by the PRs route when Mission Control squash-merged it on his approved label: when, and at which head. */
+  auto?: { at: string; sha: string; item: string };
 };
 
 type Raw = {
@@ -43,9 +47,10 @@ type Raw = {
   statusCheckRollup?: { name?: string; context?: string; conclusion?: string | null; status?: string | null; state?: string | null }[];
   latestReviews?: { author?: { login?: string }; state?: string }[];
   files?: { path: string; additions: number; deletions: number }[];
+  labels?: { name: string }[];
 };
 
-const FIELDS = "number,title,url,headRefName,baseRefName,isDraft,state,reviewDecision,mergeable,createdAt,updatedAt,mergedAt,statusCheckRollup,latestReviews,files";
+const FIELDS = "number,title,url,headRefName,baseRefName,isDraft,state,reviewDecision,mergeable,createdAt,updatedAt,mergedAt,statusCheckRollup,latestReviews,files,labels";
 
 // ── size (Trailboss BR-5: "PRs are <=600 net LOC added and <=600 net LOC deleted, excluding
 // generated code") ────────────────────────────────────────────────────────────
@@ -81,12 +86,13 @@ export function ticketOf(title: string, branch: string, ownRepo: boolean): strin
 /** Who a PR is waiting on, and why, in the order that matters: a draft or a conflict or red
  *  checks or requested changes are the agent's; running checks are CI's; everything else
  *  (green, reviewed or not) is Lannon's: he reviews and merges every PR. */
-export function waitsOf(p: Pick<Pr, "state" | "draft" | "ci" | "failing" | "review" | "reviewer" | "conflict" | "base">): Waits {
+export function waitsOf(p: Pick<Pr, "state" | "draft" | "ci" | "failing" | "review" | "reviewer" | "conflict" | "base"> & { labels?: string[] }): Waits {
   if (p.state === "merged") return { on: null, why: "Merged" };
   if (p.state === "closed") return { on: null, why: "Closed without merging" };
   if (p.draft) return { on: "agent", why: "Draft: still being built" };
   if (p.conflict) return { on: "agent", why: `Conflicts with ${p.base}: needs a rebase` };
   if (p.ci === "failure") return { on: "agent", why: `Checks failing${p.failing.length ? `: ${p.failing.slice(0, 3).join(", ")}` : ""}` };
+  if (p.labels?.includes("changes-requested")) return { on: "agent", why: "Changes requested by you (label): the Builder is on it" };
   if (p.review === "changes") return { on: "agent", why: `Changes requested${p.reviewer ? ` by ${p.reviewer}` : ""}` };
   if (p.ci === "pending") return { on: "ci", why: "Checks running" };
   if (p.base !== "main" && p.base !== "master") return { on: "agent", why: `Stacked on ${p.base}: retarget to main before merging` };
@@ -105,7 +111,7 @@ export function parsePrs(json: string, repo: string, ownRepo: boolean): Pr[] {
     const state: Pr["state"] = r.state === "MERGED" ? "merged" : r.state === "CLOSED" ? "closed" : "open";
     const p = { repo, number: r.number, title: r.title.replace(/^\s*\[[^\]]+\]\s*/, ""), url: r.url, branch: r.headRefName, base: r.baseRefName, draft: r.isDraft, state, ci, failing,
       review, reviewer: review === "changes" ? by("CHANGES_REQUESTED") : review === "approved" ? by("APPROVED") : null, conflict: r.mergeable === "CONFLICTING",
-      created: r.createdAt, updated: r.updatedAt, merged: r.mergedAt, size: sizeOf(r.files ?? []), ticket: ticketOf(r.title, r.headRefName, ownRepo) };
+      created: r.createdAt, updated: r.updatedAt, merged: r.mergedAt, size: sizeOf(r.files ?? []), ticket: ticketOf(r.title, r.headRefName, ownRepo), labels: (r.labels ?? []).map((x) => x.name) };
     return { ...p, waits: waitsOf(p) };
   });
 }

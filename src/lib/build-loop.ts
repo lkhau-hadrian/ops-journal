@@ -2,8 +2,9 @@
 // of the ticket, and the sub-tasks as items moving through one cycle:
 //
 //   next item ──▶ building ──▶ in review ──┬── approved ──▶ pr-open ──▶ (Lannon merges) ──▶ merged
-//                    ▲                     │
-//                    └──── changes ◀───────┘       review fixes land on the same branch and PR
+//                    ▲                     │                │
+//                    └──── changes ◀───────┴────────────────┘  review fixes land on the same branch and PR:
+//                                                              GitHub sends an open PR back too (#79)
 //
 // A seat is a role with a stable id (seat:<KEY>:builder), one branch and one worktree for
 // the whole ticket (agent/<KEY>), and a history. The Claude session filling it can be
@@ -37,6 +38,9 @@ export const IN_LOOP: ItemState[] = ["queued", "building", "in review", "changes
 /** The states that hold the branch: exactly one item may be in one of these at a time. */
 export const HOLDS_BRANCH: ItemState[] = ["building", "in review", "changes", "pr-open"];
 
+/** A fact from the PR, keyed so it's acted on once: Lannon's label, red checks, a conflict; or a step taken: a push, a stale label off, a merge. */
+export type GithubEvent = { at: string; key: string; kind: "label" | "ci" | "conflict" | "pushed" | "stale" | "merged" | "merge-failed"; text: string; sha?: string };
+
 export type Round = { n: number; at: string; verdict: "approved" | "changes"; notes?: string };
 
 export type Item = {
@@ -53,6 +57,8 @@ export type Item = {
   verdict?: { ready: boolean; why: string; evidence: string[] }; // the task lead's, on approval
   report?: string; // the delivery report's folder, once the builder says done
   pr?: { number: number; url: string; merged?: string }; // its pull request, and when GitHub said merged
+  pushed?: { at: string; sha?: string }; // when Mission Control last pushed the branch to its PR
+  github?: GithubEvent[]; // what GitHub said about its PR and what was done about it (review-labels.ts), each fact once
   because?: string; // Lannon's words it was queued on, when the task lead queued it
   legacy?: boolean; // folded in from the old per-agent crew records
 };
@@ -153,6 +159,26 @@ export function openPr(l: Loop, key: string, pr: { number: number; url: string }
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (!approved(i)) refuse(`${key} is ${i.state}${i.rounds.at(-1) ? ` (last review: ${i.rounds.at(-1)!.verdict})` : ""}; open its PR after the review approves it`);
   Object.assign(i, { state: "pr-open", pr, updated: at, ...(verdict ? { verdict } : {}) });
+  return i;
+}
+
+/** GitHub sent an open PR back (Lannon's changes-requested label, red checks, a conflict): the same builder fixes it on the same PR. */
+export function sentBack(l: Loop, key: string, e: Omit<GithubEvent, "at">, at = now()): Item {
+  const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
+  if (i.state !== "pr-open" || !i.pr) refuse(`${key} is ${i.state}; only an open PR is sent back from GitHub`);
+  if (i.github?.some((g) => g.key === e.key)) refuse(`${key} was already sent back for that (${e.key})`);
+  (i.github ??= []).push({ ...e, at });
+  Object.assign(i, { state: "changes", updated: at });
+  return i;
+}
+
+/** The reviewed fix was pushed to the item's open PR: it's pr-open again. */
+export function repushed(l: Loop, key: string, sha: string, at = now()): Item {
+  const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
+  const pr = i.pr;
+  if (!approved(i) || !pr || pr.merged) return refuse(`${key} is ${i.state}; push a fix once the review approves it and its PR is open`);
+  (i.github ??= []).push({ at, key: `pushed:${pr.number}:${sha}`, kind: "pushed", text: `Pushed the reviewed fix to PR #${pr.number} at ${sha.slice(0, 7)}.`, sha });
+  Object.assign(i, { state: "pr-open", pushed: { at, sha }, updated: at });
   return i;
 }
 

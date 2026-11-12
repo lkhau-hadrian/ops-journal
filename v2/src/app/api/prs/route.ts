@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 // ticket and who it waits on (lib/prs.ts), and where that ticket lives: its page in the app
 // when a department's board has it, else Jira. The page re-reads this; gh refreshes behind it.
 // Plus the scoreboard (lib/scoreboard.ts): one per ticket whose build loop has opened a PR,
-// most recent first.
+// most recent first. A PR Mission Control merged on Lannon's approved label says so (auto).
 export async function GET() {
   const r = readPrs(path.join(process.cwd(), ".."));
   const board = await boards().catch(() => []);
@@ -24,8 +24,11 @@ export async function GET() {
     : p.ticket.startsWith("gh#") ? `https://github.com/${p.repo}/issues/${p.ticket.slice(3)}`
     : hrefOf(p.ticket) }));
   const dir = path.join(OPS_HOME, "crew");
-  const scores = (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")) : []).flatMap((f) => {
-    const c = readCrew(f.replace(/\.json$/, "")), l = loopOf(c);
+  const loops = (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")) : []).map((f) => { const c = readCrew(f.replace(/\.json$/, "")); return { c, l: loopOf(c) }; });
+  // Every merge Mission Control made on Lannon's approved label (#79), from the item's own record.
+  const auto = new Map(loops.flatMap(({ l }) => l.items.flatMap((i) => (i.github ?? []).filter((g) => g.kind === "merged" && i.pr).map((g) => [i.pr!.url, { at: g.at, sha: g.sha ?? "", item: i.key }] as const))));
+  for (const p of prs) { const a = auto.get(p.url); if (a) Object.assign(p, { auto: a }); }
+  const scores = loops.flatMap(({ c, l }) => {
     if (!l.items.some((i) => i.pr)) return [];
     const last = l.items.reduce((a, i) => (i.updated > a ? i.updated : a), "");
     return [{ ...scoreOf(c.key, l, c.log, (url) => readHistory(url)), href: hrefOf(c.key), last }];

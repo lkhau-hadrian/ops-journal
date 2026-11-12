@@ -6,12 +6,13 @@
 //
 //   hand   → the item queues; the builder starts it at once if the branch is free
 //   done   → in review; the reviewer seat wakes with the report
-//   review → approved (the task lead opens the PR) or changes (the same builder wakes with the notes)
+//   review → approved (the task lead opens the PR, or, on a PR GitHub sent back, the fix is pushed
+//            to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
 //   merge  → push --force-with-lease, PR against main, item pr-open; the worktree STAYS. Only
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
-import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
 
@@ -31,6 +32,8 @@ export type Io = {
   brief: (role: SeatRole, item: Item, note?: string) => string;
   /** Pushes the branch (--force-with-lease) and opens the PR against main; returns the PR. */
   openPr: (title: string, body: string) => { number: number; url: string };
+  /** Pushes the branch (--force-with-lease) to its open PR and takes Lannon's changes-requested label off (that round is answered); returns the head pushed. */
+  pushFix?: () => string;
   /** Whether the branch's base is on main, and what it sits on when not. */
   baseOnMain: () => { ok: boolean; basedOn: { branch: string; pr?: number } | null };
   /** A line for Lannon's inbox. */
@@ -126,7 +129,9 @@ export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary:
   const i = doneItem(l, subtask, { summary: what.summary.slice(0, 600), tests: what.tests.slice(0, 400), report: what.report });
   const round = i.rounds.length + 1;
   log(c, `The builder finished ${subtask}: ${what.summary.slice(0, 200)}${what.tests ? ` · checks: ${what.tests.slice(0, 160)}` : ""} · report ready${round > 1 ? ` · round ${round}` : ""}.`, null, subtask);
-  wake(c, "reviewer", i, io, round > 1 ? `The builder fixed your notes and resubmitted ${subtask}. Its report: ${what.report}/index.html. Check the new commits against what you asked for, re-run the checks, then give your verdict again.` : undefined,
+  const fromGithub = gitHubSentBack(i);
+  wake(c, "reviewer", i, io, fromGithub ? `The builder fixed what GitHub sent back on PR #${i.pr!.number} and resubmitted ${subtask} (${fromGithub.text}). Its report: ${what.report}/index.html. Check the new commits against that, re-run the checks, then give your verdict: approve pushes the fix to the same PR.`
+    : round > 1 ? `The builder fixed your notes and resubmitted ${subtask}. Its report: ${what.report}/index.html. Check the new commits against what you asked for, re-run the checks, then give your verdict again.` : undefined,
     { kind: "resubmitted", key: `resubmitted:${subtask}:round-${round}`, seat: c.loop.seats.reviewer.id });
   return { item: i, closed: false };
 }
@@ -145,6 +150,15 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
     return i;
   }
   log(c, `The reviewer approved ${subtask}: ${notes.slice(0, 240)}`, null, subtask);
+  if (i.pr && !i.pr.merged) {
+    // A fix to a PR that's already open (GitHub sent it back): pushed to it now, no new word
+    // from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
+    const sha = io.pushFix ? io.pushFix() : refuse(`can't push to PR #${i.pr.number} from here`);
+    repushed(c.loop, subtask, sha);
+    log(c, `Mission Control pushed the reviewed fix to PR #${i.pr.number} at ${sha.slice(0, 7)}. Lannon merges.`, null, subtask);
+    io.nudge(`${subtask}'s fix is pushed to PR #${i.pr.number} (${i.pr.url}). Tell Lannon it's ready for another look.`, subtask);
+    return i;
+  }
   io.nudge(`${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.`, subtask);
   return i;
 }
@@ -159,6 +173,7 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   const l = c.loop;
   const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
   if (i.state === "pr-open" && i.pr) return { item: i, pr: i.pr, already: true };
+  if (i.pr && !i.pr.merged) refuse(`${subtask}'s PR #${i.pr.number} is already open and GitHub sent it back (${i.state}); its fix is pushed to that PR when the Reviewer approves it`);
   if (!isApproved(i)) refuse(`${subtask} is ${i.state}${i.rounds.at(-1) ? ` (last review: ${i.rounds.at(-1)!.verdict})` : ""}; open its PR after the review approves it`);
   const base = io.baseOnMain();
   const why = prBaseRefusal(base.ok, base.basedOn);
@@ -224,6 +239,12 @@ export function afterClosed(c: Crew & { loop: Loop }, subtask: string, at: strin
   i.state = "closed"; i.updated = at;
   log(c, `PR #${i.pr?.number ?? "?"} for ${subtask} was closed on GitHub without merging. ${subtask} has left the loop.`, null, subtask);
   return freeBranch(c, i, false, reset, io, at);
+}
+
+/** What GitHub last sent the item back for, while the fix for it is on hand: a PR opens only after an approval, so an item with an open PR that's back in changes or review was sent back from GitHub. */
+export function gitHubSentBack(i: Item) {
+  if (!i.pr || i.pr.merged || !["changes", "in review"].includes(i.state)) return null;
+  return i.github?.filter((g) => g.kind === "label" || g.kind === "ci" || g.kind === "conflict").at(-1) ?? null;
 }
 
 /** The old per-agent path is still in use on this ticket: an agent of its holds work on its own branch. */
