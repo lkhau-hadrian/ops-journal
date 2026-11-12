@@ -16,10 +16,10 @@ Read on 8 Nov 2026, against cowboy-scripts `main`.
 |---|---|---|
 | Planner (frontier model, grills the user, writes the plan) | Task lead / project manager (advise, hand out on Lannon's word) | Same seat; MC's has no plan file |
 | Plan: `plan.md` + `steps/NNN-*.md`, a DAG of steps | A Jira ticket and its sub-tasks; order from Jira Blocks links (`orderOf`) | MC's plan lives in Jira |
-| Step contract: acceptance criteria, interfaces, do-not-touch, LOC budget, profile | A Jira sub-task's words | **Gap**: nothing checkable |
+| Step contract: acceptance criteria, interfaces, do-not-touch, LOC budget, profile | `Acceptance criteria` and `Do not touch` headings in a Jira sub-task or issue (criteria.ts) | Done (#80) |
 | Orchestrator: launchd daemon, every 120 s, no LLM | The heartbeat, every 10 min, no LLM (`src/cli/heartbeat.ts`) | Same idea |
 | Executor: one per step, own branch and worktree, OpenCode | Builder seat: one per ticket, items in turn on `agent/<key>` (build-loop.ts) | MC chose fewer agents (#70) |
-| Judge: scores a PR against its step's criteria | Reviewer seat | MC's reviewer reads, doesn't score |
+| Judge: scores a PR against its step's criteria | Reviewer seat | Scores each criterion (#80) |
 | Events in (`events/*.json`), inbox out (`inbox/<step>/<seq>-*.md`), doorbell | Crew log, `ops tell` typing into the window, Needs you | MC types the message itself |
 | Human review = PR labels, polled; auto-merge on the approve label at head SHA | Lannon merges by hand; PRs page shows who a PR waits on (#77) | **Gap** |
 | Stuck: 90 min quiet → nudge, +30 → blocked + triage | Stuck = logged out, echo loop, prompt (agents-live.ts) | **Gap**: no "quiet too long" |
@@ -59,9 +59,15 @@ Read on 8 Nov 2026, against cowboy-scripts `main`.
    threads squash-merges only on a repo he turns on himself (`ops labels automerge <repo> on`;
    off everywhere by default); a push after it makes it stale and it comes off. The labels go on
    a repo with `ops labels create <repo>`, only when Lannon says.
-5. **Step contract on an item** · #80: acceptance criteria and do-not-touch, read from the Jira
-   sub-task's description, given to the Builder, and the Reviewer scores the PR against each
-   (Trailboss's judge, JR-4: fail if any criterion fails).
+5. **Step contract on an item** · done 12 Nov (`src/lib/criteria.ts`). `ops agent hand` reads the
+   `Acceptance criteria` and `Do not touch` headings from the sub-task's description onto the
+   item, and warns when there are none. Both seats' briefs list them. The Reviewer scores each
+   one (`--criterion "AC-1 pass: <evidence>"`; pass, fail or n/a, evidence required, JR-3), and
+   approve is refused while one fails or isn't scored (JR-4). A do-not-touch path the diff
+   touches is found from the changed files, not by the model, and a pass on it has to name the
+   file. The round keeps the commit it reviewed. A commit after an approval makes it stale, and
+   no PR opens from it (JR-2). n/a criteria go to Lannon. The workspace shows the sheet on the
+   item. An issue session (`ops launch gh#N`) gets the issue body's two headings the same way.
 6. **Scoreboard** · #81: per ticket, every item's review rounds, CI cycles, LOC against budget, and
    hours to ready and to merge; a line per ticket on the PRs page and in the retro report.
 7. **Inbox files, not typing** (TE-25) · #82: the heartbeat writes each event to a file the seat

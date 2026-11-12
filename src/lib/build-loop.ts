@@ -20,6 +20,7 @@
 // fact: only loop-beat marks an item merged (it asks GitHub); the CLI never does. Pure rules here.
 // (src/lib/loop.ts is V1's ticket loop step, unrelated.)
 import type { Crew, Worker } from "./crew.ts";
+import type { Contract, Score } from "./criteria.ts";
 // Client-safe: no node imports here. The map widget and the workspace grid import this module.
 const now = () => new Date().toISOString();
 
@@ -41,7 +42,8 @@ export const HOLDS_BRANCH: ItemState[] = ["building", "in review", "changes", "p
 /** A fact from the PR, keyed so it's acted on once: Lannon's label, red checks, a conflict; or a step taken: a push, a stale label off, a merge. */
 export type GithubEvent = { at: string; key: string; kind: "label" | "ci" | "conflict" | "pushed" | "stale" | "merged" | "merge-failed"; text: string; sha?: string };
 
-export type Round = { n: number; at: string; verdict: "approved" | "changes"; notes?: string };
+/** A review round: the verdict, the free notes, and (when the sub-task has criteria) the sheet scored against the commit reviewed (criteria.ts). */
+export type Round = { n: number; at: string; verdict: "approved" | "changes"; notes?: string; criteria?: Score[]; head?: string };
 
 export type Item = {
   key: string; // the sub-task
@@ -60,6 +62,7 @@ export type Item = {
   pushed?: { at: string; sha?: string }; // when Mission Control last pushed the branch to its PR
   github?: GithubEvent[]; // what GitHub said about its PR and what was done about it (review-labels.ts), each fact once
   because?: string; // Lannon's words it was queued on, when the task lead queued it
+  contract?: Contract; // its acceptance criteria and do-not-touch, read from the sub-task (criteria.ts)
   legacy?: boolean; // folded in from the old per-agent crew records
 };
 
@@ -141,10 +144,10 @@ export function done(l: Loop, key: string, what: Pick<Item, "summary" | "tests" 
 }
 
 /** The reviewer's verdict: approved opens the way to a PR; changes sends it back to the same builder with notes. */
-export function review(l: Loop, key: string, verdict: Round["verdict"], notes: string | undefined, at = now()): Item {
+export function review(l: Loop, key: string, verdict: Round["verdict"], notes: string | undefined, at = now(), sheet: Pick<Round, "criteria" | "head"> = {}): Item {
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (i.state !== "in review") refuse(`${key} is ${i.state}; review it once the builder says done`);
-  i.rounds.push({ n: i.rounds.length + 1, at, verdict, ...(notes ? { notes } : {}) });
+  i.rounds.push({ n: i.rounds.length + 1, at, verdict, ...(notes ? { notes } : {}), ...(sheet.criteria?.length ? { criteria: sheet.criteria } : {}), ...(sheet.head ? { head: sheet.head } : {}) });
   // Approved stays "in review" until the task lead opens the PR (openPr); changes goes back to the same builder.
   if (verdict === "changes") i.state = "changes";
   i.updated = at;
@@ -153,6 +156,8 @@ export function review(l: Loop, key: string, verdict: Round["verdict"], notes: s
 
 /** Whether the item is approved and waiting for its PR. */
 export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved";
+/** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2). */
+export const staleReview = (i: Item, head: string | null | undefined) => { const h = i.rounds.at(-1)?.head; return !!(h && head && h !== head); };
 
 /** The task lead opened the PR: the item is pr-open, the branch and worktree stay. */
 export function openPr(l: Loop, key: string, pr: { number: number; url: string }, verdict?: Item["verdict"], at = now()): Item {

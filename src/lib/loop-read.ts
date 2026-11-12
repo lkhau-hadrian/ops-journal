@@ -97,6 +97,7 @@ export type Workspace = {
   sessions: Record<SeatRole, { ticketId: string; segmentId: string; started: string; live: boolean }[]>; // newest first
   checks: Record<number, "success" | "failure" | "pending" | null>; // by PR number, for pr-open items
   tags: { tag: string; sha: string }[]; // ops/<KEY>/… tags on the ticket's worktree
+  head: string | null; // the branch's HEAD now: a review of an older commit is stale (#80)
 };
 
 export function readWorkspace(key: string, agents = liveAgents()): Workspace | null {
@@ -118,7 +119,9 @@ export function readWorkspace(key: string, agents = liveAgents()): Workspace | n
   for (const i of l.items) if (i.state === "pr-open" && i.pr && slug) checks[i.pr.number] = prChecks(slug, i.pr.number);
   let tags: Workspace["tags"] = [];
   try { tags = git(l.worktree, "for-each-ref", `refs/tags/ops/${key}/`, "--format=%(refname:short) %(objectname:short)").split("\n").filter(Boolean).map((ln) => { const [tag, sha] = ln.split(" "); return { tag, sha }; }); } catch {}
-  return { ...hit, sessions, checks, tags };
+  let head: string | null = null;
+  try { head = git(l.worktree, "rev-parse", "HEAD") || null; } catch {}
+  return { ...hit, sessions, checks, tags, head };
 }
 
 /** Every ticket that has a loop, from the crew files. */

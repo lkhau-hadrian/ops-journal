@@ -1191,6 +1191,9 @@ main { min-height: calc(100vh - 56px); }
 .ws-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; margin: 6px 0 0; } .ws-panel dt { color: var(--ink-3); } .ws-panel dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .ws-state { font-size: 13px; color: var(--ink-2); margin: 0; } .ws-ask { font-size: 13px; margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--ink); }
 .ws-rounds { margin: 0; padding-left: 18px; font-size: 12.5px; } .ws-rounds b.approved { color: var(--ink); } .ws-rounds b.changes { color: #c0392b; } .ws-rounds p { margin: 2px 0 6px; color: var(--ink-2); }
+.ws-crit { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12.5px; } .ws-crit li { display: grid; grid-template-columns: 40px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule-soft); } .ws-crit p { margin: 2px 0 0; }
+.ws-crit-mark { font: 700 11px var(--f-mono); text-transform: uppercase; color: var(--ink-3); } .ws-crit-mark.pass { color: var(--ink); } .ws-crit-mark.fail, .ws-crit-v.fail, .ws-crit-stale { color: #c0392b; } .ws-crit-mark.na { color: var(--ink-2); }
+.ws-crit-none { font-size: 12.5px; margin: 8px 0; }
 .ws-check.success { color: var(--ink); } .ws-check.failure { color: #c0392b; font-weight: 700; } .ws-check.pending { color: var(--ink-3); }
 .ws-report { font-size: 13px; font-weight: 600; color: var(--ink); }
 .ws-acts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule-soft); display: flex; flex-direction: column; gap: 8px; }
