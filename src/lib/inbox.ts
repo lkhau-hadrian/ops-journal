@@ -13,12 +13,14 @@
 // one step; a key in each file's front matter (the fact it reports) makes the same fact one
 // file however often it's posted; an unread file rings the doorbell again on a later beat.
 // Post and read hold the seat's lock (lock.ts) only around the file moves. Server only.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, listTickets, now } from "./store.ts";
+import { SUBMIT, paneScreen, promptLine, wezPanes } from "./surface.ts";
 import { closeUndelivered, deliver, readUndelivered, went } from "./undelivered.ts";
 import type { Segment } from "./types.ts";
 
@@ -128,6 +130,37 @@ export function windowOf(seat: string, open: Set<string>): string | null {
   return best?.surface_id ?? null;
 }
 
+/** Reading a window's input box and pressing a key in it, injected so ring is testable. */
+export type Box = { screen: (surface: string) => string | null; key: (surface: string, k: string) => void; wait: (ms: number) => void };
+const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm"; // surface.ts's
+const wezBox: Box = {
+  screen: (surface) => paneScreen(surface),
+  key: (surface, k) => {
+    const p = wezPanes()?.find((x) => x.surface === surface);
+    try { if (p) execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", k], { timeout: 4000, stdio: "ignore" }); } catch { /* read back as unsent */ }
+  },
+  wait: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+/** Exactly a doorbell of ours, whitespace aside (the box wraps a long ops path anywhere). */
+const OURS = /^\[MissionControl·notLannon\]\d+newinyourinbox\.Run:(\S*\/)?opsinbox$/;
+
+/**
+ * gh#99: a doorbell whose Enter didn't take sits in the box, and typeAndSubmit types nothing
+ * into a box that isn't empty, so every later doorbell to that seat was "not typed" (pane 317,
+ * 12 Nov, three beats running). A box holding exactly our doorbell is ours to send: press
+ * submit and read it back, empty (or queued) is sent. Anything else in it (Lannon's draft,
+ * our line with his words after it) is never touched.
+ */
+function unstick(box: Box, surface: string): boolean {
+  const line = promptLine(box.screen(surface));
+  if (!line || !OURS.test(line.replace(/\s+/g, ""))) return false;
+  box.key(surface, SUBMIT);
+  box.wait(500);
+  if (promptLine(box.screen(surface)) !== "") return false;
+  for (const u of readUndelivered()) if (!u.sent && !u.dismissed && u.surface === surface && DOORBELL.test(u.text)) closeUndelivered(u.id, "sent");
+  return true;
+}
+
 type Rang = { at: string; newest: string };
 const rangFile = (seat: string) => path.join(seatDir(seat), ".rang.json");
 const lastRang = (seat: string): Rang | null => { try { return JSON.parse(fs.readFileSync(rangFile(seat), "utf8")) as Rang; } catch { return null; } };
@@ -135,14 +168,15 @@ const lastRang = (seat: string): Rang | null => { try { return JSON.parse(fs.rea
 /**
  * Ring a seat's doorbell if it has unread messages: once when a new one arrives, and again while
  * they sit unread, every RING_AGAIN_MS (the retry Trailboss's doorbell lacked: a PR sat 7 hours).
- * Through deliver, so a doorbell that couldn't be typed keeps a receipt like any message.
+ * Through deliver, so a doorbell that couldn't be typed keeps a receipt like any message. With
+ * a box to read, a doorbell of ours left sitting in it is sent instead (unstick).
  */
-export function ring(seat: string, surface: string, type: Type, who = { seat, via: "the heartbeat" }, at = now()): "rang" | "waiting" | "nothing" | "not typed" {
+export function ring(seat: string, surface: string, type: Type, who = { seat, via: "the heartbeat" }, at = now(), box?: Box): "rang" | "waiting" | "nothing" | "not typed" {
   const msgs = unread(seat);
   if (!msgs.length) return "nothing";
   const newest = msgs.at(-1)!.name, last = lastRang(seat);
   if (last && last.newest === newest && Date.parse(at) - Date.parse(last.at) < RING_AGAIN_MS) return "waiting";
-  if (!went(deliver(type, surface, doorbellText(msgs.length), who))) return "not typed"; // the file stays: the next beat rings again
+  if (!went(deliver(type, surface, doorbellText(msgs.length), who)) && !(box && unstick(box, surface))) return "not typed"; // the file stays: the next beat rings again
   writeJson(rangFile(seat), { at, newest } satisfies Rang);
   return "rang";
 }
@@ -159,7 +193,7 @@ export function settleDoorbells(seatOfWindow: (surface: string) => string | null
 }
 
 /** The heartbeat's last step: every seat with unread messages and an open window hears its doorbell. */
-export function ringAll(type: Type, open: Set<string>): { seat: string; result: ReturnType<typeof ring> }[] {
+export function ringAll(type: Type, open: Set<string>, box: Box = wezBox): { seat: string; result: ReturnType<typeof ring> }[] {
   settleDoorbells();
   if (!fs.existsSync(root())) return [];
   const out: { seat: string; result: ReturnType<typeof ring> }[] = [];
@@ -170,7 +204,8 @@ export function ringAll(type: Type, open: Set<string>): { seat: string; result: 
     // A window that won't answer (WezTerm's send-text timed out, gh#95) is its own seat's
     // "not typed", with a receipt like any doorbell that couldn't be typed; the seats after it still ring.
     let why: unknown = null;
-    const result = ring(d, win, (s, t) => { try { return type(s, t); } catch (e) { why = e; return "undelivered"; } });
+    // A window that threw isn't read either: it would only time out again.
+    const result = ring(d, win, (s, t) => { try { return type(s, t); } catch (e) { why = e; return "undelivered"; } }, undefined, undefined, { ...box, screen: (s) => (why ? null : box.screen(s)) });
     if (why) console.error(`[inbox] ${d}: doorbell not typed: ${why instanceof Error ? why.message : String(why)}`);
     out.push({ seat: d, result });
   }

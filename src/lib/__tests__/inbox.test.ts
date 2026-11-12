@@ -106,7 +106,8 @@ test("ringAll: one window that won't answer is that seat's \"not typed\"; the se
     return "sent" as const;
   };
   let got: ReturnType<typeof ringAll> = [];
-  assert.doesNotThrow(() => { got = ringAll(type, new Set(["wezterm:G-1", "wezterm:G-2", "wezterm:G-3"])); });
+  const noBox = { screen: () => null, key: () => assert.fail("no key pressed"), wait: () => {} };
+  assert.doesNotThrow(() => { got = ringAll(type, new Set(["wezterm:G-1", "wezterm:G-2", "wezterm:G-3"]), noBox); });
   assert.deepEqual(got.filter((r) => r.seat.startsWith("G-")), [
     { seat: "G-1.builder", result: "rang" },
     { seat: "G-2.builder", result: "not typed" },
@@ -115,4 +116,36 @@ test("ringAll: one window that won't answer is that seat's \"not typed\"; the se
   assert.deepEqual(typed, ["wezterm:G-1", "wezterm:G-3"]);
   assert.equal(unread("G-2.builder").length, 1, "the file stays: the next beat rings again");
   assert.ok(openUndelivered().some((u) => u.surface === "wezterm:G-2" && /new in your inbox/.test(u.text)), "a receipt, the same as any doorbell that couldn't be typed");
+});
+
+/** A fake window with an input box: typing (as typeAndSubmit) goes only into an empty box;
+ *  a key is recorded, and Enter on our own doorbell sends it. */
+const boxed = (held: string) => {
+  let line = held;
+  const typed: string[] = [], keys: string[] = [];
+  const screen = () => `────\n❯ ${line}\n────`;
+  return {
+    typed, keys, line: () => line,
+    type: (_s: string, t: string) => { if (line) return "undelivered" as const; typed.push(t); return "sent" as const; },
+    box: { screen: () => screen(), key: (_s: string, k: string) => { keys.push(k); if (k === "\r" && line.startsWith("[Mission Control")) line = ""; }, wait: () => {} },
+  };
+};
+
+test("gh#99: our own doorbell left in the box is sent with Enter; anything else in the box is never touched", () => {
+  const s = "H-1.task-lead";
+  post(s, { kind: "report-ask", key: "h1", text: "Three report reminders." }, T(0));
+  const stuck = boxed(doorbellText(1));
+  assert.equal(ring(s, "wezterm:317", stuck.type, who, T(0), stuck.box), "rang", "the box held only our line: Enter sent it");
+  assert.deepEqual(stuck.keys, ["\r"]);
+  assert.deepEqual(stuck.typed, [], "nothing typed on top of it");
+  assert.equal(stuck.line(), "");
+  assert.ok(!openUndelivered().some((u) => u.surface === "wezterm:317"), "it went: no receipt left in ops unsent");
+
+  const t = "H-2.task-lead";
+  post(t, { kind: "report-ask", key: "h2", text: "Three report reminders." }, T(0));
+  for (const held of ["Lannon is halfway through a message", `${doorbellText(1)} and then his words`]) {
+    const draft = boxed(held);
+    assert.equal(ring(t, "wezterm:353", draft.type, who, T(0), draft.box), "not typed", held);
+    assert.deepEqual([draft.typed, draft.keys, draft.line()], [[], [], held], "nothing typed, nothing pressed, his draft as it was");
+  }
 });
