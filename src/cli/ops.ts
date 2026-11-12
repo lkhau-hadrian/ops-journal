@@ -32,7 +32,9 @@ import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "..
 import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { CADENCE_MS, listReports, readReport, render as renderReport, rollup, validate as validateChain, writeReport, type Report } from "../lib/chain.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../lib/crew.ts";
-import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
+import { current as loopCurrent, find as loopFind, fromWorkers, loopOf, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
+import { historyNow } from "../lib/prs.ts";
+import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../lib/scoreboard.ts";
 import * as loop from "../lib/loop-cli.ts";
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
@@ -1104,6 +1106,19 @@ const cmds: Record<string, (a: Args) => void> = {
     const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
     if (front) refocus(front);
     out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
+  },
+  // ops score <JIRA-KEY> [--html] — the ticket's retro scoreboard (lib/scoreboard.ts): every
+  // item's review rounds, CI cycles, lines against budget and hours, from the loop and gh.
+  // --html prints the Scoreboard section for the completion report, ready to paste.
+  score(a) {
+    const key = (a._[0] ?? die("usage: ops score <JIRA-KEY> [--html]")).toUpperCase();
+    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
+    const c = readCrew(key);
+    const s = scoreOf(key, loopOf(c), c.log, historyNow);
+    if (!s.rows.length) die(`${key} has no items through the build loop yet`);
+    if (a.html === true) return console.log(sectionHtml(s));
+    console.log(`${key} · ${scoreLine(s)}`);
+    for (const r of s.rows) console.log(`  ${r.key}${r.pr ? ` #${r.pr.number}` : ""} · ${r.state} · rounds ${r.sentBack}/${num(r.yours)} · CI ${num(r.ci)} · ${r.size ? `+${r.size.add} −${r.size.del}` : "lines –"} · ready ${hrs(r.hours.ready)} · merge ${hrs(r.hours.merge)}${r.flags.length ? ` · ${r.flags.map((f) => FLAG_LABEL[f]).join(", ")}` : ""}`);
   },
   // ops brief <JIRA-KEY> — the whole ticket as it stands now, for the manager window (and
   // anyone else). Read-only: Jira, every session on it and what each did, the crew and its log.

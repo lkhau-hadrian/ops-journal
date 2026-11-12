@@ -110,6 +110,77 @@ export function parsePrs(json: string, repo: string, ownRepo: boolean): Pr[] {
   });
 }
 
+// ── a PR's history, for the scoreboard (scoreboard.ts) ───────────────────────
+// Every head the PR has had and its checks (a force-push's old head too: the loop squashes),
+// its files, and how often Lannon put `changes-requested` on it (#79's label). One GraphQL
+// call per PR; a merged PR's history never changes, so it's read once.
+
+export type Head = { oid: string; at: string; ci: Pr["ci"] };
+export type History = {
+  created: string; merged: string | null; size: Size; heads: Head[];
+  /** `changes-requested` applications; null when the repo has no such label (not measured, not zero). */
+  labelled: number | null;
+};
+
+const HISTORY_Q = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){label(name:"changes-requested"){name}
+pullRequest(number:$n){createdAt mergedAt files(first:100){nodes{path additions deletions}}
+commits(last:100){nodes{commit{oid committedDate statusCheckRollup{state}}}}
+timelineItems(itemTypes:[LABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT],last:100){nodes{__typename
+... on LabeledEvent{label{name}} ... on HeadRefForcePushedEvent{beforeCommit{oid committedDate statusCheckRollup{state}}}}}}}}`;
+
+type RawCommit = { oid: string; committedDate: string; statusCheckRollup: { state: string } | null } | null;
+const rollup = (s?: string): Pr["ci"] => s === "FAILURE" || s === "ERROR" ? "failure" : s === "SUCCESS" ? "success" : s === "PENDING" || s === "EXPECTED" ? "pending" : null;
+
+/** gh's GraphQL answer as a PR's history. */
+export function parseHistory(json: string): History {
+  const repo = (JSON.parse(json) as { data: { repository: { label: unknown; pullRequest: {
+    createdAt: string; mergedAt: string | null; files: { nodes: { path: string; additions: number; deletions: number }[] };
+    commits: { nodes: { commit: RawCommit }[] }; timelineItems: { nodes: { __typename: string; label?: { name: string }; beforeCommit?: RawCommit }[] };
+  } } } }).data.repository;
+  const p = repo.pullRequest, seen = new Map<string, Head>();
+  const add = (c: RawCommit) => { if (c && !seen.has(c.oid)) seen.set(c.oid, { oid: c.oid, at: c.committedDate, ci: rollup(c.statusCheckRollup?.state) }); };
+  for (const e of p.timelineItems.nodes) if (e.__typename === "HeadRefForcePushedEvent") add(e.beforeCommit ?? null);
+  for (const n of p.commits.nodes) add(n.commit);
+  return {
+    created: p.createdAt, merged: p.mergedAt, size: sizeOf(p.files.nodes),
+    heads: [...seen.values()].sort((a, b) => a.at.localeCompare(b.at)),
+    labelled: repo.label ? p.timelineItems.nodes.filter((e) => e.label?.name === "changes-requested").length : null,
+  };
+}
+
+const prRef = (url: string) => url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/)?.slice(1) ?? null;
+const historyArgs = ([o, r, n]: string[]) => ["api", "graphql", "-f", `query=${HISTORY_Q}`, "-F", `o=${o}`, "-F", `r=${r}`, "-F", `n=${n}`];
+
+/** A PR's history now, for the CLI; null when gh can't say. */
+export function historyNow(url: string): History | null {
+  const ref = prRef(url);
+  if (!ref) return null;
+  try { return parseHistory(execFileSync("gh", historyArgs(ref), { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 8 << 20 })); } catch { return null; }
+}
+
+type HCache = Map<string, { at: number; h: History | null; busy: boolean }>;
+const gh = globalThis as unknown as { __mcHistory?: HCache; __mcHistoryBusy?: number };
+
+/** A PR's history, the last answer from gh (null until the first), refreshed behind the page:
+ *  an open PR every two minutes, a merged one never. Four reads at a time, so a first page
+ *  load across many tickets doesn't start forty gh calls at once. */
+export function readHistory(url: string, now = Date.now()): History | null {
+  const c = (gh.__mcHistory ??= new Map());
+  const e = c.get(url);
+  const stale = !e || (!e.busy && !e.h?.merged && now - e.at > TTL_MS);
+  const ref = prRef(url);
+  if (stale && ref && (gh.__mcHistoryBusy ?? 0) < 4) {
+    const entry = { at: e?.at ?? 0, h: e?.h ?? null, busy: true };
+    c.set(url, entry);
+    gh.__mcHistoryBusy = (gh.__mcHistoryBusy ?? 0) + 1;
+    execFile("gh", historyArgs(ref), { timeout: 30_000, maxBuffer: 8 << 20 }, (err, stdout) => {
+      if (!err) { try { entry.h = parseHistory(stdout); } catch { /* keep the last answer */ } }
+      entry.at = Date.now(); entry.busy = false; gh.__mcHistoryBusy!--;
+    });
+  }
+  return e?.h ?? null;
+}
+
 // ── the repos, and the background read ───────────────────────────────────────
 
 const TTL_MS = 2 * 60_000;
