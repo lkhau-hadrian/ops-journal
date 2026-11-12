@@ -28,6 +28,7 @@ import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
+import { kept } from "./shared";
 import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
 export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session" | "issue";
@@ -210,15 +211,26 @@ export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, 
 const brief = (r: Report | null): Seat["report"] => (r ? { health: r.health, headline: r.headline, needsLannon: r.needsLannon, next: r.next, blocked: r.blocked, at: r.at, by: r.by } : null);
 const stateOf = (a: LiveAgent | undefined): Seat["state"] => (!a || !a.live ? "off" : a.state === "closed" ? "off" : a.state);
 
+// Each refresh asks the Jira readers, which keep their own minute-long caches: this only stops
+// the map waiting on the read that finds one expired. Short, so an edit made in the app (which
+// updates those caches) is on the map within a poll.
+const JIRA_MS = 5000;
+// The build is file and process reads on the server's one thread; between its stages it lets
+// anything waiting go first, so a chat opened mid-build isn't held for the whole of it (gh#89).
+const breathe = () => new Promise<void>((f) => setImmediate(f));
+
 /** The whole org and its messages since `since` (ISO). */
 export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const tickets = listTickets();
   // Every department on the board right now, listed or found by its title tag: one branch each.
-  const DEPTS = await liveDepts();
-  const board = await boards(at, DEPTS);
+  // Jira's part (the departments, their boards, the sub-tasks below) is the last answer at
+  // once, refreshed behind it: the map never waits on Jira after its first read (gh#89).
+  const DEPTS = await kept("flow:depts", JIRA_MS, () => liveDepts());
+  const board = await kept("flow:boards", JIRA_MS, () => boards(Date.now(), DEPTS));
   const deptOf = new Map(board.map((t) => [t.key, t.dept]));
   const onBoard = new Map(board.map((t) => [t.key, t]));
   const agents = liveAgents(at);
+  await breathe();
   const agentBySeg = new Map(agents.map((a) => [a.id, a]));
   // Tickets on the build loop: their two seats draw as one widget on the task lead, never as
   // agent cards; their old crew records are the seats' history. Read once for every ticket.
@@ -276,6 +288,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     }
   }
 
+  await breathe();
   // Leads' transcripts, each read against the seat it reports to: a manager reports to its
   // project's manager when that PM has a live session, else to its director (reportsTo).
   const projects = projectsOf(board, DEPTS.filter((d) => d.source).map((d) => d.id));
@@ -314,6 +327,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     }
   }
 
+  await breathe();
   // Seats.
   const seats = new Map<string, Seat>();
   const add = (s: Seat) => { if (!seats.has(s.id)) seats.set(s.id, s); return seats.get(s.id)!; };
@@ -358,7 +372,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     ...board.filter((t) => !t.done && !t.isEpic).map((t) => t.key),
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
   ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
-  const subs = await subtasksOf([...keys]);
+  const subs = await kept(`flow:subs:${[...keys].sort().join(",")}`, JIRA_MS, () => subtasksOf([...keys]));
   for (const key of keys) {
     const t = onBoard.get(key);
     const r = readReport("manager", key);
@@ -387,6 +401,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   // (ENTAPPS-221 drew sixteen, 28 Oct). On the loop they are the loop's seats; on the old path
   // the newest worker and reviewer records stand in them, each with its real window/session
   // state and its chat (Agent 14 is one click away). The old commands still run the old path.
+  await breathe();
   const loops = readLoops([...loopTickets], agents);
   for (const [key, { summary }] of loops) {
     const mgr = seats.get(mgrId(key));
@@ -426,7 +441,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     .sort((a, b) => a.ts.localeCompare(b.ts))
     .filter((m) => { const k = `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 80)}`; return once.has(k) ? false : (once.add(k), true); })
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
-  const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null).length;
+  await breathe();
+  const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null, undefined, agents).length;
   const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
 
   // Mission Control's own branch, beside the departments: its GitHub issues, one leaf each.

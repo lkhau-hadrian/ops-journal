@@ -131,17 +131,31 @@ export function FlowMap() {
     setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
 
-  const since = useMemo(() => new Date(Date.now() - RANGES.find((r) => r.id === range)!.ms).toISOString(), [range]);
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/flow?since=${encodeURIComponent(since)}`, { cache: "no-store" }).catch(() => null);
-    if (!r?.ok) { setErr("Couldn't read the org. Retrying…"); return; }
-    setErr(""); setFlow(await r.json()); setNow(Date.now());
-  }, [since]);
+  // The map asks again 4 seconds after its last answer came back, never while one is on its
+  // way, and not while the tab is hidden (gh#89: overlapping polls from every tab piled up on
+  // the server, and a chat clicked on the map waited behind them). The range, not a time, goes
+  // to the server, so every tab on the same range shares one picture.
   useEffect(() => {
-    const first = window.setTimeout(load, 0);
-    const t = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 4000);
-    return () => { window.clearTimeout(first); window.clearInterval(t); };
-  }, [load]);
+    const ms = RANGES.find((r) => r.id === range)!.ms;
+    let alive = true, timer = 0, asking = false;
+    const next = () => { if (alive) timer = window.setTimeout(tick, 4000); };
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return next();
+      asking = true;
+      const r = await fetch(`/api/flow?range=${ms}`, { cache: "no-store" }).catch(() => null);
+      const f = r?.ok ? await r.json().catch(() => null) : null;
+      asking = false;
+      if (!alive) return;
+      if (!f) setErr("Couldn't read the org. Retrying…");
+      else { setErr(""); setFlow(f); setNow(Date.now()); }
+      next();
+    };
+    // Back on the tab: ask now rather than at the next tick.
+    const shown = () => { if (document.visibilityState === "visible" && !asking) { window.clearTimeout(timer); void tick(); } };
+    document.addEventListener("visibilitychange", shown);
+    timer = window.setTimeout(tick, 0);
+    return () => { alive = false; window.clearTimeout(timer); document.removeEventListener("visibilitychange", shown); };
+  }, [range]);
 
   // ── seats on the plane ────────────────────────────────────────────────────
   const seats = useMemo(() => {

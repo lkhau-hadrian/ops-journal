@@ -9,22 +9,24 @@ import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
 import { exchangesBefore, lastExchanges, turnsFrom } from "@v2/lib/chat-slice";
+import { shared } from "@v2/lib/shared";
 export const dynamic = "force-dynamic";
 
 // GET /api/session/<MC ticket>/<segment> → one terminal session as a conversation:
 // every turn (yours and Claude's), its one-line summary where the summarizer wrote one,
 // the tools it used, and the journal entries the heartbeat wrote for it. The same
 // transcript V1's desk reads, so both apps show the same conversation.
-// A long chat comes in pages (gh#84): ?last=20 → the last 20 exchanges (one of your messages
-// and every reply until the next); ?before=<turn id>&last=20 → the 20 before that turn;
+// A long chat comes in pages (gh#84): ?last=50 → the last 50 exchanges (one of your messages
+// and every reply until the next); ?before=<turn id>&last=50 → the 50 before that turn;
 // ?after=<turn id> → that turn (it may have grown) and everything newer. `more` says whether
 // anything older is left; `reset` says the turn asked about is gone (a prompt sent twice
 // folds into its later copy), so this is the last page again. `count` = every turn.
 export async function GET(req: Request, { params }: { params: Promise<{ ticket: string; segment: string }> }) {
   const { ticket, segment } = await params;
   // A closed window ends its session now, not at the next heartbeat: the panel must never
-  // offer to type into, or bring forward, a window that's gone.
-  expireVanished(runningTickets());
+  // offer to type into, or bring forward, a window that's gone. One check every two seconds
+  // for every open chat, not one each (it asks Ghostty and WezTerm for their windows; gh#89).
+  await shared("expire-vanished", 2000, () => expireVanished(runningTickets()));
   const t = getTicket(ticket);
   const s = t?.segments.find((x) => x.id === segment);
   if (!t || !s) return NextResponse.json({ error: "no such session" }, { status: 404 });
@@ -45,7 +47,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ ticket: 
       }))
     : [];
   const q = new URL(req.url).searchParams;
-  const n = Math.max(1, Number(q.get("last")) || 20);
+  const n = Math.max(1, Number(q.get("last")) || 50);
   const before = q.get("before"), after = q.get("after");
   const page = after ? turnsFrom(turns, after) : before ? exchangesBefore(turns, before, n) : q.has("last") ? lastExchanges(turns, n) : { turns, more: false };
   const slice = page === null ? { ...lastExchanges(turns, n), reset: true } : Array.isArray(page) ? { turns: page } : page;
