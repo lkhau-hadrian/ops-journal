@@ -703,6 +703,19 @@ main { min-height: calc(100vh - 56px); }
 .pr-merged { border-top: 1px solid var(--rule); padding-top: 14px; }
 .pr-merged ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 @media (max-width: 1100px) { .pr-lanes { grid-template-columns: 1fr; } }
+/* the scoreboard: a line per ticket, its items in a table that scrolls inside its own box */
+.pr-score { border-top: 1px solid var(--rule); padding-top: 14px; }
+.pr-score h2 { font: 700 15px var(--f-display); display: flex; align-items: center; gap: 8px; }
+.pr-score h2 em { font: 700 11px var(--f-mono); font-style: normal; background: var(--ink); color: var(--sheet); border-radius: 999px; padding: 1px 7px; }
+.pr-score > p.quiet { font-size: 12.5px; margin: 2px 0 8px; }
+.pr-score ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pr-score li { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 12px; min-width: 0; }
+.pr-score summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; cursor: pointer; }
+.pr-score-t { overflow-x: auto; margin-top: 8px; }
+.pr-score table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; width: 100%; }
+.pr-score th, .pr-score td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--rule); white-space: nowrap; }
+.pr-score th { font: 600 11px var(--f-mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; border-top: 0; }
+.pr-score td.mono { font: 600 12px var(--f-mono); }
 
 /* ── V3 flow map: the org on one plane, messages travelling its wires ────── */
 .fm { height: calc(100vh - 56px); display: flex; min-width: 0; }

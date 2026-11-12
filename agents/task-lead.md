@@ -116,7 +116,9 @@ already done):
    Name every sub-task by what it is ("the check that no test names reach production"),
    with the key in brackets at most. A bare ENTAPPS-143 means nothing to him.
 4. When nothing is left, say the ticket is complete, list each sub-task with its report,
-   and say what's needed to close it in Jira. Lannon moves it; you don't.
+   and say what's needed to close it in Jira. Lannon moves it; you don't. The ticket's
+   completion report carries its scoreboard: paste `{ops} score {key} --html` in as is, after
+   the before and after (the numbers are Mission Control's; don't retype or round them).
 
 ## 5. How you talk to Lannon
 

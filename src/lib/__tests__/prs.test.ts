@@ -50,3 +50,8 @@ test("a PR's size against the 600-line budget leaves lockfiles, build output and
   assert.equal(sizeOf([{ path: "src/a.ts", additions: LOC_BUDGET + 1, deletions: 0 }]).over, true);
   assert.equal(sizeOf([{ path: "src/a.ts", additions: 10, deletions: LOC_BUDGET + 1 }]).over, true);
 });
+
+test("a pure rename costs nothing: gh lists the new path with no lines (Trailboss read 547 renames as about 2,000)", () => {
+  const renames = Array.from({ length: 547 }, (_, k) => ({ path: `src/moved/f${k}.ts`, additions: 0, deletions: 0 }));
+  assert.deepEqual(sizeOf([...renames, { path: "src/index.ts", additions: 4, deletions: 4 }]), { add: 4, del: 4, files: 548, generated: 0, over: false });
+});

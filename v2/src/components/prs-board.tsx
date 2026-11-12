@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Pr } from "@/lib/prs";
+import { FLAG_LABEL, hrs, line, n, type Score } from "@/lib/scoreboard";
 
 const LOC_BUDGET = 600; // lib/prs.ts's (that module reads gh, so it stays on the server)
 
@@ -16,9 +17,10 @@ const LANES: { on: Pr["waits"]["on"]; title: string; blurb: string }[] = [
   { on: "ci", title: "Checks running", blurb: "Back in a few minutes" },
 ];
 type Row = Pr & { href: string | null }; // href: the ticket's page in the app, its Jira issue, or its GitHub issue
+type Scored = Score & { href: string };
 
 export function PrsBoard() {
-  const [d, setD] = useState<{ prs: Row[]; at: number; errors: string[] } | null>(null);
+  const [d, setD] = useState<{ prs: Row[]; at: number; errors: string[]; scores?: Scored[] } | null>(null);
   const [now, setNow] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -55,6 +57,7 @@ export function PrsBoard() {
         <h2>Merged this week <em>{merged.length}</em></h2>
         {merged.length ? <ul>{merged.map((p) => <Row key={`${p.repo}#${p.number}`} p={p} now={now} />)}</ul> : <p className="pr-none">Nothing merged in the last 7 days.</p>}
       </section>
+      <Scoreboard scores={d.scores ?? []} />
     </div>
   );
 }
@@ -89,5 +92,44 @@ function Row({ p, now }: { p: Row; now: number }) {
         </div>
       )}
     </li>
+  );
+}
+
+// The retro scoreboard (lib/scoreboard.ts): a line per ticket, opening to a row per item.
+// "–" is a number nobody measured, never a zero.
+function Scoreboard({ scores }: { scores: Scored[] }) {
+  if (!scores.length) return null;
+  return (
+    <section className="pr-score">
+      <h2>Scoreboard <em>{scores.length}</em></h2>
+      <p className="quiet">Per ticket on the build loop: review rounds, CI cycles (failing head commits), lines against the {LOC_BUDGET} budget, hours to ready and to merge.</p>
+      <ul>{scores.map((s) => (
+        <li key={s.key}>
+          <details>
+            <summary>
+              {s.href.startsWith("/") ? <Link href={s.href} className="pr-t">{s.key}</Link> : <a href={s.href} target="_blank" rel="noreferrer" className="pr-t">{s.key}</a>}
+              <span>{line(s)}</span>
+              {s.flags.map((f) => <span key={f} className={`pr-ci ${f === "reworked" ? "" : "failure"}`}>{FLAG_LABEL[f]}</span>)}
+            </summary>
+            <div className="pr-score-t"><table>
+              <thead><tr><th>Item</th><th>State</th><th title="The Reviewer's send-backs · your changes-requested label">Rounds</th><th title="Head commits whose checks failed">CI</th><th>Lines</th><th title="Building · in review · waiting on you">Build · review · you</th><th>To ready</th><th>To merge</th><th /></tr></thead>
+              <tbody>{s.rows.map((r) => (
+                <tr key={r.key}>
+                  <td className="mono">{r.pr ? <a href={r.pr.url} target="_blank" rel="noreferrer">{r.key} #{r.pr.number}</a> : r.key}</td>
+                  <td>{r.state}</td>
+                  <td>{r.sentBack} · {n(r.yours)}</td>
+                  <td>{n(r.ci)}</td>
+                  <td className={r.size?.over ? "pr-size over" : "pr-size"}>{r.size ? `+${r.size.add} −${r.size.del}` : "–"}</td>
+                  <td>{hrs(r.hours.building)} · {hrs(r.hours.review)} · {hrs(r.hours.lannon)}</td>
+                  <td>{hrs(r.hours.ready)}</td>
+                  <td>{hrs(r.hours.merge)}</td>
+                  <td>{r.flags.map((f) => FLAG_LABEL[f]).join(", ")}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          </details>
+        </li>
+      ))}</ul>
+    </section>
   );
 }
