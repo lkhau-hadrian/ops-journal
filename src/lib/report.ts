@@ -5,6 +5,7 @@
 // offline. Stored at ~/.ops/reports/<SUB-TASK>/<report-id>/index.html. Server only.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "./atomic.ts";
 import { OPS_HOME } from "./store.ts";
 
 export type Shot = { file: string; caption: string }; // file: a PNG/JPG the worker saved, relative to the report's input folder
@@ -153,7 +154,7 @@ export function publishReport(r: ReportInput, m: ReportMeta, inputDir: string, i
   fs.mkdirSync(out, { recursive: true });
   const shots = [...(r.shots ?? []), ...(r.before_after ?? []).flatMap((b) => [b.before, b.after])];
   for (const s of shots) fs.copyFileSync(path.resolve(inputDir, s.file), path.join(out, path.basename(s.file)));
-  fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ input: r, meta: m }, null, 2) + "\n");
+  writeJson(path.join(out, "report.json"), { input: r, meta: m });
   fs.writeFileSync(path.join(out, "index.html"), renderReport(r, m));
   return out;
 }
@@ -164,6 +165,6 @@ export function updateReport(dir: string, patch: Partial<Pick<ReportMeta, "revie
   if (!fs.existsSync(f)) return;
   const { input, meta } = JSON.parse(fs.readFileSync(f, "utf8")) as { input: ReportInput; meta: ReportMeta };
   const m = { ...meta, ...patch };
-  fs.writeFileSync(f, JSON.stringify({ input, meta: m }, null, 2) + "\n");
+  writeJson(f, { input, meta: m });
   fs.writeFileSync(path.join(dir, "index.html"), renderReport(input, m));
 }

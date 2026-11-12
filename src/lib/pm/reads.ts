@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeJson } from "../atomic.ts";
 import { OPS_HOME } from "../store.ts";
 import type { Board, Task } from "./types.ts";
 
@@ -31,8 +32,7 @@ export function markRead(viewer: string, key: string, through: string): void {
   const v = viewerOf(viewer);
   const mine = (all[v] ??= {});
   if (!mine[key] || Date.parse(through) > Date.parse(mine[key])) mine[key] = through;
-  fs.mkdirSync(OPS_HOME, { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(all, null, 2) + "\n");
+  writeJson(FILE, all);
 }
 
 /** Comments posted after mark; all of them when there is no mark. */

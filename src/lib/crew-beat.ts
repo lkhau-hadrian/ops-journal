@@ -10,7 +10,7 @@ const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
-import { typeIntoWezPane, wezPanes } from "./surface.ts";
+import { paneScreen, promptLine, promptOn, typeIntoWezPane, wezPanes } from "./surface.ts";
 import { deliver, went } from "./undelivered.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
@@ -250,6 +250,13 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     },
     progress: (item, since) => loopProgress(c, item, since),
     lastActive: () => builderLastActive(c),
+    showing: (s) => {
+      const screen = paneScreen(s);
+      const at = promptOn(screen);
+      if (at) return `the window is at a prompt: ${at.prompt.toLowerCase()}`;
+      const box = promptLine(screen);
+      return box ? `its input box already holds text: "${box.slice(0, 80)}"` : null;
+    },
     lead: () => managerWindow(c.key),
   });
 }
@@ -264,8 +271,11 @@ export function beatAllCrews(): Beat[] {
     const c = readCrew(f.slice(0, -5));
     // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
     if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
+      // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
+      // The save then takes the lock only to read the file again and apply what the beat changed,
+      // so an agent's `ops agent done` saved meanwhile stands (and wins where both changed a value).
       const r = beatLoopFor(c as Crew & { loop: Loop }, open);
-      saveCrew(c);
+      saveCrew(c, { fileWins: true });
       out.push({ key: c.key, lines: r.lines, told: r.told, closed: [], loop: { merged: r.merged, started: r.started } });
       continue;
     }
@@ -281,7 +291,7 @@ export function beatAllCrews(): Beat[] {
       sessionName,
       isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },
     });
-    saveCrew(c);
+    saveCrew(c, { fileWins: true });
     out.push(r);
   }
   return out;

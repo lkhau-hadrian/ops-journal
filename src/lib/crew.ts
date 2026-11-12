@@ -8,7 +8,8 @@
 // you merge (or stop it). Every step is a line in the log; nothing happens off the log.
 import fs from "node:fs";
 import path from "node:path";
-import { writeJson } from "./atomic.ts";
+import { readJson, writeJson } from "./atomic.ts";
+import { withLock } from "./lock.ts";
 import type { Loop } from "./build-loop.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
@@ -61,12 +62,79 @@ export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop
 const DIR = path.join(OPS_HOME, "crew");
 const file = (key: string) => path.join(DIR, `${key}.json`);
 
+// What each crew object looked like when it was read (or last saved), so a save can tell
+// what this process changed from what someone else saved since.
+const asRead = new WeakMap<Crew, Crew>();
+
 export function readCrew(key: string): Crew {
-  try { return JSON.parse(fs.readFileSync(file(key), "utf8")) as Crew; } catch { return { key, workers: [], log: [] }; }
+  let c: Crew;
+  try { c = readJson<Crew>(file(key)); } catch { c = { key, workers: [], log: [] }; }
+  asRead.set(c, JSON.parse(JSON.stringify(c)) as Crew);
+  return c;
 }
-export function saveCrew(c: Crew) {
+
+/**
+ * Saves a crew: lock → read the file again → apply what this process changed since its read →
+ * save. Every writer holds a crew read for seconds (the heartbeat asks GitHub and types into
+ * windows, `ops agent done` publishes a report), so a plain save put back whatever another
+ * writer saved in between: the item read `building` again though the Builder said done. The
+ * lock is held only for the re-read and the write. When both changed the same value, this
+ * process's wins, unless fileWins: the heartbeat passes it, since its facts are gathered again
+ * next beat and an agent's own word is fresher.
+ */
+export function saveCrew(c: Crew, { fileWins = false }: { fileWins?: boolean } = {}) {
   fs.mkdirSync(DIR, { recursive: true });
-  writeJson(file(c.key), c);
+  const base = asRead.get(c);
+  withLock(file(c.key), () => {
+    const now = base ? readCrew(c.key) : null;
+    writeJson(file(c.key), base && now ? rebase(base, c, now, fileWins) : c);
+  });
+  asRead.set(c, JSON.parse(JSON.stringify(c)) as Crew);
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** How a list entry is known across the three copies: workers by id, items by key, follows by segment, the rest by content. */
+const idOf = (x: unknown) => (isObj(x) ? String(x.id ?? x.key ?? x.segmentId ?? JSON.stringify(x)) : JSON.stringify(x));
+
+/** Our changes (base → ours) applied onto theirs, the file as it is now, field by field. Exported for the tests. */
+export function rebase<T>(base: T, ours: T, theirs: T, theirsWin = false): T {
+  if (same(ours, base)) return theirs;
+  if (same(theirs, base) || same(theirs, ours)) return ours;
+  const list = (x: unknown) => x === undefined || Array.isArray(x);
+  if ([base, ours, theirs].some(Array.isArray) && [base, ours, theirs].every(list)) {
+    // A list one side dropped (`delete c.pendingAsk`) reads as an empty one, so what the other added stays.
+    const out = mergeList((base ?? []) as unknown[], (ours ?? []) as unknown[], (theirs ?? []) as unknown[], theirsWin);
+    return (out.length || (ours !== undefined && theirs !== undefined) ? out : undefined) as T;
+  }
+  if (isObj(base) && isObj(ours) && isObj(theirs)) {
+    const out: Record<string, unknown> = {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(ours)])) {
+      const v = rebase(base[k], ours[k], theirs[k], theirsWin);
+      if (v !== undefined) out[k] = v;
+    }
+    return out as T;
+  }
+  return theirsWin ? theirs : ours; // both changed one value
+}
+
+/** A list by entry: what we removed goes, what we added is appended, entries both kept merge. */
+function mergeList(base: unknown[], ours: unknown[], theirs: unknown[], theirsWin: boolean): unknown[] {
+  const b = new Map(base.map((x) => [idOf(x), x])), o = new Map(ours.map((x) => [idOf(x), x])), t = new Set(theirs.map(idOf));
+  const out: unknown[] = [];
+  for (const x of theirs) {
+    const k = idOf(x);
+    if (b.has(k) && !o.has(k)) continue;
+    out.push(b.has(k) && o.has(k) ? rebase(b.get(k), o.get(k), x, theirsWin) : x);
+  }
+  for (const x of ours) if (!b.has(idOf(x)) && !t.has(idOf(x))) out.push(x);
+  // Order is ours when only we moved entries (a reorder of the queue); theirs otherwise.
+  const order = (l: unknown[]) => l.map(idOf).filter((k) => b.has(k) && o.has(k) && t.has(k)).join("\n");
+  if (order(ours) !== order(base) && order(theirs) === order(base)) {
+    const at = new Map(ours.map((x, n) => [idOf(x), n]));
+    out.sort((x, y) => (at.get(idOf(x)) ?? Infinity) - (at.get(idOf(y)) ?? Infinity));
+  }
+  return out;
 }
 export function log(c: Crew, text: string, w?: Pick<Worker, "id" | "subtask"> | null, subtask?: string) {
   c.log.push({ ts: now(), text, ...(w ? { worker: w.id, subtask: w.subtask } : subtask ? { subtask } : null) });
