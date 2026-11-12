@@ -55,7 +55,7 @@ export function emptyUsage(): Usage {
   return { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, turns: 0, tool_calls: {}, by_model: {} };
 }
 
-type Line = { type?: string; timestamp?: string; message?: { model?: string; role?: string; usage?: Record<string, number>; content?: unknown }; isSidechain?: boolean; requestId?: string };
+type Line = { type?: string; timestamp?: string; message?: { model?: string; role?: string; usage?: Record<string, number>; content?: unknown }; isSidechain?: boolean; requestId?: string; uuid?: string };
 
 function* readLines(file: string): Generator<Line> {
   const text = fs.readFileSync(file, "utf8");
@@ -239,15 +239,26 @@ export type Turn = {
 // One Turn per user prompt and per assistant API call (de-duped by requestId),
 // in order, within [from, to]. Tool results are never included.
 export function transcriptTurns(file: string, from: string | null, to: string | null, notBefore?: string | null): Turn[] {
-  const turns: Turn[] = [];
-  const byReq = new Map<string, Turn>();
-  from = leadInFrom(file, from, notBefore);
-  for (const j of readLines(file)) {
-    if (!inWindow(j.timestamp, from, to) || j.isSidechain) continue;
+  const b = new TurnBuilder(leadInFrom(file, from, notBefore), to);
+  for (const j of readLines(file)) b.add(j);
+  return b.done();
+}
+
+// Turns are built one line at a time, so the full read, the read from the end (tailTurns)
+// and the running count (turnCount) all build them the same way.
+class TurnBuilder {
+  turns: Turn[] = [];
+  byReq = new Map<string, Turn>();
+  from: string | null;
+  to: string | null;
+  constructor(from: string | null, to: string | null) { this.from = from; this.to = to; }
+  add(j: Line) {
+    const { from, to, turns, byReq } = this;
+    if (!inWindow(j.timestamp, from, to) || j.isSidechain) return;
     const content = j.message?.content;
     if (j.type === "user") {
       const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join("\n") : "";
-      if (!isPrompt(text)) continue; // tool results, system attachments, image-path echoes, interrupt markers
+      if (!isPrompt(text)) return; // tool results, system attachments, image-path echoes, interrupt markers
       const clean = text.replace(/<\/?pasted_content[^>]*>/g, "").trim();
       const attachments = Array.isArray(content)
         ? (content as { type?: string; source?: { type?: string; media_type?: string; data?: string } }[]).filter((p) => p.type === "image" && p.source?.type === "base64" && p.source.data).map((p) => ({ media: p.source!.media_type ?? "image/png", data: p.source!.data! }))
@@ -268,7 +279,9 @@ export function transcriptTurns(file: string, from: string | null, to: string | 
       }
       turns.push({ id: `u_${j.timestamp}`, ts: j.timestamp!, role: "user", text: clean, tools: [], usage: null, model: null, ...(attachments.length ? { attachments } : {}), ...(superseded.length ? { superseded } : {}) });
     } else if (j.type === "assistant" && Array.isArray(content)) {
-      const key = j.requestId ?? `${turns.length}_${j.timestamp}`;
+      // No requestId (Claude Code's own "<synthetic>" replies): the line's uuid, never its
+      // place in the file, so a read from the end gives it the same id as a full read.
+      const key = j.requestId ?? j.uuid ?? `${j.timestamp}`;
       let t = byReq.get(key);
       if (!t) {
         const us = j.message?.usage ?? {};
@@ -286,5 +299,118 @@ export function transcriptTurns(file: string, from: string | null, to: string | 
     }
   }
   // drop empty assistant turns (pure tool-result plumbing)
-  return turns.filter((t) => t.role === "user" || t.text || t.tools.length);
+  done(): Turn[] { return this.turns.filter((t) => t.role === "user" || t.text || t.tools.length); }
+}
+
+function parseLines(text: string): Line[] {
+  const out: Line[] = [];
+  for (const raw of text.split("\n")) {
+    if (!raw) continue;
+    try { out.push(JSON.parse(raw)); } catch { /* partial line */ }
+  }
+  return out;
+}
+
+// A long chat read from its end (gh#93): the Legal director's transcript is 110 MB and a full
+// read takes 0.4–1 s, while the last 50 exchanges sit in its last ~6 MB. Reads the last
+// `start` bytes, then twice as many, until `enough` says the turns found hold the page asked
+// for. Everything before the chunk's second prompt is thrown away: a reply cut in two by the
+// chunk's edge, or a prompt whose re-sent copy lies before it, reads differently there. From
+// the second prompt on every turn reads as the full read gives it (same ids, text, tools): a
+// reply never spans a prompt, and a re-sent copy only ever folds into the prompt just before. A chunk that reaches the start
+// of the file, or back past `from` (where the lead-in can widen the window), is a full read.
+export function tailTurns(file: string, from: string | null, to: string | null, notBefore: string | null | undefined, enough: (turns: Turn[]) => boolean, start = 4 << 20): { turns: Turn[]; whole: boolean } {
+  const size = fs.statSync(file).size;
+  const fd = fs.openSync(file, "r");
+  try {
+    for (let len = start; len < size; len *= 2) {
+      const buf = Buffer.allocUnsafe(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      const lines = parseLines(buf.toString("utf8", buf.indexOf(10) + 1)); // from the first whole line
+      if (from && lines.some((j) => j.timestamp && !j.isSidechain && j.timestamp < from)) break;
+      const b = new TurnBuilder(from, to);
+      for (const j of lines) b.add(j);
+      const all = b.done();
+      const first = all.findIndex((t) => t.role === "user");
+      const safe = first < 0 ? -1 : all.findIndex((t, i) => i > first && t.role === "user");
+      if (safe >= 0 && enough(all.slice(safe))) return { turns: all.slice(safe), whole: false };
+    }
+  } finally { fs.closeSync(fd); }
+  return { turns: transcriptTurns(file, from, to, notBefore), whole: true };
+}
+
+// How many turns a transcript holds (the chat's "1,790 messages") without reading it whole on
+// every open: the first call reads it once, 8 MB at a time so the server keeps answering,
+// and every call after reads only what was appended since. Only the turns from the last
+// prompt on are kept (they can still change: a reply grows, a prompt re-sent folds in); the
+// ones before are only counted. `counts` = the turns the caller shows.
+type Counter = { offset: number; ready: Promise<void>; b: TurnBuilder | null; early: Line[]; lead: string | null; floor: string | null; settled: number };
+const counters = ((globalThis as unknown as { __mcTurnCounts?: Map<string, Counter> }).__mcTurnCounts ??= new Map());
+export async function turnCount(file: string, from: string | null, to: string | null, notBefore: string | null | undefined, counts: (t: Turn) => boolean): Promise<number> {
+  const key = [file, from, to, notBefore].join("|");
+  let c = counters.get(key);
+  if (c) { counters.delete(key); counters.set(key, c); } // the newest-used last
+  if (!c || fs.statSync(file).size < c.offset) { // first time, or the file was rewritten
+    while (counters.size >= 24) counters.delete(counters.keys().next().value!); // windows nobody's looked at in a while
+    const floor = from ? [new Date(+new Date(from) - LEAD_IN_MS).toISOString(), notBefore ?? ""].sort()[1] : null;
+    const n: Counter = c = { offset: 0, ready: Promise.resolve(), b: from ? null : new TurnBuilder(null, to), early: [], lead: null, floor, settled: 0 };
+    n.ready = countFrom(n, file, from, to, counts).catch((e) => { counters.delete(key); throw e; });
+    counters.set(key, n);
+  }
+  await c.ready;
+  const size = fs.statSync(file).size;
+  if (size > c.offset) {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.allocUnsafe(size - c.offset);
+      fs.readSync(fd, buf, 0, buf.length, c.offset);
+      const end = buf.lastIndexOf(10) + 1; // a line still being written waits for the next call
+      feedCounter(c, parseLines(buf.toString("utf8", 0, end)), from, to, counts);
+      c.offset += end;
+    } finally { fs.closeSync(fd); }
+  }
+  return c.settled + (c.b?.done().filter(counts).length ?? 0);
+}
+
+async function countFrom(c: Counter, file: string, from: string | null, to: string | null, counts: (t: Turn) => boolean) {
+  const fh = await fs.promises.open(file, "r");
+  try {
+    const step = 8 << 20, size = (await fh.stat()).size;
+    let buf = Buffer.allocUnsafe(step);
+    while (c.offset < size) {
+      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - c.offset), c.offset);
+      if (!bytesRead) break;
+      const end = buf.lastIndexOf(10, bytesRead - 1) + 1;
+      if (!end) { if (bytesRead < buf.length) break; buf = Buffer.allocUnsafe(buf.length * 2); continue; } // one line longer than the buffer
+      feedCounter(c, parseLines(buf.toString("utf8", 0, end)), from, to, counts);
+      c.offset += end;
+      await new Promise((f) => setImmediate(f));
+    }
+  } finally { await fh.close(); }
+}
+
+// The lead-in (leadInFrom) as the lines go by: until the first line at or after `from`, the
+// lines from `floor` on wait, and the last prompt among them moves the window's start back.
+function feedCounter(c: Counter, lines: Line[], from: string | null, to: string | null, counts: (t: Turn) => boolean) {
+  for (const j of lines) {
+    if (!c.b) {
+      if (!j.timestamp || j.isSidechain) continue;
+      if (j.timestamp < from!) {
+        if (j.timestamp >= c.floor!) { c.early.push(j); if (j.type === "user" && isPrompt(userText(j.message?.content))) c.lead = j.timestamp; }
+        continue;
+      }
+      c.b = new TurnBuilder(c.lead ?? from, to);
+      for (const e of c.early) c.b.add(e);
+      c.early = [];
+    }
+    c.b.add(j);
+  }
+  const b = c.b;
+  const li = b ? b.turns.findLastIndex((t) => t.role === "user") : -1;
+  if (!b || li <= 0) return;
+  for (const t of b.turns.slice(0, li)) {
+    if (t.role === "assistant") b.byReq.delete(t.id.slice(2));
+    if ((t.role === "user" || t.text || t.tools.length) && counts(t)) c.settled++;
+  }
+  b.turns = b.turns.slice(li);
 }
