@@ -11,7 +11,8 @@
 // Client component: it reads the loop through the API and imports only types and the pure
 // helpers from build-loop (never store, crew or harvest).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { stageOf, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
+import { stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
+import { sheetVerdict } from "@/lib/criteria";
 import { Conversation } from "./conversation";
 import { LoopWidget } from "./loop-widget";
 
@@ -20,6 +21,7 @@ type Workspace = {
   sessions: Record<SeatRole, { ticketId: string; segmentId: string; started: string; live: boolean }[]>;
   checks: Record<number, "success" | "failure" | "pending" | null>;
   tags: { tag: string; sha: string }[];
+  head?: string | null;
 };
 
 const COLS: { id: string; label: string; of: (s: ItemState) => boolean }[] = [
@@ -97,7 +99,7 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
 
       <aside className="ws-side">
         <Facts loop={loop} tags={w.tags} />
-        {item && <ItemPanel ticketKey={ticketKey} item={item} title={titles.get(item.key) ?? ""} checks={item.pr ? w.checks[item.pr.number] ?? null : null} summary={summary} onDone={load} />}
+        {item && <ItemPanel ticketKey={ticketKey} item={item} title={titles.get(item.key) ?? ""} checks={item.pr ? w.checks[item.pr.number] ?? null : null} summary={summary} head={w.head} onDone={load} />}
       </aside>
 
       {chat && (() => {
@@ -159,7 +161,7 @@ function Facts({ loop, tags }: { loop: Loop; tags: Workspace["tags"] }) {
 }
 
 /** One item: its PR and checks, its review rounds, its report, and the actions that fit its state. */
-function ItemPanel({ ticketKey, item, title, checks, summary, onDone }: { ticketKey: string; item: Item; title: string; checks: "success" | "failure" | "pending" | null; summary: LoopSummary; onDone: () => void }) {
+function ItemPanel({ ticketKey, item, title, checks, summary, head, onDone }: { ticketKey: string; item: Item; title: string; checks: "success" | "failure" | "pending" | null; summary: LoopSummary; head?: string | null; onDone: () => void }) {
   const approved = item.state === "in review" && item.rounds.at(-1)?.verdict === "approved";
   const inLoop = !["merged", "closed"].includes(item.state);
   return (
@@ -174,6 +176,7 @@ function ItemPanel({ ticketKey, item, title, checks, summary, onDone }: { ticket
           <dd><a href={item.pr.url} target="_blank" rel="noreferrer">#{item.pr.number} ↗</a>{checks && <span className={`ws-check ${checks}`}> · checks {checks}</span>}{item.pr.merged && <span className="quiet"> · merged {when(item.pr.merged)}</span>}</dd>
         </dl>
       )}
+      <Criteria item={item} head={head} />
       {item.rounds.length > 0 && (
         <>
           <h5>Review rounds</h5>
@@ -184,6 +187,27 @@ function ItemPanel({ ticketKey, item, title, checks, summary, onDone }: { ticket
       {item.verdict && <p className="quiet">Task lead’s verdict: {item.verdict.ready ? "ready" : "not ready"}. {item.verdict.why}</p>}
       {summary.onLoop && <Actions ticketKey={ticketKey} item={item} approved={approved} inLoop={inLoop} seats={summary.seats} onDone={onDone} />}
     </section>
+  );
+}
+
+/** The sub-task's criteria and the last round's score on each (JR-3), with the sheet's verdict (JR-4) and whether the branch moved past it (JR-2). */
+function Criteria({ item, head }: { item: Item; head?: string | null }) {
+  const c = item.contract;
+  if (!c) return null;
+  if (!c.criteria.length) return <p className="ws-crit-none quiet">No acceptance criteria in {c.from}’s description: the Reviewer has nothing to score.</p>;
+  const scored = [...item.rounds].reverse().find((r) => r.criteria?.length);
+  const v = sheetVerdict(scored?.criteria);
+  const stale = scored && scored === item.rounds.at(-1) && staleReview(item, head);
+  return (
+    <>
+      <h5>Criteria{v && <> · <b className={`ws-crit-v ${v}`}>{v}</b>{scored && <span className="quiet"> round {scored.n}{scored.head ? ` at ${scored.head.slice(0, 7)}` : ""}</span>}{stale && <span className="ws-crit-stale"> · stale: the branch moved since</span>}</>}</h5>
+      <ul className="ws-crit">
+        {c.criteria.map((k) => {
+          const s = scored?.criteria?.find((x) => x.id === k.id);
+          return <li key={k.id}><span className={`ws-crit-mark ${s ? s.verdict.replace("/", "") : "open"}`}>{s?.verdict ?? "–"}</span><div><b>{k.id}</b> {k.text}{s?.note && <p className="quiet">{s.note}</p>}</div></li>;
+        })}
+      </ul>
+    </>
   );
 }
 

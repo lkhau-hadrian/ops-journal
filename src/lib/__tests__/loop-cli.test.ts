@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { afterMerge, ask, close, done, hand, hasLoop, merge, Refused, review, tell, wake, type Io } from "../loop-cli.ts";
 import { newLoop, type Loop } from "../build-loop.ts";
+import { parseContract } from "../criteria.ts";
 import type { Crew } from "../crew.ts";
 
 type C = Crew & { loop: Loop };
@@ -141,4 +142,45 @@ test("review notes and a resubmission say what they are, so they go to the seat'
   ]);
   tell(c, "builder", "go ahead", w.io);
   assert.equal(msgs.length, 2, "Lannon's own words (ops agent tell) carry no Msg: they stay typed");
+});
+
+test("criteria (#80): hand reads them onto the item and warns when there are none; approve is refused while one fails or isn't scored; the round keeps the sheet and the commit", () => {
+  const c = fresh(); let head = "aaa111";
+  const contract = (s: string) => parseContract(s === "ENTAPPS-269" ? "h2. Acceptance criteria\n* {{npm test}} passes\n* The page shows the verdict\nh2. Do not touch\n* {{src/lib/inbox.ts}}" : "Just do it.", s, "t");
+  const w = world({ contract, head: () => head, changedFiles: () => ["src/lib/criteria.ts"] });
+  const h = hand(c, "ENTAPPS-269", { lead: false }, w.io);
+  assert.deepEqual(h.item.contract!.criteria.map((x) => x.id), ["AC-1", "AC-2", "DNT-1"]);
+  assert.equal(h.warning, undefined);
+  const q = hand(c, "ENTAPPS-283", lead, w.io);
+  assert.match(q.warning!, /ENTAPPS-283 has no "Acceptance criteria" heading/);
+  assert.match(c.log.at(-1)!.text, /no "Acceptance criteria" heading/);
+  done(c, "ENTAPPS-269", { summary: "did it", tests: "12 pass", report: "/r/1", outcome: "shipped" }, w.io);
+  const pass = (id: string) => ({ id, verdict: "pass" as const, note: "read it" });
+  assert.throws(() => review(c, "ENTAPPS-269", "approve", "fine", w.io), /score every criterion before approving: missing AC-1, AC-2, DNT-1/);
+  assert.throws(() => review(c, "ENTAPPS-269", "approve", "fine", w.io, [pass("AC-1"), { id: "AC-2", verdict: "fail", note: "not shown" }, pass("DNT-1")]), /AC-2 failed: the item can't be approved/);
+  assert.equal(c.loop.items[0].rounds.length, 0, "a refused verdict records nothing");
+  review(c, "ENTAPPS-269", "changes", "the verdict isn't on the page", w.io, [{ id: "AC-2", verdict: "fail", note: "loop-workspace.tsx draws no sheet" }]);
+  assert.match(w.told.at(-1)![1], /Failing criteria: AC-2 \(The page shows the verdict\): loop-workspace\.tsx draws no sheet/);
+  assert.deepEqual(c.loop.items[0].rounds[0], { n: 1, at: c.loop.items[0].rounds[0].at, verdict: "changes", notes: "the verdict isn't on the page", criteria: [{ id: "AC-2", verdict: "fail", note: "loop-workspace.tsx draws no sheet" }], head: "aaa111" });
+  head = "bbb222";
+  done(c, "ENTAPPS-269", { summary: "fixed", tests: "12 pass", report: "/r/2", outcome: "shipped" }, w.io);
+  review(c, "ENTAPPS-269", "approve", "checked", w.io, [pass("AC-1"), { id: "AC-2", verdict: "n/a", note: "Lannon checks the panel by eye" }, pass("DNT-1")]);
+  assert.equal(c.loop.items[0].rounds[1].head, "bbb222");
+  assert.match(w.nudges.at(-1)!, /Criteria the Reviewer couldn't check, for him: AC-2: Lannon checks the panel by eye/);
+  // A commit after the approval makes it stale (JR-2): no PR from it.
+  head = "ccc333";
+  assert.throws(() => merge(c, "ENTAPPS-269", lead, { title: "t", body: "b" }, w.io), /the review approved bbb222, but the branch is at ccc333 now: the verdict is stale/);
+  head = "bbb222";
+  assert.equal(merge(c, "ENTAPPS-269", lead, { title: "t", body: "b" }, w.io).pr.number, 91);
+});
+
+test("criteria (#80): a do-not-touch the diff touches can't pass without naming the file", () => {
+  const c = fresh();
+  const w = world({ contract: (s) => parseContract("## Acceptance criteria\n- works\n## Do not touch\n- `src/lib/inbox.ts`", s, "t"), changedFiles: () => ["src/lib/inbox.ts"] });
+  hand(c, "ENTAPPS-269", { lead: false }, w.io);
+  done(c, "ENTAPPS-269", { summary: "did it", tests: "12 pass", report: "/r/1", outcome: "shipped" }, w.io);
+  const ok = { id: "AC-1", verdict: "pass" as const, note: "npm test 12/12" };
+  assert.throws(() => review(c, "ENTAPPS-269", "approve", "fine", w.io, [ok, { id: "DNT-1", verdict: "pass", note: "looks fine" }]), /DNT-1 is do-not-touch and the diff touches src\/lib\/inbox\.ts/);
+  review(c, "ENTAPPS-269", "changes", "inbox.ts is off limits", w.io, [ok, { id: "DNT-1", verdict: "fail", note: "inbox.ts +12 lines" }]);
+  assert.equal(c.loop.items[0].state, "changes");
 });

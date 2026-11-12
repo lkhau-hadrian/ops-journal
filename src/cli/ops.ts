@@ -36,6 +36,7 @@ import { current as loopCurrent, find as loopFind, fromWorkers, loopOf, render a
 import { historyNow } from "../lib/prs.ts";
 import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../lib/scoreboard.ts";
 import * as loop from "../lib/loop-cli.ts";
+import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } from "../lib/criteria.ts";
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
@@ -465,9 +466,14 @@ function launchIssue(n: number, dry: boolean) {
   // Its worktree: one per issue, named the way bind.ts finds it again (a trailing issue number).
   const worktree = path.join(process.env.HOME!, "repos", `${path.basename(repo)}-${String(n).padStart(3, "0")}`);
   const branch = `issue/${n}-${is.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
+  // The issue's step contract, the same two headings a Jira sub-task carries (#80): the session works to it.
+  const contract = parseContract(is.body, `#${n}`, now());
+  const criteria = contract.noCriteria
+    ? ["", `#${n} has no "Acceptance criteria" heading: before building, propose the criteria (each one a command and the result expected) and ask Lannon to add them.`]
+    : ["", `Its acceptance criteria and do-not-touch, as Mission Control read them (the project manager reviews the PR against each, pass, fail or n/a):`, ...listCriteria(contract.criteria), "When you stop, say for each one what shows it met."];
   const brief = [
     `You're starting a session from Mission Control on its own GitHub issue #${n}: "${is.title}".`,
-    "", is.url, "", "The issue:", (is.body || "(no description)").trim().slice(0, 4000),
+    "", is.url, "", "The issue:", (is.body || "(no description)").trim().slice(0, 4000), ...criteria,
     "", `This worktree (${worktree}) and its branch (${branch}) are this issue's alone; other issues run in their own at the same time.`,
     "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first.",
     "", "Start by saying in two lines what you understand the issue needs, then ask whether to begin.",
@@ -481,7 +487,8 @@ function launchIssue(n: number, dry: boolean) {
   const install = fs.existsSync(worktree) ? needsInstall(worktree) : fs.existsSync(path.join(repo, "package-lock.json"));
   const npm = install ? `echo "Mission Control · installing this worktree's own packages (npm ci)…"; npm ci --no-audit --no-fund || echo "npm ci failed; carrying on without it"; ` : "";
   const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting #${n}, loading context…"; cd ${sh(worktree)} && { ${npm}${envVars(env)} claude "$(cat ${sh(file)})"; }; exec $SHELL -l`;
-  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief, env, npm_ci: install, command: script });
+  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief, env, npm_ci: install, command: script, criteria: contract.criteria });
+  if (contract.noCriteria) console.error(`ops: warning: #${n} has no "Acceptance criteria" heading in its body`);
   if (!fs.existsSync(worktree)) {
     try { execFileSync("git", ["fetch", "--quiet", "origin", "main"], { cwd: repo, timeout: 60_000 }); } catch { /* offline: from local main */ }
     const base = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", "origin/main"], { cwd: repo }); return "origin/main"; } catch { return "main"; } })();
@@ -906,6 +913,7 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
     "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
     "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
     "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
+    ...contractLines(item.contract, "builder"),
     ...(loop.gitHubSentBack(item) ? ["", `GitHub sent PR #${item.pr!.number} back (${loop.gitHubSentBack(item)!.text}). What it says is in your inbox: fix exactly that, on this branch, then report again. Once the Reviewer approves, Mission Control pushes it to the same PR; you never push.`]
       : round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
     ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
@@ -921,6 +929,22 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
   ].join("\n");
 }
 
+/** The sub-task's step contract in a seat's brief: the Builder works to it, the Reviewer scores against it (criteria.ts). */
+function contractLines(c: Contract | undefined, role: SeatRole): string[] {
+  if (!c) return [];
+  if (!c.criteria.length) return ["", `${c.from}'s description has no "Acceptance criteria" heading: ${role === "builder" ? "work to its words, and say in your report what you took them to mean" : "judge it on its words, and say so in your notes"}.`];
+  const ac = c.criteria.filter((x) => x.kind === "ac"), dnt = c.criteria.filter((x) => x.kind === "dnt");
+  const L = ["", `Acceptance criteria, from ${c.from}'s description:`, ...listCriteria(ac)];
+  if (dnt.length) L.push("Do not touch:", ...listCriteria(dnt));
+  if (role === "builder") L.push("Meet every criterion and stay out of every do-not-touch; the Reviewer scores your work against each one, and the item can't be approved while one fails. In your report's checks, name the command that shows each criterion met.");
+  else L.push(
+    "Score the work against every criterion, one --criterion line each: pass, fail or n/a, with a note naming the diff hunk, file or test run that decides it. Never pass a criterion without reading the evidence for it yourself.",
+    "A criterion only Lannon can check (his eyes on a screen, his judgment) is n/a, with what he should check. Approve is refused while any criterion fails, or one isn't scored.",
+    "Do-not-touch is checked against the diff's files as a fact: a pass on one the diff touches names the file and why it's still allowed.",
+    "The sheet adds to your notes, it doesn't replace them: still check that the work does what the sub-task means, not only what the lines say.");
+  return L;
+}
+
 function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): string {
   const me = `${opsBinPath()} agent`;
   return [
@@ -934,12 +958,13 @@ function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): str
     "",
     "Your job is to find problems, not to approve. Read the repo's CLAUDE.md and any docs it points to. Check that it does what the sub-task asks and nothing it doesn't; that it fits the code around it; that the tests it claims really pass (run them yourself); and that its report is true, screenshots included.",
     "Read only. Don't edit, commit, push or post anything.",
+    ...contractLines(item.contract, "reviewer"),
     INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",
     "Give your verdict with one of:",
-    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"`,
-    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"`,
+    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"${item.contract?.criteria.length ? ` --criterion "AC-1 pass: <evidence>" …` : ""}`,
+    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"${item.contract?.criteria.length ? ` --criterion "AC-2 fail: <evidence>" …` : ""}`,
     "",
     "Start now.",
   ].join("\n");
@@ -983,6 +1008,9 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     baseOnMain: () => baseOnMain(l.worktree, l.base),
     ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: p.subtask, title: p.title, body: p.body }),
     nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
+    contract: (sub) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${sub}`, { fields: "description" }); return j ? parseContract(j.fields.description, sub, now()) : null; } catch { return null; } },
+    head: () => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return null; } },
+    changedFiles: () => { try { return git(l.worktree, "diff", "--name-only", `${l.base}...HEAD`).split("\n").filter(Boolean); } catch { return []; } },
   };
 }
 
@@ -1302,7 +1330,8 @@ const cmds: Record<string, (a: Args) => void> = {
             if (dry) return out({ ok: true, dry: true, key: x.key, subtask, loop: renderLoop(l), would: loopCurrent(l) ? `queue behind ${loopCurrent(l)!.key}` : "start the builder now" });
             const r = run(() => loop.hand(c, subtask, byLead, io));
             save();
-            return out({ ok: true, key: x.key, item: r.item, started: r.started, builder: l.seats.builder.surface });
+            if (r.warning) console.error(`ops: warning: ${r.warning}`);
+            return out({ ok: true, key: x.key, item: r.item, started: r.started, builder: l.seats.builder.surface, ...(r.warning ? { warning: r.warning } : {}) });
           }
           case "ask": {
             const q = a._.slice(1).join(" ").trim() || die(`usage: ops agent ask ${subtask} "<question>"`);
@@ -1336,9 +1365,11 @@ const cmds: Record<string, (a: Args) => void> = {
           case "review": {
             const verdict = a._[1] === "approve" ? "approve" : a._[1] === "changes" ? "changes" : die("say approve or changes");
             const notes = (str(a.notes) ?? "").slice(0, 1200);
-            const i = run(() => loop.review(c, subtask, verdict, notes, io));
-            if (verdict === "approve" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "approve", notes } });
-            if (verdict === "changes" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "changes", notes } });
+            // One --criterion per line of the sheet: "AC-1 pass: <evidence>".
+            const scores = arr(a.criterion).map((ln) => parseScore(ln) ?? die(`can't read --criterion "${ln}": write it as "AC-1 pass: <evidence>" (pass, fail or n/a)`));
+            const i = run(() => loop.review(c, subtask, verdict, notes, io, scores));
+            const sheet = scores.length ? `\n\nCriteria (${sheetVerdict(scores)}): ${scores.map((x) => `${x.id} ${x.verdict}: ${x.note}`).join("; ")}` : "";
+            if (i.report) updateReport(i.report, { review: { by: "Reviewer", verdict, notes: `${notes}${sheet}` } });
             save();
             return out(verdict === "approve"
               ? { ok: true, approved: true, note: i.state === "pr-open" ? `Approved, and the fix is pushed to PR #${i.pr?.number}. Lannon merges. This window stays for the next round or item.` : "Approved. The task lead opens the PR on Lannon's word. This window stays for the next round or item." }

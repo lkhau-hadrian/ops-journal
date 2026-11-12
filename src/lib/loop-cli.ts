@@ -6,13 +6,15 @@
 //
 //   hand   → the item queues; the builder starts it at once if the branch is free
 //   done   → in review; the reviewer seat wakes with the report
-//   review → approved (the task lead opens the PR, or, on a PR GitHub sent back, the fix is pushed
+//   (hand reads the sub-task's acceptance criteria and do-not-touch, criteria.ts; it warns when there are none)
+//   review → scored against each criterion; approve is refused while one fails (JR-4). approved (the task lead opens the PR, or, on a PR GitHub sent back, the fix is pushed
 //            to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
 //   merge  → push --force-with-lease, PR against main, item pr-open; the worktree STAYS. Only
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
-import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
 
@@ -40,6 +42,12 @@ export type Io = {
   ping: (p: { kind: "question" | "complete" | "stuck"; subtask: string; title: string; body?: string }) => void;
   /** Tells the task lead something happened. */
   nudge: (what: string, subtask?: string) => void;
+  /** The sub-task's acceptance criteria and do-not-touch, from its description; null if it couldn't be read. */
+  contract?: (subtask: string) => Contract | null;
+  /** The branch's HEAD now: the commit a review is of. */
+  head?: () => string | null;
+  /** The files the branch changes against its base, for do-not-touch. */
+  changedFiles?: () => string[];
   now?: () => string;
 };
 
@@ -102,14 +110,19 @@ export function freeBranch(c: Crew & { loop: Loop }, item: Item, merged: boolean
 }
 
 /** `ops agent hand <SUB-TASK>`: queue the item; the builder starts it if the branch is free. */
-export function hand(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, io: Io): { item: Item; started: boolean } {
+export function hand(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, io: Io): { item: Item; started: boolean; warning?: string } {
   requireWord(by, "hands out work");
   const l = c.loop;
   const item = enqueue(l, subtask, by.because);
+  const contract = io.contract?.(subtask);
+  if (contract) item.contract = contract;
   const started = item.state === "building";
   log(c, `${who(by)} handed ${subtask} to the builder${started ? "; it starts now" : `; it waits behind ${current(l)!.key} (${queued(l).length} in the queue)`}.`, null, subtask);
+  // Trailboss refuses a step with no criteria; here it's a warning, so old sub-tasks still run.
+  const warning = contract?.noCriteria ? `${subtask} has no "Acceptance criteria" heading in its description: the Reviewer has nothing to score it against. Add one (a bullet per criterion: the command and the result expected) before it reaches review.` : undefined;
+  if (warning) log(c, warning, null, subtask);
   if (started) wake(c, "builder", item, io);
-  return { item, started };
+  return { item, started, ...(warning ? { warning } : {}) };
 }
 
 /** `ops agent done <SUB-TASK>`: the builder says it's done; the item goes to review and the reviewer wakes. */
@@ -136,20 +149,31 @@ export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary:
   return { item: i, closed: false };
 }
 
-/** `ops agent review <SUB-TASK> approve|changes --notes`: the reviewer's verdict. */
-export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "approve" | "changes", notes: string, io: Io): Item {
+/**
+ * `ops agent review <SUB-TASK> approve|changes --notes [--criterion "AC-1 pass: …"]…`: the reviewer's
+ * verdict. On a sub-task with criteria, the sheet is checked first (criteria.sheetRefusal): an approve
+ * scores every one and none may fail. The round keeps the sheet and the commit it was of.
+ */
+export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "approve" | "changes", notes: string, io: Io, scores: Score[] = []): Item {
   if (!notes.trim()) refuse('give your reasons: --notes "…"');
-  const i = reviewItem(c.loop, subtask, verdict === "approve" ? "approved" : "changes", notes.slice(0, 1200));
+  const pre = find(c.loop, subtask);
+  const cs = pre?.contract?.criteria ?? [];
+  const why = sheetRefusal(cs, scores, verdict === "approve", cs.some((x) => x.kind === "dnt") ? touched(io.changedFiles?.() ?? [], cs) : []);
+  if (why) refuse(why);
+  const head = io.head?.() ?? undefined;
+  const i = reviewItem(c.loop, subtask, verdict === "approve" ? "approved" : "changes", notes.slice(0, 1200), undefined, { criteria: scores, ...(head ? { head } : {}) });
+  const failed = scores.filter((x) => x.verdict === "fail").map((x) => `${x.id} (${cs.find((k) => k.id === x.id)?.text.slice(0, 120)}): ${x.note}`);
   if (verdict === "changes") {
     const backs = i.rounds.filter((r) => r.verdict === "changes").length;
-    log(c, `The reviewer sent ${subtask} back (round ${i.rounds.length}): ${notes.slice(0, 240)}`, null, subtask);
+    log(c, `The reviewer sent ${subtask} back (round ${i.rounds.length})${failed.length ? `, ${failed.length} criteria failing` : ""}: ${notes.slice(0, 240)}`, null, subtask);
     if (backs >= 2) io.ping({ kind: "stuck", subtask, title: `${subtask} sent back ${backs} times`, body: notes.slice(0, 400) });
     // The same builder, same branch, same worktree: it wakes with the notes.
-    wake(c, "builder", i, io, `Review: changes needed on ${subtask}. ${notes} — Fix these on this branch, commit, update your report, then run the done command again.`,
+    wake(c, "builder", i, io, `Review: changes needed on ${subtask}. ${notes}${failed.length ? ` Failing criteria: ${failed.join("; ")}.` : ""} — Fix these on this branch, commit, update your report, then run the done command again.`,
       { kind: "review-notes", key: `review-notes:${subtask}:round-${i.rounds.length}`, seat: c.loop.seats.builder.id });
     return i;
   }
-  log(c, `The reviewer approved ${subtask}: ${notes.slice(0, 240)}`, null, subtask);
+  const lannons = scores.filter((x) => x.verdict === "n/a").map((x) => `${x.id}: ${x.note}`);
+  log(c, `The reviewer approved ${subtask}${scores.length ? ` (${scores.filter((x) => x.verdict === "pass").length} pass, ${lannons.length} n/a)` : ""}: ${notes.slice(0, 240)}`, null, subtask);
   if (i.pr && !i.pr.merged) {
     // A fix to a PR that's already open (GitHub sent it back): pushed to it now, no new word
     // from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
@@ -159,7 +183,7 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
     io.nudge(`${subtask}'s fix is pushed to PR #${i.pr.number} (${i.pr.url}). Tell Lannon it's ready for another look.`, subtask);
     return i;
   }
-  io.nudge(`${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.`, subtask);
+  io.nudge(`${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.${lannons.length ? ` Criteria the Reviewer couldn't check, for him: ${lannons.join("; ")}.` : ""}`, subtask);
   return i;
 }
 
@@ -175,6 +199,8 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   if (i.state === "pr-open" && i.pr) return { item: i, pr: i.pr, already: true };
   if (i.pr && !i.pr.merged) refuse(`${subtask}'s PR #${i.pr.number} is already open and GitHub sent it back (${i.state}); its fix is pushed to that PR when the Reviewer approves it`);
   if (!isApproved(i)) refuse(`${subtask} is ${i.state}${i.rounds.at(-1) ? ` (last review: ${i.rounds.at(-1)!.verdict})` : ""}; open its PR after the review approves it`);
+  const head = io.head?.();
+  if (staleReview(i, head)) refuse(`the review approved ${i.rounds.at(-1)!.head!.slice(0, 7)}, but the branch is at ${head!.slice(0, 7)} now: the verdict is stale. The Builder runs done again, and the Reviewer looks at the new commits`);
   const base = io.baseOnMain();
   const why = prBaseRefusal(base.ok, base.basedOn);
   if (why) refuse(why);
