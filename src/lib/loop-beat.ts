@@ -19,6 +19,8 @@ export type LoopIo = Io & {
   progress?: (item: Item, since: string) => string | null;
   /** When the Builder last did anything on the branch or in its chat (newest commit or word), or null. */
   lastActive?: () => string | null;
+  /** What a window shows that stops a message being typed (a permission dialog, text in its box), or null. */
+  showing?: (surface: string) => string | null;
   /** The ticket's live task lead window, if any, and typing into it. */
   lead: () => string | null;
   at?: string;
@@ -76,14 +78,22 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const step = quietStep(q, cur.state, !!cur.question, at);
     const seat = l.seats.builder.surface;
     if (step.act === "nudge" && seat && io.alive(seat)) {
-      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)))) { q.nudged = at; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
+      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)))) { q.nudged = at; q.untyped = undefined; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
+      else {
+        // Couldn't be typed: kept, so the tries add up to stuck instead of repeating for ever.
+        const why = io.showing?.(seat) ?? "its input box wouldn't take the message";
+        if (!q.untyped || q.untyped.since < q.lastMove) { q.untyped = { since: at, why }; log(c, `Nothing new on ${cur.key} for 90 minutes, but the nudge couldn't be typed into the Builder's window (${why}). Trying again each beat.`, null, cur.key); }
+        else q.untyped.why = why;
+      }
     } else if (step.act === "nudge") {
       q.nudged = at; // no window to nudge: the next step is the same, stuck in 30 minutes
     } else if (step.act === "stuck") {
       q.stuck = at;
       const last = cur.summary ?? l.seats.builder.history.at(-1)?.what ?? "nothing on record";
-      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No commit or message from the Builder since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, even after a nudge. Last on record: ${last}` });
-      log(c, `${cur.key} is stuck: nothing new for ${step.minutes} minutes, even after a nudge. Lannon has been told.`, null, cur.key);
+      const untyped = !(q.nudged && q.nudged >= q.lastMove) && q.untyped ? q.untyped : null;
+      const after = untyped ? `and the nudge couldn't be typed into its window for ${Math.round((Date.parse(at) - Date.parse(untyped.since)) / 60_000)} minutes: ${untyped.why}` : "even after a nudge";
+      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No commit or message from the Builder since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${after}. Last on record: ${last}` });
+      log(c, `${cur.key} is stuck: nothing new for ${step.minutes} minutes, ${untyped ? `and the nudge couldn't be typed (${untyped.why})` : "even after a nudge"}. Lannon has been told.`, null, cur.key);
     }
     cur.quiet = q;
   }

@@ -14,6 +14,7 @@ const fresh = (): C => ({ key: "ENTAPPS-221", workers: [], log: [], loop: newLoo
 function world(prs: Record<number, { state: "open" | "merged" | "closed"; mergedAt: string | null } | null> = {}) {
   const open = new Set<string>(); let n = 0;
   const events: string[] = [], told: string[] = [], spawned: string[] = [];
+  const pings: Parameters<LoopIo["ping"]>[0][] = [];
   const io: LoopIo = {
     spawn: (role, _b, title) => { const s = `wezterm:${++n}`; open.add(s); spawned.push(`${role}: ${title}`); return s; },
     tell: (s, text) => { if (!open.has(s)) return false; told.push(text); return true; },
@@ -22,7 +23,7 @@ function world(prs: Record<number, { state: "open" | "merged" | "closed"; merged
     brief: (role, item) => `${role} brief ${item.key}`,
     openPr: () => ({ number: 91, url: "u" }),
     baseOnMain: () => ({ ok: true, basedOn: null }),
-    ping: (p) => events.push(`ping ${p.kind} ${p.subtask}`),
+    ping: (p) => { pings.push(p); events.push(`ping ${p.kind} ${p.subtask}`); },
     nudge: (w) => events.push(`nudge: ${w.slice(0, 60)}`),
     prState: (num) => prs[num] ?? null,
     reset: (sub, merged, held) => { events.push(`reset ${sub} merged=${merged} held=${held}`); return { tag: merged ? null : `ops/ENTAPPS-221/${sub}/20261027`, leftovers: false }; },
@@ -31,7 +32,7 @@ function world(prs: Record<number, { state: "open" | "merged" | "closed"; merged
     at: "2026-10-27T14:00:00.000Z",
   };
   open.add("wezterm:lead");
-  return { io, open, events, told, spawned, prs };
+  return { io, open, events, told, spawned, prs, pings };
 }
 
 /** A-1 through to pr-open on PR #91, A-2 queued behind it. */
@@ -188,4 +189,30 @@ test("a Builder quiet for 90 minutes is nudged once; 30 more and Lannon hears it
   at("2026-10-27T16:00:00.000Z");
   assert.equal(w.events.filter((e) => e === "ping stuck A-1").length, 1);
   assert.equal(c.loop.items[0].quiet!.lastMove, "2026-10-27T15:10:00.000Z");
+});
+
+test("a nudge that can't be typed (a dialog on screen) is kept; 30 minutes of failed tries and Lannon hears why, once", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
+  const builder = c.loop.seats.builder.surface!;
+  const tell = w.io.tell;
+  w.io.tell = (s, text) => (s === builder ? false : tell(s, text)); // its window is open, but nothing can be typed
+  w.io.showing = () => "the window is at a prompt: waiting for a permission answer";
+  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  const stuck = () => w.events.filter((e) => e === "ping stuck A-1").length;
+  at("2026-10-27T13:30:00.000Z");
+  assert.equal(item.quiet!.untyped!.since, "2026-10-27T13:30:00.000Z", "the failed try is kept");
+  assert.ok(c.log.some((e) => e.text.includes("the nudge couldn't be typed")));
+  for (const t of ["13:40", "13:50", "13:59"]) at(`2026-10-27T${t}:00.000Z`);
+  assert.equal(stuck(), 0, "under 30 minutes of failed tries: not yet");
+  assert.equal(item.quiet!.untyped!.since, "2026-10-27T13:30:00.000Z", "tried every beat, counted from the first");
+  at("2026-10-27T14:00:00.000Z");
+  assert.equal(stuck(), 1, "30 minutes of failed tries: stuck");
+  const ping = w.pings.at(-1)!;
+  assert.match(ping.body ?? "", /the nudge couldn't be typed into its window for 30 minutes: the window is at a prompt: waiting for a permission answer/);
+  for (const t of ["14:10", "15:00", "17:00"]) at(`2026-10-27T${t}:00.000Z`);
+  assert.equal(stuck(), 1, "no second ping");
 });

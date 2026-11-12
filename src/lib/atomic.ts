@@ -23,3 +23,20 @@ export function writeFileAtomic(file: string, data: string, mode?: number): void
 
 /** A value as the JSON files in ~/.ops are written: two-space indent, a trailing newline. */
 export const writeJson = (file: string, value: unknown) => writeFileAtomic(file, JSON.stringify(value, null, 2) + "\n");
+
+const WAIT = new Int32Array(new SharedArrayBuffer(4));
+/** Blocks this thread for ms: the ops CLI and the heartbeat are synchronous throughout. */
+export const sleepSync = (ms: number) => { Atomics.wait(WAIT, 0, 0, ms); };
+
+/**
+ * A ~/.ops JSON file, read again once a few milliseconds later if it doesn't parse: a writer
+ * still on the old in-place code (a heartbeat or an `ops` started before this file existed)
+ * may be halfway through it. Throws if the second read fails too, or if the file is missing.
+ */
+export function readJson<T>(file: string): T {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")) as T; } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw e;
+    sleepSync(5);
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
+  }
+}

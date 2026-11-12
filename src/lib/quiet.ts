@@ -14,6 +14,8 @@ export type Quiet = {
   nudged?: string;
   /** When Lannon was told it's stuck, if he was. */
   stuck?: string;
+  /** The nudge was due but couldn't be typed (a dialog on screen, text already in the box): since when, and what the window showed. */
+  untyped?: { since: string; why: string };
 };
 
 export type QuietStep = { act: "none" } | { act: "nudge" } | { act: "stuck"; minutes: number };
@@ -24,7 +26,11 @@ export function quietStep(q: Quiet, state: string, waitingOnLannon: boolean, at:
   const min = (iso: string) => (Date.parse(at) - Date.parse(iso)) / 60_000;
   if (q.stuck && q.stuck >= q.lastMove) return { act: "none" }; // told already, for this stretch
   if (q.nudged && q.nudged >= q.lastMove) return min(q.nudged) >= STUCK_MIN ? { act: "stuck", minutes: Math.round(min(q.lastMove)) } : { act: "none" };
-  return min(q.lastMove) >= NUDGE_MIN ? { act: "nudge" } : { act: "none" };
+  if (min(q.lastMove) < NUDGE_MIN) return { act: "none" };
+  // A nudge tried every beat that never got typed is no nudge: after STUCK_MIN of failed tries
+  // it's stuck all the same (Trailboss: a pane at a dialog is waiting on you).
+  if (q.untyped && q.untyped.since >= q.lastMove && min(q.untyped.since) >= STUCK_MIN) return { act: "stuck", minutes: Math.round(min(q.lastMove)) };
+  return { act: "nudge" };
 }
 
 /** The nudge typed into a quiet seat: what Mission Control saw, and what to do. */

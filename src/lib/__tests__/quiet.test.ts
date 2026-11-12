@@ -28,3 +28,10 @@ test("its turn only: never while it waits on Lannon, in review, or with its PR o
   for (const s of ["in review", "pr-open", "queued", "merged"]) assert.deepEqual(quietStep(q, s, false, T(500)), { act: "none" }, s);
   assert.deepEqual(quietStep(q, "changes", false, T(90)), { act: "nudge" }, "fixing review notes counts");
 });
+
+test("a nudge that couldn't be typed for 30 minutes is stuck; one that went through starts its own 30", () => {
+  const q = { lastMove: T(0), untyped: { since: T(90), why: "at a prompt" } };
+  assert.deepEqual(quietStep(q, "building", false, T(119)), { act: "nudge" }, "still trying");
+  assert.deepEqual(quietStep(q, "building", false, T(120)), { act: "stuck", minutes: 120 });
+  assert.deepEqual(quietStep({ ...q, lastMove: T(100) }, "building", false, T(200)), { act: "nudge" }, "the failed tries were for the old stretch");
+});

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeFileAtomic, writeJson } from "./atomic.ts";
+import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import type { Artifact, OpsEvent, Project, Ticket } from "./types.ts";
 
 export const OPS_HOME = process.env.OPS_HOME ?? path.join(os.homedir(), ".ops");
@@ -82,13 +82,19 @@ export function findProject(ref: string): Project | undefined {
 function ticketPath(id: string) {
   return path.join(TICKETS, `${id}.json`);
 }
+const unreadable = new Set<string>(); // ticket files already logged as not parsing, so the log says it once
 export function listTickets(): Ticket[] {
   ensureHome();
-  return fs
-    .readdirSync(TICKETS)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => normalize(JSON.parse(fs.readFileSync(path.join(TICKETS, f), "utf8")) as Ticket))
-    .sort((a, b) => a.id.localeCompare(b.id));
+  const out: Ticket[] = [];
+  for (const f of fs.readdirSync(TICKETS).filter((x) => x.endsWith(".json"))) {
+    // One bad file (a writer halfway through it, or a broken one) skips that ticket for this
+    // read instead of failing every page that lists tickets. readJson reads it again once first.
+    try { out.push(normalize(readJson<Ticket>(path.join(TICKETS, f)))); unreadable.delete(f); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // removed since the listing
+      if (!unreadable.has(f)) { unreadable.add(f); console.error(`store: skipping ticket file ${f}: ${(e as Error).message}`); }
+    }
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 // tickets written before a field existed get defaults on read
 function normalize(t: Ticket): Ticket {
