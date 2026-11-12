@@ -466,7 +466,16 @@ function launchIssue(n: number, dry: boolean) {
     "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first.",
     "", "Start by saying in two lines what you understand the issue needs, then ask whether to begin.",
   ].join("\n");
-  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief });
+  const file = path.join(OPS_HOME, "briefs", `${t?.id ?? "new"}-${Date.now()}.md`);
+  const env = launchEnv(t?.id ?? "");
+  const title = `${t?.id ?? ""} · #${n} · starting…`;
+  // A new worktree gets its own packages before Claude starts: with none, a builder linked the
+  // main checkout's node_modules from outside the worktree, and removing that link later raised
+  // a permission prompt that froze #84's builder for two hours (gh#87).
+  const install = fs.existsSync(worktree) ? needsInstall(worktree) : fs.existsSync(path.join(repo, "package-lock.json"));
+  const npm = install ? `echo "Mission Control · installing this worktree's own packages (npm ci)…"; npm ci --no-audit --no-fund || echo "npm ci failed; carrying on without it"; ` : "";
+  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting #${n}, loading context…"; cd ${sh(worktree)} && { ${npm}${envVars(env)} claude "$(cat ${sh(file)})"; }; exec $SHELL -l`;
+  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, cwd: worktree, branch, brief, env, npm_ci: install, command: script });
   if (!fs.existsSync(worktree)) {
     try { execFileSync("git", ["fetch", "--quiet", "origin", "main"], { cwd: repo, timeout: 60_000 }); } catch { /* offline: from local main */ }
     const base = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", "origin/main"], { cwd: repo }); return "origin/main"; } catch { return "main"; } })();
@@ -476,17 +485,15 @@ function launchIssue(n: number, dry: boolean) {
   const panes = wezPanes() ?? [];
   const run = runningSegments(t!).find((x) => isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
   if (run) { focusWezPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
-  const file = path.join(OPS_HOME, "briefs", `${t!.id}-${Date.now()}.md`);
+  // The worktree exists now: a link where its node_modules should be goes (the link only, by ops,
+  // so no session is ever asked), and the window installs a folder of its own.
+  if (install && fs.lstatSync(path.join(worktree, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(path.join(worktree, "node_modules"));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, brief);
-  const opsBin = path.join(import.meta.dirname, "../../bin/ops");
-  const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t!.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB=`;
-  const title = `${t!.id} · #${n} · starting…`;
-  const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting #${n}, loading context…"; cd ${JSON.stringify(worktree)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
   const front = frontApp();
   const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", worktree, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
   if (front) refocus(front);
-  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, pane_id: r, brief_file: file, background: !!front });
+  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, pane_id: r, brief_file: file, background: !!front, npm_ci: install });
 }
 
 /** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
@@ -652,7 +659,7 @@ function openLead(level: Lead, scope: string, dry: boolean) {
   fs.writeFileSync(file, chainBrief(level, scope));
   if (dry) return out({ ok: true, dry: true, ticket_id: t.id, level, scope, brief_file: file });
   const home = leadHome();
-  const env = `OPS_BIN=${JSON.stringify(opsBinPath())} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA= OPS_LAUNCH_SUB= OPS_ROLE=${level} OPS_CHAIN_SCOPE=${scope}`;
+  const env = envVars(launchEnv(t.id, { OPS_ROLE: level, OPS_CHAIN_SCOPE: scope }));
   const title = leadTitle(level, scope);
   const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
   const front = frontApp();
@@ -672,14 +679,30 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 
 function opsBinPath() { return path.join(import.meta.dirname, "../../bin/ops"); }
 
+/**
+ * The env every launched window starts Claude with, for the SessionStart hook (ops bind).
+ * Role, scope and seat are always set, empty unless asked: a window opened from a lead's own
+ * terminal otherwise inherits the lead's and binds as a second one (a worker as a second
+ * manager, 2026-10-20; two gh# issue sessions as directors of mc, 2026-11-10, gh#87).
+ */
+function launchEnv(ticketId: string, env: Record<string, string> = {}): Record<string, string> {
+  return { OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: ticketId, OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_WORKER: "", OPS_SEAT: "", ...env };
+}
+const envVars = (env: Record<string, string>) => Object.entries(env).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+
+/** A checkout with a lockfile and no node_modules folder of its own (none, or a link to another's). */
+function needsInstall(dir: string): boolean {
+  if (!fs.existsSync(path.join(dir, "package-lock.json"))) return false;
+  const nm = fs.lstatSync(path.join(dir, "node_modules"), { throwIfNoEntry: false });
+  return !nm || !nm.isDirectory();
+}
+
 /** Open a badged window running Claude with a first message; returns the WezTerm pane. */
 function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string, env: Record<string, string>): string {
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, firstMessage);
-  // OPS_ROLE is always set, empty unless asked: a worker started from the manager's own
-  // terminal otherwise inherited OPS_ROLE=manager and bound as a second manager (2026-10-20).
-  const vars = Object.entries({ OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: t.id, OPS_ROLE: "", ...env }).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+  const vars = envVars(launchEnv(t.id, env));
   const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude "$(cat ${sh(file)})"; exec $SHELL -l`;
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
@@ -691,7 +714,7 @@ function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string
  */
 function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
   if (!findTranscript(session)) return null;
-  const vars = Object.entries({ OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: t.id, OPS_ROLE: "", ...env }).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
+  const vars = envVars(launchEnv(t.id, env));
   const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
   return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
 }
@@ -1052,8 +1075,7 @@ const cmds: Record<string, (a: Args) => void> = {
     // transcript, which is what the conversation view reads. Starting the segment from the
     // shell first left it with no transcript at all.
     // OPS_BIN: the SessionStart hook runs this same ops (this branch's), not whatever is on PATH.
-    const opsBin = path.join(import.meta.dirname, "../../bin/ops");
-    const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${key ?? ""} OPS_LAUNCH_SUB=${sub ?? ""}${asManager ? " OPS_ROLE=manager" : ""}`;
+    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: key ?? "", OPS_LAUNCH_SUB: sub ?? "", OPS_ROLE: asManager ? "manager" : "" }));
     const title = `${t.id} · ${asManager ? `${key} task lead` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
     const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} task lead` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, jira: key, subtask: sub, cwd: home, brief_file: file, brief, command: script });
@@ -1652,7 +1674,6 @@ const cmds: Record<string, (a: Args) => void> = {
     // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
     // trusted checkout (see leadHome), so it never stops at the trust question again.
     const home = g.cwd && fs.existsSync(g.cwd) && g.cwd !== process.env.HOME ? g.cwd : leadHome();
-    const opsBin = path.join(import.meta.dirname, "../../bin/ops");
     const jkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     const gsub = subtaskOf(g, jkey);
     // A task lead comes back as the task lead: same conversation, same role, and a first message
@@ -1661,7 +1682,7 @@ const cmds: Record<string, (a: Args) => void> = {
     // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
     const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
     const label = asManager ? `${jkey} task lead` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
-    const env = `OPS_BIN=${JSON.stringify(opsBin)} OPS_LAUNCH_TICKET=${t.id} OPS_LAUNCH_JIRA=${asLead ? "" : jkey ?? ""} OPS_LAUNCH_SUB=${asManager || asLead ? "" : gsub ?? ""}${asManager ? " OPS_ROLE=manager" : asLead ? ` OPS_ROLE=${g.role} OPS_CHAIN_SCOPE=${g.chain_scope}` : ""}`;
+    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: asLead ? "" : jkey ?? "", OPS_LAUNCH_SUB: asManager || asLead ? "" : gsub ?? "", OPS_ROLE: asManager ? "manager" : asLead ? g.role! : "", OPS_CHAIN_SCOPE: asLead ? g.chain_scope! : "" }));
     let first = "";
     if (asLead && a.dry !== true) {
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}-back.md`);
