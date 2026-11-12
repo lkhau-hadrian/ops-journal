@@ -167,19 +167,26 @@ test("221's real crew through one beat with #77/#79/#80 merged: 269 closed, 283/
   assert.equal(w.open.has("wezterm:lead") , true, "the lead's window is untouched");
 });
 
-test("a Builder quiet for 90 minutes is nudged once; 30 more and Lannon hears it's stuck; anything new resets it", () => {
+test("a Builder quiet for 90 minutes is nudged once; 30 more and Lannon hears it's stuck; anything new resets it", (t) => {
+  // The machine's clock reads the beat's time: log lines are stamped by now(), and a millisecond
+  // ticking between beats (a busy full suite) used to decide whether the task lead heard the nudge (gh#102).
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-27T12:00:00.000Z") });
   const c = fresh(); const w = world();
   hand(c, "A-1", { lead: false }, w.io);
   const item = c.loop.items[0];
   item.started = item.updated = "2026-10-27T12:00:00.000Z";
   w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
-  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  // What reached the Builder's window, apart from the task lead's: the lead hears of the nudge in its loop update.
+  const builder = c.loop.seats.builder.surface!, inBuilder: string[] = [], tell = w.io.tell;
+  w.io.tell = (s, text, m) => { const ok = tell(s, text, m); if (ok && s === builder) inBuilder.push(text); return ok; };
+  const at = (iso: string) => { t.mock.timers.setTime(Date.parse(iso)); w.io.at = iso; return beatLoop(c, w.io); };
   at("2026-10-27T13:00:00.000Z");
   assert.ok(!w.told.some((t) => t.includes("Nothing new on A-1")), "an hour in: nothing yet");
   at("2026-10-27T13:31:00.000Z");
-  assert.equal(w.told.filter((t) => t.includes("Nothing new on A-1 for 91 minutes")).length, 1, "nudged in the Builder's window");
+  assert.equal(inBuilder.filter((t) => t.includes("Nothing new on A-1 for 91 minutes")).length, 1, "nudged in the Builder's window");
   at("2026-10-27T13:45:00.000Z");
-  assert.equal(w.told.filter((t) => t.includes("Nothing new on A-1")).length, 1, "nudged once");
+  assert.equal(inBuilder.filter((t) => t.includes("Nothing new on A-1")).length, 1, "nudged once");
+  assert.equal(w.told.filter((t) => t.startsWith("Loop update") && t.includes("Mission Control nudged the Builder")).length, 1, "the task lead heard of it once");
   at("2026-10-27T14:02:00.000Z");
   assert.ok(w.events.includes("ping stuck A-1"), "30 minutes after the nudge: stuck, Lannon hears");
   at("2026-10-27T15:00:00.000Z");
