@@ -166,7 +166,13 @@ export function ringAll(type: Type, open: Set<string>): { seat: string; result: 
   for (const d of fs.readdirSync(root())) {
     if (!unread(d).length) continue;
     const win = windowOf(d, open);
-    if (win) out.push({ seat: d, result: ring(d, win, type) });
+    if (!win) continue;
+    // A window that won't answer (WezTerm's send-text timed out, gh#95) is its own seat's
+    // "not typed", with a receipt like any doorbell that couldn't be typed; the seats after it still ring.
+    let why: unknown = null;
+    const result = ring(d, win, (s, t) => { try { return type(s, t); } catch (e) { why = e; return "undelivered"; } });
+    if (why) console.error(`[inbox] ${d}: doorbell not typed: ${why instanceof Error ? why.message : String(why)}`);
+    out.push({ seat: d, result });
   }
   return out;
 }

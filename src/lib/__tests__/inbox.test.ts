@@ -8,8 +8,10 @@ import path from "node:path";
 import test from "node:test";
 
 process.env.OPS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-inbox-"));
-const { RING_AGAIN_MS, doorbellText, post, ring, seatDir, seatFromEnv, seatOf, take, tellSeat, unread } = await import("../inbox.ts");
+const { RING_AGAIN_MS, doorbellText, post, ring, ringAll, seatDir, seatFromEnv, seatOf, take, tellSeat, unread } = await import("../inbox.ts");
 const { openUndelivered } = await import("../undelivered.ts");
+const { createTicket, saveTicket } = await import("../store.ts");
+import type { Segment } from "../types.ts";
 
 const T = (min: number) => new Date(Date.parse("2026-11-12T10:00:00Z") + min * 60_000).toISOString();
 /** A fake window: records what was typed, answers with `r`. */
@@ -86,4 +88,31 @@ test("tellSeat: a heartbeat message with a seat goes to the file; without one it
   assert.equal(tellSeat(win("undelivered").type, "wezterm:4", "nudge", { kind: "nudge", key: "f1", seat: "seat:F-1:builder" }, who, { ring: "must" }), false);
   assert.equal(unread("F-1.builder").length, 1, "the file is written all the same");
   assert.equal(tellSeat(win("undelivered").type, "wezterm:4", "notes", { kind: "review-notes", key: "f2", seat: "seat:F-1:builder" }, who, { ring: "try" }), true, "review notes are told once the file is there");
+});
+
+test("ringAll: one window that won't answer is that seat's \"not typed\"; the seats after it still ring", () => {
+  // Three loop seats, each in its own open window, each with an unread file.
+  for (const k of ["G-1", "G-2", "G-3"]) {
+    const t = createTicket({ title: `seat ${k}` });
+    t.segments.push({ id: `s-${k}`, started_at: T(0), ended_at: null, session_id: null, term_id: null, surface_id: `wezterm:${k}`, session_ref: null,
+      cwd: null, git_branch: null, git_start_sha: null, git_end_sha: null, commits: [], usage: null, stop_reason: null, seat_id: `seat:${k}:builder` } satisfies Segment);
+    saveTicket(t);
+    post(`${k}.builder`, { kind: "loop-update", key: `g:${k}`, text: `Loop update for ${k} …` }, T(0));
+  }
+  const typed: string[] = [];
+  const type = (s: string, _t: string) => {
+    if (s === "wezterm:G-2") throw new Error("spawnSync wezterm ETIMEDOUT");
+    typed.push(s);
+    return "sent" as const;
+  };
+  let got: ReturnType<typeof ringAll> = [];
+  assert.doesNotThrow(() => { got = ringAll(type, new Set(["wezterm:G-1", "wezterm:G-2", "wezterm:G-3"])); });
+  assert.deepEqual(got.filter((r) => r.seat.startsWith("G-")), [
+    { seat: "G-1.builder", result: "rang" },
+    { seat: "G-2.builder", result: "not typed" },
+    { seat: "G-3.builder", result: "rang" },
+  ]);
+  assert.deepEqual(typed, ["wezterm:G-1", "wezterm:G-3"]);
+  assert.equal(unread("G-2.builder").length, 1, "the file stays: the next beat rings again");
+  assert.ok(openUndelivered().some((u) => u.surface === "wezterm:G-2" && /new in your inbox/.test(u.text)), "a receipt, the same as any doorbell that couldn't be typed");
 });
