@@ -202,25 +202,34 @@ function repos(own: string): { slug: string; own: boolean }[] {
   return [...new Set(all)].map((slug) => ({ slug, own: slug === mine }));
 }
 
-/** Open PRs, and the ones merged or closed in the last week, newest answer from gh. */
+/** Open PRs, and the ones merged in the last 30 days (#77: the page counts a week's or a
+ *  month's output), newest answer from gh. */
 export function readPrs(ownRepo: string, now = Date.now()): { prs: Pr[]; at: number; errors: string[] } {
   const c = (g.__mcPrs ??= { at: 0, prs: [], busy: false, errors: [], repos: null });
   if (!c.busy && now - c.at > TTL_MS) refresh(c, ownRepo);
   return { prs: c.prs, at: c.at, errors: c.errors };
 }
 
+export const MERGED_DAYS = 30;
+
 function refresh(c: Cache, ownRepo: string) {
   c.busy = true;
   c.repos ??= repos(ownRepo);
-  const week = Date.now() - 7 * 86_400_000;
-  const got: Pr[] = [], errors: string[] = [];
-  let left = c.repos.length;
+  const since = new Date(Date.now() - MERGED_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const got = new Map<string, Pr>(), errors: string[] = [];
+  // Two reads a repo: what's open, and what merged in the window (a month of merges can be
+  // more than the newest 40 PRs, so the merged ones are searched by date, not by count).
+  const reads = c.repos.flatMap((r) => [
+    { r, args: ["--state", "open", "--limit", "100"] },
+    { r, args: ["--state", "merged", "--search", `merged:>=${since}`, "--limit", "300"] },
+  ]);
+  let left = reads.length;
   if (!left) { c.busy = false; c.at = Date.now(); return; }
-  for (const r of c.repos) {
-    execFile("gh", ["pr", "list", "--repo", r.slug, "--author", "@me", "--state", "all", "--limit", "40", "--json", FIELDS], { timeout: 45_000, maxBuffer: 8 << 20 }, (err, stdout) => {
+  for (const { r, args } of reads) {
+    execFile("gh", ["pr", "list", "--repo", r.slug, "--author", "@me", ...args, "--json", FIELDS], { timeout: 45_000, maxBuffer: 32 << 20 }, (err, stdout) => {
       if (err) errors.push(`${r.slug}: gh couldn't list its PRs`);
-      else { try { got.push(...parsePrs(stdout, r.slug, r.own).filter((p) => p.state === "open" || Date.parse(p.merged ?? p.updated) >= week)); } catch { errors.push(`${r.slug}: gh's answer couldn't be read`); } }
-      if (--left === 0) { c.prs = got.sort((a, b) => b.updated.localeCompare(a.updated)); c.errors = errors; c.at = Date.now(); c.busy = false; }
+      else { try { for (const p of parsePrs(stdout, r.slug, r.own)) got.set(p.url, p); } catch { errors.push(`${r.slug}: gh's answer couldn't be read`); } }
+      if (--left === 0) { c.prs = [...got.values()].sort((a, b) => b.updated.localeCompare(a.updated)); c.errors = [...new Set(errors)]; c.at = Date.now(); c.busy = false; }
     });
   }
 }
