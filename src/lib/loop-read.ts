@@ -11,6 +11,11 @@ import { git, prChecks, repoSlug } from "./loop-git.ts";
 import { prStates } from "./shipped.ts";
 import { listTickets } from "./store.ts";
 
+// A checkout's GitHub repo, read once per checkout: the map asks on every poll, and a git
+// call per old-path ticket each time was a sixth of its build (gh#89).
+const slugs = new Map<string, string>();
+const slugOf = (repo: string) => { if (!slugs.has(repo)) slugs.set(repo, repoSlug(repo)); return slugs.get(repo)!; };
+
 /** A seat's state from the agent reading of its newest window: dead-auth beats everything, then waiting, live, idle; no window or none today is off. */
 export function seatState(a: LiveAgent | undefined): SeatState {
   if (!a || !a.live) return "off";
@@ -57,7 +62,7 @@ export function readLoops(keys: string[], agents = liveAgents()): Map<string, { 
     // An old-path ticket has no watcher: its legacy PRs are settled for display from the cached
     // repo list (one gh call per repo every two minutes, shared with the stage map), not written.
     if (!onLoop) {
-      const slug = l.repo ? repoSlug(l.repo) : "";
+      const slug = l.repo ? slugOf(l.repo) : "";
       const prs = slug ? prStates(slug) : null;
       for (const i of l.items) {
         const p = i.legacy && i.state === "pr-open" && i.pr ? prs?.get(i.pr.number) : undefined;

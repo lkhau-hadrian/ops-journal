@@ -16,7 +16,7 @@ type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; 
 type Session = { ticket: { id: string; title: string }; live: boolean; started: string; ended: string | null; cwd: string | null; branch: string | null; noTranscript: boolean; count: number; journal: { ts: string; headline: string; body: string }[]; window: boolean; role: string | null };
 // What the route answers: the session, plus one page of turns (see the route's comment).
 type Page = Session & { turns: Turn[]; more?: boolean; reset?: boolean; error?: string };
-const PAGE = 20; // exchanges per page
+const PAGE = 50; // exchanges per page (gh#89: was 20)
 
 const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const LONG = 420; // characters before a reply folds

@@ -49,11 +49,10 @@ export type Item = {
 
 
 /** Department of a ticket, from the manager report's children or the Gantt boards' dept map. */
-export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null): Item[] {
+export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null, agents = liveAgents(at)): Item[] {
   // A sub-task in a sentence: its title, with the key in brackets.
   const sub = (key: string) => { const t = subTitleOf(key); return t ? `${t.length > 70 ? `${t.slice(0, 68)}…` : t} (${key})` : key; };
   const items: Item[] = [];
-  const agents = liveAgents(at);
   const agentOf = (key: string, w: Worker) => agents.find((a) => a.parent === key && a.name === w.name && a.scope === w.subtask);
 
   // 1 + 2: the crews.

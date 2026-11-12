@@ -98,11 +98,20 @@ export function arrivedIn(transcript: string | null | undefined, text: string, s
   return null;
 }
 
-/** The transcript of the window's newest open session. */
-function transcriptOf(surface: string): string | null {
-  let best: { ref: string | null; sid: string | null; at: string } | null = null;
-  for (const t of listTickets()) for (const g of t.segments) if (g.surface_id === surface && g.ended_at === null && (!best || g.started_at > best.at)) best = { ref: g.session_ref, sid: g.session_id, at: g.started_at };
-  return best?.ref ?? (best?.sid ? findTranscript(best.sid) : null);
+/** The transcript of each window's newest open session. Tickets are read once for a whole
+ *  settle, not once per receipt (87 open receipts read ~/.ops 87 times: 2.3 s a map poll, gh#89). */
+function transcriptsBySurface(): (surface: string) => string | null {
+  const best = new Map<string, { ref: string | null; sid: string | null; at: string }>();
+  for (const t of listTickets()) for (const g of t.segments) {
+    if (!g.surface_id || g.ended_at !== null) continue;
+    const b = best.get(g.surface_id);
+    if (!b || g.started_at > b.at) best.set(g.surface_id, { ref: g.session_ref, sid: g.session_id, at: g.started_at });
+  }
+  const found = new Map<string, string | null>();
+  return (surface) => {
+    if (!found.has(surface)) { const b = best.get(surface); found.set(surface, b?.ref ?? (b?.sid ? findTranscript(b.sid) : null)); }
+    return found.get(surface)!;
+  };
 }
 
 /**
@@ -110,8 +119,10 @@ function transcriptOf(surface: string): string | null {
  * its seat's transcript was delivered (queued mid-turn, or the box was read before it cleared),
  * so it leaves the inbox and Send can never type it twice. `find` is injectable for tests.
  */
-export function settleUndelivered(find: (surface: string) => string | null = transcriptOf): number {
+export function settleUndelivered(find?: (surface: string) => string | null): number {
   const all = readUndelivered();
+  if (!all.some((u) => !u.sent && !u.dismissed)) return 0;
+  find ??= transcriptsBySurface();
   let n = 0;
   for (const u of all) {
     if (u.sent || u.dismissed) continue;
