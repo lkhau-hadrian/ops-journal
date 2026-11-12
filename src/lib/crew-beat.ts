@@ -11,7 +11,7 @@ import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
 import { paneScreen, promptLine, promptOn, typeIntoWezPane, wezPanes } from "./surface.ts";
-import { deliver, went } from "./undelivered.ts";
+import { keyOf, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -124,7 +124,7 @@ export function beatCrew(c: Crew, io: {
   alive: (w: Worker) => boolean;
   progress: (w: Worker, since: string) => string | null;
   manager: (key: string) => string | null;
-  tell: (surface: string, text: string) => boolean;
+  tell: (surface: string, text: string, msg?: Msg) => boolean; // with a Msg, to the task lead's inbox (inbox.ts)
   close?: (surface: string) => boolean; // close an agent's window; true if it was open
   reply?: (ticketId: string, segmentId: string, since: string) => { text: string; ts: string } | null; // a followed session's newest reply after `since`
   sessionName?: (key: string, ticketId: string, segmentId: string) => string; // its map label, for the sender line
@@ -133,6 +133,7 @@ export function beatCrew(c: Crew, io: {
 }): Beat {
   const at = io.at ?? now();
   const before = c.log.length;
+  const lead = seatOf({ role: "manager", key: c.key });
   // The sweep: any agent with nothing left to do loses its window. Covers whatever the
   // commands missed (an agent that crashed, a close that didn't take, older agents).
   const closed: string[] = [];
@@ -164,14 +165,14 @@ export function beatCrew(c: Crew, io: {
     const win = io.manager(c.key);
     if (!win) break;
     const from = io.sessionName?.(c.key, f.ticketId, f.segmentId) ?? `session [${f.segmentId}]`;
-    if (io.tell(win, `[From ${from} · via Mission Control's heartbeat, not Lannon] It replied: "${reply.text}" — If it needs Lannon (a draft to approve, a question), tell him who said it and what it needs, with options.`)) f.since = reply.ts;
+    if (io.tell(win, `[From ${from} · via Mission Control's heartbeat, not Lannon] It replied: "${reply.text}" — If it needs Lannon (a draft to approve, a question), tell him who said it and what it needs, with options.`, { kind: "session-reply", key: `session-reply:${f.segmentId}:${reply.ts}`, seat: lead })) f.since = reply.ts;
   }
   const fresh = c.log.slice(before);
   // Questions for the manager that couldn't be delivered when they were asked ("a sub-task
   // finished: what's next?"). Delivered first, on their own, so they're not lost in an update.
   if (c.pendingAsk?.length) {
     const win = io.manager(c.key);
-    if (win) c.pendingAsk = c.pendingAsk.filter((q) => !io.tell(win, q));
+    if (win) c.pendingAsk = c.pendingAsk.filter((q) => !io.tell(win, q, { kind: "ask", key: `ask:${keyOf(q)}`, seat: lead }));
     if (!c.pendingAsk.length) delete c.pendingAsk;
   }
   // Tell the manager everything it hasn't heard: this beat's lines plus any reports the
@@ -185,7 +186,7 @@ export function beatCrew(c: Crew, io: {
       // One line per sender, so several agents reporting at once never blur together.
       const lines = unheard.map((e) => `- [From ${senderOf(c, e)}] ${e.text}`);
       const text = `Crew update for ${c.key} (via Mission Control's heartbeat, not Lannon), ${unheard.length} line${unheard.length === 1 ? "" : "s"}: ${lines.join(" ")} — Note anything that needs Lannon and say who it came from; otherwise just keep track. Don't reply unless something needs him.`;
-      sent = io.tell(win, text);
+      sent = io.tell(win, text, { kind: "crew-update", key: `crew-update:${c.key}:${unheard.map((e) => e.ts).sort().at(-1)}`, seat: lead });
       if (sent) c.told = at;
     }
   }
@@ -234,7 +235,9 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
     // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
     spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
-    tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
+    // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
+    // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
+    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: msg?.kind === "nudge" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
@@ -285,7 +288,7 @@ export function beatAllCrews(): Beat[] {
       alive: (w) => !!w.surface && open.has(w.surface),
       progress: (w, since) => progressLine(w, since),
       manager: managerWindow,
-      tell: (s, text) => went(deliver(typeIntoWezPane, s, text, { seat: `${c.key} task lead`, via: "the heartbeat" })),
+      tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: `${c.key} task lead`, via: "the heartbeat" }),
       close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
       reply: latestReply,
       sessionName,

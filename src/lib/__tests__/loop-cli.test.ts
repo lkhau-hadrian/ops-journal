@@ -125,3 +125,20 @@ test("hasLoop: a crew file without a loop stays on the old per-agent path", () =
   assert.equal(hasLoop({ key: "ENTAPPS-221", workers: [], log: [] }), false);
   assert.equal(hasLoop(fresh()), true);
 });
+
+test("review notes and a resubmission say what they are, so they go to the seat's inbox file, not typed whole (TE-25)", () => {
+  const c = fresh(); const msgs: { kind: string; key: string; seat?: string | null }[] = [];
+  const w = world();
+  const type = w.io.tell;
+  w.io.tell = (s, text, m) => { if (m) msgs.push(m); return type(s, text, m); };
+  hand(c, "ENTAPPS-269", { lead: false }, w.io);
+  done(c, "ENTAPPS-269", { summary: "did it", tests: "12 pass", report: "/r/1", outcome: "shipped" }, w.io);
+  review(c, "ENTAPPS-269", "changes", "one note", w.io);
+  done(c, "ENTAPPS-269", { summary: "fixed", tests: "12 pass", report: "/r/2", outcome: "shipped" }, w.io);
+  assert.deepEqual(msgs, [
+    { kind: "review-notes", key: "review-notes:ENTAPPS-269:round-1", seat: "seat:ENTAPPS-221:builder" },
+    { kind: "resubmitted", key: "resubmitted:ENTAPPS-269:round-2", seat: "seat:ENTAPPS-221:reviewer" },
+  ]);
+  tell(c, "builder", "go ahead", w.io);
+  assert.equal(msgs.length, 2, "Lannon's own words (ops agent tell) carry no Msg: they stay typed");
+});

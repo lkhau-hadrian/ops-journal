@@ -13,6 +13,7 @@
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
 import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, review as reviewItem, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
+import type { Msg } from "./inbox.ts";
 
 /** The outside world, as the commands need it. */
 export type Io = {
@@ -20,8 +21,9 @@ export type Io = {
   spawn: (role: SeatRole, brief: string, title: string) => string;
   /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone. */
   resume?: (role: SeatRole, session: string, title: string) => string | null;
-  /** Types into a seat's open window; false if it's gone. */
-  tell: (surface: string, text: string) => boolean;
+  /** Tells a seat's open window; false if it's gone. With a Msg, the words go to the seat's
+   *  inbox file and the window only gets the doorbell (inbox.ts); without, they're typed. */
+  tell: (surface: string, text: string, msg?: Msg) => boolean;
   /** Whether a window is still open. */
   alive: (surface: string | null) => boolean;
   close: (surface: string | null) => void;
@@ -55,11 +57,11 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
  * the note is typed in after. The Reviewer is fresh per item on purpose: afterMerge closes
  * it and clears its session, so each item's review is a real second look. Returns the surface.
  */
-export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string): string {
+export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string, msg?: Msg): string {
   const seat = c.loop.seats[role];
   const at = io.now?.() ?? new Date().toISOString();
   if (io.alive(seat.surface)) {
-    if (note && !io.tell(seat.surface!, note)) refuse(`couldn't type into the ${role}'s window`);
+    if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
     return seat.surface!;
   }
   const title = `${c.key} · ${role} · ${item.key}`;
@@ -67,7 +69,7 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
   if (resumed) {
     seat.surface = resumed;
     seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
-    if (note && !io.tell(resumed, note)) refuse(`couldn't type into the ${role}'s window`);
+    if (note && !io.tell(resumed, note, msg)) refuse(`couldn't type into the ${role}'s window`);
     return resumed;
   }
   if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
@@ -124,7 +126,8 @@ export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary:
   const i = doneItem(l, subtask, { summary: what.summary.slice(0, 600), tests: what.tests.slice(0, 400), report: what.report });
   const round = i.rounds.length + 1;
   log(c, `The builder finished ${subtask}: ${what.summary.slice(0, 200)}${what.tests ? ` · checks: ${what.tests.slice(0, 160)}` : ""} · report ready${round > 1 ? ` · round ${round}` : ""}.`, null, subtask);
-  wake(c, "reviewer", i, io, round > 1 ? `The builder fixed your notes and resubmitted ${subtask}. Its report: ${what.report}/index.html. Check the new commits against what you asked for, re-run the checks, then give your verdict again.` : undefined);
+  wake(c, "reviewer", i, io, round > 1 ? `The builder fixed your notes and resubmitted ${subtask}. Its report: ${what.report}/index.html. Check the new commits against what you asked for, re-run the checks, then give your verdict again.` : undefined,
+    { kind: "resubmitted", key: `resubmitted:${subtask}:round-${round}`, seat: c.loop.seats.reviewer.id });
   return { item: i, closed: false };
 }
 
@@ -137,7 +140,8 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
     log(c, `The reviewer sent ${subtask} back (round ${i.rounds.length}): ${notes.slice(0, 240)}`, null, subtask);
     if (backs >= 2) io.ping({ kind: "stuck", subtask, title: `${subtask} sent back ${backs} times`, body: notes.slice(0, 400) });
     // The same builder, same branch, same worktree: it wakes with the notes.
-    wake(c, "builder", i, io, `Review: changes needed on ${subtask}. ${notes} — Fix these on this branch, commit, update your report, then run the done command again.`);
+    wake(c, "builder", i, io, `Review: changes needed on ${subtask}. ${notes} — Fix these on this branch, commit, update your report, then run the done command again.`,
+      { kind: "review-notes", key: `review-notes:${subtask}:round-${i.rounds.length}`, seat: c.loop.seats.builder.id });
     return i;
   }
   log(c, `The reviewer approved ${subtask}: ${notes.slice(0, 240)}`, null, subtask);

@@ -13,6 +13,7 @@ import path from "node:path";
 import { writeJson } from "./atomic.ts";
 import { listReports, readReport, type Level, type Report } from "./chain.ts";
 import { OPS_HOME, logEvent, newId, now } from "./store.ts";
+import { seatOf, type Msg } from "./inbox.ts";
 
 export type Hop = {
   level: Level;
@@ -79,7 +80,7 @@ export function startRequest(to: Level, scope: string, question: string, deptKey
 
 export type RequestIO = {
   window: (level: Level, scope: string) => string | null;
-  tell: (surface: string, text: string) => boolean;
+  tell: (surface: string, text: string, msg?: Msg) => boolean; // with a Msg, to the seat's inbox (inbox.ts)
   ops: string; // the ops binary, for the command in the message
   at?: string;
 };
@@ -125,7 +126,7 @@ export function beatRequests(io: RequestIO, rollup: (level: Exclude<Level, "mana
       for (const h of mine) {
         if (h.asked) continue;
         const win = io.window(h.level, h.scope);
-        if (win && io.tell(win, askText(r, h, io))) { h.asked = at; askedHere++; asked.push(`${h.level} ${h.scope}`); logEvent({ ts: at, type: "request.ask", data: { id: r.id, level: h.level, scope: h.scope } }); }
+        if (win && io.tell(win, askText(r, h, io), { kind: "request", key: `request:${r.id}:${h.level}:${h.scope}`, seat: seatOf({ role: h.level, key: h.scope, scope: h.scope }) })) { h.asked = at; askedHere++; asked.push(`${h.level} ${h.scope}`); logEvent({ ts: at, type: "request.ask", data: { id: r.id, level: h.level, scope: h.scope } }); }
         else {
           // No window: the chain's roll-up stands in, at once.
           const rep = h.level === "manager" ? readReport("manager", h.scope) : rollup(h.level as Exclude<Level, "manager">, h.scope);
