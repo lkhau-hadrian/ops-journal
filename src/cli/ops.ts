@@ -40,6 +40,7 @@ import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } 
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
+import { claimResume, releaseResume } from "../lib/resume-guard.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -158,7 +159,7 @@ function sessionBrief(t: Ticket, key: string | null, sub: string | null, general
   return L.join("\n");
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string } = {}) {
+function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string; resumed_from?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   // Many sessions per ticket, one per window. Starting a ticket again in a window that's
   // already on it (or in the same conversation) just puts the badge back; starting it in a
@@ -194,10 +195,12 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key
     ...(opts.chain_scope ? { chain_scope: opts.chain_scope } : null),
   };
   t.segments.push(seg);
-  addChange(t, { ts: seg.started_at, kind: "start", text: opts.inferred ? `picked up on ${g.branch ?? "?"} in ${path.basename(cwd)}` : `started on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
+  // A window `ops resume` opened says so, and which session it continues (gh#39).
+  const how = opts.resumed_from ? `resumed from the app (continues ${opts.resumed_from})` : opts.inferred ? "picked up" : "started";
+  addChange(t, { ts: seg.started_at, kind: "start", text: `${how} on ${g.branch ?? "?"} in ${path.basename(cwd)}`, ref: `${seg.id}:start`, segment_id: seg.id });
   harvestRepo(t, null);
   saveTicket(t);
-  logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null } });
+  logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null, resumed_from: opts.resumed_from ?? null } });
   badge(t.id);
 }
 
@@ -700,7 +703,7 @@ function opsBinPath() { return path.join(import.meta.dirname, "../../bin/ops"); 
  * manager, 2026-10-20; two gh# issue sessions as directors of mc, 2026-11-10, gh#87).
  */
 function launchEnv(ticketId: string, env: Record<string, string> = {}): Record<string, string> {
-  return { OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: ticketId, OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_WORKER: "", OPS_SEAT: "", ...env };
+  return { OPS_BIN: opsBinPath(), OPS_LAUNCH_TICKET: ticketId, OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_WORKER: "", OPS_SEAT: "", OPS_RESUMED_FROM: "", ...env };
 }
 const envVars = (env: Record<string, string>) => Object.entries(env).map(([k, v]) => `${k}=${sh(v)}`).join(" ");
 
@@ -1750,7 +1753,11 @@ const cmds: Record<string, (a: Args) => void> = {
     // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
     const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
     const label = asManager ? `${jkey} task lead` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
-    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: asLead ? "" : jkey ?? "", OPS_LAUNCH_SUB: asManager || asLead ? "" : gsub ?? "", OPS_ROLE: asManager ? "manager" : asLead ? g.role! : "", OPS_CHAIN_SCOPE: asLead ? g.chain_scope! : "" }));
+    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: asLead ? "" : jkey ?? "", OPS_LAUNCH_SUB: asManager || asLead ? "" : gsub ?? "", OPS_ROLE: asManager ? "manager" : asLead ? g.role! : "", OPS_CHAIN_SCOPE: asLead ? g.chain_scope! : "", OPS_RESUMED_FROM: g.id }));
+    // The folder may have moved to another branch since: say so on the first line, switch nothing.
+    const was = g.git_branch && g.git_branch !== "HEAD" ? g.git_branch : null;
+    const nowOn = was ? gitInfo(home).branch : null;
+    const moved = was && nowOn && nowOn !== was ? { was, now: nowOn } : null;
     let first = "";
     if (asLead && a.dry !== true) {
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}-back.md`);
@@ -1766,12 +1773,19 @@ const cmds: Record<string, (a: Args) => void> = {
       fs.writeFileSync(file, managerReturn(jkey!, since));
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
-    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo "Mission Control · reopening ${asManager ? "the task lead" : `your conversation on ${label}`}…"; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
-    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, command: script });
+    const hello = `Mission Control · reopening ${asManager ? "the task lead" : `your conversation on ${label}`}…${moved ? ` This folder is on ${moved.now} now; the session was on ${moved.was}. Nothing was checked out.` : ""}`;
+    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo ${sh(hello)}; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
+    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, branch: moved, command: script });
+    // A second click while the first window is still starting (not bound yet, so not found above): open nothing.
+    const at = Date.now();
+    const sid = g.session_id!; // checked at the top: a session with no saved conversation is refused
+    if (!claimResume(sid, at)) return out({ ok: true, ticket_id: t.id, session: g.id, already_open: true, opening: true });
     const front = asManager || asLead ? frontApp() : null;
-    const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+    let pane: string;
+    try { pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim(); }
+    catch (e) { releaseResume(sid, at); throw e; }
     if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, session: g.id, cwd: home, pane_id: pane });
+    out({ ok: true, ticket_id: t.id, session: g.id, cwd: home, pane_id: pane, branch: moved });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
   // Called by the SessionStart hook, so it must never fail loudly and never guess
@@ -1796,7 +1810,7 @@ const cmds: Record<string, (a: Args) => void> = {
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
         openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
           role: !process.env.OPS_WORKER && ["manager", "pm", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as Segment["role"] : undefined,
-          chain_scope: process.env.OPS_CHAIN_SCOPE || undefined });
+          chain_scope: process.env.OPS_CHAIN_SCOPE || undefined, resumed_from: process.env.OPS_RESUMED_FROM || undefined });
       }
       brief(getTicket(launched.id)!, "started from Mission Control", "exact");
       return;

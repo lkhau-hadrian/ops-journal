@@ -169,7 +169,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
     try {
       const r = await fetch("/api/resume", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: ticketId, segment: segmentId }) });
       const b = await r.json();
-      setResume({ busy: false, msg: !r.ok ? `Couldn't reopen it: ${b.error}` : b.already_open ? "It's already open: brought its window to the front" : "Reopened in a new terminal, right where it left off" });
+      setResume({ busy: false, msg: !r.ok ? `Couldn't reopen it: ${b.error}` : b.opening ? "It's already opening in a terminal" : b.already_open ? "It's already open: brought its window to the front" : "Reopened in a new terminal, right where it left off" });
       if (r.ok) setWatchUntil(Date.now() + 90_000); // keep re-reading until the reopened window shows up
     } catch (e) { setResume({ busy: false, msg: `Couldn't reopen it: ${(e as Error).message}` }); }
   };
