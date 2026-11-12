@@ -6,7 +6,7 @@ import { expireVanished } from "@/lib/segment";
 import { SUBMIT, focusWezPane, interruptWezPane, isWezSurface, paneScreen, promptOn, typeIntoWezPane } from "@/lib/surface";
 import { deliver } from "@/lib/undelivered";
 import { execFileSync } from "node:child_process";
-import { findTranscript, transcriptTurns } from "@/lib/harvest";
+import { findTranscript, tailTurns, turnCount, type Turn } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
 import { exchangesBefore, lastExchanges, turnsFrom } from "@v2/lib/chat-slice";
 import { shared } from "@v2/lib/shared";
@@ -41,20 +41,32 @@ export async function GET(req: Request, { params }: { params: Promise<{ ticket: 
   const sums = s.session_id ? readSummaries(s.session_id) : {};
   // Screenshots in a prompt (pasted in the terminal or dropped in the app) are saved to the
   // ticket's folder once and shown in the chat by file name (attachments.ts).
-  const turns = s.session_ref && fs.existsSync(s.session_ref)
-    ? attachImages(t, transcriptTurns(s.session_ref, from, until, prevEnd)).filter((x) => x.text.trim() || x.images?.length).map((x) => ({
-        id: x.id, ts: x.ts, role: x.role, text: x.text, summary: sums[x.id]?.text ?? null, tools: (x.tools ?? []).map((k) => k.name), images: x.images ?? [],
-      }))
-    : [];
+  // Only the end of the transcript is read, as far back as the page asked for (gh#93): the
+  // Legal director's is 110 MB. A page from the end has the same turns a full read gives.
   const q = new URL(req.url).searchParams;
   const n = Math.max(1, Number(q.get("last")) || 50);
   const before = q.get("before"), after = q.get("after");
+  const shows = (x: Turn) => !!(x.text.trim() || x.attachments?.length); // the turns the chat shows
+  const users = (x: Turn[]) => x.filter((t) => shows(t) && t.role === "user").length;
+  // Enough read when the page is there and an exchange before it shows there's more.
+  const enough = (x: Turn[]) => {
+    const all = x.filter(shows);
+    if (after) return all.some((t) => t.id === after);
+    if (before) { const i = all.findIndex((t) => t.id === before); return i >= 0 && users(all.slice(0, i)) > n; }
+    return !q.has("last") ? false : users(all) > n;
+  };
+  const file = s.session_ref && fs.existsSync(s.session_ref) ? s.session_ref : null;
+  const read = file ? tailTurns(file, from, until, prevEnd, enough).turns : [];
+  const turns = attachImages(t, read).filter((x) => x.text.trim() || x.images?.length).map((x) => ({
+    id: x.id, ts: x.ts, role: x.role, text: x.text, summary: sums[x.id]?.text ?? null, tools: (x.tools ?? []).map((k) => k.name), images: x.images ?? [],
+  }));
+  const count = file ? await turnCount(file, from, until, prevEnd, shows) : 0;
   const page = after ? turnsFrom(turns, after) : before ? exchangesBefore(turns, before, n) : q.has("last") ? lastExchanges(turns, n) : { turns, more: false };
   const slice = page === null ? { ...lastExchanges(turns, n), reset: true } : Array.isArray(page) ? { turns: page } : page;
   const journal = t.journal.filter((e) => same.some((x) => x.id === e.segment_id)).slice(-3).map((e) => ({ ts: e.ts, headline: e.headline, body: e.body })); // the chat shows the last three
   return NextResponse.json({
     ticket: { id: t.id, title: t.title }, live: until === null, started: from, ended: until,
-    cwd: s.cwd, branch: s.git_branch, noTranscript: !!s.no_transcript, ...slice, count: turns.length, journal,
+    cwd: s.cwd, branch: s.git_branch, noTranscript: !!s.no_transcript, ...slice, count, journal,
     window: liveWindow(t.segments, s) !== null, role: s.role ?? null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
