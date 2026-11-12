@@ -50,10 +50,15 @@ Read on 8 Nov 2026, against cowboy-scripts `main`.
    (gh's additions/deletions, generated files left out), and flag one over budget. Facts only.
 3. **Quiet-too-long** (stuck detection) · done 8 Nov (`src/lib/quiet.ts`, in loop-beat). A seat with an item in flight and nothing new for 90
    minutes gets one nudge; 30 more and it's in Needs you as stuck, with what it last did.
-4. **Review by label** (BR-9, auto-merge) · #79. Lannon puts `changes-requested` or `approved` on a
-   PR in GitHub; the heartbeat sees it, writes the review into the Builder's inbox and wakes
-   it; on `approved` at the current head with checks green, it can merge (only where Lannon
-   turns that on, per repo). Today he has to come back to the app to say it.
+4. **Review by label** (BR-9) · #79 (`src/lib/review-labels.ts`, in loop-beat). Lannon puts
+   `changes-requested` on a PR in GitHub; the heartbeat reads the PR (one gh call, no LLM), writes
+   his comments into the Builder's inbox and moves the item back to changes on the same PR. Red
+   checks on the head and a conflict with main reach the Builder the same way, each fact once.
+   Once the Reviewer approves the fix, it's pushed to that PR and the label comes off (Lannon's
+   go-ahead, 10 Nov: pushing yes, merging never). `approved` at the current head, green, no open
+   threads squash-merges only on a repo he turns on himself (`ops labels automerge <repo> on`;
+   off everywhere by default); a push after it makes it stale and it comes off. The labels go on
+   a repo with `ops labels create <repo>`, only when Lannon says.
 5. **Step contract on an item** · #80: acceptance criteria and do-not-touch, read from the Jira
    sub-task's description, given to the Builder, and the Reviewer scores the PR against each
    (Trailboss's judge, JR-4: fail if any criterion fails).

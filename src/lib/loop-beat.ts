@@ -5,11 +5,12 @@
 // mid-item, reports a line of progress, and tells the task lead what's new, exactly once,
 // the way crew-beat does for the old path. Pure enough to test: GitHub, git and the windows
 // are handed in. Server only.
-import { current, HOLDS_BRANCH, type Item, type Loop } from "./build-loop.ts";
+import { current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
-import { afterClosed, afterMerge, type Io } from "./loop-cli.ts";
+import { afterClosed, afterMerge, wake, type Io } from "./loop-cli.ts";
 import { nudgeText, quietStep } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
+import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
@@ -22,6 +23,13 @@ export type LoopIo = Io & {
   lastActive?: () => string | null;
   /** What a window shows that stops a message being typed (a permission dialog, text in its box), or null. */
   showing?: (surface: string) => string | null;
+  /** Review by label (review-labels.ts): the PR's facts, null when gh can't say. Without it, the beat only watches for the merge. */
+  facts?: (number: number) => Facts | null;
+  /** Whether Lannon turned auto-merge on for this ticket's repo. */
+  autoMerge?: boolean;
+  unlabel?: (number: number, label: Label) => boolean;
+  /** Squash-merges at exactly this head. */
+  squash?: (number: number, sha: string) => boolean;
   /** The ticket's live task lead window, if any, and typing into it. */
   lead: () => string | null;
   at?: string;
@@ -36,9 +44,12 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const merged: string[] = [], started: string[] = [];
 
   // 1. GitHub says merged → the item leaves, the branch resets, the next item starts.
-  for (const i of l.items.filter((x) => x.state === "pr-open" && x.pr)) {
-    const s = io.prState(i.pr!.number);
+  //    An item GitHub sent back still has its PR open: if Lannon merges or closes it meanwhile, that settles it the same way.
+  for (const i of l.items.filter((x) => x.pr && !x.pr.merged && (x.state === "pr-open" || (x.github?.length && ["changes", "in review"].includes(x.state))))) {
+    let s = io.prState(i.pr!.number);
     if (!s) continue; // GitHub unreachable: ask again next beat
+    if (s.state === "open" && i.state === "pr-open" && !i.legacy && io.facts && fromGithub(c, i, io, at) === "merged") s = { state: "merged", mergedAt: at };
+    if (s.state !== "open") i.state = "pr-open"; // the PR's fate is the fact, whatever round the item was in
     // Both ways out share one tail (freeBranch): reset while free → next item → wake Builder → close Reviewer.
     // A legacy item's commits are on its own old branch: settling it never resets the loop's worktree.
     const reset = (sub: string, wasMerged: boolean) => (i.legacy ? { tag: null, leftovers: false } : io.reset(sub, wasMerged, current(l)?.key ?? null));
@@ -114,6 +125,42 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     if (told) { c.told = newest; c.pendingAsk = undefined; }
   }
   return { key: c.key, merged, started, lines: fresh.map((e) => e.text), told };
+}
+
+/**
+ * Review by label on one open PR (review-labels.ts): Lannon's changes-requested label, red
+ * checks or a conflict send the item back to the same Builder, with what GitHub says in its
+ * inbox; a stale approved label comes off; on his approval at the head, green, no open threads
+ * and auto-merge on for the repo, it squash-merges. Each fact is acted on once (Item.github).
+ */
+function fromGithub(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string): "merged" | null {
+  const n = i.pr!.number, f = io.facts!(n);
+  if (!f) return null;
+  const step = reviewStep(f, { ...i, pr: i.pr! }, !!io.autoMerge);
+  const once = (e: Omit<GithubEvent, "at">, line: string) => {
+    if (i.github?.some((g) => g.key === e.key)) return;
+    (i.github ??= []).push({ ...e, at }); log(c, line, null, i.key);
+  };
+  if (step.act === "send-back") {
+    sentBack(c.loop, i.key, { key: step.key, kind: step.kind, text: step.why, sha: f.head }, at);
+    log(c, `GitHub sent ${i.key} back to the Builder: ${step.why}. It fixes it on the same branch; the Reviewer checks the fix, then it's pushed to PR #${n}.`, null, i.key);
+    // To the Builder's inbox (the Msg names its seat, so no window is needed); the beat's last
+    // step rings it. A closed window is opened again on its own conversation.
+    const seat = c.loop.seats.builder.surface;
+    io.tell(seat ?? "", sendBackText(i.key, step), { kind: "github", key: `github:${step.key}`, seat: c.loop.seats.builder.id });
+    if (!io.alive(seat)) { try { wake(c, "builder", i, io); } catch { /* the inbox holds it; the next command wakes the seat */ } }
+  } else if (step.act === "stale") {
+    // A push since Lannon put approved on: his approval was of another head, so it comes off.
+    if (io.unlabel?.(n, "approved")) once({ key: `stale:${n}:${f.label.approved?.at}`, kind: "stale", text: `approved was put on ${step.sha.slice(0, 7)}; the head is ${f.head.slice(0, 7)}`, sha: step.sha }, `The approved label on PR #${n} was for ${step.sha.slice(0, 7)}, and the head is now ${f.head.slice(0, 7)}: it's stale and came off. Lannon labels again to approve the new head.`);
+  } else if (step.act === "merge") {
+    if (io.squash?.(n, step.sha)) {
+      (i.github ??= []).push({ at, key: `merged:${n}:${step.sha}`, kind: "merged", text: `Squash-merged on Lannon's approved label at ${step.sha.slice(0, 7)} (auto-merge is on for this repo).`, sha: step.sha });
+      log(c, `Mission Control squash-merged PR #${n} for ${i.key} at ${step.sha.slice(0, 7)}: Lannon's approved label on this head, checks green, no open review threads, auto-merge on for the repo.`, null, i.key);
+      return "merged";
+    }
+    once({ key: `merge-failed:${n}:${step.sha}`, kind: "merge-failed", text: `GitHub refused the squash-merge at ${step.sha.slice(0, 7)}`, sha: step.sha }, `PR #${n} for ${i.key} is approved at its head and green, but GitHub refused the squash-merge. Trying again each beat; Lannon can merge it himself.`);
+  }
+  return null;
 }
 
 /** Whether the branch is free: nothing building, in review, changes or pr-open. */

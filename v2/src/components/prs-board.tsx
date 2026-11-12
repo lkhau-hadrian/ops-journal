@@ -80,12 +80,13 @@ function Row({ p, now }: { p: Row; now: number }) {
         <time title={p.state === "merged" ? `Merged ${p.merged}` : `Opened ${p.created}`}>{p.state === "merged" && p.merged ? `merged ${ago(p.merged, now)} ago` : `open ${ago(p.created, now)}`}</time>
       </div>
       <a href={p.url} target="_blank" rel="noreferrer" className="pr-title">{p.title}</a>
-      {p.state !== "open" && <div className="pr-facts"><Size s={p.size} /></div>}
+      {p.state !== "open" && <div className="pr-facts">{p.auto && <span className="pr-ci success" title={`Mission Control squash-merged it at ${p.auto.sha.slice(0, 7)} on your approved label: checks green, no open review threads, auto-merge on for ${p.repo}. Logged on ${p.auto.item}.`}>merged on your label · {p.auto.sha.slice(0, 7)}</span>}<Size s={p.size} /></div>}
       {p.state === "open" && (
         <div className="pr-facts">
           <span className={`pr-why on-${p.waits.on}`}>{p.waits.why}</span>
           {ci && <span className={`pr-ci ${p.ci}`}>{ci}</span>}
           {p.review === "approved" && <span className="pr-ci success">approved</span>}
+          {p.labels?.includes("approved") && <span className="pr-ci success" title="Your approved label. The heartbeat merges at this head only where you turned auto-merge on; a push makes it stale and it comes off.">your label: approved</span>}
           {p.base !== "main" && p.base !== "master" && <span className="pr-ci failure">base {p.base}</span>}
           <Size s={p.size} />
           <span className="mono quiet">{p.branch}</span>

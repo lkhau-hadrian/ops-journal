@@ -37,6 +37,7 @@ import { historyNow } from "../lib/prs.ts";
 import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../lib/scoreboard.ts";
 import * as loop from "../lib/loop-cli.ts";
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
+import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
@@ -905,7 +906,8 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
     "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
     "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
     "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
-    ...(round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
+    ...(loop.gitHubSentBack(item) ? ["", `GitHub sent PR #${item.pr!.number} back (${loop.gitHubSentBack(item)!.text}). What it says is in your inbox: fix exactly that, on this branch, then report again. Once the Reviewer approves, Mission Control pushes it to the same PR; you never push.`]
+      : round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
     ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
     "",
     "Report through Mission Control with these commands (run them with Bash):",
@@ -968,6 +970,15 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
       try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", l.branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
       catch (e) { die(`pushed ${l.branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
       return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+    },
+    // A fix to a PR GitHub sent back: pushed to the same PR without a new word (Lannon, #79, 10 Nov).
+    // His changes-requested label comes off: that round is answered, and the next application is the next round.
+    pushFix: () => {
+      const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
+      try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
+      const pr = loopCurrent(l)?.pr;
+      if (pr) unlabel(slug, pr.number, "changes-requested");
+      return git(l.worktree, "rev-parse", "HEAD");
     },
     baseOnMain: () => baseOnMain(l.worktree, l.base),
     ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: p.subtask, title: p.title, body: p.body }),
@@ -1330,7 +1341,7 @@ const cmds: Record<string, (a: Args) => void> = {
             if (verdict === "changes" && i.report) updateReport(i.report, { review: { by: "Reviewer", verdict: "changes", notes } });
             save();
             return out(verdict === "approve"
-              ? { ok: true, approved: true, note: "Approved. The task lead opens the PR on Lannon's word. This window stays for the next round or item." }
+              ? { ok: true, approved: true, note: i.state === "pr-open" ? `Approved, and the fix is pushed to PR #${i.pr?.number}. Lannon merges. This window stays for the next round or item.` : "Approved. The task lead opens the PR on Lannon's word. This window stays for the next round or item." }
               : { ok: true, sent_back: true, note: "Sent back. Stay here: when the Builder resubmits, the next round comes to you." });
           }
           case "merge": {
@@ -1787,6 +1798,29 @@ const cmds: Record<string, (a: Args) => void> = {
     const msgs = takeInbox(seat);
     if (a.json === true) return out({ ok: true, seat, messages: msgs });
     console.log(renderInbox(seat, msgs));
+  },
+  // ops labels — review by label (#79): Lannon's changes-requested / approved on a PR.
+  //   ops labels                          which repos have auto-merge on (off unless he turns it on)
+  //   ops labels create <owner/repo> [--dry]   put the two labels on a repo (a write to GitHub: ask Lannon first)
+  //   ops labels automerge <owner/repo> on|off   Lannon's switch: squash-merge on his approved label, that repo only
+  labels(a) {
+    const what = a._[0], slug = a._[1];
+    if (!what) return out({ ok: true, automerge: labelSettings().automerge, note: "Auto-merge is off on every repo not listed." });
+    if (!slug || !/^[\w.-]+\/[\w.-]+$/.test(slug)) die(`usage: ops labels ${what === "automerge" ? "automerge <owner/repo> on|off" : "create <owner/repo> [--dry]"}`);
+    if (what === "create") {
+      const calls = createArgs(slug);
+      if (a.dry === true) return out({ ok: true, dry: true, would: calls.map((c) => `gh ${c.map((x) => (/\s/.test(x) ? sh(x) : x)).join(" ")}`) });
+      const made = calls.map((c) => { try { execFileSync("gh", c, { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }); return { label: c[2], made: true }; } catch (e) { return { label: c[2], made: false, why: String((e as { stderr?: Buffer }).stderr ?? e).trim().slice(-200) }; } });
+      return out({ ok: made.every((m) => m.made), repo: slug, labels: made });
+    }
+    if (what === "automerge") {
+      const on = a._[2] === "on" ? true : a._[2] === "off" ? false : die(`usage: ops labels automerge ${slug} on|off`);
+      // Lannon's switch alone: no agent session (a loop seat, a worker, a task lead or any lead) may turn it on.
+      if (on && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("auto-merge is Lannon's switch: run this in your own terminal, not from an agent's session");
+      setAutoMerge(slug, on);
+      return out({ ok: true, repo: slug, automerge: autoMergeOn(slug), note: on ? "On his approved label at the PR's head, with checks green and no open review threads, the heartbeat squash-merges. Only this repo." : "Off: Lannon merges every PR on this repo himself." });
+    }
+    die("usage: ops labels [create <owner/repo> [--dry] | automerge <owner/repo> on|off]");
   },
   // ops whoami — what would bind in this directory, and why. Read-only.
   // ops unsent [--json] — every window whose input box holds text that never went, read now.
