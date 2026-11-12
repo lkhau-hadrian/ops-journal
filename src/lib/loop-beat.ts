@@ -9,6 +9,7 @@ import { current, HOLDS_BRANCH, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, type Io } from "./loop-cli.ts";
 import { nudgeText, quietStep } from "./quiet.ts";
+import { seatOf } from "./inbox.ts";
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
@@ -78,7 +79,7 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const step = quietStep(q, cur.state, !!cur.question, at);
     const seat = l.seats.builder.surface;
     if (step.act === "nudge" && seat && io.alive(seat)) {
-      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)))) { q.nudged = at; q.untyped = undefined; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
+      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)), { kind: "nudge", key: `nudge:${cur.key}:${q.lastMove}`, seat: l.seats.builder.id })) { q.nudged = at; q.untyped = undefined; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
       else {
         // Couldn't be typed: kept, so the tries add up to stuck instead of repeating for ever.
         const why = io.showing?.(seat) ?? "its input box wouldn't take the message";
@@ -106,10 +107,11 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   if (win && (unheard.length || c.pendingAsk?.length)) {
     const lines = [...(c.pendingAsk ?? []), ...unheard.map((e) => `- [${e.subtask ? `${e.subtask} · ` : ""}the build loop] ${e.text}`)];
     const text = `Loop update for ${c.key} (via Mission Control's heartbeat, not Lannon), ${lines.length} line${lines.length === 1 ? "" : "s"}: ${lines.join(" ")} — Note anything that needs Lannon; tell him in one line if so.`;
-    told = io.tell(win, text);
+    const newest = [at, ...unheard.map((e) => e.ts)].sort().at(-1)!;
+    told = io.tell(win, text, { kind: "loop-update", key: `loop-update:${c.key}:${newest}`, seat: seatOf({ role: "manager", key: c.key }) });
     // Stamp from the newest line told, not the beat's clock: lines written during this beat
     // carry now(), which may be later than `at`, and would read as unheard next time.
-    if (told) { c.told = [at, ...unheard.map((e) => e.ts)].sort().at(-1)!; c.pendingAsk = undefined; }
+    if (told) { c.told = newest; c.pendingAsk = undefined; }
   }
   return { key: c.key, merged, started, lines: fresh.map((e) => e.text), told };
 }

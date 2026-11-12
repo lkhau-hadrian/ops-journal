@@ -25,6 +25,7 @@ import { publishReport, updateReport, validateReport, type ReportInput } from ".
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
 import { deliver, went } from "../lib/undelivered.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { keyOf, render as renderInbox, seatAt, seatFromEnv, seatOf, take as takeInbox, tellSeat } from "../lib/inbox.ts";
 import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
@@ -303,6 +304,8 @@ function managerBrief(key: string): string {
     "",
     rules || "Lannon's playbook has no rules yet. Add them as he gives them (section 7).",
     "",
+    INBOX_LINE(),
+    "",
     guides.length ? `This repo's own guidance, read it before judging any code:\n${guides.map((g) => `- ${g}`).join("\n")}` : "This ticket's project has no repo on this machine, so judge only what you can read.",
     "",
     "The ticket now:",
@@ -341,7 +344,7 @@ function nudgeManager(key: string, what: string, subtask?: string, from?: string
   const ask = `[From ${from ?? "Mission Control"}${subtask ? ` · ${subtask}` : ""} · not Lannon] ${what} Read the report, refresh with \`${opsBinPath()} brief ${key}\`, then tell Lannon what finished and what you'd do next, as a conversation with numbered options (your instructions, section 4b, step 3). Name sub-tasks by what they are, not by number. If he says to start one, hand it out yourself (section 6).${subtask ? ` Also put a one-line version on his ping, for the bell: \`${opsBinPath()} ping ${key} ${subtask} --summary "<one line>" --next <SUB-TASK or none>\`.` : ""}`;
   const open = new Set((wezPanes() ?? []).map((p) => p.surface));
   const mgr = listTickets().flatMap((t) => t.segments).find((s) => s.role === "manager" && s.ended_at === null && s.jira_key === key && s.surface_id && open.has(s.surface_id));
-  if (mgr?.surface_id && typeInto(mgr.surface_id, ask)) return;
+  if (mgr?.surface_id && tellSeat(typeIntoWezPane, mgr.surface_id, ask, { kind: "ask", key: `ask:${keyOf(ask)}`, seat: seatOf({ role: "manager", key }) }, { seat: seatName(mgr.surface_id), via: "ops" }, { ring: "try" })) return;
   // Couldn't reach it from here (no manager open, or this process can't see WezTerm, as
   // inside an agent's sandboxed command): leave it for the heartbeat, which delivers it.
   const c = readCrew(key);
@@ -628,7 +631,7 @@ function chainBrief(level: Lead, scope: string): string {
     const standing = fs.readFileSync(MC_MANAGER_MD, "utf8").replaceAll("{ops}", ops);
     const rules = renderPlaybook(null);
     return ["You're Mission Control's project manager, opened from its branch on the flow map. Your standing instructions follow.", "", standing.trim(), "", "---", "",
-      rules || "Lannon's playbook has no rules for this scope yet.", "", "The backlog now:", "", chainPicture(level, scope),
+      rules || "Lannon's playbook has no rules for this scope yet.", "", INBOX_LINE(), "", "The backlog now:", "", chainPicture(level, scope),
       "", "Start with three lines: where the backlog stands, what needs Lannon today, and the one issue you'd do next. Then wait for him."].join("\n");
   }
   const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
@@ -641,6 +644,7 @@ function chainBrief(level: Lead, scope: string): string {
       : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
     "", standing.trim(), "", "---", "",
     rules || "Lannon's playbook has no rules for this scope yet.",
+    "", INBOX_LINE(),
     "", level === "vp" ? "Every department now:" : level === "pm" ? "Your project now:" : "Your department now:", "",
     chainPicture(level, scope),
     "", "Start with three lines: where things stand, what needs Lannon today, and the one thing you'd do next. Then wait for him.",
@@ -735,6 +739,8 @@ function seatName(surface: string): string {
 /** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
 const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }));
 /** What a failed typeInto means, for the one who ran the command. */
+/** One line every seat's brief carries: what the doorbell means and how to read the inbox. */
+const INBOX_LINE = () => `Mission Control's heartbeat writes what it has for you (updates, review notes, nudges, report asks) to your inbox, and rings with one line in this window: "[Mission Control · not Lannon] N new in your inbox". When it rings, run ${opsBinPath()} inbox and act on what the files say, never on the doorbell's line alone. Reading marks them read; an unread inbox rings again.`;
 const notDelivered = (surface: string) => `it was typed into ${seatName(surface)}'s window but its input box still holds it, so it didn't go; it's in Lannon's inbox with a Send button`;
 
 function workerBrief(t: Ticket, key: string, w: Worker): string {
@@ -903,7 +909,8 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
     "Report through Mission Control with these commands (run them with Bash):",
     `- Stuck, or need a decision only Lannon can make:  ${me} ask ${item.key} "<your question, one or two lines>"   then wait for his answer here.`,
     `- Finished, tested and committed:  ${me} done ${item.key} --report ~/.ops/drafts/${key}/${item.key}/report.json`,
-    "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in this window: fix them, commit, update the report, run done again.",
+    "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in your inbox and the doorbell rings here: fix them, commit, update the report, run done again.",
+    INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",
     "Start now: say in two lines what you'll do, then do it.",
@@ -923,6 +930,7 @@ function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): str
     "",
     "Your job is to find problems, not to approve. Read the repo's CLAUDE.md and any docs it points to. Check that it does what the sub-task asks and nothing it doesn't; that it fits the code around it; that the tests it claims really pass (run them yourself); and that its report is true, screenshots included.",
     "Read only. Don't edit, commit, push or post anything.",
+    INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",
     "Give your verdict with one of:",
@@ -941,7 +949,10 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     // The Builder comes back to its own conversation (it knows the branch and the earlier items);
     // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
     resume: (role, session, title) => { const p = resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }); return p ? `wezterm:${p}` : null; },
-    tell: (surface, text) => typeInto(surface, text),
+    // Review notes and resubmits go to the seat's inbox and ring at once (inbox.ts); the file is
+    // there even if the doorbell couldn't be typed, and the heartbeat rings again. Lannon's own
+    // words (ops agent tell, no Msg) are typed.
+    tell: (surface, text, msg) => (msg ? tellSeat(typeIntoWezPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
     alive: (surface) => !!surface && (wezPanes() ?? []).some((p) => p.surface === surface),
     close: (surface) => closeAgentWindow(surface),
     brief: (role, item, note) => (role === "builder" ? builderBrief(t, key, l, item, note) : reviewerBriefLoop(key, l, item, note)),
@@ -1752,6 +1763,15 @@ const cmds: Record<string, (a: Args) => void> = {
     if (guess.ticket.status === "closed") { out({ ok: true, bound: null, reason: `ticket ${guess.ticket.id} is closed` }); return; }
     openSegment(guess.ticket, cwd, { inferred: guess.why });
     brief(getTicket(guess.ticket.id)!, guess.why, guess.confidence);
+  },
+  // ops inbox [--seat <seat>] [--json] — this seat's unread inbox files, printed and marked read
+  // in one step (inbox.ts). The seat is the window's own, from its launch env or its segment.
+  inbox(a) {
+    const here = currentSurface();
+    const seat = str(a.seat) ?? seatFromEnv() ?? (here ? seatAt(here) : null) ?? die("this window isn't a seat Mission Control knows (no OPS_SEAT or OPS_ROLE): pass --seat <seat>, e.g. ENTAPPS-221.builder");
+    const msgs = takeInbox(seat);
+    if (a.json === true) return out({ ok: true, seat, messages: msgs });
+    console.log(renderInbox(seat, msgs));
   },
   // ops whoami — what would bind in this directory, and why. Read-only.
   // ops unsent [--json] — every window whose input box holds text that never went, read now.

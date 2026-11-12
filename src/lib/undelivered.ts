@@ -47,8 +47,9 @@ function save(all: Undelivered[]) {
 }
 
 /** A heartbeat message's kind, from its opening: the chain's report reminder, a crew or loop
- *  update. A newer one of the same kind to the same window says everything the older one did. */
-const kindOf = (text: string) => (/^\[From Mission Control · the reporting chain/.test(text) ? "chain" : /^(Crew|Loop) update for /.test(text) ? "update" : null);
+ *  update, an inbox doorbell (inbox.ts). A newer one of the same kind to the same window says
+ *  everything the older one did. */
+const kindOf = (text: string) => (/^\[From Mission Control · the reporting chain/.test(text) ? "chain" : /^(Crew|Loop) update for /.test(text) ? "update" : /^\[Mission Control · not Lannon\] \d+ new in your inbox\./.test(text) ? "doorbell" : null);
 
 /** Record a message that didn't go. The same text to the same window again is one line, not two. */
 export function addUndelivered(u: Omit<Undelivered, "id" | "ts" | "tries">): Undelivered {
@@ -133,7 +134,7 @@ export function settleUndelivered(find?: (surface: string) => string | null): nu
     // A heartbeat reminder or update is superseded by a newer one of its kind that did arrive
     // (each says everything unheard so far): the seat has the news, so this one is settled.
     const k = u.via === "the heartbeat" ? kindOf(u.text) : null;
-    if (!at && k) at = arrivedIn(tx, k === "chain" ? "[From Mission Control · the reporting chain" : u.text.slice(0, u.text.indexOf("(") > 0 ? u.text.indexOf("(") : 30), since);
+    if (!at && k) at = arrivedIn(tx, k === "chain" ? "[From Mission Control · the reporting chain" : k === "doorbell" ? "[Mission Control · not Lannon]" : u.text.slice(0, u.text.indexOf("(") > 0 ? u.text.indexOf("(") : 30), since);
     if (at) { u.arrived = at; u.sent = at; n++; }
   }
   if (n) save(all);

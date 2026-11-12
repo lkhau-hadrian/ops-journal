@@ -1,0 +1,89 @@
+// Inbox files for seats (TE-25): the heartbeat's long messages are files, the window gets one
+// short doorbell line, `ops inbox` reads and marks read in one step, and an unread inbox rings
+// again. Run against a scratch ~/.ops; typing is a fake window that says what it got.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+process.env.OPS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-inbox-"));
+const { RING_AGAIN_MS, doorbellText, post, ring, seatDir, seatFromEnv, seatOf, take, tellSeat, unread } = await import("../inbox.ts");
+const { openUndelivered } = await import("../undelivered.ts");
+
+const T = (min: number) => new Date(Date.parse("2026-11-12T10:00:00Z") + min * 60_000).toISOString();
+/** A fake window: records what was typed, answers with `r`. */
+const win = (r: "sent" | "undelivered" = "sent") => { const typed: string[] = []; return { typed, type: (_s: string, t: string) => { typed.push(t); return r; } }; };
+const who = { seat: "ENTAPPS-1 builder", via: "the heartbeat" };
+
+test("a seat's name is the same from its loop seat id, its role and its launch env", () => {
+  assert.equal(seatOf({ seat: "seat:entapps-221:builder" }), "ENTAPPS-221.builder");
+  assert.equal(seatOf({ role: "manager", key: "ENTAPPS-221" }), "ENTAPPS-221.task-lead");
+  assert.equal(seatOf({ role: "director", scope: "legal" }), "director.legal");
+  assert.equal(seatOf({ role: "vp" }), "vp");
+  assert.equal(seatOf({}), null, "Lannon's own session is no seat: what's typed to it stays typed");
+  assert.equal(seatFromEnv({ OPS_SEAT: "seat:ENTAPPS-221:reviewer", OPS_ROLE: "" }), "ENTAPPS-221.reviewer");
+  assert.equal(seatFromEnv({ OPS_ROLE: "manager", OPS_LAUNCH_JIRA: "ENTAPPS-9" }), "ENTAPPS-9.task-lead");
+  assert.equal(seatFromEnv({ OPS_ROLE: "pm", OPS_CHAIN_SCOPE: "ENTAPPS-292" }), "pm.ENTAPPS-292");
+});
+
+test("one file per message, with its key in the front matter; the same key again is the same file, read or not", () => {
+  const s = "A-1.builder";
+  const a = post(s, { kind: "review-notes", key: "review-notes:A-1:round-1", text: "Fix the date parsing in loop.ts:40." }, T(0));
+  assert.equal(a.fresh, true);
+  assert.match(a.name, /^20261112T100000000Z-review-notes\.md$/);
+  const raw = fs.readFileSync(path.join(seatDir(s), a.name), "utf8");
+  assert.match(raw, /^---\nkind: review-notes\nkey: review-notes:A-1:round-1\nfrom: Mission Control's heartbeat, not Lannon\nat: 2026-11-12T10:00:00.000Z\n---\nFix the date parsing/);
+  assert.equal(post(s, { kind: "review-notes", key: "review-notes:A-1:round-1", text: "again" }, T(1)).fresh, false, "a beat that posts twice tells once");
+  take(s);
+  assert.equal(post(s, { kind: "review-notes", key: "review-notes:A-1:round-1", text: "again" }, T(2)).fresh, false, "nor after it was read (Trailboss delivered one again right after its ack)");
+  assert.equal(unread(s).length, 0);
+});
+
+test("ops inbox: prints the unread ones, oldest first, and marks every one read in the same step", () => {
+  const s = "B-1.builder";
+  post(s, { kind: "nudge", key: "n1", text: "Nothing new for 90 minutes." }, T(0));
+  post(s, { kind: "review-notes", key: "r1", text: "Two problems." }, T(5));
+  const got = take(s);
+  assert.deepEqual(got.map((x) => [x.kind, x.text]), [["nudge", "Nothing new for 90 minutes."], ["review-notes", "Two problems."]]);
+  assert.deepEqual(take(s), [], "nothing twice, and no separate ack to forget or get wrong");
+  assert.equal(fs.readdirSync(path.join(seatDir(s), "read")).length, 2, "what the seat was told stays a file");
+});
+
+test("the doorbell is one short line with nothing to act on; it rings once, then again while the inbox sits unread", () => {
+  const s = "C-1.builder", w = win();
+  assert.equal(ring(s, "wezterm:1", w.type, who, T(0)), "nothing", "no file, no doorbell (Trailboss rang with no file behind it)");
+  post(s, { kind: "review-notes", key: "c1", text: "A long review, ".repeat(300) }, T(0));
+  assert.equal(ring(s, "wezterm:1", w.type, who, T(0)), "rang");
+  assert.deepEqual(w.typed, [doorbellText(1)]);
+  assert.ok(w.typed[0].length < 120, "short enough to never land half-typed");
+  assert.equal(ring(s, "wezterm:1", w.type, who, T(10)), "waiting", "not every beat");
+  post(s, { kind: "nudge", key: "c2", text: "and a nudge" }, T(11));
+  assert.equal(ring(s, "wezterm:1", w.type, who, T(11)), "rang", "a new message rings at once");
+  assert.match(w.typed.at(-1)!, /2 new in your inbox/);
+  assert.equal(ring(s, "wezterm:1", w.type, who, new Date(Date.parse(T(11)) + RING_AGAIN_MS).toISOString()), "rang", "still unread: rings again");
+  take(s);
+  assert.equal(ring(s, "wezterm:1", w.type, who, T(90)), "nothing", "read: it stops");
+});
+
+test("a doorbell that can't be typed keeps the file and a receipt; the next beat rings again", () => {
+  const s = "D-1.builder", busy = win("undelivered");
+  post(s, { kind: "loop-update", key: "d1", text: "Loop update for D-1 …" }, T(0));
+  assert.equal(ring(s, "wezterm:2", busy.type, who, T(0)), "not typed");
+  assert.equal(unread(s).length, 1, "never lost to a busy input box");
+  assert.ok(openUndelivered().some((u) => u.surface === "wezterm:2" && /new in your inbox/.test(u.text)), "the receipt is the doorbell, not the message");
+  assert.equal(ring(s, "wezterm:2", win().type, who, T(1)), "rang", "a doorbell that never went isn't counted as rung");
+});
+
+test("tellSeat: a heartbeat message with a seat goes to the file; without one it's typed as before", () => {
+  const w = win();
+  assert.equal(tellSeat(w.type, "wezterm:3", "Crew update for E-1 …", { kind: "crew-update", key: "e1", seat: "E-1.task-lead" }, who), true);
+  assert.deepEqual(w.typed, [], "the beat's last step rings, not this call");
+  assert.equal(unread("E-1.task-lead")[0].text, "Crew update for E-1 …");
+  assert.equal(tellSeat(w.type, "wezterm:3", "Lannon says: go ahead", undefined, who), true);
+  assert.deepEqual(w.typed, ["Lannon says: go ahead"], "what Lannon types to an agent stays typed");
+  // A nudge must ring: a window that won't take the doorbell is a failed try, so quiet.ts still reaches stuck.
+  assert.equal(tellSeat(win("undelivered").type, "wezterm:4", "nudge", { kind: "nudge", key: "f1", seat: "seat:F-1:builder" }, who, { ring: "must" }), false);
+  assert.equal(unread("F-1.builder").length, 1, "the file is written all the same");
+  assert.equal(tellSeat(win("undelivered").type, "wezterm:4", "notes", { kind: "review-notes", key: "f2", seat: "seat:F-1:builder" }, who, { ring: "try" }), true, "review notes are told once the file is there");
+});

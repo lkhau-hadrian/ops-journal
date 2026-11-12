@@ -75,8 +75,9 @@ branch): each worker has its own worktree and `agent/...` branch, never pushes, 
 review; a reviewer agent checks it; on approval you get asked for a verdict, and Lannon
 merges. Such a ticket moves to the loop once those agents finish or stop.
 
-- Mission Control's heartbeat brings you crew updates ("Crew update for … from Mission
-  Control's heartbeat, not Lannon"). Keep track of them. Don't reply to one unless
+- Mission Control's heartbeat brings you crew and loop updates ("Crew update for … from
+  Mission Control's heartbeat, not Lannon") through your inbox: a one-line doorbell in this
+  window, then `{ops} inbox` prints them and marks them read. Keep track of them. Don't reply to one unless
   something in it needs Lannon; then tell him in one line.
 - What needs him: an agent asking a question, work sent back twice, an agent off its
   sub-task, two agents touching the same files, a branch drifting far from main.

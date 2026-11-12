@@ -216,3 +216,20 @@ test("a nudge that can't be typed (a dialog on screen) is kept; 30 minutes of fa
   for (const t of ["14:10", "15:00", "17:00"]) at(`2026-10-27T${t}:00.000Z`);
   assert.equal(stuck(), 1, "no second ping");
 });
+
+test("the nudge and the task lead's loop update go to inboxes, keyed on the fact: the quiet stretch, the newest line told (TE-25)", () => {
+  const c = fresh(); const w = world();
+  const msgs: { kind: string; key: string; seat?: string | null }[] = [];
+  const type = w.io.tell;
+  w.io.tell = (s, text, m) => { if (m) msgs.push(m); return type(s, text, m); };
+  hand(c, "A-1", { lead: false }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
+  w.io.at = "2026-10-27T13:31:00.000Z";
+  beatLoop(c, w.io);
+  assert.deepEqual(msgs.find((m) => m.kind === "nudge"), { kind: "nudge", key: "nudge:A-1:2026-10-27T12:00:00.000Z", seat: "seat:ENTAPPS-221:builder" });
+  const up = msgs.find((m) => m.kind === "loop-update")!;
+  assert.equal(up.seat, "ENTAPPS-221.task-lead");
+  assert.equal(up.key, `loop-update:ENTAPPS-221:${c.told}`, "the key is what was told up to: the same lines again are the same file");
+});

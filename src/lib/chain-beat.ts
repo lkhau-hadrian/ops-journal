@@ -18,7 +18,7 @@ import { CADENCE_MS, directorChildren, dueFor, listReports, readReport, rollup, 
 import { listTickets, now } from "./store.ts";
 import { DEPARTMENTS } from "./departments.ts";
 import { typeIntoWezPane, wezPanes } from "./surface.ts";
-import { deliver, went } from "./undelivered.ts";
+import { seatOf, tellSeat, type Msg } from "./inbox.ts";
 import type { Segment } from "./types.ts";
 
 export type ChainIO = {
@@ -30,7 +30,7 @@ export type ChainIO = {
   epicOf?: (key: string) => string | null;
   /** The live window of a manager (by Jira key), director (by dept) or the VP, if any. */
   window: (level: Level, scope: string) => string | null;
-  tell: (surface: string, text: string) => boolean;
+  tell: (surface: string, text: string, msg?: Msg) => boolean; // with a Msg, to the seat's inbox (inbox.ts)
   /** When this window was last asked for a report (so it isn't asked twice in a cadence). */
   asked: Map<string, string>;
   /** Departments hidden under the VP (lib/branches.ts): the VP's report leaves them out. */
@@ -50,7 +50,8 @@ function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string)
   const last = io.asked.get(k);
   if (last && Date.parse(at) - Date.parse(last) < CADENCE_MS[level]) return "waiting";
   const cmd = level === "vp" ? `${ops} report vp all --json '<report>'` : `${ops} report ${level === "manager" ? "task-lead" : level} ${scope} --json '<report>'`;
-  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level === "manager" ? "task lead" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.`);
+  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level === "manager" ? "task lead" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.`,
+    { kind: "report-due", key: `report-due:${k}:${at}`, seat: seatOf({ role: level, key: scope, scope }) });
   if (!ok) return null;
   io.asked.set(k, at);
   return "asked";
@@ -123,8 +124,8 @@ export function chainWindows(): (level: Level, scope: string) => string | null {
   };
 }
 
-/** The heartbeat's typing into a seat's window, with a receipt: an undelivered ask is an inbox line. */
-export const tellWindow = (surface: string, text: string) => went(deliver(typeIntoWezPane, surface, text, { seat: windowName(surface), via: "the heartbeat" }));
+/** The heartbeat telling a seat: to its inbox file when it's a seat (the doorbell rings at the beat's end), else typed with a receipt. */
+export const tellWindow = (surface: string, text: string, msg?: Msg) => tellSeat(typeIntoWezPane, surface, text, msg, { seat: windowName(surface), via: "the heartbeat" });
 
 /** A live window's seat, in words, for a receipt. */
 function windowName(surface: string): string {
