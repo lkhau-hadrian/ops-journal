@@ -13,7 +13,7 @@
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
-import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
@@ -270,7 +270,7 @@ export function afterClosed(c: Crew & { loop: Loop }, subtask: string, at: strin
 /** What GitHub last sent the item back for, while the fix for it is on hand: a PR opens only after an approval, so an item with an open PR that's back in changes or review was sent back from GitHub. */
 export function gitHubSentBack(i: Item) {
   if (!i.pr || i.pr.merged || !["changes", "in review"].includes(i.state)) return null;
-  return i.github?.filter((g) => g.kind === "label" || g.kind === "ci" || g.kind === "conflict").at(-1) ?? null;
+  return i.github?.filter((g) => SENT_BACK.includes(g.kind)).at(-1) ?? null;
 }
 
 /** The old per-agent path is still in use on this ticket: an agent of its holds work on its own branch. */

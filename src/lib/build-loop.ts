@@ -40,7 +40,9 @@ export const IN_LOOP: ItemState[] = ["queued", "building", "in review", "changes
 export const HOLDS_BRANCH: ItemState[] = ["building", "in review", "changes", "pr-open"];
 
 /** A fact from the PR, keyed so it's acted on once: Lannon's label, red checks, a conflict; or a step taken: a push, a stale label off, a merge. */
-export type GithubEvent = { at: string; key: string; kind: "label" | "ci" | "conflict" | "pushed" | "stale" | "merged" | "merge-failed"; text: string; sha?: string };
+export type GithubEvent = { at: string; key: string; kind: "label" | "review" | "ci" | "conflict" | "behind" | "pushed" | "stale" | "merged" | "merge-failed"; text: string; sha?: string };
+/** The kinds that send an open PR back to the Builder. */
+export const SENT_BACK: GithubEvent["kind"][] = ["label", "review", "ci", "conflict", "behind"];
 
 /** A review round: the verdict, the free notes, and (when the sub-task has criteria) the sheet scored against the commit reviewed (criteria.ts). */
 export type Round = { n: number; at: string; verdict: "approved" | "changes"; notes?: string; criteria?: Score[]; head?: string };
@@ -167,7 +169,7 @@ export function openPr(l: Loop, key: string, pr: { number: number; url: string }
   return i;
 }
 
-/** GitHub sent an open PR back (Lannon's changes-requested label, red checks, a conflict): the same builder fixes it on the same PR. */
+/** GitHub sent an open PR back (Lannon's changes-requested label, a reviewer's changes requested, red checks, a conflict, behind main): the same builder fixes it on the same PR. */
 export function sentBack(l: Loop, key: string, e: Omit<GithubEvent, "at">, at = now()): Item {
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (i.state !== "pr-open" || !i.pr) refuse(`${key} is ${i.state}; only an open PR is sent back from GitHub`);

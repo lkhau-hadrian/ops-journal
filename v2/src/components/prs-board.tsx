@@ -138,6 +138,7 @@ function Row({ p, now }: { p: Row; now: number }) {
           {p.review === "approved" && <span className="pr-ci success">approved</span>}
           {p.labels?.includes("approved") && <span className="pr-ci success" title="Your approved label. The heartbeat merges at this head only where you turned auto-merge on; a push makes it stale and it comes off.">your label: approved</span>}
           {p.base !== "main" && p.base !== "master" && <span className="pr-ci failure">base {p.base}</span>}
+          {p.merge && p.merge !== "clean" && <span className={`pr-ci ${p.merge === "unknown" ? "pending" : "failure"}`} title="GitHub's merge state. Mission Control squash-merges only at clean, and sends a branch behind main back for a rebase once per head and main tip.">merge: {p.merge}</span>}
           <Size s={p.size} />
           <span className="mono quiet">{p.branch}</span>
         </div>

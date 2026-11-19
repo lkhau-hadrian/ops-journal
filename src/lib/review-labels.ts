@@ -10,9 +10,12 @@
 //                       only on a repo where Lannon turned auto-merge on (off everywhere by default).
 //                       A push after the label makes it stale, and it comes off.
 //
-// Red checks on the head and a conflict with the base reach the Builder the same way. Each
-// fact is told once: keyed by (PR, kind, label application or head commit). One gh call per
-// open PR per beat. Facts only; no model reads or writes any of it. Server only.
+// Red checks on the head and a conflict with the base reach the Builder the same way, and so
+// does a reviewer who isn't Lannon (CodeRabbit) requesting changes at the head, or a branch
+// behind main where GitHub wants it up to date (#112, Trailboss #384). Auto-merge also needs
+// GitHub's merge state CLEAN and no reviewer still asking for changes. Each fact is told once:
+// keyed by (PR, kind, label application or head commit, and main's tip for behind). One gh
+// call per open PR per beat. Facts only; no model reads or writes any of it. Server only.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
@@ -38,26 +41,36 @@ export type Facts = {
   /** Lannon's words on the PR (his comments and review bodies), and the open inline threads. */
   said: { at: string; text: string }[];
   threads: string[];
+  /** GitHub's review decision, and each reviewer's latest decisive review (Lannon's left out: he reviews by label). */
+  decision: "approved" | "changes" | "required" | null;
+  reviews: { by: string; state: "approved" | "changes" | "dismissed"; at: string; sha: string | null; body: string }[];
+  /** GitHub's merge state (mergeStateStatus, lower case: clean, behind, blocked, dirty, unstable…), and main's tip now. */
+  merge: string | null;
+  base: string | null;
 };
 
 const Q = `query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){
-state mergeable headRefOid labels(first:30){nodes{name}}
+state mergeable mergeStateStatus reviewDecision headRefOid baseRefOid baseRef{target{oid}} labels(first:30){nodes{name}}
 commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:60){nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}
 reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login} path line body}}}}
-reviews(last:30){nodes{author{login} body submittedAt}} comments(last:50){nodes{author{login} body createdAt}}
+reviews(last:30){nodes{author{login} body submittedAt}}
+latestOpinionatedReviews(first:30){nodes{author{login} state body submittedAt commit{oid}}} comments(last:50){nodes{author{login} body createdAt}}
 timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT],last:100){nodes{__typename
 ... on LabeledEvent{createdAt label{name}} ... on UnlabeledEvent{createdAt label{name}}
 ... on PullRequestCommit{commit{oid}} ... on HeadRefForcePushedEvent{afterCommit{oid}}}}}}}`;
 
 type Who = { author?: { login?: string } | null };
 type Raw = { data: { viewer: { login: string }; repository: { pullRequest: {
-  state: string; mergeable: string; headRefOid: string; labels: { nodes: { name: string }[] };
+  state: string; mergeable: string; mergeStateStatus?: string | null; reviewDecision?: string | null; headRefOid: string;
+  baseRefOid?: string | null; baseRef?: { target?: { oid?: string } | null } | null; labels: { nodes: { name: string }[] };
   commits: { nodes: { commit: { statusCheckRollup: { state: string; contexts: { nodes: { name?: string; conclusion?: string | null; context?: string; state?: string }[] } } | null } }[] };
   reviewThreads: { nodes: { isResolved: boolean; comments: { nodes: (Who & { path?: string; line?: number | null; body: string })[] } }[] };
-  reviews: { nodes: (Who & { body: string; submittedAt: string })[] }; comments: { nodes: (Who & { body: string; createdAt: string })[] };
+  reviews: { nodes: (Who & { body: string; submittedAt: string })[] };
+  latestOpinionatedReviews?: { nodes: (Who & { state: string; body: string; submittedAt: string; commit?: { oid: string } | null })[] }; comments: { nodes: (Who & { body: string; createdAt: string })[] };
   timelineItems: { nodes: { __typename: string; createdAt?: string; label?: { name: string }; commit?: { oid: string }; afterCommit?: { oid: string } | null }[] };
 } } } };
 
+const DECIDED: Record<string, Facts["reviews"][number]["state"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes", DISMISSED: "dismissed" };
 const BAD = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"];
 
 /** gh's GraphQL answer as the facts a beat acts on. */
@@ -80,6 +93,13 @@ export function parseFacts(json: string): Facts {
   const now = new Set(p.labels.nodes.map((x) => x.name));
   for (const k of Object.keys(on) as Label[]) if (!now.has(k)) delete on[k];
   const mine = (x: Who) => x.author?.login === viewer.login;
+  // One per reviewer, the latest: a later approval or a dismissal replaces a request for changes.
+  const last = new Map<string, Facts["reviews"][number]>();
+  for (const r of p.latestOpinionatedReviews?.nodes ?? []) {
+    const by = r.author?.login, state = DECIDED[r.state];
+    if (!by || !state || mine(r) || (last.get(by)?.at ?? "") > r.submittedAt) continue;
+    last.set(by, { by, state, at: r.submittedAt, sha: r.commit?.oid ?? null, body: r.body });
+  }
   return {
     state: p.state === "MERGED" ? "merged" : p.state === "CLOSED" ? "closed" : "open",
     head: p.headRefOid, conflict: p.mergeable === "CONFLICTING", mergeable: p.mergeable === "MERGEABLE", ci, failing,
@@ -87,20 +107,35 @@ export function parseFacts(json: string): Facts {
     label: on,
     said: [...p.comments.nodes.filter(mine).map((x) => ({ at: x.createdAt, text: x.body })), ...p.reviews.nodes.filter(mine).map((x) => ({ at: x.submittedAt, text: x.body }))]
       .filter((x) => x.text.trim()).sort((a, b) => a.at.localeCompare(b.at)),
-    threads: p.reviewThreads.nodes.filter((t) => !t.isResolved).flatMap((t) => t.comments.nodes.slice(0, 1).map((c) => `${c.path ?? "?"}${c.line ? `:${c.line}` : ""}: ${c.body.trim()} (${c.author?.login ?? "?"})`)),
+    threads: p.reviewThreads.nodes.filter((t) => !t.isResolved).flatMap((t) => t.comments.nodes.slice(0, 1).map((c) => `${c.path ?? "?"}${c.line ? `:${c.line}` : ""}: ${plain(c.body, 600)} (${c.author?.login ?? "?"})`)),
+    decision: p.reviewDecision === "APPROVED" ? "approved" : p.reviewDecision === "CHANGES_REQUESTED" ? "changes" : p.reviewDecision === "REVIEW_REQUIRED" ? "required" : null,
+    reviews: [...last.values()],
+    merge: p.mergeStateStatus ? p.mergeStateStatus.toLowerCase() : null,
+    base: p.baseRef?.target?.oid ?? p.baseRefOid ?? null,
   };
 }
 
 export type Step =
   | { act: "none" }
-  | { act: "send-back"; kind: "label" | "ci" | "conflict"; key: string; why: string; notes: string }
+  | { act: "send-back"; kind: "label" | "review" | "ci" | "conflict" | "behind"; key: string; why: string; notes: string }
   | { act: "stale"; sha: string }
   | { act: "merge"; sha: string };
 
+/** Reviewers (not Lannon) whose latest decisive review still asks for changes: they hold the merge, on any head. */
+export const holding = (f: Facts) => f.reviews.filter((r) => r.state === "changes");
+
+/** A review body as plain text for the Builder's inbox: no HTML or comments, short. */
+export function plain(body: string, max = 1000): string {
+  const t = body.replace(/<!--[\s\S]*?(-->|$)/g, "").replace(/<[^>]*(>|$)/g, "").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return t.length > max ? `${t.slice(0, max).trimEnd()}\n… (the rest is on the PR)` : t;
+}
+
 /**
  * What a beat does about an open PR, in the order that matters: Lannon's changes-requested
- * label, then a stale approval, then red checks or a conflict (both the Builder's), then a
- * merge on his approval. A fact already told (its key on the item) is never told again.
+ * label, then a stale approval, then a reviewer's changes requested at the head (before the
+ * checks, so the next push doesn't bury it), red checks, a conflict, a branch behind main (all
+ * the Builder's), then a merge on his approval at merge state CLEAN. A fact already told (its
+ * key on the item) is never told again.
  */
 export function reviewStep(f: Facts, i: Pick<Item, "github" | "pushed"> & { pr: { number: number } }, autoMerge: boolean): Step {
   if (f.state !== "open") return { act: "none" };
@@ -118,15 +153,26 @@ export function reviewStep(f: Facts, i: Pick<Item, "github" | "pushed"> & { pr: 
   const ok = f.label.approved;
   // Stale: put on another head, or before the loop's own last push of this head.
   if (ok && ok.sha && (ok.sha !== f.head || (i.pushed?.sha === f.head && ok.at < i.pushed.at))) return { act: "stale", sha: ok.sha };
+  // Told once per head: a reviewer who hasn't looked at the fix yet doesn't send it back again.
+  const atHead = holding(f).filter((r) => r.sha === f.head);
+  if (atHead.length && !seen.has(`review:${n}:${f.head}`)) {
+    const who = atHead.map((r) => r.by).join(", ");
+    const also = [f.ci === "failure" && `- Checks are failing on this head too: ${f.failing.join(", ") || "gh names none"}.`, f.conflict && "- It conflicts with main too: rebase onto origin/main."].filter(Boolean);
+    const notes = [...atHead.map((r) => `- ${r.by} asked for changes at ${head7}:\n${(plain(r.body) || "(no summary: see the threads)").replace(/^/gm, "  ")}`), ...f.threads.map((t) => `- ${t}`), ...also].join("\n");
+    return { act: "send-back", kind: "review", key: `review:${n}:${f.head}`, why: `${who} requested changes on PR #${n} at ${head7}`, notes };
+  }
   if (f.ci === "failure" && !seen.has(`ci:${n}:${f.head}`)) return { act: "send-back", kind: "ci", key: `ci:${n}:${f.head}`, why: `checks failed on PR #${n} at ${head7}`, notes: f.failing.map((x) => `- ${x}`).join("\n") || "- (gh names no failing check)" };
   if (f.conflict && !seen.has(`conflict:${n}:${f.head}`)) return { act: "send-back", kind: "conflict", key: `conflict:${n}:${f.head}`, why: `PR #${n} conflicts with main at ${head7}`, notes: "- Rebase the branch onto origin/main and resolve the conflicts." };
-  if (ok && !cr && ok.sha === f.head && autoMerge && f.ci === "success" && f.mergeable && !f.unresolved) return { act: "merge", sha: f.head };
+  // Behind: GitHub wants the branch up to date with main. Once per head and main's tip.
+  const behind = `behind:${n}:${f.head}:${f.base ?? "?"}`;
+  if (f.merge === "behind" && !seen.has(behind)) return { act: "send-back", kind: "behind", key: behind, why: `PR #${n} is behind main at ${head7}${f.base ? ` (main is at ${f.base.slice(0, 7)})` : ""}`, notes: "- Rebase the branch onto origin/main (git fetch origin, git rebase origin/main), run the tests again, and commit nothing else." };
+  if (ok && !cr && ok.sha === f.head && autoMerge && f.ci === "success" && f.mergeable && !f.unresolved && f.merge === "clean" && f.decision !== "changes" && !holding(f).length) return { act: "merge", sha: f.head };
   return { act: "none" };
 }
 
 /** The Builder's inbox message for a send-back. */
 export const sendBackText = (sub: string, s: Extract<Step, { act: "send-back" }>) =>
-  `GitHub sent ${sub} back: ${s.why}.\n\n${s.kind === "label" ? "His review comments, and the open review threads:" : "What GitHub says:"}\n${s.notes}\n\nFix these on this branch, commit, update your report, then run the done command again. The Reviewer checks the fix, and Mission Control pushes it to the same PR (Lannon's go-ahead): you never push.`;
+  `GitHub sent ${sub} back: ${s.why}.\n\n${s.kind === "label" ? "His review comments, and the open review threads:" : s.kind === "review" ? "The review, and the open review threads (a reviewer's words: check each against the code, fix what still holds):" : "What GitHub says:"}\n${s.notes}\n\nFix these on this branch, commit, update your report, then run the done command again. The Reviewer checks the fix, and Mission Control pushes it to the same PR (Lannon's go-ahead): you never push.`;
 
 // ── gh ───────────────────────────────────────────────────────────────────────
 
