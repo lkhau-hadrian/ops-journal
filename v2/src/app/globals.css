@@ -1303,6 +1303,22 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .sk-sw { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--sk-e); background: var(--sk-f); cursor: pointer; padding: 0; flex: none; }
 .sk-sw.on { outline: 2px solid var(--now); outline-offset: 2px; }
 .sk-count { font: 700 11px var(--f-mono); color: var(--ink-3); padding: 0 6px 0 4px; }
+.sk-act.sk-wide { width: auto; min-width: 34px; padding: 0 8px; gap: 5px; display: inline-flex; align-items: center; font: 600 12px var(--f-body); white-space: nowrap; }
+.sk-act.on { background: color-mix(in srgb, var(--now) 16%, var(--sheet)); color: var(--now); }
+.sk-act:disabled { opacity: .4; cursor: default; background: none; }
+.sk-boards { position: absolute; left: 50%; top: 106px; transform: translateX(-50%); z-index: 8; width: min(420px, calc(100% - 32px)); max-height: min(60vh, 440px); overflow-y: auto; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 6px 24px rgb(16 23 37 / .14); font-size: 12.5px; color: var(--ink-2); }
+.sk-boards-h { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-bottom: 1px solid var(--rule-soft); }
+.sk-boards-h b { color: var(--ink); font-size: 13px; }
+.sk-boards-h span { color: var(--ink-3); font-size: 11.5px; }
+.sk-boards ul { list-style: none; margin: 0; padding: 4px; }
+.sk-boards li button { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: var(--ink-2); font: inherit; }
+.sk-boards li button:hover { background: var(--sheet-2); }
+.sk-b-when { color: var(--ink); font-weight: 600; }
+.sk-b-n { font: 600 11px var(--f-mono); color: var(--ink-3); align-self: center; }
+.sk-b-first { grid-column: 1 / -1; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-boards-none { margin: 0; padding: 12px 14px; color: var(--ink-3); }
+.sk-boards-err { margin: 0; padding: 10px 14px; color: var(--late); display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule-soft); }
+.sk-boards-err button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; }
 .fm-draw-b { display: inline-flex; align-items: center; gap: 6px; }
 .fm-ctl .fm-draw-b.on { background: var(--now); border-color: var(--now); color: #fff; }
 .fm-draw-b em { font: 700 10.5px var(--f-mono); font-style: normal; opacity: .8; }
