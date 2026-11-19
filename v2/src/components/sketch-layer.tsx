@@ -12,6 +12,10 @@
 // Keys, as in Excalidraw: V select · S sticky · R rectangle · O ellipse · D diamond · T text
 // · P pen · A arrow · Esc back to select · Delete removes · ⌘Z / ⇧⌘Z undo / redo · ⌘D
 // duplicate · ⌘C / ⌘V copy and paste · double-click a note to write in it.
+//
+// The board as a whole: "Put away" saves every note to ~/.ops/sketch-archive and clears the
+// map, "Saved" brings one of those boards back, "Hide" takes the layer off the map for a
+// meeting without changing anything.
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, thin, type Box, type Color, type Kind, type Pt, type Resolve, type Shape } from "@v2/lib/sketch";
@@ -33,10 +37,15 @@ const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] =
 ];
 const KEY_TOOL = Object.fromEntries(TOOLS.map((t) => [t.key, t.id]));
 const STORE_TOOL = "mc-v3-sketch-tool";
+type SavedBoard = { name: string; at: string; count: number; notes: number; first: string };
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const boardWhen = (at: string) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function useSketch() {
   const [shapes, setShapesRaw] = useState<Shape[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Hidden for now (a meeting): nothing changes on the board, and a reload shows it again.
+  const [hidden, setHidden] = useState(false);
   const undo = useRef<Shape[][]>([]), redo = useRef<Shape[][]>([]);
   useEffect(() => { fetch("/api/sketch", { cache: "no-store" }).then((r) => r.json()).then((b: { shapes: unknown }) => { setShapesRaw(clean(b.shapes)); setLoaded(true); }).catch(() => setLoaded(true)); }, []);
   // Save a moment after the last change, so a drag is one write, not hundreds; and at once
@@ -66,7 +75,7 @@ export function useSketch() {
   const checkpoint = useCallback((before: Shape[]) => { undo.current = [...undo.current.slice(-80), before]; redo.current = []; }, []);
   const doUndo = useCallback(() => setShapesRaw((cur) => { const p = undo.current.pop(); if (!p) return cur; redo.current.push(cur); return p; }), []);
   const doRedo = useCallback(() => setShapesRaw((cur) => { const n = redo.current.pop(); if (!n) return cur; undo.current.push(cur); return n; }), []);
-  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw };
+  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden };
 }
 
 type Drag =
@@ -120,7 +129,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
     if (part !== "over") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select, [contenteditable=true]")) return;
+      if (t.closest("input, textarea, select, [contenteditable=true]") || sketch.hidden) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) sketch.redo(); else sketch.undo(); return; }
       if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); sketch.redo(); return; }
@@ -265,11 +274,41 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const order = (front: boolean) => setShapes((cur) => { const zs = cur.map((s) => s.z); const z = front ? Math.max(...zs) + 1 : Math.min(...zs) - 1; return cur.map((s) => (sel.has(s.id) ? { ...s, z } : s)); });
   const setText = (id: string, text: string) => setShapes((cur) => cur.map((s) => (s.id === id && (isBoxed(s) || s.kind === "arrow") ? { ...s, text } : s)), false);
 
+  // ── the board as a whole ───────────────────────────────────────────────────
+  const [boards, setBoards] = useState<SavedBoard[] | null>(null);
+  const [boardErr, setBoardErr] = useState("");
+  const loadBoards = useCallback(() => fetch("/api/sketch/archive", { cache: "no-store" }).then((r) => r.json()).then((b: { boards: SavedBoard[] }) => setBoards(b.boards)).catch(() => setBoardErr("Couldn't read the saved boards.")), []);
+  const archive = async (list: Shape[]) => {
+    const r = await fetch("/api/sketch/archive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shapes: list }) });
+    if (!r.ok) throw new Error("save failed");
+  };
+  // Saved first, cleared only once the file is written: a failed save leaves the board as it was.
+  const putAway = async () => {
+    if (!shapes.length || !confirm(`Put ${plural(shapes.length, "note")} away? You can bring them back from Saved.`)) return;
+    try { await archive(shapes); } catch { setBoardErr("Couldn't save the board, so nothing was cleared."); return; }
+    setBoardErr(""); setSel(new Set()); setEditing(null); setShapes(() => []);
+    if (boards) void loadBoards();
+  };
+  // Bringing a board back replaces the map; what's on it now is put away first, so nothing is lost.
+  const bringBack = async (b: SavedBoard) => {
+    const now = shapes.length ? ` The ${plural(shapes.length, "note")} on the map now are put away first.` : "";
+    if (!confirm(`Bring back the board from ${boardWhen(b.at)} (${plural(b.count, "note")})?${now}`)) return;
+    try {
+      const r = await fetch(`/api/sketch/archive?name=${encodeURIComponent(b.name)}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("read failed");
+      const back = clean(((await r.json()) as { shapes: unknown }).shapes);
+      if (shapes.length) await archive(shapes);
+      setBoardErr(""); setSel(new Set()); setEditing(null); setShapes(() => back); sketch.setHidden(false); setBoards(null);
+    } catch { setBoardErr("Couldn't bring that board back; the map is as it was."); }
+  };
+  const hide = (h: boolean) => { sketch.setHidden(h); if (h) { setSel(new Set()); setEditing(null); setTool("select"); } };
+
   const sorted = useMemo(() => [...shapes].sort((a, b) => a.z - b.z), [shapes]);
   const t = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
   const drawing = tool !== "select";
 
   if (part === "under") {
+    if (sketch.hidden) return null;
     return (
       <svg className="sk-under" width="100%" height="100%">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -282,6 +321,9 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const selBox = sel.size ? (() => { const bs = [...sel].map((i) => byId.get(i)).filter((s): s is Shape => !!s).map((s) => bounds(s, resolve)).filter((b): b is Box => !!b); if (!bs.length) return null; const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y)); return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y }; })() : null;
   const pinBox = hoverPin ? resolve(hoverPin)?.box ?? null : null;
   const edit = editing ? byId.get(editing) ?? null : null;
+  const board = { count: shapes.length, hidden: sketch.hidden, onHide: hide, onPutAway: () => void putAway(), boards, onBoards: () => { if (boards) setBoards(null); else void loadBoards(); }, onBringBack: (b: SavedBoard) => void bringBack(b), err: boardErr, onErr: () => setBoardErr("") };
+  const pick = (x: Tool) => { if (sketch.hidden && x !== "select") sketch.setHidden(false); setTool(x); if (x !== "select") setSel(new Set()); };
+  if (sketch.hidden) return <Toolbar tool={tool} setTool={pick} color={color} onColor={setColor} sel={0} onDelete={() => {}} onFront={() => {}} onBack={() => {}} onUndo={() => {}} onRedo={() => {}} board={board} />;
   return (
     <>
       {/* The catch layer: takes the grid while a tool is picked; with Select, only its notes. */}
@@ -317,8 +359,8 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
         )); })()}
         {edit && (isBoxed(edit) || edit.kind === "arrow") && <Editor s={edit} resolve={resolve} onText={(v) => setText(edit.id, v)} onDone={() => { setEditing(null); checkpoint(shapes); if (edit.kind === "text" && !edit.text.trim()) setShapes((cur) => cur.filter((x) => x.id !== edit.id)); }} />}
       </div>
-      <Toolbar tool={tool} setTool={(x) => { setTool(x); if (x !== "select") setSel(new Set()); }} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size}
-        onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} count={shapes.length} />
+      <Toolbar tool={tool} setTool={pick} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size}
+        onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} board={board} />
     </>
   );
 }
@@ -368,8 +410,11 @@ function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Res
 }
 
 // ── the toolbar ─────────────────────────────────────────────────────────────
-function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, count }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; count: number }) {
+type BoardCtl = { count: number; hidden: boolean; onHide: (h: boolean) => void; onPutAway: () => void; boards: SavedBoard[] | null; onBoards: () => void; onBringBack: (b: SavedBoard) => void; err: string; onErr: () => void };
+function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, board }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; board: BoardCtl }) {
+  const { count, hidden } = board;
   return (
+    <>
     <div className="sk-bar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} role="toolbar" aria-label="Draw on the map">
       <div className="sk-tools">
         {TOOLS.map((t) => (
@@ -391,8 +436,40 @@ function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack
         <button type="button" className="sk-act" onClick={onBack} title="Send to back" aria-label="Send to back"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="4" width="12" height="12" rx="2" /><path d="M20 8v11a1 1 0 0 1-1 1H8" /></svg></button>
         <button type="button" className="sk-act del" onClick={onDelete} title="Delete · ⌫" aria-label="Delete"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
       </>}
-      {count > 0 && <span className="sk-count" title="Notes on the map">{count}</span>}
+      <span className="sk-sep" />
+      <button type="button" className="sk-act sk-wide" onClick={board.onPutAway} disabled={!count} title={count ? `Put the board away: save all ${plural(count, "note")} and clear the map` : "Nothing on the map to put away"} aria-label="Put the board away">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4" /></svg><span className="@max-5xl:hidden">Put away</span>
+      </button>
+      <button type="button" className={`sk-act sk-wide${board.boards ? " on" : ""}`} onClick={board.onBoards} title="Saved boards: bring one back onto the map" aria-label="Saved boards" aria-expanded={!!board.boards}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4M12 8v4l3 2" /></svg><span className="@max-5xl:hidden">Saved</span>
+      </button>
+      <button type="button" className={`sk-act sk-wide${hidden ? " on" : ""}`} onClick={() => board.onHide(!hidden)} title={hidden ? "Show the notes again" : "Hide every note for now: nothing is removed"} aria-label="Hide notes" aria-pressed={hidden}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{hidden ? <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.5 7.6A13 13 0 0 0 2.5 12c1 2 4.5 6 9.5 6a9.6 9.6 0 0 0 4.4-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2" /> : <><path d="M2.5 12c1-2 4.5-6 9.5-6s8.5 4 9.5 6c-1 2-4.5 6-9.5 6s-8.5-4-9.5-6z" /><circle cx="12" cy="12" r="3" /></>}</svg><span className="@max-5xl:hidden">{hidden ? "Show" : "Hide"}</span>
+      </button>
+      {count > 0 && <span className="sk-count" title={hidden ? "Notes hidden from the map" : "Notes on the map"}>{hidden ? `${count} hidden` : count}</span>}
     </div>
+    {(board.boards || board.err) && (
+      <div className="sk-boards" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+        {board.err && <p className="sk-boards-err" role="alert">{board.err} <button type="button" onClick={board.onErr} aria-label="Dismiss">×</button></p>}
+        {board.boards && <>
+          <div className="sk-boards-h"><b>Saved boards</b><span>Newest first · bringing one back replaces the map</span></div>
+          {board.boards.length ? (
+            <ul>
+              {board.boards.map((b) => (
+                <li key={b.name}>
+                  <button type="button" onClick={() => board.onBringBack(b)} title={`Bring this board back (${b.name})`}>
+                    <span className="sk-b-when">{boardWhen(b.at)}</span>
+                    <span className="sk-b-n">{plural(b.count, "note")}{b.notes > 0 && b.notes !== b.count ? ` · ${b.notes} stickies` : ""}</span>
+                    {b.first && <span className="sk-b-first">{b.first}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="sk-boards-none">No saved boards yet. Put the board away and it shows up here.</p>}
+        </>}
+      </div>
+    )}
+    </>
   );
 }
 
