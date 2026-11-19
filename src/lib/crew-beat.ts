@@ -19,6 +19,7 @@ import { current, type Item, type Loop } from "./build-loop.ts";
 import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
+import { prsIn } from "./prs.ts";
 import { addPing } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
 
@@ -247,6 +248,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: p.subtask, title: p.title, body: p.body }),
     nudge: () => { /* the beat tells the task lead itself, below */ },
     prState: (n) => (slug ? prState(slug, n) : null),
+    prsNaming: () => (slug ? prsIn(slug) : null),
     // Review by label (#79): one gh call per open PR. Auto-merge only where Lannon turned it on.
     facts: (n) => (slug ? prFacts(slug, n) : null),
     autoMerge: !!slug && autoMergeOn(slug),
