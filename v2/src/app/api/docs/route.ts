@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { addSection, answerSuggestion, listDocs, newDoc, readState, readSuggestions, touchState } from "@/lib/docs";
+import { addSection, editSection, answerSuggestion, listDocs, newDoc, readState, readSuggestions, touchState } from "@/lib/docs";
 import { deptName } from "@v2/lib/depts";
 import { docFor, notesSection } from "@v2/lib/doc-add";
 export const dynamic = "force-dynamic";
@@ -18,6 +18,7 @@ export async function GET() {
 //   { action: "state", dept, doc, opened?, pin?, place? }  recent, pinned, where he left off
 //   { action: "note", dept, project?, texts, from? }       sticky notes tied to a card: one Meetings-and-notes
 //                                                          section in the project's running doc, else the department's
+//   { action: "note", doc, section, dept, texts, from? }   "Send update": the same section again, as a new version
 export async function POST(req: Request) {
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!b) return NextResponse.json({ error: "send JSON" }, { status: 400 });
@@ -29,11 +30,15 @@ export async function POST(req: Request) {
     }
     if (b.action === "note") {
       const dept = s("dept") ?? "", texts = Array.isArray(b.texts) ? b.texts.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 4000)).slice(0, 40) : [];
+      const page = notesSection(texts, s("from")?.slice(0, 80) || "Sticky notes on the flow map");
+      if (s("section") && s("doc")) {
+        const section = editSection(dept, s("doc")!, s("section")!, page.html, "lannon", "updated from its note");
+        return NextResponse.json({ ok: true, dept, doc: s("doc"), section: section.id, at: section.versions.at(-1)?.at, version: section.versions.at(-1)?.n });
+      }
       const ref = docFor({ docs: listDocs(dept) }, { dept, epic: s("project") ?? null });
       if (!dept || !ref) return NextResponse.json({ error: `no running doc for ${deptName(dept) || "that department"}` }, { status: 400 });
-      const page = notesSection(texts, s("from")?.slice(0, 80) || "Sticky notes on the flow map");
       const section = addSection(ref.dept, ref.doc, { title: page.title, html: page.html, chapter: "notes", line: page.line, note: "from a note" });
-      return NextResponse.json({ ok: true, dept: ref.dept, doc: ref.doc, section: section.id });
+      return NextResponse.json({ ok: true, dept: ref.dept, doc: ref.doc, section: section.id, at: section.added, version: 1 });
     }
     if (b.action === "suggestion") return NextResponse.json({ ok: true, doc: answerSuggestion(s("id") ?? "", b.start === true) });
     if (b.action === "state") {

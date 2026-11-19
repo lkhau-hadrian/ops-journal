@@ -170,12 +170,26 @@ export function FlowMap() {
       if (s.kind === "project" && s.project?.epic) return [{ id: s.id, box, tag: { dept: s.dept, project: s.project.epic } }];
       return [];
     });
-    // Every card's tie and name, hidden ones too: a note keeps its tie and its label while its branch is off the map.
-    const all = flow?.seats ?? [];
-    const tagOfSeat = new Map(all.flatMap((s): [string, Tag][] => (!s.dept || s.dept === "mc" ? [] : s.kind === "director" ? [[s.id, { dept: s.dept, project: null }]] : s.kind === "project" && s.project?.epic ? [[s.id, { dept: s.dept, project: s.project.epic }]] : [])));
+    // Every card's doc and name, hidden ones too: a note keeps its tie and its label while its
+    // branch is off the map. Any card is a target: a director → its department's doc; a project
+    // (or No project) → its project's doc; a task lead, builder, reviewer, session or issue leaf →
+    // its ticket's project doc, else its department's.
+    const all = flow?.seats ?? [], seatOf = new Map(all.map((s) => [s.id, s]));
+    const epicUp = (s: Seat) => { for (let x: Seat | undefined = s, i = 0; x && i < 8; x = x.parent ? seatOf.get(x.parent) : undefined, i++) if (x.kind === "project") return x.project?.epic ?? null; return null; };
+    const tagOf = (id: string): Tag | null => { const s = seatOf.get(id); if (!s?.dept || s.kind === "you" || s.kind === "vp") return null; return { dept: s.dept, project: s.kind === "director" ? null : epicUp(s), seat: id }; };
     const projName = new Map(all.flatMap((s) => (s.kind === "project" && s.project?.epic ? [[s.project.epic, s.title.split(":")[0].trim()] as const] : [])));
     const nameOf = (t: Tag) => [deptName(t.dept) || t.dept, t.project ? projName.get(t.project) ?? t.project : ""].filter(Boolean).join(" · ");
-    return { cards, nameOf, selCard: cards.find((c) => c.id === sel) ?? null, tagOf: (id: string) => tagOfSeat.get(id) ?? null };
+    const sendName = (t: Tag) => {
+      const s = t.seat ? seatOf.get(t.seat) : undefined;
+      if (!s) return t.project ? projName.get(t.project) ?? t.project : `the ${deptName(t.dept) || t.dept} director`;
+      if (s.kind === "director") return s.dept === "mc" ? "Mission Control" : `the ${s.title}`;
+      if (s.kind === "project") return s.project?.epic ? s.title.split(":")[0].trim() : `${deptName(s.dept) || s.dept} (no project)`;
+      if (s.kind === "manager") return `${s.title} task lead`;
+      if (s.kind === "issue") return `issue ${s.title}`;
+      const lead = s.parent ? seatOf.get(s.parent) : undefined;
+      return lead?.kind === "manager" ? `${lead.title} ${s.title.toLowerCase()}` : s.title;
+    };
+    return { cards, nameOf, sendName, selCard: cards.find((c) => c.id === sel) ?? null, tagOf };
   }, [seats, seatBox, sel, flow]);
   const addNote = useCallback((card: TieCard) => { setDrawOn(true); setTool("select"); sketch.addBeside(card); }, [sketch]);
   const seatAt = useCallback((q: { x: number; y: number }) => {

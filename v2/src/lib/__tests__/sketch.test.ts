@@ -103,10 +103,10 @@ const arrow = (id: string, from: string, to: string, z = 5): Shape => ({ id, kin
 
 test("an arrow from a sticky to a card ties it, either way round; moving the end changes it; deleting it unties", () => {
   let b = tiedByArrows([note("n"), arrow("a", "n", "dir:legal")], tagOf);
-  assert.deepEqual((b[0] as { tag?: unknown }).tag, { dept: "legal", project: null });
-  assert.deepEqual((tiedByArrows([note("n"), arrow("a", "dir:legal", "n")], tagOf)[0] as { tag?: unknown }).tag, { dept: "legal", project: null });
+  assert.deepEqual((b[0] as { tag?: unknown }).tag, { dept: "legal", project: null, seat: "dir:legal" });
+  assert.deepEqual((tiedByArrows([note("n"), arrow("a", "dir:legal", "n")], tagOf)[0] as { tag?: unknown }).tag, { dept: "legal", project: null, seat: "dir:legal" });
   const moved2 = tiedByArrows([b[0], arrow("a", "n", "proj:ENTAPPS-313")], tagOf, b);
-  assert.deepEqual((moved2[0] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313" });
+  assert.deepEqual((moved2[0] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313", seat: "proj:ENTAPPS-313" });
   const gone = tiedByArrows([moved2[0]], tagOf, moved2);
   assert.equal((gone[0] as { tag?: unknown }).tag, undefined);
   // A note with a tie and no connector at all (an older board) keeps it.
@@ -116,5 +116,5 @@ test("an arrow from a sticky to a card ties it, either way round; moving the end
 
 test("a note connected to a tied note belongs to the same card", () => {
   const b = tiedByArrows([note("n1"), note("n2"), arrow("a", "n1", "proj:ENTAPPS-313"), arrow("b", "n2", "n1")], tagOf);
-  assert.deepEqual((b[1] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313" });
+  assert.deepEqual((b[1] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313", seat: "proj:ENTAPPS-313" });
 });

@@ -17,8 +17,9 @@
 // map, "Saved" brings one of those boards back, "Hide" takes the layer off the map for a
 // meeting without changing anything.
 //
-// A sticky is tied to a director or a project manager by a connector, an arrow drawn between
-// them (or to a note that is tied), or added from the card with "Add note"; its chip says which.
+// A sticky is tied to a card by a connector: dragged from a dot on its side (or drawn with the
+// arrow tool) onto any card, or to a note that is tied; "Add note" on a card draws one for him.
+// "Send to …" formats it into that card's running doc and the note stays, with "Sent ↗".
 // A hidden card leaves the connector a small labelled home. "Add to its doc" files
 // its text in that card's running doc under Meetings and notes, as he wrote it.
 import * as React from "react";
@@ -94,13 +95,14 @@ type Drag =
   | { kind: "create"; tool: "sticky" | "rect" | "ellipse" | "diamond" | "text"; start: Pt; id: string }
   | { kind: "pen"; id: string }
   | { kind: "arrow"; id: string }
+  | { kind: "dot"; id: string }
   | { kind: "move"; start: Pt; from: Shape[]; ids: string[]; dup: boolean }
   | { kind: "resize"; id: string; start: Pt; box: Box; corner: "nw" | "ne" | "sw" | "se" }
   | { kind: "end"; id: string; which: "from" | "to"; before: Shape[] }
   | { kind: "marquee"; start: Pt; at: Pt };
 
 /** The cards a note can be tied to, what each tie is called on its chip, and the card picked on the map. */
-export type Ties = { cards: TieCard[]; nameOf: (t: Tag) => string; selCard: TieCard | null; /** Any director or project manager card's tie by seat id, shown or hidden. */ tagOf: (id: string) => Tag | null };
+export type Ties = { cards: TieCard[]; nameOf: (t: Tag) => string; /** What "Send to …" names: the card the connector lands on. */ sendName: (t: Tag) => string; selCard: TieCard | null; /** Any card's tie by seat id (its doc's department and project), shown or hidden. */ tagOf: (id: string) => Tag | null };
 
 export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part, ties, controls = true }: {
   view: View; wrap: React.RefObject<HTMLDivElement | null>; tool: Tool; setTool: (t: Tool) => void;
@@ -170,37 +172,43 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   }, [part, sketch, setTool]);
   // A sticky's connectors to a director or project manager card: the line is the tie.
   const cardLinks = useCallback((list: Shape[], note: string) => list.filter((a): a is Arrow => a.kind === "arrow" && "to" in a.from && "to" in a.to && ((a.from.to === note && !!ties?.tagOf(a.to.to)) || (a.to.to === note && !!ties?.tagOf(a.from.to)))), [ties]);
-  const [tiePick, setTiePick] = useState<string | null>(null);
-  // The chip's picker moves the note's connector to the card picked (or draws one); Untie removes it.
-  const retie = (id: string, card: TieCard | null) => {
-    setShapes((cur) => {
-      const links = cardLinks(cur, id), drop = new Set(links.map((a) => a.id));
-      const tag = card?.tag;
-      let next = cur.map((s) => (s.id === id && s.kind === "sticky" ? (tag ? { ...s, tag, doc: s.tag && tagKey(s.tag) === tagKey(tag) ? s.doc : undefined } : { ...s, tag: undefined, doc: undefined }) : s));
-      if (!card) return next.filter((s) => !drop.has(s.id));
-      if (links.length) return next.map((s) => (s.id === links[0].id && s.kind === "arrow" ? { ...s, ...(("to" in s.from && s.from.to === id) ? { to: { to: card.id } } : { from: { to: card.id } }) } : s)).filter((s) => s.id === links[0].id || !drop.has(s.id));
-      next = [...next, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: Math.max(0, ...next.map((s) => s.z)) + 1 }];
-      return next;
-    });
-    setTiePick(null);
-  };
-  // "Add to its doc": the notes asked for, tied and not yet in a doc, one section per card.
+  // "Send to …": the notes asked for, connected and not yet sent, one section per card. A sent
+  // note edited since sends again as an update: a new version of the same entry.
   const [sending, setSending] = useState<Set<string>>(new Set());
-  const addToDoc = async (ids: string[]) => {
-    const want = new Set(ids), groups = new Map<string, Boxed[]>();
-    for (const s of [...shapes].sort((a, b) => (isBoxed(a) && isBoxed(b) ? a.box.y - b.box.y || a.box.x - b.box.x : 0))) if (want.has(s.id) && s.kind === "sticky" && s.tag && !s.doc && s.text.trim()) groups.set(tagKey(s.tag), [...(groups.get(tagKey(s.tag)) ?? []), s]);
-    for (const g of groups.values()) {
-      const t = g[0].tag!, gi = new Set(g.map((n) => n.id));
+  const post = async (body: Record<string, unknown>) => {
+    const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "note", ...body }) });
+    const b = (await r.json().catch(() => ({}))) as { dept?: string; doc?: string; section?: string; at?: string; error?: string };
+    if (!r.ok || !b.dept || !b.doc || !b.section) throw new Error(b.error ?? "the doc didn't answer");
+    return b as { dept: string; doc: string; section: string; at?: string };
+  };
+  const send = async (ids: string[]) => {
+    const want = new Set(ids), fresh = new Map<string, Boxed[]>(), updates: Boxed[] = [];
+    for (const s of [...shapes].sort((a, b) => (isBoxed(a) && isBoxed(b) ? a.box.y - b.box.y || a.box.x - b.box.x : 0))) {
+      if (!want.has(s.id) || s.kind !== "sticky" || !s.tag || !s.text.trim()) continue;
+      if (s.doc) { if (s.doc.text !== s.text) updates.push(s); continue; }
+      fresh.set(tagKey(s.tag), [...(fresh.get(tagKey(s.tag)) ?? []), s]);
+    }
+    const jobs: [Boxed[], () => Promise<{ dept: string; doc: string; section: string; at?: string }>][] = [
+      ...[...fresh.values()].map((g): [Boxed[], () => ReturnType<typeof post>] => [g, () => post({ dept: g[0].tag!.dept, project: g[0].tag!.project, texts: g.map((n) => n.text), from: g.length > 1 ? "Sticky notes on the flow map" : "A sticky note on the flow map" })]),
+      ...updates.map((n): [Boxed[], () => ReturnType<typeof post>] => [[n], () => post({ dept: n.doc!.dept, doc: n.doc!.doc, section: n.doc!.section, texts: [n.text], from: "A sticky note on the flow map, updated" })]),
+    ];
+    for (const [g, run] of jobs) {
+      const gi = new Set(g.map((n) => n.id)), text = new Map(g.map((n) => [n.id, n.text]));
       setSending((x) => new Set([...x, ...gi]));
       try {
-        const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "note", dept: t.dept, project: t.project, texts: g.map((n) => n.text), from: g.length > 1 ? "Sticky notes on the flow map" : "A sticky note on the flow map" }) });
-        const b = (await r.json().catch(() => ({}))) as { dept?: string; doc?: string; section?: string; error?: string };
-        if (!r.ok || !b.dept || !b.doc || !b.section) throw new Error(b.error ?? "the doc didn't answer");
-        const link = { dept: b.dept, doc: b.doc, section: b.section };
-        setShapes((cur) => cur.map((s) => (gi.has(s.id) && s.kind === "sticky" ? { ...s, doc: link } : s)));
-      } catch (e) { setBoardErr(`Couldn't add it to ${ties?.nameOf(t) ?? "its"} doc: ${(e as Error).message}`); }
+        const b = await run(), at = b.at ?? new Date().toISOString();
+        setShapes((cur) => cur.map((s) => (gi.has(s.id) && s.kind === "sticky" ? { ...s, doc: { dept: b.dept, doc: b.doc, section: b.section, at, text: text.get(s.id) } } : s)));
+      } catch (e) { setBoardErr(`Couldn't send it to ${g[0].tag ? ties?.nameOf(g[0].tag) ?? "its doc" : "its doc"}: ${(e as Error).message}`); }
       setSending((x) => { const n = new Set(x); for (const i of gi) n.delete(i); return n; });
     }
+  };
+  // Dragging from one of a selected note's side dots draws a connector, no tool needed.
+  const startDot = (e: React.PointerEvent, s: Boxed) => {
+    e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    checkpoint(shapes);
+    const id = newId();
+    setShapes((cur) => [...cur, { id, kind: "arrow", from: { to: s.id }, to: { at: toMap(e) }, text: "", color: "grey", z: Math.max(0, ...cur.map((x) => x.z)) + 1 }], false);
+    drag.current = { kind: "dot", id };
   };
 
   // ── keys ───────────────────────────────────────────────────────────────────
@@ -243,7 +251,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       const h = hit(shapes, p, resolve);
       if (!h) {
         // Empty grid with the select tool: a marquee when ⇧ is held, else the map pans as usual.
-        if (!e.shiftKey) { setSel(new Set()); setEditing(null); setTiePick(null); return; }
+        if (!e.shiftKey) { setSel(new Set()); setEditing(null); return; }
         e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
         drag.current = { kind: "marquee", start: p, at: p }; return;
       }
@@ -273,7 +281,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
     const p = toMap(e);
     if (d.kind === "create") setShapes((cur) => cur.map((s) => (s.id === d.id && isBoxed(s) ? { ...s, box: normBox(d.start, p) } : s)), false);
     else if (d.kind === "pen") setShapes((cur) => cur.map((s) => (s.id === d.id && s.kind === "pen" ? { ...s, pts: thin(s.pts, p, 2 / view.k) } : s)), false);
-    else if (d.kind === "arrow" || d.kind === "end") {
+    else if (d.kind === "arrow" || d.kind === "end" || d.kind === "dot") {
       const which = d.kind === "end" ? d.which : "to";
       const pin = pinAt(p, d.id); setHoverPin(pin);
       setShapes((cur) => cur.map((s) => (s.id === d.id && s.kind === "arrow" ? { ...s, [which]: { at: p } } : s)), false);
@@ -315,6 +323,11 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       setTool("select");
     }
     else if (d.kind === "pen") setShapes((cur) => cur.filter((s) => !(s.id === d.id && s.kind === "pen" && s.pts.length < 2)), false);
+    else if (d.kind === "dot") {
+      // Let go on a card or a note: pinned there. On empty map: no line.
+      const pin = pinAt(p, d.id), from = (byId.get(d.id) as Arrow | undefined)?.from;
+      setShapes((cur) => (pin && !(from && "to" in from && from.to === pin) ? cur.map((s) => (s.id === d.id && s.kind === "arrow" ? { ...s, to: { to: pin } } : s)) : cur.filter((s) => s.id !== d.id)), false);
+    }
     else if (d.kind === "arrow" || d.kind === "end") {
       const which = d.kind === "end" ? d.which : "to";
       const pin = pinAt(p, d.id);
@@ -397,7 +410,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
               <div className="sk-home" title={`${h.label} is hidden on the map right now; show its branch and the connector goes back to its card`}><span>{h.label}</span></div>
             </foreignObject>
           ))}
-          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} foot={controls && s.kind === "sticky" && s.tag ? <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onAdd={() => void addToDoc([s.id])} /> : null} />)}
+          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} foot={controls && s.kind === "sticky" && s.tag ? <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send([s.id])} /> : null} />)}
         </g>
       </svg>
     );
@@ -444,27 +457,22 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
         )); })()}
         {sorted.map((s) => {
           if (s.kind !== "sticky" || (!s.tag && !sel.has(s.id)) || editing === s.id) return null;
-          const mates = sel.has(s.id) && s.tag ? shapes.filter((x) => sel.has(x.id) && x.kind === "sticky" && x.tag && tagKey(x.tag) === tagKey(s.tag!) && !x.doc && x.text.trim()).map((x) => x.id) : [s.id];
+          const mates = sel.has(s.id) && s.tag && !s.doc ? shapes.filter((x) => sel.has(x.id) && x.kind === "sticky" && x.tag && tagKey(x.tag) === tagKey(s.tag!) && !x.doc && x.text.trim()).map((x) => x.id) : [s.id];
+          const dot = 14 / view.k;
           return (
-            <div key={s.id} className="sk-footat" style={{ left: s.box.x, top: s.box.y, width: s.box.w, height: s.box.h }}>
-              <NoteFoot s={s} name={s.tag ? ties?.nameOf(s.tag) ?? s.tag.dept : ""} onChip={() => { setSel(new Set([s.id])); setTiePick(tiePick === s.id ? null : s.id); }} sending={sending.has(s.id)} onAdd={() => void addToDoc(mates.includes(s.id) ? mates : [s.id])} n={mates.includes(s.id) ? mates.length : 1} />
-            </div>
+            <React.Fragment key={s.id}>
+              {s.tag && <div className="sk-footat" style={{ left: s.box.x, top: s.box.y, width: s.box.w, height: s.box.h }}>
+                <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send(mates)} n={mates.length} />
+              </div>}
+              {sel.has(s.id) && sel.size === 1 && ([[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]] as const).map(([fx, fy]) => (
+                <span key={`${fx}${fy}`} className="sk-dot" title="Drag to a card to connect this note to it" style={{ left: s.box.x + s.box.w * fx - dot / 2 + (fx === 1 ? dot : fx === 0 ? -dot : 0), top: s.box.y + s.box.h * fy - dot / 2 + (fy === 1 ? dot : fy === 0 ? -dot : 0), width: dot, height: dot }}
+                  onPointerDown={(e) => startDot(e, s)} onPointerMove={move} onPointerUp={up} />
+              ))}
+            </React.Fragment>
           );
         })}
         {edit && (isBoxed(edit) || edit.kind === "arrow") && <Editor s={edit} resolve={resolve} onText={(v) => setText(edit.id, v)} onDone={() => { setEditing(null); checkpoint(shapes); if (edit.kind === "text" && !edit.text.trim()) setShapes((cur) => cur.filter((x) => x.id !== edit.id)); }} />}
       </div>
-      {tiePick && ties && (() => {
-        const n = byId.get(tiePick); if (!n || n.kind !== "sticky") return null;
-        const dirs = ties.cards.filter((c) => !c.tag.project), cur = n.tag ? tagKey(n.tag) : "";
-        const row = (c: TieCard) => <li key={c.id}><button type="button" className={`${c.tag.project ? "pm" : ""}${tagKey(c.tag) === cur ? " on" : ""}`} onClick={() => retie(n.id, c)}>{c.tag.project ? ties.nameOf(c.tag).split(" · ").slice(1).join(" · ") : ties.nameOf(c.tag)}</button></li>;
-        return (
-          <div className="sk-tie" style={{ left: view.x + n.box.x * view.k, top: view.y + (n.box.y + n.box.h) * view.k + 4 }} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} role="dialog" aria-label="Tie this note to a card">
-            <div className="sk-tie-h"><b>Tie it to</b><button type="button" onClick={() => setTiePick(null)} aria-label="Close">×</button></div>
-            <ul>{dirs.flatMap((d) => [row(d), ...ties.cards.filter((c) => c.tag.project && c.tag.dept === d.tag.dept).map(row)])}</ul>
-            {n.tag && <button type="button" className="sk-untie" onClick={() => retie(n.id, null)}>Untie it</button>}
-          </div>
-        );
-      })()}
       <Toolbar tool={tool} setTool={pick} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size} note={ties?.selCard ? { name: ties.nameOf(ties.selCard.tag), add: () => sketch.addBeside(ties.selCard!) } : null}
         onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} board={board} />
     </>
@@ -517,14 +525,17 @@ function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Res
 }
 
 // ── a tied note's chip (along its top), and "Add to its doc" or the way to what it became (along its foot) ──
-function NoteFoot({ s, name, onChip, onAdd, sending, n = 1 }: { s: Boxed; name: string; onChip?: () => void; onAdd?: () => void; sending?: boolean; n?: number }) {
+function NoteFoot({ s, name, to, onSend, sending, n = 1 }: { s: Boxed; name: string; to: string; onSend?: () => void; sending?: boolean; n?: number }) {
   const stop = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onDoubleClick: (e: React.MouseEvent) => e.stopPropagation() };
-  const chip = s.tag ? <span className="sk-chip-t">{name}</span> : <span className="sk-chip-t">Tie to a card…</span>;
+  const edited = !!s.doc && s.doc.text !== undefined && s.doc.text !== s.text;
+  const when = s.doc?.at ? new Date(s.doc.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase().replace(/\s/g, " ") : "";
   return (
     <div className="sk-foot">
-      <div className="sk-foot-row" {...stop}>{onChip ? <button type="button" className={`sk-chip${s.tag ? "" : " none"}`} onClick={onChip} title={s.tag ? `Tied to ${name}. Click to change or untie it` : "Tie this note to a director or project manager"}>{chip}</button> : <span className="sk-chip" title={`Tied to ${name}`}>{chip}</span>}</div>
-      <div className="sk-foot-row end" {...stop}>{s.doc ? <a className="sk-doclink" href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title="Open the section this note became">In the doc ↗</a>
-        : s.tag && onAdd && s.text.trim() ? <button type="button" className="sk-adddoc" onClick={onAdd} disabled={sending} title={`Add ${n > 1 ? `these ${n} notes` : "this note"} to ${name}'s running doc, under Meetings and notes`}>{sending ? "Adding…" : n > 1 ? `Add ${n} to its doc` : "Add to its doc"}</button> : null}</div>
+      <div className="sk-foot-row"><span className="sk-chip" title={`Connected to ${name}: sends to its running doc`}><span className="sk-chip-t">{name}</span></span></div>
+      <div className="sk-foot-row end" {...stop}>
+        {s.doc && <a className="sk-doclink" href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title="Open the entry this note became">{when ? `Sent ${when}` : "Sent"} ↗</a>}
+        {onSend && s.text.trim() && (!s.doc || edited) && <button type="button" className="sk-adddoc" onClick={onSend} disabled={sending} title={s.doc ? "Update the entry it became with what the note says now" : `Format ${n > 1 ? `these ${n} notes` : "this note"} into ${name}'s running doc, under Meetings and notes`}>{sending ? "Sending…" : s.doc ? "Send update" : n > 1 ? `Send ${n} to ${to}` : `Send to ${to}`}</button>}
+      </div>
     </div>
   );
 }

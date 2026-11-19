@@ -1332,6 +1332,8 @@ button.sk-chip { cursor: pointer; } button.sk-chip:hover { background: #fff; }
 .sk-tie li button.on { background: color-mix(in srgb, var(--now) 14%, var(--sheet)); color: var(--now); }
 .sk-untie { display: block; width: calc(100% - 8px); margin: 0 4px 6px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: none; color: var(--late); font: 600 12px var(--f-body); cursor: pointer; }
 .sk-note-b { color: var(--now); }
+.sk-dot { position: absolute; pointer-events: auto; box-sizing: border-box; border-radius: 50%; background: var(--sheet); border: 2px solid var(--now); cursor: crosshair; box-shadow: 0 1px 4px rgb(16 23 37 / .25); }
+.sk-dot:hover { background: var(--now); }
 .sk-home { box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1.5px dashed var(--ink-3); border-radius: 15px; background: var(--sheet); color: var(--ink-2); font: 600 12px/1 var(--f-body); white-space: nowrap; overflow: hidden; }
 .sk-home::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
 .sk-home span { overflow: hidden; text-overflow: ellipsis; }

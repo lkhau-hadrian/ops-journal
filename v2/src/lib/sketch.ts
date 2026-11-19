@@ -14,9 +14,9 @@ export type Color = (typeof COLORS)[number];
 /** Where an arrow's end is: a free point, or pinned to a seat or a note (it follows them). */
 export type End = { at: Pt } | { to: string };
 /** A note tied to a director (its department) or a project manager (its epic): where "Add to its doc" sends it. */
-export type Tag = { dept: string; project: string | null; topic?: string };
-/** The running-doc section a note became once added. */
-export type DocLink = { dept: string; doc: string; section: string };
+export type Tag = { dept: string; project: string | null; topic?: string; /** the card its connector lands on (a chain: the card at its end) */ seat?: string };
+/** The running-doc section a note became once sent: when, and the text it had then (an edit since is "Send update"). */
+export type DocLink = { dept: string; doc: string; section: string; at?: string; text?: string };
 export type Shape =
   | { id: string; kind: "sticky" | "rect" | "ellipse" | "diamond" | "text"; box: Box; text: string; color: Color; z: number; tag?: Tag; doc?: DocLink }
   | { id: string; kind: "pen"; pts: Pt[]; color: Color; z: number }
@@ -58,7 +58,7 @@ export function tiedByArrows(shapes: Shape[], tagOf: (id: string) => Tag | null,
       for (const [x, y] of [[p, q], [q, p]]) if (sticky.has(x)) near.set(x, [...(near.get(x) ?? []), y]);
     }
     const tie = new Map<string, Tag>();
-    for (const [id, ns] of near) { const c = ns.map(tagOf).find(Boolean); if (c) tie.set(id, c); }
+    for (const [id, ns] of near) { const seat = ns.find((x) => tagOf(x)); if (seat) tie.set(id, { ...tagOf(seat)!, seat }); }
     for (let pass = 0; pass < 6; pass++) {
       let grew = false;
       for (const [id, ns] of near) if (!tie.has(id)) { const n = ns.find((x) => tie.has(x)); if (n) { tie.set(id, tie.get(n)!); grew = true; } }
@@ -71,7 +71,7 @@ export function tiedByArrows(shapes: Shape[], tagOf: (id: string) => Tag | null,
   const out = shapes.map((s) => {
     if (s.kind !== "sticky") return s;
     const t = now.get(s.id);
-    if (t) { if (s.tag && tagKey(s.tag) === tagKey(t)) return s; changed = true; return { ...s, tag: t, doc: undefined }; }
+    if (t) { if (s.tag && tagKey(s.tag) === tagKey(t)) { if (s.tag.seat === t.seat) return s; changed = true; return { ...s, tag: t }; } changed = true; return { ...s, tag: t, doc: undefined }; }
     if (was.has(s.id) && s.tag) { changed = true; const { tag: _t, ...rest } = s; return rest as Shape; }
     return s;
   });
@@ -210,8 +210,9 @@ export function clean(raw: unknown): Shape[] {
   const end = (e: unknown): e is End => !!e && (pt((e as { at: Pt }).at) || (typeof (e as { to: string }).to === "string" && (e as { to: string }).to.length < 200));
   const color = (c: unknown): Color => (COLORS.includes(c as Color) ? (c as Color) : "yellow");
   const slug = (v: unknown, n = 80): v is string => typeof v === "string" && v.length > 0 && v.length <= n && /^[A-Za-z0-9-]+$/.test(v);
-  const tag = (t: unknown): Tag | undefined => { const o = t as Tag; return o && slug(o.dept, 40) && (o.project == null || slug(o.project, 40)) ? { dept: o.dept, project: o.project ?? null, ...(typeof o.topic === "string" && o.topic ? { topic: o.topic.slice(0, 120) } : {}) } : undefined; };
-  const doc = (d: unknown): DocLink | undefined => { const o = d as DocLink; return o && slug(o.dept, 40) && slug(o.doc) && slug(o.section, 120) ? { dept: o.dept, doc: o.doc, section: o.section } : undefined; };
+  const seatId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 120 && /^[A-Za-z0-9:_-]+$/.test(v);
+  const tag = (t: unknown): Tag | undefined => { const o = t as Tag; return o && slug(o.dept, 40) && (o.project == null || slug(o.project, 40)) ? { dept: o.dept, project: o.project ?? null, ...(typeof o.topic === "string" && o.topic ? { topic: o.topic.slice(0, 120) } : {}), ...(seatId(o.seat) ? { seat: o.seat } : {}) } : undefined; };
+  const doc = (d: unknown): DocLink | undefined => { const o = d as DocLink; return o && slug(o.dept, 40) && slug(o.doc) && slug(o.section, 120) ? { dept: o.dept, doc: o.doc, section: o.section, ...(typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? { at: o.at } : {}), ...(typeof o.text === "string" ? { text: o.text.slice(0, 4000) } : {}) } : undefined; };
   return raw.flatMap((s): Shape[] => {
     if (!s || typeof s !== "object") return [];
     const o = s as Record<string, unknown>;
