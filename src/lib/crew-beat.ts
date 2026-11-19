@@ -11,7 +11,7 @@ import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
 import { paneScreen, promptLine, promptOn, typeIntoWezPane, wezPanes } from "./surface.ts";
-import { keyOf, seatOf, tellSeat, type Msg } from "./inbox.ts";
+import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -272,38 +272,72 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
   });
 }
 
-/** Every crew on this machine, one beat each. */
-export function beatAllCrews(): Beat[] {
+/** A git or gh failure that means GitHub wouldn't let us in, not that the work is wrong. */
+export const AUTH_FAILED = /could not read (Username|Password)|Authentication failed|terminal prompts disabled|Permission denied \(publickey\)|Device not configured/i;
+
+/** What went wrong, in two parts: the command that failed (if it was one) and its last word. */
+export function failureOf(e: unknown): { command: string | null; reason: string } {
+  const text = e instanceof Error ? e.message : String(e);
+  const lines = text.split("\n").map((s) => s.trim()).filter(Boolean);
+  const command = /^Command failed: (.+)$/.exec(lines[0] ?? "")?.[1] ?? null;
+  const rest = command ? lines.slice(1) : lines;
+  return { command, reason: rest.filter((s) => /^(fatal|error):/i.test(s)).at(-1) ?? rest.at(-1) ?? text };
+}
+
+/**
+ * One crew's failed beat (gh#120): logged once, and when GitHub refused us, the task lead hears
+ * "can't reach GitHub from <worktree>" once a day (the inbox keeps one message per key).
+ */
+export function reportFailure(c: Crew | null, file: string, e: unknown, io = { error: console.error, post, at: now() }) {
+  const key = c?.key ?? file;
+  const { command, reason } = failureOf(e);
+  io.error(`[crew ${key}] beat failed${command ? `: ${command}` : ""}: ${reason}`);
+  if (!AUTH_FAILED.test(e instanceof Error ? e.message : String(e))) return;
+  const worktree = c?.loop?.worktree ?? /-C (\S+)/.exec(command ?? "")?.[1] ?? "its worktree";
+  const lead = seatOf({ role: "manager", key });
+  if (lead) io.post(lead, { kind: "github-unreachable", key: `github-unreachable:${key}:${io.at.slice(0, 10)}`, text: `From Mission Control's heartbeat, not Lannon: can't reach GitHub from ${worktree}: ${reason}. ${key}'s beat is skipped until it can (its PRs aren't checked, its branch isn't reset). Fixing the remote's credentials is Lannon's call: tell him once, with the command that failed: ${command ?? "(none)"}.` }, io.at);
+}
+
+/** Every crew on this machine, one beat each. One crew's failure is its own: the others still beat (gh#120). */
+export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat | null; report?: typeof reportFailure; open?: Set<string> } = {}): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
   if (!fs.existsSync(dir)) return [];
-  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = io.open ?? new Set((wezPanes() ?? []).map((p) => p.surface));
   const out: Beat[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
-    const c = readCrew(f.slice(0, -5));
-    // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
-    if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
-      // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
-      // The save then takes the lock only to read the file again and apply what the beat changed,
-      // so an agent's `ops agent done` saved meanwhile stands (and wins where both changed a value).
-      const r = beatLoopFor(c as Crew & { loop: Loop }, open);
-      saveCrew(c, { fileWins: true });
-      out.push({ key: c.key, lines: r.lines, told: r.told, closed: [], loop: { merged: r.merged, started: r.started } });
-      continue;
-    }
-    const lingering = c.workers.some((w) => isDone(w) && w.surface && open.has(w.surface));
-    if (!lingering && !c.workers.some((w) => ACTIVE.includes(w.state)) && !c.log.some((e) => e.ts > (c.told ?? "")) && !c.pendingAsk?.length && !c.following?.length) continue;
-    const r = beatCrew(c, {
-      alive: (w) => !!w.surface && open.has(w.surface),
-      progress: (w, since) => progressLine(w, since),
-      manager: managerWindow,
-      tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: `${c.key} task lead`, via: "the heartbeat" }),
-      close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
-      reply: latestReply,
-      sessionName,
-      isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },
-    });
-    saveCrew(c, { fileWins: true });
-    out.push(r);
+    let c: Crew | null = null;
+    try {
+      c = readCrew(f.slice(0, -5));
+      const r = (io.beat ?? beatOne)(c, open);
+      if (r) out.push(r);
+    } catch (e) { (io.report ?? reportFailure)(c, f.slice(0, -5), e); }
   }
   return out;
+}
+
+/** One crew's beat with the real world wired in, saved; null when there was nothing to do. */
+function beatOne(c: Crew, open: Set<string>): Beat | null {
+  // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
+  if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
+    // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
+    // The save then takes the lock only to read the file again and apply what the beat changed,
+    // so an agent's `ops agent done` saved meanwhile stands (and wins where both changed a value).
+    const r = beatLoopFor(c as Crew & { loop: Loop }, open);
+    saveCrew(c, { fileWins: true });
+    return { key: c.key, lines: r.lines, told: r.told, closed: [], loop: { merged: r.merged, started: r.started } };
+  }
+  const lingering = c.workers.some((w) => isDone(w) && w.surface && open.has(w.surface));
+  if (!lingering && !c.workers.some((w) => ACTIVE.includes(w.state)) && !c.log.some((e) => e.ts > (c.told ?? "")) && !c.pendingAsk?.length && !c.following?.length) return null;
+  const r = beatCrew(c, {
+    alive: (w) => !!w.surface && open.has(w.surface),
+    progress: (w, since) => progressLine(w, since),
+    manager: managerWindow,
+    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: `${c.key} task lead`, via: "the heartbeat" }),
+    close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
+    reply: latestReply,
+    sessionName,
+    isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },
+  });
+  saveCrew(c, { fileWins: true });
+  return r;
 }
