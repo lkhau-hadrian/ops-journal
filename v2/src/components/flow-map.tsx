@@ -27,6 +27,7 @@ import { BranchFilter, useHiddenBranches } from "./branch-filter";
 import { SketchLayer, useSketch, type Tool } from "./sketch-layer";
 import { GanttTab, timing } from "./gantt-tab";
 import { Drawer } from "./drawer";
+import { DocPanel, type DocDraft } from "./doc-panel";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -89,6 +90,12 @@ export function FlowMap() {
   useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* storage blocked */ } }, [folded]);
   const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
+  // The running doc beside the chat (#108): open or not, kept per browser; what's waiting to go in.
+  const [docOpen, setDocOpen] = useState(() => { try { return localStorage.getItem("mc-v3-doc-open") === "1"; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem("mc-v3-doc-open", docOpen ? "1" : "0"); } catch { /* storage blocked */ } }, [docOpen]);
+  const [docDraft, setDocDraft] = useState<DocDraft | null>(null);
+  const toDoc = useCallback((text: string, images: string[], from: string) => setDocDraft({ text, images, from }), []);
+  const draftDone = useCallback(() => setDocDraft(null), []);
   const [ganttDept, setGanttDept] = useState<string>("legal");
   const [ask, setAsk] = useState(false);
   useEffect(() => {
@@ -172,6 +179,7 @@ export function FlowMap() {
     const k = clamp(Math.min(el.clientWidth / (maxX - minX), H / (maxY - minY)), 0.2, 1.2);
     setView({ k, x: (el.clientWidth - (maxX - minX) * k) / 2 - minX * k, y: TOP + (H - (maxY - minY) * k) / 2 - minY * k });
   }, [seats, pos, sizeOf]);
+  const closeDoc = useCallback(() => { setDocOpen(false); setDocDraft(null); window.setTimeout(fit, 0); }, [fit]);
   const fitted = useRef(false);
   useEffect(() => { if (!fitted.current && seats.length) { fitted.current = true; fit(); } }, [fit, seats.length]);
   const zoomAt = (f: number, sx: number, sy: number) => setView((v) => { const k = clamp(v.k * f, 0.15, 2.5); return { k, x: sx - ((sx - v.x) * k) / v.k, y: sy - ((sy - v.y) * k) / v.k }; });
@@ -316,6 +324,8 @@ export function FlowMap() {
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
   const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
   const picked = sel ? byId.get(sel) ?? null : null;
+  // The project a seat sits under (itself, or up through its task lead), for its project's doc.
+  const epicOf = (s: Seat): string | null => { for (let x: Seat | undefined = s, i = 0; x && i < 6; x = x.parent ? byId.get(x.parent) : undefined, i++) if (x.kind === "project") return x.project?.epic ?? null; return null; };
   const edges = seats.filter((s) => s.parent && byId.has(s.parent));
   // Builder → Reviewer: one light stub per task lead, between its two leaves.
   const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
@@ -433,14 +443,17 @@ export function FlowMap() {
       </div>
 
       <Drawer id="flow" name="fm" room={360} onResize={fit} tab={side} onTab={(t) => setSide(t as typeof side)}
+        toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
+        doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={chat && <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} />}
+        chat={chat && <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} />}
         side={<>
           <nav className="fm-tabs" aria-label="Side panel">
             <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
             <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
             <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
             <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); pick(null); }}>Windows</button>
+            <button type="button" className={docOpen ? "on" : ""} onClick={() => { setDocOpen((v) => !v); setTimeout(fit, 0); }} aria-pressed={docOpen} title="The running doc, beside the map">Doc</button>
           </nav>
           {showWindows ? (
             <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />

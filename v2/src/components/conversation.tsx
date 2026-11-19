@@ -68,7 +68,7 @@ function linkKeys(text: string, keys: Map<string, string>): string {
 // One message. Memoised: it redraws only when its turn, or what it shows of it, changes.
 // brief: it's the chat's very first message and the app wrote it. options: it's the task
 // lead's latest reply while live, so its numbered choices are buttons.
-const Row = memo(function Row({ t, ticketId, manager, brief, options, busy, pick, opened, toggle, keys, keyClick }: { t: Turn; ticketId: string; manager: boolean; brief: boolean; options: boolean; busy: boolean; pick: (n: string) => void; opened: boolean; toggle: (id: string) => void; keys?: Map<string, string>; keyClick: (e: React.MouseEvent) => void }) {
+const Row = memo(function Row({ t, ticketId, manager, brief, options, busy, pick, opened, toggle, keys, keyClick, toDoc }: { t: Turn; ticketId: string; manager: boolean; brief: boolean; options: boolean; busy: boolean; pick: (n: string) => void; opened: boolean; toggle: (id: string) => void; keys?: Map<string, string>; keyClick: (e: React.MouseEvent) => void; toDoc?: (t: Turn) => void }) {
   // The brief the app sent to start the session isn't something you typed: show it as one line.
   if (brief && t.role === "user" && /^You're the (manager|task lead) for Jira ticket/.test(t.text)) {
     return (
@@ -99,6 +99,7 @@ const Row = memo(function Row({ t, ticketId, manager, brief, options, busy, pick
       {/* The task lead's numbered choices, as buttons, on its latest reply while it's live. */}
       {options && <Options text={t.text} busy={busy} pick={pick} />}
       {long && <button type="button" className="cvs-more" onClick={() => toggle(t.id)}>{opened ? "Show less" : t.summary ? "Read the full reply" : "Show all"}</button>}
+      {toDoc && t.role === "assistant" && <button type="button" className="cvs-todoc" onClick={() => toDoc(t)} title="Add this reply to the doc that's open">+ Add to doc</button>}
     </div>
   );
 });
@@ -106,7 +107,7 @@ const Row = memo(function Row({ t, ticketId, manager, brief, options, busy, pick
 // The text box, its screenshots and Send. Its own component, so typing redraws only this.
 // The chat hands dropped screenshots in through add(); onSend resolves true once it's sent.
 type ComposerApi = { add: (files: Iterable<File>) => number };
-const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; msg: string | undefined; onSend: (text: string, files: File[]) => Promise<boolean> }>(function Composer({ placeholder, busy, msg, onSend }, ref) {
+const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; msg: string | undefined; onSend: (text: string, files: File[]) => Promise<boolean>; onDoc?: (text: string, files: File[]) => Promise<boolean>; sendLabel?: string }>(function Composer({ placeholder, busy, msg, onSend, onDoc, sendLabel = "Send" }, ref) {
   const [draft, setDraft] = useState("");
   // Screenshots to go with the next message: dropped on the chat, pasted into the box, or picked.
   const [shots, setShots] = useState<{ file: File; url: string }[]>([]);
@@ -137,7 +138,9 @@ const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; m
         onPaste={(e) => { const files = [...e.clipboardData.items].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter((f): f is File => !!f); if (files.length && addShots(files)) e.preventDefault(); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       <div className="cvs-send-r">
-        <button type="button" className="cvs-continue" disabled={busy || (!draft.trim() && !shots.length)} onClick={() => void send()}>Send</button>
+        <button type="button" className="cvs-continue" disabled={busy || (!draft.trim() && !shots.length)} onClick={() => void send()}>{sendLabel}</button>
+        {onDoc && <button type="button" className="cvs-todoc-b" disabled={!draft.trim() && !shots.length} title="Add what you wrote to the doc that's open: you see it first"
+          onClick={async () => { if (await onDoc(draft, shots.map((x) => x.file))) { setDraft(""); shots.forEach((x) => URL.revokeObjectURL(x.url)); setShots([]); } }}>Add to doc</button>}
         <button type="button" className="cvs-attach" onClick={() => picker.current?.click()} title="Add screenshots (or drop them on the chat, or paste)" aria-label="Add screenshots">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm1 12h14l-4.5-6-3.5 4.5-2.5-3L5 17Zm4-7.5A1.5 1.5 0 1 0 9 6.5a1.5 1.5 0 0 0 0 3Z" fill="currentColor" /></svg>
         </button>
@@ -151,7 +154,8 @@ const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; m
 // keys/onKey: the ticket's sub-tasks, so a key in a reply (ENTAPPS-144) becomes a link that
 // lights up its bar on the map, with its name on hover.
 // onReport: open a delivery report over the map when a reply links one.
-export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null }) {
+// toDoc: a running doc is open beside the chat (#108): "Add to doc" on the box and on each reply.
+export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void }) {
   const [s, setS] = useState<Session | null>(null);
   // One page or more of the conversation, oldest first; more = there's older still to load.
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -261,6 +265,14 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
   };
   const talk = !!(s?.live && s.window);
   const manager = s?.role === "manager";
+  // Screenshots dropped for the doc go in as data URLs: the section carries them, the chat's files stay the chat's.
+  const docBox = useCallback(async (text: string, files: File[]) => {
+    if (!toDoc) return false;
+    const images = await Promise.all(files.map((f) => new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(f); })));
+    toDoc(text, images, "Lannon, in the chat");
+    return true;
+  }, [toDoc]);
+  const docReply = useCallback((t: Turn) => toDoc?.(t.text, [], `${label}'s reply`), [toDoc, label]);
 
   return (
     <aside className={`cvs${dropping ? " dropping" : ""}`} style={color ? ({ "--cvs": color } as React.CSSProperties) : undefined} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}
@@ -295,12 +307,14 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
         {more && <button type="button" className="cvs-earlier" disabled={older} onClick={loadOlder}>{older ? "Loading earlier messages…" : "Show earlier messages"}</button>}
         {turns.map((t, i) => {
           const options = t.role === "assistant" && manager && talk && i === turns.length - 1;
-          return <Row key={t.id} t={t} ticketId={ticketId} manager={manager} brief={i === 0 && !more} options={options} busy={options && !!sent?.busy} pick={pickOption} opened={open.has(t.id)} toggle={toggle} keys={keys} keyClick={keyClick} />;
+          return <Row key={t.id} t={t} ticketId={ticketId} manager={manager} brief={i === 0 && !more} options={options} busy={options && !!sent?.busy} pick={pickOption} opened={open.has(t.id)} toggle={toggle} keys={keys} keyClick={keyClick} toDoc={toDoc ? docReply : undefined} />;
         })}
         <div ref={end} />
       </div>
       <footer className="cvs-f">
-        {talk && <Composer ref={composer} placeholder={`Message ${manager ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line, drop or paste screenshots)`} busy={!!sent?.busy} msg={sent?.msg} onSend={send} />}
+        {talk && <Composer ref={composer} placeholder={`Message ${manager ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line, drop or paste screenshots)`} busy={!!sent?.busy} msg={sent?.msg} onSend={send} onDoc={toDoc ? docBox : undefined} />}
+        {/* Not live, but a doc is open: the box still writes to the doc. */}
+        {!talk && toDoc && <Composer ref={composer} placeholder="Write or paste something for the doc that's open… (you see it before it goes in)" busy={false} msg="Goes into the doc beside the chat, after you check it" onSend={docBox} sendLabel="Add to doc" />}
         {s && !s.noTranscript && s.count > 0 && !talk && (
           <div className="cvs-go">
             <button type="button" className="cvs-continue" disabled={resume?.busy} onClick={reopen}>{resume?.busy ? "Reopening…" : s.live ? "↗ Go to this conversation" : "▶ Continue this conversation"}</button>

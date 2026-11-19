@@ -1,7 +1,7 @@
 /* Mission Control V2. One bar on top, the work below. The tracker brings its own
    stylesheet (scoped under .pm); this file styles V2's shell and the ticket page,
    using the same tokens so the two read as one app. */
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700&display=swap");
 /* Tailwind for layout only (gh#75): its theme and utilities, never its preflight, so nothing
    restyles. They sit in layers, so a hand-written rule below always wins over a utility: an
    element laid out with utilities keeps no layout of its own here. */
@@ -1308,3 +1308,194 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .fm-draw-b em { font: 700 10.5px var(--f-mono); font-style: normal; opacity: .8; }
 /* the map's own bars stay above the workshop */
 .fm-top, .fm-tools, .fm-legend, .ask, .fm-err { z-index: 9; }
+
+/* ---- Docs (#108): running docs, a graphite rail, the doc's column, its sections, its ink ---- */
+.dx { position: relative; display: grid; grid-template-columns: auto auto minmax(0, 1fr); height: calc(100vh - 56px); background: var(--sheet); }
+.dx-rail { grid-column: 1; width: 272px; background: var(--nav); color: var(--nav-ink); overflow-y: auto; padding: 12px 0 24px; border-right: 1px solid #1e2738; font-size: 13px; }
+.dx-rail h4 { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 4px; padding: 0 14px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--nav-mut); }
+.dx-rail h4 button { all: unset; cursor: pointer; } .dx-rail h4 button:hover { color: #fff; }
+.dx-rail h4 .dx-new { font-size: 10.5px; letter-spacing: .04em; border: 1px solid #2c3546; padding: 1px 6px; }
+.dx-rail h5 { margin: 8px 0 2px; padding: 0 14px 0 26px; font-size: 11px; font-weight: 600; color: var(--nav-mut); text-transform: capitalize; }
+.dx-search { padding: 0 12px 4px; }
+.dx-search input { width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid #2c3546; background: #0b1019; color: #fff; font: 13px var(--f-body); outline: none; border-radius: 0; }
+.dx-search input:focus { border-color: #5b73dc; }
+.dx-doc { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 5px 14px 5px 26px; color: var(--nav-ink); text-decoration: none; line-height: 1.3; }
+.dx-proj .dx-doc { padding-left: 38px; }
+.dx-doc i { font-style: normal; font-size: 9px; color: #4fb286; } .dx-doc.old i { color: var(--nav-mut); }
+.dx-doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-doc em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-doc.old span { color: #a9b3c4; }
+.dx-doc:hover { background: rgb(255 255 255 / .05); color: #fff; }
+.dx-doc.on { background: rgb(91 115 220 / .22); color: #fff; box-shadow: inset 3px 0 0 #5b73dc; }
+.dx-hits h4 { margin-top: 8px; }
+.dx-hit { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; color: var(--nav-ink); text-decoration: none; border-bottom: 1px solid #1e2738; }
+.dx-hit b { font-size: 12.5px; color: #fff; } .dx-hit span { font-size: 12px; color: #c3ccdb; line-height: 1.35; } .dx-hit em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-hit:hover { background: rgb(255 255 255 / .05); }
+.dx-sug { margin: 8px 12px; padding: 10px; border: 1px solid #5b73dc; display: flex; flex-direction: column; gap: 3px; }
+.dx-sug b { color: #fff; font-size: 12.5px; } .dx-sug span { font-size: 12px; color: #c3ccdb; } .dx-sug em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-sug div { display: flex; gap: 6px; margin-top: 4px; }
+.dx-sug button { font: 600 12px var(--f-body); padding: 4px 12px; border: 1px solid #2c3546; background: none; color: #fff; cursor: pointer; } .dx-sug button:first-child { background: #3159de; border-color: #3159de; }
+.dx-quiet { color: var(--ink-3); padding: 0 14px; }
+.dx-railtoggle { display: none; }
+
+.dx-main { grid-column: 3; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet-2); }
+.dx-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 16px; flex-wrap: wrap; padding: 14px 24px 12px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-head h1 { margin: 2px 0 2px; font: 700 22px var(--f-display); color: var(--ink); }
+.dx-eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-sub { margin: 0; font-size: 12.5px; color: var(--ink-2); } .dx-sub code, .dx-none code { font: 12px var(--f-mono); background: var(--sheet-2); border: 1px solid var(--rule); padding: 0 4px; }
+.dx-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dx-acts button, .dx-acts select, .dx-sec-a button, .dx-hist button, .dx-viewing button { font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
+.dx-acts button:hover, .dx-sec-a button:hover:not(:disabled) { border-color: var(--ink-2); }
+.dx-pdfmsg { margin: 0; padding: 6px 24px; font-size: 12.5px; background: var(--ok-soft); color: var(--ink); border-bottom: 1px solid var(--rule); }
+
+.dx-ink { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 16px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-tools { display: flex; gap: 2px; }
+.dx-tools button { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid transparent; background: none; color: var(--ink-2); cursor: pointer; border-radius: 0; }
+.dx-tools button:hover:not(:disabled) { background: var(--sheet-2); color: var(--ink); }
+.dx-tools button.on { border-color: var(--ink); color: var(--ink); background: var(--sheet-2); }
+.dx-tools button:disabled { opacity: .35; cursor: default; }
+.dx-colors { display: flex; gap: 2px; padding-left: 8px; border-left: 1px solid var(--rule); }
+.dx-colors button { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid transparent; background: none; cursor: pointer; border-radius: 0; }
+.dx-colors button i { width: 14px; height: 14px; background: var(--c); border-radius: 50%; }
+.dx-colors button.on { border-color: var(--ink); }
+.dx-toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); padding-left: 8px; border-left: 1px solid var(--rule); }
+.dx-saved { margin-left: auto; font-size: 12px; color: var(--ink-3); } .dx-saved.failed { color: var(--late); font-weight: 700; } .dx-saved.saved::before { content: "✓ "; color: var(--ok); }
+
+.dx-pane { flex: 1; min-height: 0; overflow: auto; padding: 16px; overscroll-behavior: contain; }
+.dx-outer { margin: 0 auto; position: relative; }
+.dx-col { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.dx-sec { position: absolute; left: 0; right: 0; background: #fff; border: 1px solid var(--rule); box-sizing: border-box; }
+.dx-sec.del { opacity: .45; }
+.dx-sec.editing { outline: 2px solid var(--now); }
+.dx-sec-h { position: relative; background: var(--sheet); border-bottom: 1px solid var(--rule); box-sizing: border-box; z-index: 3; }
+.dx-sec-hi { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 14px; box-sizing: border-box; transform-origin: 0 0; }
+.dx-sec-hi.two { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 0 10px; } .dx-sec-hi.two .dx-sec-a { flex-wrap: nowrap; overflow-x: auto; }
+.dx-sec-t { display: flex; flex-direction: column; min-width: 0; }
+.dx-sec-t em { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.dx-sec-t b { font: 700 16px var(--f-display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-sec-a { display: flex; gap: 4px; flex: none; }
+.dx-sec-a button { height: 28px; padding: 0 10px; font-size: 12px; } .dx-sec-a button:disabled { opacity: .35; cursor: default; }
+.dx-sec-a .dx-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.dx-sec-a .dx-ver { color: var(--ink-2); border-style: dashed; }
+.dx-hist { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 6; margin: 0; padding: 6px; list-style: none; width: 460px; max-height: 320px; overflow-y: auto; background: var(--sheet); border: 1px solid var(--ink-2); box-shadow: 0 10px 30px rgb(16 23 37 / .18); }
+.dx-hist li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; font-size: 12.5px; color: var(--ink-2); border-bottom: 1px solid var(--rule-soft); }
+.dx-hist li span { flex: 1; } .dx-hist li.on span { color: var(--ink); font-weight: 600; }
+.dx-hist button { height: 26px; padding: 0 8px; font-size: 11.5px; }
+.dx-viewing { position: absolute; left: 12px; top: calc(100% + 8px); z-index: 5; white-space: nowrap; margin: 0; padding: 6px 10px; font-size: 12.5px; background: var(--plan); color: #1b2333; border: 1px solid var(--plan-edge); }
+.dx-viewing button { height: 24px; margin-left: 6px; font-size: 11.5px; }
+.dx-sec iframe { display: block; width: 100%; border: 0; background: #fff; }
+.dx-skel { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 16px; padding: 44px 48px; background: var(--sheet); overflow: hidden; pointer-events: none; }
+.dx-skel b { margin-bottom: 8px; font: 700 30px/1.15 var(--f-display); color: var(--ink-3); }
+.dx-skel i { flex: none; height: 12px; width: 100%; background: var(--rule-soft); } .dx-skel i:nth-of-type(even) { width: 78%; } .dx-skel i:last-child { width: 46%; }
+.dx-none { padding: 40px; text-align: center; color: var(--ink-2); }
+.dx-empty { display: grid; place-items: center; color: var(--ink-2); font-size: 14px; grid-column: 2 / 4; }
+
+/* The ink sits over the sections; in Read it lets clicks through to the pages, except on notes. */
+.dx-inksvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.dx-inksvg.t-erase { cursor: cell; }
+.dx-inksvg .grab { pointer-events: stroke; cursor: move; }
+.dx-inksvg.t-erase .dx-mark { pointer-events: visiblePainted; }
+.dx-sticky-fo { overflow: visible; }
+.dx-sticky { box-sizing: border-box; width: 100%; height: 100%; padding: 12px 14px; pointer-events: auto; cursor: move; box-shadow: 0 6px 18px rgb(16 23 37 / .18); color: #1b2333; font: 15px/1.4 var(--f-body); overflow: hidden; }
+.dx-sticky p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .dx-sticky .dx-quiet { padding: 0; color: #6b7487; font-size: 13px; }
+.dx-sticky textarea { width: 100%; height: 100%; border: 0; background: transparent; resize: none; outline: none; font: inherit; color: inherit; padding: 0; }
+.dx-sticky.edit { cursor: text; outline: 2px solid #1b2333; }
+
+/* The outline (#124): on the doc's left edge, slim, as Google Docs shows one. The five chapters,
+   numbered, each with its count; its entries indented under it, one line each. It folds to one button. */
+.dx-outline { grid-column: 2; width: 204px; overflow-y: auto; padding-bottom: 20px; background: var(--sheet); border-right: 1px solid var(--rule); font-size: 12.5px; }
+.dx-outline header { display: flex; align-items: center; justify-content: space-between; padding: 8px 6px 4px 12px; }
+.dx-outline header b, .dx-outline h4 { font: 700 10.5px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-outline h4 { margin: 14px 0 4px; padding: 0 12px; }
+.dx-outline.over { position: absolute; left: 0; top: 47px; bottom: 0; z-index: 9; width: 220px; border-right: 1px solid var(--ink-2); box-shadow: 14px 0 30px rgb(16 23 37 / .18); }
+.dx-chs, .dx-chs ol { margin: 0; padding: 0; list-style: none; }
+.dx-chrow { display: flex; align-items: stretch; border-left: 3px solid transparent; }
+.dx-chs > li.on > .dx-chrow { border-left-color: var(--dk-gold); }
+.dx-fold { all: unset; flex: none; width: 16px; text-align: center; font-size: 11px; line-height: 28px; color: var(--ink-3); cursor: pointer; } .dx-fold:hover { color: var(--ink); }
+.dx-chgo { all: unset; flex: 1; min-width: 0; display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 5px; align-items: baseline; padding: 5px 10px 5px 0; cursor: pointer; }
+.dx-chgo i { font: 700 11px var(--dk-mono); font-style: normal; color: var(--dk-rich); }
+.dx-chgo span { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dx-chgo em { font: 500 10px var(--dk-mono); font-style: normal; color: var(--ink-3); }
+.dx-chgo:hover span { text-decoration: underline; }
+.dx-chs > li.none .dx-chgo span, .dx-chs > li.none .dx-chgo i { font-weight: 500; color: var(--ink-3); }
+.dx-chs ol { padding-bottom: 4px; }
+.dx-chs ol button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 3px 10px 3px 33px; border-left: 3px solid transparent; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.dx-chs ol button:hover { background: var(--sheet-2); color: var(--ink); }
+.dx-chs ol li.on button { border-left-color: var(--dk-gold); background: var(--sheet-2); font-weight: 600; color: var(--ink); }
+.dx-chs ol li.del button { text-decoration: line-through; color: var(--ink-3); }
+.dx-toc-sub { padding: 5px 10px 1px 36px; font: 700 9.5px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The two folds, at the doc's top left: the docs list and the outline. Both shut is a full-width read. */
+.dx-folds { display: flex; gap: 2px; align-self: flex-start; margin-left: -10px; }
+.dx-foldb { all: unset; display: grid; place-items: center; width: 30px; height: 30px; box-sizing: border-box; border: 1px solid transparent; color: var(--ink-3); cursor: pointer; }
+.dx-foldb:hover { color: var(--ink); background: var(--sheet-2); } .dx-foldb.on { color: var(--ink); } .dx-foldb:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
+.dx-headt { flex: 1; min-width: 0; }
+@media (min-width: 1101px) { .dx-norail > .dx-rail { display: none; } }
+/* A chapter's heading in the column, and a project's sub-heading inside it (doc units: they scale with the page). */
+.dx-ch { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 18px; padding: 10px 4px 0; box-sizing: border-box; border-bottom: 2px solid var(--ink); }
+.dx-ch i { min-width: 38px; font: 700 46px/1 var(--dk-mono); font-style: normal; color: var(--dk-gold); }
+.dx-ch b { display: block; font: 700 30px/1.15 var(--f-display); color: var(--ink); }
+.dx-ch em { font: 700 12px var(--dk-mono); font-style: normal; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-chsub { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 4px 10px; box-sizing: border-box; font: 700 13px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); }
+/* The doc's own frame in the running-doc look (#124, lib/doc-kit.ts): mono labels, a gold rule on its head and on each section. */
+.dx-main, .dx-outline { --dk-rich: #14406f; --dk-gold: #f3a000; --dk-mono: "JetBrains Mono", var(--f-mono); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.dx-main, .dx-outline) { --dk-rich: #7fb8f0; } }
+:root[data-theme="dark"] :is(.dx-main, .dx-outline) { --dk-rich: #7fb8f0; }
+.dx-eyebrow, .dx-sec-t em { font-family: var(--dk-mono); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.dx-eyebrow, .dx-sec-t em { font-size: 10.5px; color: var(--dk-rich); }
+.dx-head, .dx-sec-h { box-shadow: inset 0 3px 0 var(--dk-gold); }
+.dx-link { all: unset; display: block; margin: 10px 12px 0; font-size: 12px; color: var(--now); cursor: pointer; }
+.dx-pdfs { margin: 0; padding: 0 12px; list-style: none; font-size: 12px; color: var(--ink-2); } .dx-pdfs li { padding: 4px 0; border-bottom: 1px solid var(--rule-soft); } .dx-pdfs span { color: var(--ink-3); font-size: 11px; overflow-wrap: anywhere; }
+
+/* A laptop: the contents go narrow. An iPad: the rail becomes a drawer, the contents hide. */
+/* With the Docs tab the top bar needs less air to fit an iPad held upright. */
+@media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
+@media (max-width: 1360px) { .dx-rail { width: 248px; } }
+@media (max-width: 1100px) {
+  /* No room for a column: the outline lies over the doc, from its left edge. */
+  .dx > .dx-outline { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; width: 220px; border-right: 1px solid var(--ink-2); box-shadow: 14px 0 30px rgb(16 23 37 / .18); }
+  .dx-rail { position: fixed; left: 0; top: 56px; bottom: 0; width: 300px; z-index: 40; transform: translateX(-100%); transition: transform .18s; }
+  .dx-drawer .dx-rail { transform: none; box-shadow: 0 0 40px rgb(0 0 0 / .35); }
+  .dx-railtoggle { display: block; position: fixed; left: 12px; bottom: 16px; z-index: 41; font: 600 13px var(--f-body); height: 36px; padding: 0 16px; border: 0; background: var(--nav); color: #fff; cursor: pointer; }
+  .dx-head { padding: 12px 16px; } .dx-pane { padding: 10px; }
+}
+
+/* ---- The running doc in the flow map's drawer (#108): one column, its own width ---- */
+.dr-doc { background: var(--sheet-2); border-left: 1px solid var(--rule); display: flex; }
+.dx-panelwrap { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.dx-panelwrap > .dx-empty { flex: 1; }
+.dx-main.dx-panel { flex: 1; height: 100%; }
+.dx-ph { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-ph select { min-width: 0; height: 30px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 600 12.5px var(--f-body); border-radius: 0; }
+.dx-ph select { flex: 1; }
+.dx-ph a { font-size: 12px; color: var(--ink-2); white-space: nowrap; text-decoration: none; } .dx-ph a:hover { color: var(--ink); }
+.dx-px { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--ink-3); cursor: pointer; padding: 2px 6px; } .dx-px:hover { color: var(--ink); }
+.dx-panel .dx-head { padding: 10px 14px; } .dx-panel .dx-head h1 { font-size: 18px; }
+.dx-panel .dx-cmd { display: none; }
+.dx-panel .dx-ink { padding: 4px 8px; gap: 6px; } .dx-panel .dx-tools button { width: 30px; height: 30px; } .dx-panel .dx-colors button { width: 22px; height: 22px; }
+.dx-panel .dx-pane { padding: 10px; }
+.dx-add { position: absolute; inset: 44px 10px 10px; z-index: 20; display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--ink-2); box-shadow: 0 14px 40px rgb(16 23 37 / .22); }
+.dx-add header { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.dx-add header em { display: block; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); } .dx-add header b { font-size: 15px; color: var(--ink); }
+.dx-add-edit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.dx-add-edit input, .dx-add-edit textarea { font: 13.5px var(--f-body); padding: 6px 8px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 0; resize: vertical; }
+.dx-add-prev { position: relative; flex: 1; min-height: 0; margin: 10px 12px; border: 2px solid var(--ok); background: #fff; }
+.dx-add-prev iframe { width: 100%; height: 100%; border: 0; display: block; }
+.dx-add-new { position: absolute; left: -2px; top: -22px; padding: 1px 8px; background: var(--ok); color: #fff; font: 700 11px var(--f-body); letter-spacing: .04em; }
+.dx-add-ch { display: flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-add-ch select { height: 30px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 600 12.5px var(--f-body); letter-spacing: 0; text-transform: none; border-radius: 0; }
+.dx-add footer { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--rule); }
+.dx-add footer button { font: 600 12.5px var(--f-body); height: 32px; padding: 0 14px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
+.dx-add footer .dx-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); } .dx-add footer button:disabled { opacity: .4; cursor: default; }
+.dx-add-err { margin: 0 12px; color: var(--late); font-size: 12.5px; }
+.cvs-todoc { margin-top: 6px; border: 1px dashed var(--rule); background: none; color: var(--ink-2); font: 600 11.5px var(--f-body); padding: 2px 8px; cursor: pointer; border-radius: 0; } .cvs-todoc:hover { color: var(--ink); border-color: var(--ink-2); }
+.cvs-todoc-b { flex: none; white-space: nowrap; font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--ink-2); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; } .cvs-todoc-b:disabled { opacity: .4; cursor: default; }
+.dx-nodoc { align-items: flex-start; gap: 10px; padding: 28px 24px; background: var(--sheet); }
+.dx-nodoc h3 { margin: 0; font: 700 17px var(--f-display); color: var(--ink); } .dx-nodoc p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.dx-nodoc .dx-px { position: absolute; right: 8px; top: 8px; }
+.dx-nodoc .dx-primary, .dx-nodoc select { font: 600 13px var(--f-body); height: 34px; padding: 0 14px; border: 1px solid var(--ink); background: var(--ink); color: var(--sheet); cursor: pointer; border-radius: 0; }
+.dx-nodoc select { background: var(--sheet); color: var(--ink); border-color: var(--rule); max-width: 100%; }
+/* Agents' "new doc?" cards: short, so nine of them don't bury the docs below. */
+.dx-sug { margin: 6px 12px; padding: 8px 10px; }
+.dx-sug span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dx-sug div { margin-top: 2px; } .dx-sug button { padding: 2px 12px; }
