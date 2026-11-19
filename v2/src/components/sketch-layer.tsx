@@ -410,7 +410,12 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
               <div className="sk-home" title={`${h.label} is hidden on the map right now; show its branch and the connector goes back to its card`}><span>{h.label}</span></div>
             </foreignObject>
           ))}
-          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} foot={controls && s.kind === "sticky" && s.tag ? <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send([s.id])} /> : null} />)}
+          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} />)}
+          {controls && sorted.map((s) => {
+            if (s.kind !== "sticky" || !s.tag || editing === s.id) return null;
+            const z = sendSize(view.k);
+            return <foreignObject key={`send:${s.id}`} x={s.box.x + s.box.w - z} y={s.box.y - z - 16 / view.k} width={z} height={z}><SendIcon s={s} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send([s.id])} /></foreignObject>;
+          })}
         </g>
       </svg>
     );
@@ -461,9 +466,11 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
           const dot = 14 / view.k;
           return (
             <React.Fragment key={s.id}>
-              {s.tag && <div className="sk-footat" style={{ left: s.box.x, top: s.box.y, width: s.box.w, height: s.box.h }}>
-                <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send(mates)} n={mates.length} />
-              </div>}
+              {s.tag && (() => { const z = sendSize(view.k); return (
+                <div className="sk-sendat" style={{ left: s.box.x + s.box.w - z, top: s.box.y - z - 16 / view.k, width: z, height: z }}>
+                  <SendIcon s={s} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send(mates)} n={mates.length} />
+                </div>
+              ); })()}
               {sel.has(s.id) && sel.size === 1 && ([[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]] as const).map(([fx, fy]) => (
                 <span key={`${fx}${fy}`} className="sk-dot" title="Drag to a card to connect this note to it" style={{ left: s.box.x + s.box.w * fx - dot / 2 + (fx === 1 ? dot : fx === 0 ? -dot : 0), top: s.box.y + s.box.h * fy - dot / 2 + (fy === 1 ? dot : fy === 0 ? -dot : 0), width: dot, height: dot }}
                   onPointerDown={(e) => startDot(e, s)} onPointerMove={move} onPointerUp={up} />
@@ -480,7 +487,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
 }
 
 // ── drawing one note ─────────────────────────────────────────────────────────
-function ShapeView({ s, resolve, editing, foot }: { s: Shape; resolve: Resolve; editing: boolean; foot?: React.ReactNode }) {
+function ShapeView({ s, resolve, editing }: { s: Shape; resolve: Resolve; editing: boolean }) {
   if (s.kind === "pen") return <path d={penPath(s.pts)} className={`sk-pen c-${s.color}`} />;
   if (s.kind === "arrow") {
     const e = arrowEnds(s, resolve); if (!e) return null;
@@ -502,11 +509,10 @@ function ShapeView({ s, resolve, editing, foot }: { s: Shape; resolve: Resolve; 
       {outline}
       {!editing && s.text && (
         <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}>
-          <div className={`sk-text k-${s.kind}${s.kind === "sticky" && s.tag ? " tied" : ""}`}><span>{s.text}</span></div>
+          <div className={`sk-text k-${s.kind}`}><span>{s.text}</span></div>
         </foreignObject>
       )}
       {!editing && !s.text && s.kind === "sticky" && <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}><div className="sk-text k-sticky ph"><span>Double-click to write</span></div></foreignObject>}
-      {!editing && foot && <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}>{foot}</foreignObject>}
     </g>
   );
 }
@@ -524,19 +530,27 @@ function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Res
   );
 }
 
-// ── a tied note's chip (along its top), and "Add to its doc" or the way to what it became (along its foot) ──
-function NoteFoot({ s, name, to, onSend, sending, n = 1 }: { s: Boxed; name: string; to: string; onSend?: () => void; sending?: boolean; n?: number }) {
+// ── a connected note's send icon, just above its top-right corner, off its face ──
+/** The icon's size in map units: 22 px on screen at full zoom, never under 17 px zoomed out (16 is the floor; 1 px of rounding room), never over 22. */
+const sendSize = (k: number) => Math.min(22, Math.max(17, 22 * k)) / k;
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase().replace(/\s/g, " ");
+const PLANE = <path d="M21 3L3 10.5l7 2.5M21 3l-7.5 18-3.5-8M21 3L10 13" />;
+const CHECK = <path d="M5 12.5l4.5 4.5L19 7.5" />;
+/** Three states in one spot: send (accent), sent (a muted check that opens the entry), edited since (send with a dot: an update). */
+function SendIcon({ s, to, onSend, sending, n = 1 }: { s: Boxed; to: string; onSend: () => void; sending?: boolean; n?: number }) {
   const stop = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onDoubleClick: (e: React.MouseEvent) => e.stopPropagation() };
+  const glyph = (d: React.ReactNode) => <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+  if (!s.text.trim()) return null;
   const edited = !!s.doc && s.doc.text !== undefined && s.doc.text !== s.text;
-  const when = s.doc?.at ? new Date(s.doc.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase().replace(/\s/g, " ") : "";
+  if (s.doc && !edited) {
+    const label = `Sent${s.doc.at ? ` ${timeOf(s.doc.at)}` : ""} · open in the doc`;
+    return <a className="sk-send sent" {...stop} href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title={label} aria-label={label}>{glyph(CHECK)}</a>;
+  }
+  const label = edited ? `Send update to ${to}` : n > 1 ? `Send ${n} notes to ${to}` : `Send to ${to}`;
   return (
-    <div className="sk-foot">
-      <div className="sk-foot-row"><span className="sk-chip" title={`Connected to ${name}: sends to its running doc`}><span className="sk-chip-t">{name}</span></span></div>
-      <div className="sk-foot-row end" {...stop}>
-        {s.doc && <a className="sk-doclink" href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title="Open the entry this note became">{when ? `Sent ${when}` : "Sent"} ↗</a>}
-        {onSend && s.text.trim() && (!s.doc || edited) && <button type="button" className="sk-adddoc" onClick={onSend} disabled={sending} title={s.doc ? "Update the entry it became with what the note says now" : `Format ${n > 1 ? `these ${n} notes` : "this note"} into ${name}'s running doc, under Meetings and notes`}>{sending ? "Sending…" : s.doc ? "Send update" : n > 1 ? `Send ${n} to ${to}` : `Send to ${to}`}</button>}
-      </div>
-    </div>
+    <button type="button" className={`sk-send${edited ? " update" : ""}`} {...stop} onClick={onSend} disabled={sending} title={sending ? "Sending…" : label} aria-label={label}>
+      {glyph(PLANE)}{n > 1 && !edited && <b>{n}</b>}
+    </button>
   );
 }
 
