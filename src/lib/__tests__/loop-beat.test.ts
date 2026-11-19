@@ -7,6 +7,7 @@ import { beatLoop, branchFree, type LoopIo } from "../loop-beat.ts";
 import { done, hand, merge, review } from "../loop-cli.ts";
 import { newLoop, type Loop } from "../build-loop.ts";
 import type { Crew } from "../crew.ts";
+import { parsePrs } from "../prs.ts";
 
 type C = Crew & { loop: Loop };
 const fresh = (): C => ({ key: "ENTAPPS-221", workers: [], log: [], loop: newLoop("ENTAPPS-221", { repo: "/repos/litt", worktree: "/repos/litt-entapps-221", base: "abc" }) });
@@ -239,4 +240,75 @@ test("the nudge and the task lead's loop update go to inboxes, keyed on the fact
   const up = msgs.find((m) => m.kind === "loop-update")!;
   assert.equal(up.seat, "ENTAPPS-221.task-lead");
   assert.equal(up.key, `loop-update:ENTAPPS-221:${c.told}`, "the key is what was told up to: the same lines again are the same file");
+});
+
+// ── a PR opened or merged outside the loop (#110, Trailboss G102–G104) ──────────
+const ghPr = (number: number, title: string, branch: string, state: "OPEN" | "MERGED" | "CLOSED", createdAt: string, mergedAt: string | null = null) =>
+  ({ number, title, url: `https://github.com/o/r/pull/${number}`, headRefName: branch, baseRefName: "main", isDraft: false, state, createdAt, updatedAt: createdAt, mergedAt });
+const listed = (...raw: ReturnType<typeof ghPr>[]) => parsePrs(JSON.stringify(raw), "o/r", false);
+
+/** ENT-1 in review with no PR (ENT-2 queued behind it), started at 13:00. */
+function inReview(c: C, io: LoopIo) {
+  hand(c, "ENT-1", { lead: false }, io); hand(c, "ENT-2", { lead: false }, io);
+  c.loop.items[0].started = "2026-10-27T13:00:00.000Z";
+  done(c, "ENT-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, io);
+}
+
+test("an in-review item with no PR meets a merged [ENT-1] PR: ENT-1 merged by it, the branch resets, ENT-2 starts", () => {
+  const c = fresh(); const w = world();
+  inReview(c, w.io);
+  w.io.prsNaming = () => listed(ghPr(95, "[ENT-1] by hand", "agent/ent-1", "MERGED", "2026-10-27T13:20:00Z", "2026-10-27T13:40:00Z"));
+  const b = beatLoop(c, w.io);
+  assert.deepEqual([b.merged, b.started], [["ENT-1"], ["ENT-2"]]);
+  assert.deepEqual([c.loop.items[0].state, c.loop.items[0].pr], ["merged", { number: 95, url: "https://github.com/o/r/pull/95", merged: "2026-10-27T13:40:00Z" }]);
+  assert.equal(c.loop.items[1].state, "building");
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset ENT-1 merged=true held=null"]);
+  assert.match(c.log.map((e) => e.text).join("\n"), /PR #95 \(agent\/ent-1\) names ENT-1 and is merged on GitHub, though the loop never opened it[\s\S]*PR #95 for ENT-1 merged[\s\S]*ENT-2 is next on the branch/);
+});
+
+test("an open PR found that way: the item is pr-open on it, logged once; GitHub's word on it is then asked like any PR", () => {
+  const c = fresh(); const w = world({ 96: { state: "open", mergedAt: null } });
+  inReview(c, w.io);
+  let asked = 0;
+  w.io.prsNaming = () => { asked++; return listed(ghPr(96, "Sign-in fix", "agent/ent-1", "OPEN", "2026-10-27T13:30:00Z")); };
+  beatLoop(c, w.io);
+  assert.deepEqual([c.loop.items[0].state, c.loop.items[0].pr?.number, c.loop.items[1].state], ["pr-open", 96, "queued"]);
+  beatLoop(c, { ...w.io, at: "2026-10-27T14:10:00.000Z" });
+  assert.equal(c.log.filter((e) => e.text.includes("though the loop never opened it")).length, 1, "logged once");
+  assert.equal(asked, 1, "the repo's list isn't read again once the item has its PR");
+  w.prs[96] = { state: "closed", mergedAt: null };
+  beatLoop(c, { ...w.io, at: "2026-10-27T14:20:00.000Z" });
+  assert.deepEqual([c.loop.items[0].state, c.loop.items[1].state], ["closed", "building"], "closed on GitHub: afterClosed, the next item starts");
+});
+
+test("a PR naming the item but created before it started is ignored; gh unreachable changes nothing", () => {
+  const c = fresh(); const w = world();
+  inReview(c, w.io);
+  w.io.prsNaming = () => listed(ghPr(60, "[ENT-1] an old try", "agent/ent-1", "MERGED", "2026-10-26T09:00:00Z", "2026-10-26T10:00:00Z"), ghPr(61, "[ENT-2] the next one", "agent/ent-2", "OPEN", "2026-10-27T13:30:00Z"));
+  const b = beatLoop(c, w.io);
+  assert.deepEqual([b.merged, c.loop.items[0].state, c.loop.items[0].pr], [[], "in review", undefined]);
+  assert.equal(c.loop.items[1].pr, undefined, "a queued item isn't looked for");
+  w.io.prsNaming = () => null;
+  assert.deepEqual([beatLoop(c, w.io).merged, c.loop.items[0].state], [[], "in review"]);
+});
+
+test("407's real loop (17 Nov): ENTAPPS-577 in review with no PR settles as merged by #70, opened by hand on agent/entapps-577", () => {
+  const l = newLoop("ENTAPPS-407", { repo: "/repos/lms-training-dashboard", worktree: "/repos/lms-training-dashboard-entapps-407", base: "07a9fd3" });
+  l.items = [
+    { key: "ENTAPPS-409", state: "merged", queued: "2026-11-02T19:43:33.143Z", started: "2026-11-02T19:43:33.143Z", updated: "2026-11-02T21:34:28Z", rounds: [], pr: { number: 63, url: "u", merged: "2026-11-02T21:34:28Z" } },
+    { key: "ENTAPPS-475", state: "merged", queued: "2026-11-04T23:52:21.389Z", started: "2026-11-04T23:52:21.389Z", updated: "2026-11-13T02:16:23Z", rounds: [], pr: { number: 64, url: "u", merged: "2026-11-13T02:16:23Z" } },
+    { key: "ENTAPPS-577", state: "in review", queued: "2026-11-14T00:12:57.927Z", started: "2026-11-14T00:12:57.927Z", updated: "2026-11-14T00:12:57.927Z", rounds: [] },
+  ];
+  const c: C = { key: "ENTAPPS-407", workers: [], log: [], loop: l };
+  const w = world();
+  w.io.prsNaming = () => listed(
+    ghPr(71, "fix: check only the DB in the health probes (ENTAPPS-578)", "fix/cbathon-hadrian/lms-liveness-livez", "MERGED", "2026-11-16T17:22:28Z", "2026-11-16T17:43:27Z"),
+    ghPr(70, "[ENTAPPS-577] Sign-in keeps only the dashboard's own groups in the session cookie", "agent/entapps-577", "MERGED", "2026-11-16T17:13:06Z", "2026-11-16T17:21:04Z"),
+    ghPr(64, "[ENTAPPS-475] LMS sign-in", "agent/entapps-407", "MERGED", "2026-11-05T00:14:51Z", "2026-11-13T02:16:23Z"),
+  );
+  const b = beatLoop(c, w.io);
+  assert.deepEqual(b.merged, ["ENTAPPS-577"]);
+  assert.deepEqual(l.items[2].pr, { number: 70, url: "https://github.com/o/r/pull/70", merged: "2026-11-16T17:21:04Z" });
+  assert.deepEqual([l.items[2].state, b.started], ["merged", []], "nothing queued behind it");
+  assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset ENTAPPS-577 merged=true held=null"]);
 });

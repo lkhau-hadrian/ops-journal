@@ -10,11 +10,14 @@ import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, wake, type Io } from "./loop-cli.ts";
 import { nudgeText, quietStep } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
+import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
   prState: (number: number) => { state: "open" | "merged" | "closed"; mergedAt: string | null } | null;
+  /** The repo's newest PRs (prs.ts prsIn), for an item with none on record; null when gh can't say. */
+  prsNaming?: () => Pr[] | null;
   /** Resets the ticket's branch to main once it's free (held names what still holds it, if anything); returns the tag that kept any leftovers. */
   reset: (sub: string, merged: boolean, held: string | null) => { tag: string | null; leftovers: boolean };
   /** One line of what the Builder did since `since` (commits, last words), or null. */
@@ -43,10 +46,24 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const before = c.log.length;
   const merged: string[] = [], started: string[] = [];
 
+  // 0. A PR opened by hand (Trailboss G102–G104): an item with none on record that GitHub has
+  //    one for, naming its key and newer than the item, follows that PR from here (pr-open),
+  //    and step 1 settles it at once if it already merged or closed.
+  const found = new Map<Item, { state: "open" | "merged" | "closed"; mergedAt: string | null }>();
+  const bare = l.items.filter((x) => !x.pr && ["building", "in review", "changes"].includes(x.state));
+  const named = bare.length && io.prsNaming ? io.prsNaming() : null;
+  for (const i of named ? bare : []) {
+    const p = prFor(named!, i.key, i.started ?? i.queued);
+    if (!p) continue;
+    log(c, `PR #${p.number} (${p.branch}) names ${i.key} and is ${p.state} on GitHub, though the loop never opened it; ${i.key} was ${i.state}, and the loop follows that PR from here.`, null, i.key);
+    Object.assign(i, { state: "pr-open", pr: { number: p.number, url: p.url }, updated: at });
+    found.set(i, { state: p.state, mergedAt: p.merged });
+  }
+
   // 1. GitHub says merged → the item leaves, the branch resets, the next item starts.
   //    An item GitHub sent back still has its PR open: if Lannon merges or closes it meanwhile, that settles it the same way.
   for (const i of l.items.filter((x) => x.pr && !x.pr.merged && (x.state === "pr-open" || (x.github?.length && ["changes", "in review"].includes(x.state))))) {
-    let s = io.prState(i.pr!.number);
+    let s = found.get(i) ?? io.prState(i.pr!.number);
     if (!s) continue; // GitHub unreachable: ask again next beat
     if (s.state === "open" && i.state === "pr-open" && !i.legacy && io.facts && fromGithub(c, i, io, at) === "merged") s = { state: "merged", mergedAt: at };
     if (s.state !== "open") i.state = "pr-open"; // the PR's fate is the fact, whatever round the item was in

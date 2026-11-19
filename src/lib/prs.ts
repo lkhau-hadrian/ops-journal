@@ -116,6 +116,20 @@ export function parsePrs(json: string, repo: string, ownRepo: boolean): Pr[] {
   });
 }
 
+// ── a PR opened outside the loop (#110) ──────────────────────────────────────
+
+/** The repo's newest PRs, any author or state, for the loop to find one opened by hand; null when gh can't say. */
+export function prsIn(slug: string): Pr[] | null {
+  try { return parsePrs(execFileSync("gh", ["pr", "list", "--repo", slug, "--state", "all", "--limit", "100", "--json", "number,title,url,headRefName,baseRefName,isDraft,state,createdAt,updatedAt,mergedAt"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 8 << 20 }), slug, false); } catch { return null; }
+}
+
+/** The PR that names `key` (ticketOf) and was created once the item started: a merged one first, then open, then closed. */
+export function prFor(prs: Pr[], key: string, since: string): Pr | null {
+  const rank = { merged: 0, open: 1, closed: 2 };
+  return prs.filter((p) => p.ticket === key.toUpperCase() && Date.parse(p.created) >= Date.parse(since))
+    .sort((a, b) => rank[a.state] - rank[b.state] || b.created.localeCompare(a.created))[0] ?? null;
+}
+
 // ── a PR's history, for the scoreboard (scoreboard.ts) ───────────────────────
 // Every head the PR has had and its checks (a force-push's old head too: the loop squashes),
 // its files, and how often Lannon put `changes-requested` on it (#79's label). One GraphQL
