@@ -1,0 +1,344 @@
+// Running docs (#108): one living HTML doc per department (or project) that agents add to,
+// instead of a new file per request. Each addition is a section: the page they'd have written,
+// kept whole with its own styles. Everything is local, under ~/.ops/docs:
+//
+//   docs/<dept>/<doc>/doc.json                 the doc: title, status, order, its sections
+//   docs/<dept>/<doc>/s/<section>/v<n>.html    every saved text of a section (never overwritten)
+//   docs/<dept>/<doc>/s/<section>/v<n>.txt     the same, as plain text, for search
+//   docs/<dept>/<doc>/heights.json             how tall each section's page is in the reader
+//   docs/<dept>/<doc>/ink.json                 Lannon's ink on it (only search reads it here)
+//   docs/state.json                            recent, pinned, where he left each doc
+//   docs/suggestions.json                      agents' "start a new doc?" cards
+//
+// Every doc reads as the same five chapters (docs-types.ts CHAPTERS); a section is filed in
+// exactly one, and nothing here can rename, reorder or remove a chapter.
+// A doc has a name (its line: "legal", "nda-portal"); only one doc per name runs at a time.
+// "New doc" archives the running one (still readable) and opens a fresh one. Server only.
+import fs from "node:fs";
+import path from "node:path";
+import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
+import { withLock } from "./lock.ts";
+import { OPS_HOME, now } from "./store.ts";
+import { DEPARTMENTS, prettyName } from "./departments.ts";
+import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf } from "./doc-kit.ts";
+import { CHAPTERS, type ChapterId, type DocHeights, type DocMeta, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+export type * from "./docs-types.ts";
+
+export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
+const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+export const slugOf = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "doc";
+const stamp = (d = new Date()) => `${d.toLocaleDateString("en-CA").replace(/-/g, "")}-${d.toTimeString().slice(0, 5).replace(":", "")}`;
+/** Today in Lannon's own time zone, for a section's id: "2026-11-18", not UTC's tomorrow. */
+const localDay = () => new Date().toLocaleDateString("en-CA");
+const rid = () => Math.random().toString(36).slice(2, 8);
+
+const must = (id: string, what: string) => { if (!ID.test(id)) throw new Error(`bad ${what} "${id}"`); return id; };
+export const docDir = (dept: string, doc: string) => path.join(docsRoot(), must(dept, "department"), must(doc, "doc"));
+const metaFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "doc.json");
+const secDir = (dept: string, doc: string, sid: string) => path.join(docDir(dept, doc), "s", must(sid, "section"));
+const secOf = (m: DocMeta, sid: string) => (m.summary?.id === sid ? m.summary : m.sections.find((s) => s.id === sid));
+/** The chapter a new section is filed in: it has to be named, and it has to be one of the five. */
+const filed = (v: unknown): ChapterId => (isChapter(v) ? v : (() => { throw new Error(`which chapter? Every section goes in one: ${CHAPTERS.map((c) => c.id).join(" | ")}`); })());
+/** A department's name: the listed one, else what its own doc is called (a department found on the board), else made from its id. */
+const deptLabel = (id: string) => DEPARTMENTS.find((d) => d.id === id)?.name ?? (id === "mc" ? "Mission Control" : readDoc(id, id)?.title ?? prettyName(id));
+
+/** A department id from what a person or a folder calls it: "legal", "Legal", "EnterpriseApps". */
+export function deptIdFor(name: string): string {
+  const n = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const alias: Record<string, string> = { enterpriseapps: "entapps", peopleops: "people-ops" };
+  const d = DEPARTMENTS.find((x) => x.id.replace(/-/g, "") === n || x.name.toLowerCase().replace(/[^a-z0-9]/g, "") === n || x.tags.some((t) => t.replace(/[^a-z0-9]/g, "") === n));
+  return d?.id ?? alias[n] ?? slugOf(name);
+}
+
+export function readDoc(dept: string, doc: string): DocMeta | null {
+  try { return readJson<DocMeta>(metaFile(dept, doc)); } catch { return null; }
+}
+function saveDoc(m: DocMeta) { writeJson(metaFile(m.dept, m.id), m); }
+/** Read → change → save one doc under its lock, so the app and an agent's `ops doc` never undo each other. */
+export function changeDoc<T>(dept: string, doc: string, fn: (m: DocMeta) => T): T {
+  return withLock(metaFile(dept, doc), () => {
+    const m = readDoc(dept, doc);
+    if (!m) throw new Error(`no doc ${dept}/${doc}`);
+    const r = fn(m);
+    for (const s of m.sections) s.chapter ??= chapterOf(s); // one filed before chapters is filed now, where it already read
+    saveDoc(m);
+    return r;
+  });
+}
+
+const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+export const titleOfHtml = (html: string) => (/<title>([^<]*)<\/title>/i.exec(html) ?? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html))?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() ?? "";
+
+function writeVersion(dept: string, doc: string, sid: string, n: number, html: string) {
+  const dir = secDir(dept, doc, sid);
+  const f = path.join(dir, `v${n}.html`);
+  if (fs.existsSync(f)) throw new Error(`version ${n} of ${sid} already saved`); // versions are never overwritten
+  writeFileAtomic(f, html);
+  writeFileAtomic(path.join(dir, `v${n}.txt`), textOf(html));
+}
+
+/** A section's text: its newest version, or the one asked for. */
+export function sectionHtml(dept: string, doc: string, sid: string, n?: number): string | null {
+  const m = readDoc(dept, doc), s = m && secOf(m, sid);
+  const v = n ?? s?.versions.at(-1)?.n;
+  if (!s || !v) return null;
+  try { return fs.readFileSync(path.join(secDir(dept, doc, sid), `v${v}.html`), "utf8"); } catch { return null; }
+}
+
+// ---- docs ---------------------------------------------------------------------------------
+
+export function listDocs(dept?: string): DocRow[] {
+  const root = docsRoot();
+  const depts = dept ? [dept] : safeDirs(root);
+  return depts.flatMap((d) => safeDirs(path.join(root, d)).flatMap((id) => {
+    const m = readDoc(d, id);
+    if (!m) return [];
+    const live = m.sections.filter((s) => !s.deleted);
+    const updated = [m.created, ...live.map((s) => s.versions.at(-1)?.at ?? s.added)].sort().at(-1)!;
+    return [{ id: m.id, dept: m.dept, project: m.project, title: m.title, status: m.status, created: m.created, archived: m.archived, source: m.source, look: m.look, count: live.length, updated }];
+  })).sort((a, b) => a.dept.localeCompare(b.dept) || (a.status === b.status ? b.updated.localeCompare(a.updated) : a.status === "running" ? -1 : 1));
+}
+const safeDirs = (p: string) => { try { return fs.readdirSync(p, { withFileTypes: true }).filter((e) => e.isDirectory() && ID.test(e.name)).map((e) => e.name); } catch { return []; } };
+
+/** A doc's line: its name without the date stamp a new doc gets ("legal-20261118-0930" → "legal"). */
+export const lineOf = (m: Pick<DocMeta, "id">) => m.id.replace(/-\d{8}-\d{4}(-[a-z0-9]{6})?$/, "");
+
+/** The running doc on a line (a department's own line is named after it), or null. */
+export function runningDoc(dept: string, name = dept): DocMeta | null {
+  const rows = listDocs(dept).filter((r) => r.status === "running" && lineOf(r) === name);
+  return rows.length ? readDoc(dept, rows[0].id) : null;
+}
+
+/**
+ * Starts a doc on a line. If one is running there it is archived first (still readable).
+ * Only Lannon starts docs: from the Docs tab, or `ops doc new` in his own terminal.
+ */
+export function newDoc(dept: string, opts: { name?: string; title?: string; project?: string; order?: DocMeta["order"] } = {}): { doc: DocMeta; archived: DocMeta | null } {
+  must(dept, "department");
+  const name = slugOf(opts.name ?? dept);
+  const prev = runningDoc(dept, name);
+  const archived = prev ? changeDoc(dept, prev.id, (m) => { m.status = "archived"; m.archived = now(); return m; }) : null;
+  const at = now();
+  // The first doc on a line is just its name; later ones carry the day they started.
+  const id = !fs.existsSync(path.join(docsRoot(), dept, name)) ? name : `${name}-${stamp()}${fs.existsSync(path.join(docsRoot(), dept, `${name}-${stamp()}`)) ? `-${rid()}` : ""}`;
+  const doc: DocMeta = {
+    id, dept, project: opts.project ?? prev?.project, title: opts.title ?? prev?.title ?? (opts.project ?? deptLabel(dept)),
+    status: "running", order: opts.order ?? prev?.order ?? "newest-top", created: at, sections: [],
+    look: prev?.look, // absent: its pages show as written
+  };
+  fs.mkdirSync(docDir(dept, id), { recursive: true });
+  withLock(metaFile(dept, id), () => saveDoc(doc));
+  return { doc, archived };
+}
+
+/**
+ * Adds a section to a line's running doc (made on first use, so the first `ops doc append`
+ * for a department needs no setup), in the chapter named: there is no adding without one. A
+ * living section with the same title in that chapter is updated in place instead: a new
+ * version, the old ones kept. A log section is never changed by an agent.
+ */
+export function appendSection(dept: string, input: { title: string; html: string; chapter: ChapterId; project?: string; doc?: string; by?: string; key?: string; living?: boolean; line?: string }): { doc: DocMeta; section: Section; updated: boolean } {
+  const chapter = filed(input.chapter), project = input.project?.trim() || undefined;
+  const title = input.title.trim().replace(/\s+/g, " ");
+  if (!title) throw new Error("a section needs a title");
+  if (!input.html.trim()) throw new Error("a section needs some HTML");
+  const name = slugOf(input.doc ?? dept);
+  const cur = runningDoc(dept, name) ?? newDoc(dept, { name }).doc;
+  return changeDoc(dept, cur.id, (m) => {
+    const by = input.by ?? "agent", at = now(), line = input.line?.trim() || lineOfHtml(input.html) || undefined;
+    const same = input.living ? m.sections.find((s) => s.kind === "living" && !s.deleted && chapterOf(s) === chapter && s.title.toLowerCase() === title.toLowerCase()) : undefined;
+    if (same) {
+      const n = (same.versions.at(-1)?.n ?? 0) + 1;
+      writeVersion(dept, m.id, same.id, n, input.html);
+      same.versions.push({ n, at, by, bytes: Buffer.byteLength(input.html) });
+      same.line = line;
+      return { doc: m, section: same, updated: true };
+    }
+    const taken = new Set(m.sections.map((s) => s.id));
+    let sid = `${localDay()}-${slugOf(title).slice(0, 40)}`;
+    while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
+    writeVersion(dept, m.id, sid, 1, input.html);
+    const section: Section = { id: sid, title, kind: input.living ? "living" : "log", chapter, project, added: at, by, key: input.key, line, versions: [{ n: 1, at, by, bytes: Buffer.byteLength(input.html) }] };
+    if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
+    return { doc: m, section, updated: false };
+  });
+}
+
+/** Lannon's own addition to a doc he has open (from the chat, a note): a new section in that doc, running or not, in the chapter he picked. */
+export function addSection(dept: string, doc: string, input: { title: string; html: string; chapter: ChapterId; by?: string; key?: string; note?: string }): Section {
+  const chapter = filed(input.chapter);
+  const title = input.title.trim().replace(/\s+/g, " ");
+  if (!title) throw new Error("a section needs a title");
+  if (!input.html.trim()) throw new Error("a section needs some HTML");
+  return changeDoc(dept, doc, (m) => {
+    const by = input.by ?? "lannon", at = now(), taken = new Set(m.sections.map((s) => s.id));
+    let sid = `${localDay()}-${slugOf(title).slice(0, 40)}`;
+    while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
+    writeVersion(dept, m.id, sid, 1, input.html);
+    const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(input.html) }] };
+    if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
+    return section;
+  });
+}
+
+/** Lannon's edit of a section's text in the app: a new version; every earlier one stays. */
+export function editSection(dept: string, doc: string, sid: string, html: string, by = "lannon", note?: string): Section {
+  if (!html.trim()) throw new Error("an empty section: delete it instead");
+  return changeDoc(dept, doc, (m) => {
+    const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
+    const n = (s.versions.at(-1)?.n ?? 0) + 1;
+    writeVersion(dept, doc, sid, n, html);
+    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(html) });
+    return s;
+  });
+}
+
+/** Brings an earlier text back, as a new version on top (the history only ever grows). */
+export function restoreVersion(dept: string, doc: string, sid: string, n: number, by = "lannon"): Section {
+  const html = sectionHtml(dept, doc, sid, n);
+  if (html == null) throw new Error(`no version ${n} of ${sid}`);
+  return editSection(dept, doc, sid, html, by, `restored version ${n}`);
+}
+
+/** Hides a section from the doc. Its versions stay on disk, and `undelete` brings it back. A chapter, or chapter 1's summary, is not a section to delete. */
+export function deleteSection(dept: string, doc: string, sid: string, undelete = false): Section {
+  if (sid === SUMMARY_ID) throw new Error("the summary is chapter 1 of every doc: it can be edited, not deleted");
+  return changeDoc(dept, doc, (m) => {
+    const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
+    if (undelete) delete s.deleted; else s.deleted = now();
+    return s;
+  });
+}
+
+/** Puts the sections in the order given (ids not named keep their place at the end). A section stays in its chapter: only its place among that chapter's entries moves. */
+export function reorderSections(dept: string, doc: string, ids: string[]): string[] {
+  return changeDoc(dept, doc, (m) => {
+    const by = new Map(m.sections.map((s) => [s.id, s]));
+    const first = ids.flatMap((id) => (by.has(id) ? [by.get(id)!] : []));
+    m.sections = [...first, ...m.sections.filter((s) => !ids.includes(s.id))];
+    return m.sections.map((s) => s.id);
+  });
+}
+
+export function setDoc(dept: string, doc: string, patch: Partial<Pick<DocMeta, "title" | "order" | "project" | "look">>): DocMeta {
+  return changeDoc(dept, doc, (m) => {
+    if (patch.look) m.look = patch.look;
+    if (patch.title?.trim()) m.title = patch.title.trim();
+    if (patch.project !== undefined) m.project = patch.project.trim() || undefined;
+    if (patch.order && patch.order !== m.order) { m.order = patch.order; m.sections.reverse(); }
+    return m;
+  });
+}
+
+// ---- suggestions: agents may only ask -----------------------------------------------------
+
+const sugFile = () => path.join(docsRoot(), "suggestions.json");
+export const readSuggestions = (): DocSuggestion[] => { try { return readJson<DocSuggestion[]>(sugFile()); } catch { return []; } };
+export function suggestDoc(s: Omit<DocSuggestion, "id" | "at">): DocSuggestion {
+  return withLock(sugFile(), () => {
+    const all = readSuggestions().filter((x) => !(x.dept === s.dept && x.title.toLowerCase() === s.title.toLowerCase()));
+    const row = { ...s, id: `ds_${rid()}`, at: now() };
+    writeJson(sugFile(), [...all, row]);
+    return row;
+  });
+}
+/**
+ * The page waiting for a card, in docs/_pending/<dept>[-<EPIC>].html: the department's only one,
+ * else the one whose headings name the card's title. Null when none matches.
+ */
+export function pendingFor(s: Pick<DocSuggestion, "dept" | "title">): { file: string; epic?: string } | null {
+  const dir = path.join(docsRoot(), "_pending");
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.endsWith(".html")); } catch { return null; }
+  const mine = names.flatMap((f) => { const m = /^(.+?)(?:-([A-Z][A-Z0-9]+-\d+))?\.html$/.exec(f); return m && m[1] === s.dept ? [{ file: path.join(dir, f), epic: m[2] }] : []; });
+  if (mine.length <= 1) return mine[0] ?? null;
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const want = norm(s.title);
+  return mine.find((c) => [...fs.readFileSync(c.file, "utf8").matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)].some((h) => norm(h[1].replace(/<[^>]+>/g, "")) === want)) ?? null;
+}
+
+/** Lannon's answer: start makes the doc (with the page waiting for it as its first section), no drops the card. */
+export function answerSuggestion(id: string, start: boolean): DocMeta | null {
+  const s = withLock(sugFile(), () => {
+    const all = readSuggestions(), s = all.find((x) => x.id === id);
+    if (!s) throw new Error(`no suggestion ${id}`);
+    writeJson(sugFile(), all.filter((x) => x.id !== id));
+    return s;
+  });
+  if (!start) return null;
+  const name = slugOf(s.project ?? s.title);
+  const p = pendingFor(s);
+  const doc = newDoc(s.dept, { name, title: s.title, project: s.project ?? p?.epic }).doc;
+  if (!p) return doc;
+  const html = fs.readFileSync(p.file, "utf8");
+  const title = titleOfHtml(html) || s.title;
+  return appendSection(s.dept, { doc: name, title, html, chapter: chapterOf({ id: "", title, by: s.by }), key: p.epic, by: s.by }).doc;
+}
+
+// ---- where he was -------------------------------------------------------------------------
+
+const stateFile = () => path.join(docsRoot(), "state.json");
+export function readState(): DocsState {
+  try { const s = readJson<Partial<DocsState>>(stateFile()); return { recent: s.recent ?? [], pinned: s.pinned ?? [], places: s.places ?? {} }; } catch { return { recent: [], pinned: [], places: {} }; }
+}
+const same = (a: DocRef, b: DocRef) => a.dept === b.dept && a.doc === b.doc;
+export function touchState(ref: DocRef, change: { opened?: boolean; pin?: boolean; place?: Omit<DocPlace, "at"> }): DocsState {
+  must(ref.dept, "department"); must(ref.doc, "doc");
+  return withLock(stateFile(), () => {
+    const s = readState();
+    if (change.opened) s.recent = [ref, ...s.recent.filter((r) => !same(r, ref))].slice(0, 8);
+    if (change.pin === true && !s.pinned.some((r) => same(r, ref))) s.pinned.push(ref);
+    if (change.pin === false) s.pinned = s.pinned.filter((r) => !same(r, ref));
+    if (change.place) s.places[`${ref.dept}/${ref.doc}`] = { ...change.place, at: now() };
+    writeJson(stateFile(), s);
+    return s;
+  });
+}
+
+// ---- heights: the reader's last measure of each section, so nothing opens as a blank block ----
+
+const heightsFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "heights.json");
+export const readHeights = (dept: string, doc: string): DocHeights => { try { return readJson<DocHeights>(heightsFile(dept, doc)); } catch { return {}; } };
+export function saveHeights(dept: string, doc: string, patch: DocHeights): DocHeights {
+  if (!readDoc(dept, doc)) throw new Error(`no doc ${dept}/${doc}`);
+  return withLock(heightsFile(dept, doc), () => {
+    const cur = readHeights(dept, doc);
+    const next = Object.entries(patch).filter(([sid, v]) => ID.test(sid) && v?.h > 0 && v.h < 400_000 && (cur[sid]?.h !== Math.round(v.h) || cur[sid]?.n !== v.n));
+    for (const [sid, v] of next) cur[sid] = { h: Math.round(v.h), n: Number(v.n) || 0 };
+    if (next.length) writeJson(heightsFile(dept, doc), cur);
+    return cur;
+  });
+}
+
+// ---- search -------------------------------------------------------------------------------
+
+/** Every doc's titles, section text and Lannon's notes, for a word or phrase. */
+export function searchDocs(q: string, limit = 40): SearchHit[] {
+  const t = q.trim().toLowerCase();
+  if (t.length < 2) return [];
+  const hits: SearchHit[] = [];
+  const snip = (text: string, i: number) => (i > 40 ? "…" : "") + text.slice(Math.max(0, i - 40), i + t.length + 80).trim() + "…";
+  for (const r of listDocs()) {
+    const m = readDoc(r.dept, r.id);
+    if (!m) continue;
+    const base = { dept: m.dept, doc: m.id, docTitle: m.title };
+    if (m.title.toLowerCase().includes(t)) hits.push({ ...base, where: "title", snippet: m.title });
+    for (const s of pagesOf(m)) {
+      if (s.title.toLowerCase().includes(t)) hits.push({ ...base, section: s.id, sectionTitle: s.title, where: "title", snippet: s.title });
+      let text = "";
+      try { text = fs.readFileSync(path.join(secDir(m.dept, m.id, s.id), `v${s.versions.at(-1)?.n}.txt`), "utf8"); } catch {}
+      const i = text.toLowerCase().indexOf(t);
+      if (i >= 0) hits.push({ ...base, section: s.id, sectionTitle: s.title, where: "text", snippet: snip(text, i) });
+    }
+    try {
+      const ink = readJson<{ shapes: { kind: string; text?: string; s?: string; from?: { s: string } }[] }>(path.join(docDir(m.dept, m.id), "ink.json"));
+      for (const n of ink.shapes ?? []) {
+        const i = (n.text ?? "").toLowerCase().indexOf(t), sid = n.s ?? n.from?.s;
+        if (i >= 0) hits.push({ ...base, section: sid, sectionTitle: sid ? secOf(m, sid)?.title : undefined, where: "note", snippet: snip(n.text!, i) });
+      }
+    } catch {}
+    if (hits.length >= limit) break;
+  }
+  // His own notes first: they're what he's looking for when he searches.
+  return hits.sort((a, b) => (a.where === "note" ? 0 : 1) - (b.where === "note" ? 0 : 1)).slice(0, limit);
+}
