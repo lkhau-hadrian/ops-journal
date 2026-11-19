@@ -13,17 +13,83 @@ export type Color = (typeof COLORS)[number];
 
 /** Where an arrow's end is: a free point, or pinned to a seat or a note (it follows them). */
 export type End = { at: Pt } | { to: string };
+/** A note tied to a director (its department) or a project manager (its epic): where "Add to its doc" sends it. */
+export type Tag = { dept: string; project: string | null; topic?: string };
+/** The running-doc section a note became once added. */
+export type DocLink = { dept: string; doc: string; section: string };
 export type Shape =
-  | { id: string; kind: "sticky" | "rect" | "ellipse" | "diamond" | "text"; box: Box; text: string; color: Color; z: number }
+  | { id: string; kind: "sticky" | "rect" | "ellipse" | "diamond" | "text"; box: Box; text: string; color: Color; z: number; tag?: Tag; doc?: DocLink }
   | { id: string; kind: "pen"; pts: Pt[]; color: Color; z: number }
   | { id: string; kind: "arrow"; from: End; to: End; text: string; color: Color; z: number };
 
 export const isBoxed = (s: Shape): s is Extract<Shape, { box: Box }> => "box" in s;
 
+export const tagKey = (t: Tag) => `${t.dept}/${t.project ?? ""}`;
+/** The gap between two boxes: 0 when they touch or overlap. */
+export const gapOf = (a: Box, b: Box) => Math.hypot(Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w)), Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h)));
+/** A card a note can be tied to (a director or a project manager), where it sits on the map. */
+export type TieCard = { id: string; box: Box; tag: Tag };
+/** The card a note dropped at `box` ties to: of the cards within one card-width of it, the one nearest the note's centre (a project manager over its director when level). */
+export function tieAt(box: Box, cards: TieCard[]): TieCard | null {
+  const mid = centre(box);
+  let best: TieCard | null = null, near = Infinity;
+  for (const c of cards) {
+    if (gapOf(box, c.box) > c.box.w) continue;
+    const d = gapOf({ ...mid, w: 0, h: 0 }, c.box);
+    if (d < near || (d === near && c.tag.project && !best?.tag.project)) { best = c; near = d; }
+  }
+  return best;
+}
+
+/**
+ * Ties from connectors (#128): a sticky with an arrow pinned between it and a director or project
+ * manager card is tied to that card (the newest arrow wins); one with an arrow to a tied sticky
+ * belongs to the same card (a chain). A sticky whose last such arrow went is untied. A sticky
+ * with no connector keeps whatever tie it has. `tagOf` knows every card, hidden ones too.
+ * Returns the same array when nothing changed.
+ */
+export function tiedByArrows(shapes: Shape[], tagOf: (id: string) => Tag | null, prev: Shape[] | null = null): Shape[] {
+  const derive = (list: Shape[]) => {
+    const sticky = new Map(list.flatMap((s) => (s.kind === "sticky" ? [[s.id, s] as const] : [])));
+    const near = new Map<string, string[]>();
+    for (const a of [...list].sort((x, y) => y.z - x.z)) {
+      if (a.kind !== "arrow" || !("to" in a.from) || !("to" in a.to)) continue;
+      const p = a.from.to, q = a.to.to;
+      for (const [x, y] of [[p, q], [q, p]]) if (sticky.has(x)) near.set(x, [...(near.get(x) ?? []), y]);
+    }
+    const tie = new Map<string, Tag>();
+    for (const [id, ns] of near) { const c = ns.map(tagOf).find(Boolean); if (c) tie.set(id, c); }
+    for (let pass = 0; pass < 6; pass++) {
+      let grew = false;
+      for (const [id, ns] of near) if (!tie.has(id)) { const n = ns.find((x) => tie.has(x)); if (n) { tie.set(id, tie.get(n)!); grew = true; } }
+      if (!grew) break;
+    }
+    return tie;
+  };
+  const now = derive(shapes), was = prev ? derive(prev) : new Map<string, Tag>();
+  let changed = false;
+  const out = shapes.map((s) => {
+    if (s.kind !== "sticky") return s;
+    const t = now.get(s.id);
+    if (t) { if (s.tag && tagKey(s.tag) === tagKey(t)) return s; changed = true; return { ...s, tag: t, doc: undefined }; }
+    if (was.has(s.id) && s.tag) { changed = true; const { tag: _t, ...rest } = s; return rest as Shape; }
+    return s;
+  });
+  return changed ? out : shapes;
+}
+
 /** A new note's default size by kind. */
 export const SIZE: Record<"sticky" | "rect" | "ellipse" | "diamond" | "text", { w: number; h: number }> = {
   sticky: { w: 200, h: 160 }, rect: { w: 220, h: 120 }, ellipse: { w: 200, h: 130 }, diamond: { w: 200, h: 140 }, text: { w: 240, h: 44 },
 };
+
+/** Where a note added beside a card goes: just right of it, moved down past any note already there. */
+export function besideCard(card: Box, shapes: Shape[], size = SIZE.sticky): Box {
+  const boxes = shapes.filter(isBoxed).map((s) => s.box);
+  let b: Box = { x: card.x + card.w + 24, y: card.y, ...size };
+  for (let i = 0; i < 12 && boxes.some((o) => gapOf(b, o) === 0); i++) b = { ...b, y: b.y + size.h + 16 };
+  return b;
+}
 
 export const newId = () => `k_${Math.random().toString(36).slice(2, 10)}`;
 export const normBox = (a: Pt, b: Pt): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
@@ -143,6 +209,9 @@ export function clean(raw: unknown): Shape[] {
   const pt = (p: unknown): p is Pt => !!p && num((p as Pt).x) && num((p as Pt).y);
   const end = (e: unknown): e is End => !!e && (pt((e as { at: Pt }).at) || (typeof (e as { to: string }).to === "string" && (e as { to: string }).to.length < 200));
   const color = (c: unknown): Color => (COLORS.includes(c as Color) ? (c as Color) : "yellow");
+  const slug = (v: unknown, n = 80): v is string => typeof v === "string" && v.length > 0 && v.length <= n && /^[A-Za-z0-9-]+$/.test(v);
+  const tag = (t: unknown): Tag | undefined => { const o = t as Tag; return o && slug(o.dept, 40) && (o.project == null || slug(o.project, 40)) ? { dept: o.dept, project: o.project ?? null, ...(typeof o.topic === "string" && o.topic ? { topic: o.topic.slice(0, 120) } : {}) } : undefined; };
+  const doc = (d: unknown): DocLink | undefined => { const o = d as DocLink; return o && slug(o.dept, 40) && slug(o.doc) && slug(o.section, 120) ? { dept: o.dept, doc: o.doc, section: o.section } : undefined; };
   return raw.flatMap((s): Shape[] => {
     if (!s || typeof s !== "object") return [];
     const o = s as Record<string, unknown>;
@@ -150,7 +219,8 @@ export function clean(raw: unknown): Shape[] {
     if (["sticky", "rect", "ellipse", "diamond", "text"].includes(o.kind as string)) {
       const b = o.box as Box;
       if (!b || !num(b.x) || !num(b.y) || !num(b.w) || !num(b.h)) return [];
-      return [{ id, kind: o.kind as "sticky", box: { x: b.x, y: b.y, w: Math.max(20, b.w), h: Math.max(20, b.h) }, text, color: color(o.color), z }];
+      const t = tag(o.tag), d = doc(o.doc);
+      return [{ id, kind: o.kind as "sticky", box: { x: b.x, y: b.y, w: Math.max(20, b.w), h: Math.max(20, b.h) }, text, color: color(o.color), z, ...(t ? { tag: t } : {}), ...(d ? { doc: d } : {}) }];
     }
     if (o.kind === "pen" && Array.isArray(o.pts)) { const pts = (o.pts as unknown[]).filter(pt).slice(0, 4000); return pts.length > 1 ? [{ id, kind: "pen", pts, color: color(o.color), z }] : []; }
     if (o.kind === "arrow" && end(o.from) && end(o.to)) return [{ id, kind: "arrow", from: o.from, to: o.to, text, color: color(o.color), z }];

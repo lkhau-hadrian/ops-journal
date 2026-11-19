@@ -12,9 +12,18 @@
 // Keys, as in Excalidraw: V select · S sticky · R rectangle · O ellipse · D diamond · T text
 // · P pen · A arrow · Esc back to select · Delete removes · ⌘Z / ⇧⌘Z undo / redo · ⌘D
 // duplicate · ⌘C / ⌘V copy and paste · double-click a note to write in it.
+//
+// The board as a whole: "Put away" saves every note to ~/.ops/sketch-archive and clears the
+// map, "Saved" brings one of those boards back, "Hide" takes the layer off the map for a
+// meeting without changing anything.
+//
+// A sticky is tied to a director or a project manager by a connector, an arrow drawn between
+// them (or to a note that is tied), or added from the card with "Add note"; its chip says which.
+// A hidden card leaves the connector a small labelled home. "Add to its doc" files
+// its text in that card's running doc under Meetings and notes, as he wrote it.
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, thin, type Box, type Color, type Kind, type Pt, type Resolve, type Shape } from "@v2/lib/sketch";
+import { COLORS, SIZE, arrowEnds, arrowPath, besideCard, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, tagKey, thin, tiedByArrows, type Box, type Color, type Kind, type Pt, type Resolve, type Shape, type Tag, type TieCard } from "@v2/lib/sketch";
 
 export type Tool = "select" | Kind;
 type View = { x: number; y: number; k: number };
@@ -33,10 +42,15 @@ const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] =
 ];
 const KEY_TOOL = Object.fromEntries(TOOLS.map((t) => [t.key, t.id]));
 const STORE_TOOL = "mc-v3-sketch-tool";
+type SavedBoard = { name: string; at: string; count: number; notes: number; first: string };
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const boardWhen = (at: string) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function useSketch() {
   const [shapes, setShapesRaw] = useState<Shape[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Hidden for now (a meeting): nothing changes on the board, and a reload shows it again.
+  const [hidden, setHidden] = useState(false);
   const undo = useRef<Shape[][]>([]), redo = useRef<Shape[][]>([]);
   useEffect(() => { fetch("/api/sketch", { cache: "no-store" }).then((r) => r.json()).then((b: { shapes: unknown }) => { setShapesRaw(clean(b.shapes)); setLoaded(true); }).catch(() => setLoaded(true)); }, []);
   // Save a moment after the last change, so a drag is one write, not hundreds; and at once
@@ -63,10 +77,17 @@ export function useSketch() {
   const setShapes = useCallback((fn: (s: Shape[]) => Shape[], mark = true) => {
     setShapesRaw((cur) => { const next = fn(cur); if (mark && next !== cur) { undo.current = [...undo.current.slice(-80), cur]; redo.current = []; } return next; });
   }, []);
+  // A note added from a card's panel: beside the card, tied to it, open to write in.
+  const [focusNote, setFocusNote] = useState<string | null>(null);
+  const addBeside = useCallback((card: TieCard) => {
+    const id = newId();
+    setShapes((cur) => { const z = Math.max(0, ...cur.map((s) => s.z)) + 1; return [...cur, { id, kind: "sticky", box: besideCard(card.box, cur), text: "", color: "yellow", z, tag: card.tag }, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: z + 1 }]; });
+    setHidden(false); setFocusNote(id);
+  }, [setShapes]);
   const checkpoint = useCallback((before: Shape[]) => { undo.current = [...undo.current.slice(-80), before]; redo.current = []; }, []);
   const doUndo = useCallback(() => setShapesRaw((cur) => { const p = undo.current.pop(); if (!p) return cur; redo.current.push(cur); return p; }), []);
   const doRedo = useCallback(() => setShapesRaw((cur) => { const n = redo.current.pop(); if (!n) return cur; undo.current.push(cur); return n; }), []);
-  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw };
+  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden, addBeside, focusNote, setFocusNote };
 }
 
 type Drag =
@@ -78,7 +99,10 @@ type Drag =
   | { kind: "end"; id: string; which: "from" | "to"; before: Shape[] }
   | { kind: "marquee"; start: Pt; at: Pt };
 
-export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part }: {
+/** The cards a note can be tied to, what each tie is called on its chip, and the card picked on the map. */
+export type Ties = { cards: TieCard[]; nameOf: (t: Tag) => string; selCard: TieCard | null; /** Any director or project manager card's tie by seat id, shown or hidden. */ tagOf: (id: string) => Tag | null };
+
+export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part, ties, controls = true }: {
   view: View; wrap: React.RefObject<HTMLDivElement | null>; tool: Tool; setTool: (t: Tool) => void;
   /** A card's box on the map, by seat id, for pinned arrows. */
   seatBox: (id: string) => Box | null;
@@ -86,6 +110,9 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   seatAt: (p: Pt) => string | null;
   sketch: ReturnType<typeof useSketch>;
   part: "under" | "over";
+  ties?: Ties;
+  /** The drawing: show each tied note's chip and doc link (off while the controls layer draws them). */
+  controls?: boolean;
 }) {
   const { shapes, setShapes, checkpoint } = sketch;
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -96,12 +123,27 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const [hoverPin, setHoverPin] = useState<string | null>(null);
 
   const byId = useMemo(() => new Map(shapes.map((s) => [s.id, s])), [shapes]);
+  // A connector whose card is hidden (its branch filtered, folded, or Active only) ends in a small
+  // labelled home beside its note instead, so the note still shows where it belongs.
+  const homes = useMemo(() => {
+    const m = new Map<string, Box & { label: string }>();
+    if (!ties) return m;
+    for (const a of [...shapes].sort((x, y) => x.z - y.z)) {
+      if (a.kind !== "arrow" || !("to" in a.from) || !("to" in a.to)) continue;
+      for (const [card, note] of [[a.to.to, a.from.to], [a.from.to, a.to.to]]) {
+        const t = ties.tagOf(card), n = byId.get(note);
+        if (m.has(card) || !t || seatBox(card) || !n || !isBoxed(n)) continue;
+        m.set(card, { x: n.box.x + n.box.w + 56, y: n.box.y + 6, w: 200, h: 30, label: ties.nameOf(t) });
+      }
+    }
+    return m;
+  }, [shapes, ties, byId, seatBox]);
   const resolve: Resolve = useCallback((id) => {
     const s = byId.get(id);
     if (s && isBoxed(s)) return { box: s.box, shape: s.kind === "ellipse" ? "ellipse" : s.kind === "diamond" ? "diamond" : "rect" };
-    const b = seatBox(id);
+    const b = seatBox(id) ?? homes.get(id);
     return b ? { box: b, shape: "rect" } : null;
-  }, [byId, seatBox]);
+  }, [byId, seatBox, homes]);
   const top = useCallback(() => Math.max(0, ...shapes.map((s) => s.z)) + 1, [shapes]);
   // A screen point (the board's own coordinates) as a map point.
   const toMap = useCallback((e: { clientX: number; clientY: number }): Pt => {
@@ -114,13 +156,60 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
     return n ? n.id : seatAt(p);
   }, [shapes, resolve, seatAt]);
 
+  // Connectors are the ties: worked out a moment after the board settles, so a drag in flight never unties a note.
+  const derived = useRef<Shape[] | null>(null);
+  useEffect(() => {
+    if (part !== "under" || !ties) return;
+    const t = window.setTimeout(() => sketch.setShapesRaw((cur) => { const next = tiedByArrows(cur, ties.tagOf, derived.current); derived.current = next; return next; }), 250);
+    return () => window.clearTimeout(t);
+  }, [part, shapes, ties, sketch]);
+  // A note added from a card: select it and write in it.
+  useEffect(() => {
+    if (part !== "over" || !sketch.focusNote) return;
+    setSel(new Set([sketch.focusNote])); setEditing(sketch.focusNote); setTool("select"); sketch.setFocusNote(null);
+  }, [part, sketch, setTool]);
+  // A sticky's connectors to a director or project manager card: the line is the tie.
+  const cardLinks = useCallback((list: Shape[], note: string) => list.filter((a): a is Arrow => a.kind === "arrow" && "to" in a.from && "to" in a.to && ((a.from.to === note && !!ties?.tagOf(a.to.to)) || (a.to.to === note && !!ties?.tagOf(a.from.to)))), [ties]);
+  const [tiePick, setTiePick] = useState<string | null>(null);
+  // The chip's picker moves the note's connector to the card picked (or draws one); Untie removes it.
+  const retie = (id: string, card: TieCard | null) => {
+    setShapes((cur) => {
+      const links = cardLinks(cur, id), drop = new Set(links.map((a) => a.id));
+      const tag = card?.tag;
+      let next = cur.map((s) => (s.id === id && s.kind === "sticky" ? (tag ? { ...s, tag, doc: s.tag && tagKey(s.tag) === tagKey(tag) ? s.doc : undefined } : { ...s, tag: undefined, doc: undefined }) : s));
+      if (!card) return next.filter((s) => !drop.has(s.id));
+      if (links.length) return next.map((s) => (s.id === links[0].id && s.kind === "arrow" ? { ...s, ...(("to" in s.from && s.from.to === id) ? { to: { to: card.id } } : { from: { to: card.id } }) } : s)).filter((s) => s.id === links[0].id || !drop.has(s.id));
+      next = [...next, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: Math.max(0, ...next.map((s) => s.z)) + 1 }];
+      return next;
+    });
+    setTiePick(null);
+  };
+  // "Add to its doc": the notes asked for, tied and not yet in a doc, one section per card.
+  const [sending, setSending] = useState<Set<string>>(new Set());
+  const addToDoc = async (ids: string[]) => {
+    const want = new Set(ids), groups = new Map<string, Boxed[]>();
+    for (const s of [...shapes].sort((a, b) => (isBoxed(a) && isBoxed(b) ? a.box.y - b.box.y || a.box.x - b.box.x : 0))) if (want.has(s.id) && s.kind === "sticky" && s.tag && !s.doc && s.text.trim()) groups.set(tagKey(s.tag), [...(groups.get(tagKey(s.tag)) ?? []), s]);
+    for (const g of groups.values()) {
+      const t = g[0].tag!, gi = new Set(g.map((n) => n.id));
+      setSending((x) => new Set([...x, ...gi]));
+      try {
+        const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "note", dept: t.dept, project: t.project, texts: g.map((n) => n.text), from: g.length > 1 ? "Sticky notes on the flow map" : "A sticky note on the flow map" }) });
+        const b = (await r.json().catch(() => ({}))) as { dept?: string; doc?: string; section?: string; error?: string };
+        if (!r.ok || !b.dept || !b.doc || !b.section) throw new Error(b.error ?? "the doc didn't answer");
+        const link = { dept: b.dept, doc: b.doc, section: b.section };
+        setShapes((cur) => cur.map((s) => (gi.has(s.id) && s.kind === "sticky" ? { ...s, doc: link } : s)));
+      } catch (e) { setBoardErr(`Couldn't add it to ${ties?.nameOf(t) ?? "its"} doc: ${(e as Error).message}`); }
+      setSending((x) => { const n = new Set(x); for (const i of gi) n.delete(i); return n; });
+    }
+  };
+
   // ── keys ───────────────────────────────────────────────────────────────────
   const clip = useRef<Shape[]>([]);
   useEffect(() => {
     if (part !== "over") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select, [contenteditable=true]")) return;
+      if (t.closest("input, textarea, select, [contenteditable=true]") || sketch.hidden) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) sketch.redo(); else sketch.undo(); return; }
       if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); sketch.redo(); return; }
@@ -154,7 +243,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       const h = hit(shapes, p, resolve);
       if (!h) {
         // Empty grid with the select tool: a marquee when ⇧ is held, else the map pans as usual.
-        if (!e.shiftKey) { setSel(new Set()); setEditing(null); return; }
+        if (!e.shiftKey) { setSel(new Set()); setEditing(null); setTiePick(null); return; }
         e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
         drag.current = { kind: "marquee", start: p, at: p }; return;
       }
@@ -238,7 +327,7 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       }), false);
       if (d.kind === "arrow") { setSel(new Set([d.id])); setTool("select"); }
     }
-    else if (d.kind === "move") { if (d.from !== shapes) checkpoint(d.from); }
+    else if (d.kind === "move") { if (d.from !== shapes) { checkpoint(d.from); } }
     else if (d.kind === "resize") checkpoint(shapes);
     else if (d.kind === "marquee") {
       const m = normBox(d.start, d.at);
@@ -265,15 +354,50 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const order = (front: boolean) => setShapes((cur) => { const zs = cur.map((s) => s.z); const z = front ? Math.max(...zs) + 1 : Math.min(...zs) - 1; return cur.map((s) => (sel.has(s.id) ? { ...s, z } : s)); });
   const setText = (id: string, text: string) => setShapes((cur) => cur.map((s) => (s.id === id && (isBoxed(s) || s.kind === "arrow") ? { ...s, text } : s)), false);
 
+  // ── the board as a whole ───────────────────────────────────────────────────
+  const [boards, setBoards] = useState<SavedBoard[] | null>(null);
+  const [boardErr, setBoardErr] = useState("");
+  const loadBoards = useCallback(() => fetch("/api/sketch/archive", { cache: "no-store" }).then((r) => r.json()).then((b: { boards: SavedBoard[] }) => setBoards(b.boards)).catch(() => setBoardErr("Couldn't read the saved boards.")), []);
+  const archive = async (list: Shape[]) => {
+    const r = await fetch("/api/sketch/archive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shapes: list }) });
+    if (!r.ok) throw new Error("save failed");
+  };
+  // Saved first, cleared only once the file is written: a failed save leaves the board as it was.
+  const putAway = async () => {
+    if (!shapes.length || !confirm(`Put ${plural(shapes.length, "note")} away? You can bring them back from Saved.`)) return;
+    try { await archive(shapes); } catch { setBoardErr("Couldn't save the board, so nothing was cleared."); return; }
+    setBoardErr(""); setSel(new Set()); setEditing(null); setShapes(() => []);
+    if (boards) void loadBoards();
+  };
+  // Bringing a board back replaces the map; what's on it now is put away first, so nothing is lost.
+  const bringBack = async (b: SavedBoard) => {
+    const now = shapes.length ? ` The ${plural(shapes.length, "note")} on the map now are put away first.` : "";
+    if (!confirm(`Bring back the board from ${boardWhen(b.at)} (${plural(b.count, "note")})?${now}`)) return;
+    try {
+      const r = await fetch(`/api/sketch/archive?name=${encodeURIComponent(b.name)}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("read failed");
+      const back = clean(((await r.json()) as { shapes: unknown }).shapes);
+      if (shapes.length) await archive(shapes);
+      setBoardErr(""); setSel(new Set()); setEditing(null); setShapes(() => back); sketch.setHidden(false); setBoards(null);
+    } catch { setBoardErr("Couldn't bring that board back; the map is as it was."); }
+  };
+  const hide = (h: boolean) => { sketch.setHidden(h); if (h) { setSel(new Set()); setEditing(null); setTool("select"); } };
+
   const sorted = useMemo(() => [...shapes].sort((a, b) => a.z - b.z), [shapes]);
   const t = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
   const drawing = tool !== "select";
 
   if (part === "under") {
+    if (sketch.hidden) return null;
     return (
       <svg className="sk-under" width="100%" height="100%">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} />)}
+          {[...homes].map(([id, h]) => (
+            <foreignObject key={`home:${id}`} x={h.x} y={h.y} width={h.w} height={h.h}>
+              <div className="sk-home" title={`${h.label} is hidden on the map right now; show its branch and the connector goes back to its card`}><span>{h.label}</span></div>
+            </foreignObject>
+          ))}
+          {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} foot={controls && s.kind === "sticky" && s.tag ? <NoteFoot s={s} name={ties?.nameOf(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onAdd={() => void addToDoc([s.id])} /> : null} />)}
         </g>
       </svg>
     );
@@ -282,6 +406,9 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const selBox = sel.size ? (() => { const bs = [...sel].map((i) => byId.get(i)).filter((s): s is Shape => !!s).map((s) => bounds(s, resolve)).filter((b): b is Box => !!b); if (!bs.length) return null; const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y)); return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y }; })() : null;
   const pinBox = hoverPin ? resolve(hoverPin)?.box ?? null : null;
   const edit = editing ? byId.get(editing) ?? null : null;
+  const board = { count: shapes.length, hidden: sketch.hidden, onHide: hide, onPutAway: () => void putAway(), boards, onBoards: () => { if (boards) setBoards(null); else void loadBoards(); }, onBringBack: (b: SavedBoard) => void bringBack(b), err: boardErr, onErr: () => setBoardErr("") };
+  const pick = (x: Tool) => { if (sketch.hidden && x !== "select") sketch.setHidden(false); setTool(x); if (x !== "select") setSel(new Set()); };
+  if (sketch.hidden) return <Toolbar tool={tool} setTool={pick} color={color} onColor={setColor} sel={0} onDelete={() => {}} onFront={() => {}} onBack={() => {}} onUndo={() => {}} onRedo={() => {}} board={board} />;
   return (
     <>
       {/* The catch layer: takes the grid while a tool is picked; with Select, only its notes. */}
@@ -315,16 +442,37 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
         {one && one.kind === "arrow" && (() => { const ends = arrowEnds(one, resolve); if (!ends) return null; return (["from", "to"] as const).map((w, i) => (
           <span key={w} className={`sk-h end${"to" in one[w] ? " pinned" : ""}`} style={{ left: ends[i].x - 7 / view.k, top: ends[i].y - 7 / view.k, width: 14 / view.k, height: 14 / view.k }} title={"to" in one[w] ? "Pinned: it follows what it points at. Drag to move it." : "Drag onto a card or a note to pin it"} onPointerDown={(e) => startEnd(e, one, w)} onPointerMove={move} onPointerUp={up} />
         )); })()}
+        {sorted.map((s) => {
+          if (s.kind !== "sticky" || (!s.tag && !sel.has(s.id)) || editing === s.id) return null;
+          const mates = sel.has(s.id) && s.tag ? shapes.filter((x) => sel.has(x.id) && x.kind === "sticky" && x.tag && tagKey(x.tag) === tagKey(s.tag!) && !x.doc && x.text.trim()).map((x) => x.id) : [s.id];
+          return (
+            <div key={s.id} className="sk-footat" style={{ left: s.box.x, top: s.box.y, width: s.box.w, height: s.box.h }}>
+              <NoteFoot s={s} name={s.tag ? ties?.nameOf(s.tag) ?? s.tag.dept : ""} onChip={() => { setSel(new Set([s.id])); setTiePick(tiePick === s.id ? null : s.id); }} sending={sending.has(s.id)} onAdd={() => void addToDoc(mates.includes(s.id) ? mates : [s.id])} n={mates.includes(s.id) ? mates.length : 1} />
+            </div>
+          );
+        })}
         {edit && (isBoxed(edit) || edit.kind === "arrow") && <Editor s={edit} resolve={resolve} onText={(v) => setText(edit.id, v)} onDone={() => { setEditing(null); checkpoint(shapes); if (edit.kind === "text" && !edit.text.trim()) setShapes((cur) => cur.filter((x) => x.id !== edit.id)); }} />}
       </div>
-      <Toolbar tool={tool} setTool={(x) => { setTool(x); if (x !== "select") setSel(new Set()); }} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size}
-        onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} count={shapes.length} />
+      {tiePick && ties && (() => {
+        const n = byId.get(tiePick); if (!n || n.kind !== "sticky") return null;
+        const dirs = ties.cards.filter((c) => !c.tag.project), cur = n.tag ? tagKey(n.tag) : "";
+        const row = (c: TieCard) => <li key={c.id}><button type="button" className={`${c.tag.project ? "pm" : ""}${tagKey(c.tag) === cur ? " on" : ""}`} onClick={() => retie(n.id, c)}>{c.tag.project ? ties.nameOf(c.tag).split(" · ").slice(1).join(" · ") : ties.nameOf(c.tag)}</button></li>;
+        return (
+          <div className="sk-tie" style={{ left: view.x + n.box.x * view.k, top: view.y + (n.box.y + n.box.h) * view.k + 4 }} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} role="dialog" aria-label="Tie this note to a card">
+            <div className="sk-tie-h"><b>Tie it to</b><button type="button" onClick={() => setTiePick(null)} aria-label="Close">×</button></div>
+            <ul>{dirs.flatMap((d) => [row(d), ...ties.cards.filter((c) => c.tag.project && c.tag.dept === d.tag.dept).map(row)])}</ul>
+            {n.tag && <button type="button" className="sk-untie" onClick={() => retie(n.id, null)}>Untie it</button>}
+          </div>
+        );
+      })()}
+      <Toolbar tool={tool} setTool={pick} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size} note={ties?.selCard ? { name: ties.nameOf(ties.selCard.tag), add: () => sketch.addBeside(ties.selCard!) } : null}
+        onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} board={board} />
     </>
   );
 }
 
 // ── drawing one note ─────────────────────────────────────────────────────────
-function ShapeView({ s, resolve, editing }: { s: Shape; resolve: Resolve; editing: boolean }) {
+function ShapeView({ s, resolve, editing, foot }: { s: Shape; resolve: Resolve; editing: boolean; foot?: React.ReactNode }) {
   if (s.kind === "pen") return <path d={penPath(s.pts)} className={`sk-pen c-${s.color}`} />;
   if (s.kind === "arrow") {
     const e = arrowEnds(s, resolve); if (!e) return null;
@@ -346,10 +494,11 @@ function ShapeView({ s, resolve, editing }: { s: Shape; resolve: Resolve; editin
       {outline}
       {!editing && s.text && (
         <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}>
-          <div className={`sk-text k-${s.kind}`}><span>{s.text}</span></div>
+          <div className={`sk-text k-${s.kind}${s.kind === "sticky" && s.tag ? " tied" : ""}`}><span>{s.text}</span></div>
         </foreignObject>
       )}
       {!editing && !s.text && s.kind === "sticky" && <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}><div className="sk-text k-sticky ph"><span>Double-click to write</span></div></foreignObject>}
+      {!editing && foot && <foreignObject x={b.x} y={b.y} width={b.w} height={b.h}>{foot}</foreignObject>}
     </g>
   );
 }
@@ -367,9 +516,25 @@ function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Res
   );
 }
 
-// ── the toolbar ─────────────────────────────────────────────────────────────
-function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, count }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; count: number }) {
+// ── a tied note's chip (along its top), and "Add to its doc" or the way to what it became (along its foot) ──
+function NoteFoot({ s, name, onChip, onAdd, sending, n = 1 }: { s: Boxed; name: string; onChip?: () => void; onAdd?: () => void; sending?: boolean; n?: number }) {
+  const stop = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onDoubleClick: (e: React.MouseEvent) => e.stopPropagation() };
+  const chip = s.tag ? <span className="sk-chip-t">{name}</span> : <span className="sk-chip-t">Tie to a card…</span>;
   return (
+    <div className="sk-foot">
+      <div className="sk-foot-row" {...stop}>{onChip ? <button type="button" className={`sk-chip${s.tag ? "" : " none"}`} onClick={onChip} title={s.tag ? `Tied to ${name}. Click to change or untie it` : "Tie this note to a director or project manager"}>{chip}</button> : <span className="sk-chip" title={`Tied to ${name}`}>{chip}</span>}</div>
+      <div className="sk-foot-row end" {...stop}>{s.doc ? <a className="sk-doclink" href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title="Open the section this note became">In the doc ↗</a>
+        : s.tag && onAdd && s.text.trim() ? <button type="button" className="sk-adddoc" onClick={onAdd} disabled={sending} title={`Add ${n > 1 ? `these ${n} notes` : "this note"} to ${name}'s running doc, under Meetings and notes`}>{sending ? "Adding…" : n > 1 ? `Add ${n} to its doc` : "Add to its doc"}</button> : null}</div>
+    </div>
+  );
+}
+
+// ── the toolbar ─────────────────────────────────────────────────────────────
+type BoardCtl = { count: number; hidden: boolean; onHide: (h: boolean) => void; onPutAway: () => void; boards: SavedBoard[] | null; onBoards: () => void; onBringBack: (b: SavedBoard) => void; err: string; onErr: () => void };
+function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, board, note = null }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; board: BoardCtl; note?: { name: string; add: () => void } | null }) {
+  const { count, hidden } = board;
+  return (
+    <>
     <div className="sk-bar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} role="toolbar" aria-label="Draw on the map">
       <div className="sk-tools">
         {TOOLS.map((t) => (
@@ -391,8 +556,43 @@ function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack
         <button type="button" className="sk-act" onClick={onBack} title="Send to back" aria-label="Send to back"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="4" width="12" height="12" rx="2" /><path d="M20 8v11a1 1 0 0 1-1 1H8" /></svg></button>
         <button type="button" className="sk-act del" onClick={onDelete} title="Delete · ⌫" aria-label="Delete"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
       </>}
-      {count > 0 && <span className="sk-count" title="Notes on the map">{count}</span>}
+      {note && <><span className="sk-sep" /><button type="button" className="sk-act sk-wide sk-note-b" onClick={note.add} title={`A sticky beside the ${note.name} card, tied to it`} aria-label={`Add a note tied to ${note.name}`}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M12 8v6M9 11h6" /></svg><span>Add note</span>
+      </button></>}
+      <span className="sk-sep" />
+      <button type="button" className="sk-act sk-wide" onClick={board.onPutAway} disabled={!count} title={count ? `Put the board away: save all ${plural(count, "note")} and clear the map` : "Nothing on the map to put away"} aria-label="Put the board away">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4" /></svg><span className="@max-5xl:hidden">Put away</span>
+      </button>
+      <button type="button" className={`sk-act sk-wide${board.boards ? " on" : ""}`} onClick={board.onBoards} title="Saved boards: bring one back onto the map" aria-label="Saved boards" aria-expanded={!!board.boards}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4M12 8v4l3 2" /></svg><span className="@max-5xl:hidden">Saved</span>
+      </button>
+      <button type="button" className={`sk-act sk-wide${hidden ? " on" : ""}`} onClick={() => board.onHide(!hidden)} title={hidden ? "Show the notes again" : "Hide every note for now: nothing is removed"} aria-label="Hide notes" aria-pressed={hidden}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{hidden ? <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.5 7.6A13 13 0 0 0 2.5 12c1 2 4.5 6 9.5 6a9.6 9.6 0 0 0 4.4-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2" /> : <><path d="M2.5 12c1-2 4.5-6 9.5-6s8.5 4 9.5 6c-1 2-4.5 6-9.5 6s-8.5-4-9.5-6z" /><circle cx="12" cy="12" r="3" /></>}</svg><span className="@max-5xl:hidden">{hidden ? "Show" : "Hide"}</span>
+      </button>
+      {count > 0 && <span className="sk-count" title={hidden ? "Notes hidden from the map" : "Notes on the map"}>{hidden ? `${count} hidden` : count}</span>}
     </div>
+    {(board.boards || board.err) && (
+      <div className="sk-boards" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+        {board.err && <p className="sk-boards-err" role="alert">{board.err} <button type="button" onClick={board.onErr} aria-label="Dismiss">×</button></p>}
+        {board.boards && <>
+          <div className="sk-boards-h"><b>Saved boards</b><span>Newest first · bringing one back replaces the map</span></div>
+          {board.boards.length ? (
+            <ul>
+              {board.boards.map((b) => (
+                <li key={b.name}>
+                  <button type="button" onClick={() => board.onBringBack(b)} title={`Bring this board back (${b.name})`}>
+                    <span className="sk-b-when">{boardWhen(b.at)}</span>
+                    <span className="sk-b-n">{plural(b.count, "note")}{b.notes > 0 && b.notes !== b.count ? ` · ${b.notes} stickies` : ""}</span>
+                    {b.first && <span className="sk-b-first">{b.first}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="sk-boards-none">No saved boards yet. Put the board away and it shows up here.</p>}
+        </>}
+      </div>
+    )}
+    </>
   );
 }
 

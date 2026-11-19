@@ -62,3 +62,59 @@ test("a saved board is cleaned: junk dropped, colours and sizes kept in range", 
   assert.equal(out[1].kind, "arrow");
   assert.deepEqual(clean("nope"), []);
 });
+
+// A sticky tied to a director or a project manager (#128).
+import { besideCard, tieAt, type TieCard } from "../sketch.ts";
+const legal: TieCard = { id: "dir:legal", box: { x: 0, y: 0, w: 320, h: 112 }, tag: { dept: "legal", project: null } };
+const nda: TieCard = { id: "proj:ENTAPPS-313", box: { x: 0, y: 200, w: 280, h: 100 }, tag: { dept: "legal", project: "ENTAPPS-313" } };
+
+test("a note dropped within one card-width of a card ties to it; farther off it doesn't", () => {
+  assert.equal(tieAt({ x: 300, y: 220, w: 200, h: 160 }, [legal, nda])?.id, "proj:ENTAPPS-313");
+  assert.equal(tieAt({ x: 340, y: -20, w: 200, h: 60 }, [legal, nda])?.id, "dir:legal");
+  assert.equal(tieAt({ x: 900, y: 220, w: 200, h: 160 }, [legal, nda]), null);
+  // Between two project managers, overlapping the next one: the card nearer its centre wins.
+  const rfpo: TieCard = { id: "proj:ENTAPPS-508", box: { x: 460, y: 200, w: 280, h: 100 }, tag: { dept: "legal", project: "ENTAPPS-508" } };
+  assert.equal(tieAt({ x: 250, y: 170, w: 220, h: 160 }, [legal, nda, rfpo])?.id, "proj:ENTAPPS-313");
+});
+
+test("a note's tie and its doc link survive the store; a bad tie is dropped", () => {
+  const [a, b] = clean([
+    { id: "n1", kind: "sticky", box: { x: 0, y: 0, w: 200, h: 160 }, text: "x", color: "yellow", z: 1, tag: { dept: "legal", project: "ENTAPPS-313", topic: "NDA Portal" }, doc: { dept: "legal", doc: "entapps-313", section: "2026-11-19-x" } },
+    { id: "n2", kind: "sticky", box: { x: 0, y: 0, w: 200, h: 160 }, text: "y", color: "yellow", z: 2, tag: { dept: "../etc", project: null } },
+  ]);
+  assert.deepEqual("tag" in a && a.tag, { dept: "legal", project: "ENTAPPS-313", topic: "NDA Portal" });
+  assert.deepEqual("doc" in a && a.doc, { dept: "legal", doc: "entapps-313", section: "2026-11-19-x" });
+  assert.equal("tag" in b && b.tag, false);
+});
+
+test("a note added beside a card sits right of it, below any note already there", () => {
+  const first = besideCard(legal.box, []);
+  assert.equal(first.x, 344);
+  const second = besideCard(legal.box, [{ id: "n", kind: "sticky", box: first, text: "", color: "yellow", z: 1 }]);
+  assert.ok(second.y >= first.y + first.h);
+});
+
+// The connector is the tie (#128, 2:14 pm): an arrow between a sticky and a card ties it, a chain belongs to the same card.
+import { tiedByArrows } from "../sketch.ts";
+const tags: Record<string, { dept: string; project: string | null }> = { "dir:legal": { dept: "legal", project: null }, "proj:ENTAPPS-313": { dept: "legal", project: "ENTAPPS-313" } };
+const tagOf = (id: string) => tags[id] ?? null;
+const note = (id: string, extra = {}): Shape => ({ id, kind: "sticky", box: { x: 0, y: 0, w: 200, h: 160 }, text: id, color: "yellow", z: 1, ...extra });
+const arrow = (id: string, from: string, to: string, z = 5): Shape => ({ id, kind: "arrow", from: { to: from }, to: { to }, text: "", color: "grey", z });
+
+test("an arrow from a sticky to a card ties it, either way round; moving the end changes it; deleting it unties", () => {
+  let b = tiedByArrows([note("n"), arrow("a", "n", "dir:legal")], tagOf);
+  assert.deepEqual((b[0] as { tag?: unknown }).tag, { dept: "legal", project: null });
+  assert.deepEqual((tiedByArrows([note("n"), arrow("a", "dir:legal", "n")], tagOf)[0] as { tag?: unknown }).tag, { dept: "legal", project: null });
+  const moved2 = tiedByArrows([b[0], arrow("a", "n", "proj:ENTAPPS-313")], tagOf, b);
+  assert.deepEqual((moved2[0] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313" });
+  const gone = tiedByArrows([moved2[0]], tagOf, moved2);
+  assert.equal((gone[0] as { tag?: unknown }).tag, undefined);
+  // A note with a tie and no connector at all (an older board) keeps it.
+  const old = [note("o", { tag: { dept: "legal", project: null } })];
+  assert.equal(tiedByArrows(old, tagOf), old);
+});
+
+test("a note connected to a tied note belongs to the same card", () => {
+  const b = tiedByArrows([note("n1"), note("n2"), arrow("a", "n1", "proj:ENTAPPS-313"), arrow("b", "n2", "n1")], tagOf);
+  assert.deepEqual((b[1] as { tag?: unknown }).tag, { dept: "legal", project: "ENTAPPS-313" });
+});
