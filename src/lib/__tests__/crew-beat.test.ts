@@ -154,3 +154,47 @@ test("the task lead's own lines, old wording or new, are told back to it as its 
   assert.equal(senderOf(c, { text: "The manager moved ENTAPPS-124 from To Do to Done in Jira" }), "you (the task lead)");
   assert.equal(senderOf(c, { text: "The task lead moved ENTAPPS-124 from To Do to Done in Jira" }), "you (the task lead)");
 });
+
+test("beatAllCrews: one crew whose fetch can't authenticate is logged; the crews before and after it still beat (gh#120)", async () => {
+  const { beatAllCrews } = await import("../crew-beat.ts");
+  const { saveCrew } = await import("../crew.ts");
+  for (const k of ["G-1", "G-2", "G-3"]) saveCrew({ key: k, workers: [], log: [] });
+  const fetch = "git -C /Users/x/repos/ap-gatekeeper-g-2 fetch --quiet origin main";
+  const beaten: string[] = [], logged: string[] = [];
+  let got: ReturnType<typeof beatAllCrews> = [];
+  assert.doesNotThrow(() => {
+    got = beatAllCrews({
+      open: new Set(),
+      beat: (c) => {
+        if (c.key === "G-2") throw new Error(`Command failed: ${fetch}\nfatal: could not read Username for 'https://github.com': Device not configured\n`);
+        beaten.push(c.key);
+        return { key: c.key, lines: [], told: false, closed: [] };
+      },
+      report: (c, file, e) => logged.push(`${c?.key ?? file}: ${(e as Error).message.split("\n")[0]}`),
+    });
+  });
+  assert.deepEqual(beaten.filter((k) => k.startsWith("G-")), ["G-1", "G-3"]);
+  assert.deepEqual(got.map((b) => b.key).filter((k) => k.startsWith("G-")), ["G-1", "G-3"]);
+  assert.deepEqual(logged, [`G-2: Command failed: ${fetch}`], "logged once, with the crew and the command");
+});
+
+test("a fetch GitHub refused tells the task lead once a day; any other failure is only logged", async () => {
+  const { reportFailure } = await import("../crew-beat.ts");
+  const { post, unread } = await import("../inbox.ts");
+  const c: Crew = { key: "G-4", workers: [], log: [], loop: { worktree: "/Users/x/repos/ap-gatekeeper-g-4" } as Crew["loop"] };
+  const auth = new Error("Command failed: git -C /Users/x/repos/ap-gatekeeper-g-4 fetch --quiet origin main\nfatal: could not read Username for 'https://github.com': Device not configured\n");
+  const errors: string[] = [];
+  const io = (at: string) => ({ error: (s: string) => errors.push(s), post, at });
+  reportFailure(c, "G-4", auth, io("2026-11-18T20:52:00.000Z"));
+  reportFailure(c, "G-4", auth, io("2026-11-18T21:02:00.000Z"));
+  assert.equal(errors.length, 2, "the log line is once per beat");
+  assert.equal(errors[0], "[crew G-4] beat failed: git -C /Users/x/repos/ap-gatekeeper-g-4 fetch --quiet origin main: fatal: could not read Username for 'https://github.com': Device not configured");
+  const told = unread("G-4.task-lead");
+  assert.equal(told.length, 1, "the task lead hears it once that day");
+  assert.match(told[0].text, /can't reach GitHub from \/Users\/x\/repos\/ap-gatekeeper-g-4: fatal: could not read Username for 'https:\/\/github\.com': Device not configured/);
+  reportFailure(c, "G-4", auth, io("2026-11-19T09:00:00.000Z"));
+  assert.equal(unread("G-4.task-lead").length, 2, "and again the next day, if it's still failing");
+  reportFailure({ ...c, key: "G-5" }, "G-5", new Error("Command failed: gh pr view 3\nHTTP 502"), io("2026-11-18T20:52:00.000Z"));
+  assert.equal(unread("G-5.task-lead").length, 0, "not an authentication failure: logged, not told");
+  assert.match(errors.at(-1)!, /^\[crew G-5\] beat failed: gh pr view 3: HTTP 502$/);
+});
