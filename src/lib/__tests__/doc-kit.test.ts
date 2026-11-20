@@ -344,7 +344,9 @@ test("a director's or a project manager's report writes its doc's standing; a ta
   const pm = docs.standFromReport({ level: "pm", scope: "ENTAPPS-364", health: "at-risk", headline: "Phase 0 demo is built; AP hasn't sent sample invoices.", next: ["Kenny: wire the vendor match (ENTAPPS-370)"], blocked: [{ what: "ENTAPPS-371: sample invoices", on: "Michael in AP" }], needsLannon: ["Ask Michael for <ten> invoices"] }, "Project manager · ENTAPPS-364")!;
   assert.equal(`${pm.dept}/${pm.id}`, "finance/entapps-364");
   assert.deepEqual([pm.standing!.outlook, pm.standing!.why, pm.standing!.by], ["at risk", "ENTAPPS-371: sample invoices: waiting on Michael in AP", "Project manager · ENTAPPS-364"]);
-  assert.match(html("entapps-364"), /<p>Phase 0 demo is built; AP hasn(&#39;|')t sent sample invoices\.<\/p><p class="by" id="mc-by"><span class="chip c-warn">At risk<\/span>[^\n]*?<\/p><h3>Needs Lannon<\/h3><ul><li>Ask Michael for &lt;ten&gt; invoices<\/li><\/ul><h3>Blocked<\/h3><ul><li>ENTAPPS-371: sample invoices \(waiting on Michael in AP\)<\/li><\/ul><h3>Next<\/h3>/);
+  assert.match(html("entapps-364"), /<p>Phase 0 demo is built; AP hasn(&#39;|')t sent sample invoices\.<\/p><p class="by" id="mc-by"><span class="chip c-warn">At risk<\/span>[^\n]*?<\/p><div class="wait" id="mc-wait"><h3>Waiting on Lannon <span>1<\/span><\/h3><ul><li>Ask Michael for &lt;ten&gt; invoices<\/li><\/ul><\/div><h3>Next<\/h3>/);
+  // What needs Lannon and what's blocked are kept as data, his first.
+  assert.deepEqual(pm.standing!.waiting, [{ what: "Ask Michael for <ten> invoices", on: "Lannon" }, { what: "ENTAPPS-371: sample invoices", on: "Michael in AP" }]);
   // The director's doc shows the project's word at once, and takes the director's own report the same way.
   assert.match(html("finance"), /<td class="go"><span class="chip c-warn">At risk<\/span> <span class="why">ENTAPPS-371: sample invoices: waiting on Michael in AP<\/span><\/td>/);
   const dir = docs.standFromReport({ level: "director", scope: "finance", health: "on-track", headline: "AP Gatekeeper is the only project; its demo is built." }, "Director · Finance")!;
@@ -365,4 +367,118 @@ test("a director's or a project manager's report writes its doc's standing; a ta
   assert.equal(docs.standFromReport({ level: "director", scope: "finance", health: "blocked", headline: "An old one.", by: "agent", at: "2026-01-01T00:00:00.000Z" }, "Director · Finance"), null);
   assert.equal(docs.readDoc("finance", "finance")!.standing!.at, at);
   assert.equal(docs.listDocs().length, before);
+});
+
+test("what's waiting: each doc's Open and next opens on it, one list holds it across every doc, and an item leaves by not being said again", () => {
+  const report = (scope: string, level: "pm" | "director", needsLannon: string[], blocked: { what: string; on: string }[] = []) => docs.standFromReport({ level, scope, health: "at-risk", headline: `${scope} stands here.`, needsLannon, blocked, at: new Date().toISOString() }, level === "pm" ? `Project manager · ${scope}` : `Director · ${scope}`)!;
+  const m = report("ENTAPPS-364", "pm", ["Merge #163", "Pick: unclear or hide", "Send Christen the wording", "Ask or build the tracker"], [{ what: "ENTAPPS-624 hold folders", on: "Lannon's Box steps" }, { what: "Sample invoices", on: "Michael in AP" }]);
+  // Open and next opens on a page of its own, kept current: it isn't a stored section, and it can't be edited or deleted.
+  const open = kit.outline(m).find((c) => c.id === "open")!;
+  assert.deepEqual(open.sections.map((s) => [s.id, s.versions.length]), [[kit.WAITING_ID, 0]]);
+  assert.equal(m.sections.some((s) => s.id === kit.WAITING_ID), false);
+  const page = docs.sectionHtml("finance", "entapps-364", kit.WAITING_ID)!;
+  assert.match(page, /6 things waiting, 5 on Lannon\./);
+  assert.ok(page.indexOf("Merge #163") < page.indexOf("Sample invoices"), "his first");
+  assert.match(page, /<li><strong>Sample invoices<\/strong><span class="chip c-later">Waits on Michael in AP<\/span><\/li>/);
+  assert.throws(() => docs.deleteSection("finance", "entapps-364", kit.WAITING_ID), /no section/);
+  assert.throws(() => docs.editSection("finance", "entapps-364", kit.WAITING_ID, "<p>x</p>"), /no section/);
+  // The summary shows the first three of his under the headline and points at the rest.
+  const sum = docs.sectionHtml("finance", "entapps-364", kit.SUMMARY_ID)!;
+  assert.match(sum, /<h3>Waiting on Lannon <span>5<\/span><\/h3><ul><li>Merge #163<\/li><li>Pick: unclear or hide<\/li><li>Send Christen the wording<\/li><\/ul><a href="#s=whats-waiting">2 more in Open and next<\/a>/);
+  // Across every doc: his items first, each naming its doc and who said it.
+  report("finance", "director", ["Approve the AP budget"]);
+  const all = docs.waitingAll();
+  assert.deepEqual(all.filter((w) => w.lannon).map((w) => `${w.dept}/${w.doc}`).sort(), ["finance/entapps-364", "finance/entapps-364", "finance/entapps-364", "finance/entapps-364", "finance/entapps-364", "finance/finance"]);
+  assert.deepEqual(all.filter((w) => !w.lannon).map((w) => [w.what, w.on, w.by]), [["Sample invoices", "Michael in AP", "Project manager · ENTAPPS-364"]]);
+  assert.ok(all.findIndex((w) => !w.lannon) > all.findLastIndex((w) => w.lannon), "what's blocked on others comes after");
+  assert.deepEqual(docs.waitingAll("legal").filter((w) => w.dept !== "legal"), []);
+  // The next report replaces the list whole: what isn't said again has left, and nothing waiting says so.
+  report("ENTAPPS-364", "pm", ["Merge #163"]);
+  assert.deepEqual(docs.waitingAll("finance").filter((w) => w.doc === "entapps-364").map((w) => w.what), ["Merge #163"]);
+  report("ENTAPPS-364", "pm", []);
+  assert.match(docs.sectionHtml("finance", "entapps-364", kit.WAITING_ID)!, /Nothing is waiting on anyone\./);
+  assert.doesNotMatch(docs.sectionHtml("finance", "entapps-364", kit.SUMMARY_ID)!, /id="mc-wait"/);
+  // A doc nobody has written a standing for has no such page: Open and next is empty and says so in the reader.
+  assert.equal(docs.sectionHtml("hex", "hex", kit.WAITING_ID), null);
+  assert.deepEqual(kit.outline(docs.readDoc("hex", "hex")!).find((c) => c.id === "open")!.sections, []);
+});
+
+test("the same thing said twice shows once: in one report, and between a director and its project; nothing it asks is lost", () => {
+  // In one report: a decision of his that is also listed as blocked on him is one item.
+  const pm = docs.standFromReport({ level: "pm", scope: "ENTAPPS-364", health: "at-risk", headline: "x.", at: new Date().toISOString(),
+    needsLannon: ["#161: unclear or hide, then merge", "Run the hold-folder staging test"], blocked: [{ what: "#161 MNPI", on: "Lannon" }, { what: "Hold folders on staging", on: "Lannon's Box steps" }, { what: "#158 wording", on: "Christen" }] }, "PM")!;
+  assert.deepEqual(pm.standing!.waiting!.map((w) => w.what), ["#161: unclear or hide, then merge", "Run the hold-folder staging test", "#158 wording"]);
+  // Between a director and its project: the director's item shows once, from the project, unless it asks more than the project says.
+  docs.standFromReport({ level: "director", scope: "finance", health: "at-risk", headline: "y.", at: new Date().toISOString(),
+    needsLannon: ["Decide #161 (director recommends hide)", "#161 and #158: send Christen the wording", "Approve the AP budget for 2027"] }, "Director")!;
+  const mine = docs.waitingAll("finance").filter((w) => w.lannon).map((w) => [w.doc, w.what]);
+  assert.deepEqual(mine.filter(([d]) => d === "finance").map(([, w]) => w), ["#161 and #158: send Christen the wording", "Approve the AP budget for 2027"]);
+  assert.equal(mine.filter(([, w]) => /#161/.test(w)).length, 2, "the project's #161, and the director's item that also asks about #158");
+  assert.equal(docs.sameItem("Priority tracker (650)", "ENTAPPS-650/602 priority tracker"), true);
+  assert.equal(docs.sameItem("Merge #163", "Merge #162"), false);
+  assert.equal(docs.coveredBy("#161 and #158", ["#161 merge"]), false);
+  assert.equal(docs.coveredBy("#161 and #158", ["#161 merge", "#158 wording"]), true);
+});
+
+test("the board's facts reach each running doc only when one changed; a board that doesn't answer changes nothing", () => {
+  type Row = import("../docs.ts").BoardTicket;
+  const row = (key: string, status: string, extra: Partial<Row> = {}): Row => ({ key, title: `Ticket ${key}`, status, statusCategory: status === "Done" ? "done" : status === "To Do" ? "todo" : "inprogress", ...extra });
+  const rows = [row("ENTAPPS-364", "In Progress", { isEpic: true, planEnd: "2027-01-14" }), row("ENTAPPS-370", "In Progress", { epic: "ENTAPPS-364", owner: "Kenny" }), row("ENTAPPS-371", "Done", { epic: "ENTAPPS-364" }), row("ENTAPPS-400", "To Do")];
+  assert.deepEqual(docs.refreshBoards("finance", rows).sort(), ["finance/entapps-364", "finance/finance"]);
+  const proj = docs.readDoc("finance", "entapps-364")!.board!, dept = docs.readDoc("finance", "finance")!.board!;
+  assert.deepEqual([proj.tickets.map((t) => [t.key, t.status, t.owner]), proj.done], [[["ENTAPPS-370", "In Progress", "Kenny"]], 1]);
+  assert.deepEqual([dept.projects!.map((p) => [p.key, p.open, p.due]), dept.tickets.map((t) => t.key)], [[["ENTAPPS-364", 1, "2027-01-14"]], ["ENTAPPS-400"]]);
+  // The same facts in another order: nothing is written, not even the time they were read.
+  const at = docs.readDoc("finance", "entapps-364")!.board!.at, n = docs.readDoc("finance", "entapps-364")!.summary!.versions.length;
+  assert.deepEqual(docs.refreshBoards("finance", [...rows].reverse()), []);
+  assert.equal(docs.readDoc("finance", "entapps-364")!.board!.at, at);
+  assert.equal(docs.readDoc("finance", "entapps-364")!.summary!.versions.length, n);
+  // A ticket moved in Jira: only the docs it shows in change, and the page says so.
+  rows[1] = row("ENTAPPS-370", "In Review", { epic: "ENTAPPS-364", owner: "Kenny" });
+  assert.deepEqual(docs.refreshBoards("finance", rows), ["finance/entapps-364"]);
+  assert.match(docs.sectionHtml("finance", "entapps-364", kit.SUMMARY_ID)!, /<span class="chip c-wait">In Review<\/span>/);
+  // The board not answering: nothing changes.
+  assert.deepEqual(docs.refreshBoards("finance", []), []);
+  assert.equal(docs.readDoc("finance", "entapps-364")!.board!.tickets[0].status, "In Review");
+});
+
+test("the log names who started, archived, renamed or added to which doc; a snapshot is taken once a day and the newest 14 are kept", () => {
+  const before = docs.readLog().length;
+  const r = docs.newDoc("apex", { by: "lannon" });
+  docs.appendSection("apex", { title: "Notes, 19 Nov", html: page("Notes, 19 Nov", "x"), chapter: "notes", by: "Director · Apex" });
+  docs.setDoc("apex", r.doc.id, { title: "Apex roadmap" });
+  docs.newDoc("apex", { by: "Director · Apex" });
+  const lines = docs.readLog("apex");
+  assert.equal(docs.readLog().length - before, 5);
+  assert.deepEqual(lines.slice(0, 5).map((l) => [l.did, l.by]), [["started", "Director · Apex"], ["archived", "Director · Apex"], ["renamed", "lannon"], ["added", "Director · Apex"], ["started", "lannon"]]);
+  assert.match(lines[3].what!, /^Meetings and notes: Notes, 19 Nov$/);
+  assert.equal(lines[2].what, "Apex → Apex roadmap");
+  assert.ok(docs.readLog("legal").every((l) => l.doc.startsWith("legal/")));
+  // Snapshots: one a day, the 15th drops the oldest, and only the docs are read.
+  process.env.OPS_DOCS_SNAPSHOTS = fs.mkdtempSync(path.join(os.tmpdir(), "snaps-"));
+  const days = Array.from({ length: 15 }, (_, k) => `2026-11-${String(k + 1).padStart(2, "0")}`);
+  for (const d of days.slice(0, 14)) docs.snapshotDocs(14, d);
+  assert.equal(docs.snappedToday("2026-11-14"), true);
+  const again = docs.snapshotDocs(14, "2026-11-14");
+  assert.equal(fs.readdirSync(process.env.OPS_DOCS_SNAPSHOTS).length, 14, "a second the same day replaces the first");
+  const last = docs.snapshotDocs(14, days[14]);
+  assert.deepEqual(last.dropped, ["2026-11-01"]);
+  assert.deepEqual(fs.readdirSync(process.env.OPS_DOCS_SNAPSHOTS).sort()[0], "2026-11-02");
+  // A snapshot is the whole folder: every doc, its versions and the log, byte for byte.
+  const root = path.join(home, "docs"), snap = last.path;
+  const files = (p: string, base = p): string[] => fs.readdirSync(p, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(path.join(p, e.name), base) : [path.relative(base, path.join(p, e.name))]);
+  const mine = files(root).filter((f) => !f.startsWith("log.jsonl")).sort();
+  assert.deepEqual(files(snap).filter((f) => !f.startsWith("log.jsonl")).sort(), mine);
+  assert.ok(mine.every((f) => fs.readFileSync(path.join(root, f)).equals(fs.readFileSync(path.join(snap, f)))));
+  assert.equal(again.files > 0, true);
+  delete process.env.OPS_DOCS_SNAPSHOTS;
+});
+
+test("every seat's instructions say an HTML he asks for goes into the running doc, with the command and its chapters", () => {
+  for (const f of ["task-lead", "director", "project-manager", "mc-manager"]) {
+    const t = fs.readFileSync(path.join(import.meta.dirname, "../../../agents", `${f}.md`), "utf8");
+    assert.match(t, /An HTML he asks for goes into the running doc/, f);
+    assert.match(t, /\{ops\} doc append <dept> \[--doc <name>\] --chapter <stand\|decisions\|changes\|notes\|open>/, f);
+    assert.match(t, /A new stand-alone file only when he says "new doc"/, f);
+  }
 });

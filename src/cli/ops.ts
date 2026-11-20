@@ -41,7 +41,7 @@ import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from ".
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
-import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readSuggestions, runningDoc, setBoard, setStand, slugOf, standFromReport, standings, startDocs, suggestDoc } from "../lib/docs.ts";
+import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 
@@ -315,6 +315,7 @@ function managerBrief(key: string): string {
     rules || "Lannon's playbook has no rules yet. Add them as he gives them (section 7).",
     "",
     INBOX_LINE(),
+    ...((l) => (l ? ["", l] : []))(docLine(deptOfKey(key), epicOf(key))),
     "",
     guides.length ? `This repo's own guidance, read it before judging any code:\n${guides.map((g) => `- ${g}`).join("\n")}` : "This ticket's project has no repo on this machine, so judge only what you can read.",
     "",
@@ -533,6 +534,21 @@ function officeTicket(level: Lead, scope: string): Ticket {
 type BoardRow = { key: string; title: string; status: string; statusCategory: string; owner: string; epic: string; isEpic: boolean; planStart: string; planEnd: string; blockedBy: string[] };
 const boardCache = new Map<string, BoardRow[]>();
 const BOARD_URL = process.env.OPS_BOARD_URL || "http://localhost:3010"; // the app's tracker; tests point it at a closed port
+/** Where a doc opens in the app: OPS_DOCS_URL when the docs are served elsewhere (a test build on another port), else the app. */
+const DOCS_URL = process.env.OPS_DOCS_URL || BOARD_URL;
+/**
+ * The running doc a seat adds to (#125): a project's own when its epic has one, else its
+ * department's. A line for its brief, naming the doc and the one command, or null when the
+ * scope has no running doc.
+ */
+function docLine(dept: string | null, epic?: string | null): string | null {
+  if (!dept) return null;
+  const run = listDocs(dept).filter((d) => d.status === "running");
+  const d = (epic ? run.find((r) => r.project?.toLowerCase() === epic.toLowerCase()) : undefined) ?? run.find((r) => lineOf(r) === dept && !r.project);
+  if (!d) return null;
+  const flag = lineOf(d) === dept ? "" : ` --doc ${lineOf(d)}`;
+  return `Your running doc is "${d.title}" (${DOCS_URL}/docs/${d.dept}/${d.id}). When Lannon asks for an HTML report, a digest, a plan or a write-up, build it as you would, then add it there with \`${opsBinPath()} doc append ${dept}${flag} --chapter <stand|decisions|changes|notes|open> --title "…" --html <file>\` and reply with the link it prints. A new stand-alone file only when he says "new doc".`;
+}
 function boardRows(dept: string): BoardRow[] {
   if (!boardCache.has(dept)) {
     try {
@@ -547,6 +563,8 @@ function boardRows(dept: string): BoardRow[] {
 const allRows = () => Object.keys(DEPT_NAMES).flatMap((d) => boardRows(d).map((r) => ({ ...r, dept: d })));
 /** A ticket's project: the epic Jira links it to, or null. */
 function epicOf(key: string): string | null { return allRows().find((r) => r.key === key && !r.isEpic)?.epic || null; }
+/** The department whose board holds a ticket, or null. */
+function deptOfKey(key: string): string | null { return allRows().find((r) => r.key === key)?.dept ?? null; }
 /** The epic itself, as its department's board knows it. */
 function epicRow(epic: string) { return allRows().find((r) => r.key === epic && r.isEpic) ?? null; }
 /** A project's tickets, in the board's order. */
@@ -661,6 +679,7 @@ function chainBrief(level: Lead, scope: string): string {
     "", standing.trim(), "", "---", "",
     rules || "Lannon's playbook has no rules for this scope yet.",
     "", INBOX_LINE(),
+    ...(level === "vp" ? [] : ((l) => (l ? ["", l] : []))(docLine(dept, level === "pm" ? scope : null))),
     "", level === "vp" ? "Every department now:" : level === "pm" ? "Your project now:" : "Your department now:", "",
     chainPicture(level, scope),
     "", "Start with three lines: where things stand, what needs Lannon today, and the one thing you'd do next. Then wait for him.",
@@ -1187,7 +1206,7 @@ const cmds: Record<string, (a: Args) => void> = {
     // A director's or a project manager's report is also its running doc's "where things stand": written once, here.
     let doc: string | null = null;
     try { const m = level === "pm" || level === "director" ? standFromReport(r, leadTitle(level, r.scope)) : null; doc = m ? `${m.dept}/${m.id}` : null; } catch (e) { console.error(`ops: the report is saved, but its doc wasn't updated: ${(e as Error).message}`); }
-    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at, ...(doc ? { doc, open: `${BOARD_URL}/docs/${doc}` } : {}) });
+    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at, ...(doc ? { doc, open: `${DOCS_URL}/docs/${doc}` } : {}) });
   },
   // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
   chain(a) {
@@ -1294,6 +1313,9 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops doc append <dept> --chapter … --body <file> [--eyebrow "…"] [--lede "…"] [--fact "When=18 Nov"…] [--foot "…"…]   the chapter's own blocks, put in the running-doc look
   //   ops doc stand <dept> [--doc <name>] --text "…" | --html <file> [--outlook "on track"|"at risk"|blocked [--why "…"]]
   //                                                                      where things stand, on the doc's summary: its owner's words, and how it's going
+  //   ops doc log [<dept>] [--limit 50]                                  who started, archived, renamed or added to which doc, newest first
+  //   ops doc snapshot [--keep 14]                                       a dated copy of the whole docs folder in ~/.ops/backups/docs (the heartbeat takes one a day)
+  //   ops doc waiting [<dept>]                                           everything waiting across the running docs: on Lannon first, then blocked on someone else
   //   ops doc standing [<dept>] [--fill [--dry]]                         which docs' standing is not written or has fallen behind its entries;
   //                                                                      --fill writes each from its director's or project manager's latest report
   //   ops doc pdf <dept> <doc> [--section <id>…]                         Save as PDF, ink drawn in, into ~/Documents/remarkable
@@ -1320,7 +1342,7 @@ const cmds: Record<string, (a: Args) => void> = {
       const html = str(a.body) ? kitPage({ title, eyebrow: str(a.eyebrow), lede: str(a.lede), facts, foot: arr(a.foot), body: raw }) : raw;
       const r = appendSection(dept(), { title, html, chapter, project: str(a.project), doc: str(a.doc), living: a.living === true, key: str(a.key), line: str(a.line) ?? str(a.lede), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
       const live = r.doc.sections.filter((s) => !s.deleted).length;
-      return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, chapter, section: r.section.id, title: r.section.title, updated: r.updated, version: r.section.versions.at(-1)!.n, sections: live, open: `${BOARD_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
+      return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, chapter, section: r.section.id, title: r.section.title, updated: r.updated, version: r.section.versions.at(-1)!.n, sections: live, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
     }
     if (sub === "list" || sub === undefined) {
       const d = a._[0] ? dept() : undefined;
@@ -1328,7 +1350,7 @@ const cmds: Record<string, (a: Args) => void> = {
     }
     if (sub === "new") {
       if (agent()) die("only Lannon starts a new doc: suggest one instead with ops doc suggest <dept> --title \"…\" --why \"…\"");
-      const r = newDoc(dept(), { name: str(a.doc), title: str(a.title), project: str(a.project) });
+      const r = newDoc(dept(), { name: str(a.doc), title: str(a.title), project: str(a.project), by: "lannon" });
       return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, archived: r.archived ? `${r.archived.dept}/${r.archived.id}` : null, chapters: outline(r.doc).map((c) => `${c.n}. ${c.title}`) });
     }
     if (sub === "suggest") {
@@ -1341,18 +1363,11 @@ const cmds: Record<string, (a: Args) => void> = {
       return import("../lib/doc-pdf.ts").then(({ docPdf }) => docPdf(d, slugOf(name), { sections: arr(a.section), ink: a["no-ink"] !== true }))
         .then((r) => out({ ok: true, ...r })).catch((e) => die((e as Error).message));
     }
-    // What the board says about a department, or about one of its projects: open tickets with status, owner and due date. Facts only.
-    const boardOf = (d: string, epic?: string) => {
-      const rows = boardRows(d), open = (r: BoardRow) => r.statusCategory !== "done";
-      const line = (r: BoardRow) => ({ key: r.key, title: r.title, status: r.status, owner: r.owner || undefined, due: r.planEnd || undefined });
-      const mine = rows.filter((r) => !r.isEpic && (epic ? r.epic === epic : !r.epic));
-      const projects = rows.filter((r) => r.isEpic && open(r)).map((e) => ({ ...line(e), open: rows.filter((r) => !r.isEpic && r.epic === e.key && open(r)).length }));
-      return { ...(epic ? {} : { projects }), tickets: mine.filter(open).map(line), done: mine.length - mine.filter(open).length };
-    };
-    const readBoards = (depts: string[]) => depts.flatMap((d) => listDocs(d).filter((r) => r.status === "running" && (r.project || lineOf(r) === d)).map((r) => { setBoard(d, r.id, boardOf(d, r.project)); return `${d}/${r.id}`; }));
+    // What the board says about each department and its projects, into their running docs. Facts only; a doc whose facts didn't change isn't written.
+    const readBoards = (depts: string[]) => depts.flatMap((d) => refreshBoards(d, boardRows(d)));
     if (sub === "board") {
       if (!allRows().length) die(`can't reach the board at ${BOARD_URL}: nothing changed`);
-      return out({ ok: true, read: readBoards(a._[0] ? [dept()] : Object.keys(DEPT_NAMES)) });
+      return out({ ok: true, changed: readBoards(a._[0] ? [dept()] : Object.keys(DEPT_NAMES)) });
     }
     if (sub === "start-all") {
       const dry = a.dry === true;
@@ -1372,8 +1387,15 @@ const cmds: Record<string, (a: Args) => void> = {
       if (look && !(OUTLOOKS as readonly string[]).includes(look)) die(`--outlook is one of: ${OUTLOOKS.map((o) => `"${o}"`).join(", ")}`);
       try {
         const m = setStand(dept(), { html, doc: str(a.doc), outlook: look as Outlook | undefined, why: str(a.why), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
-        return out({ ok: true, doc: `${m.dept}/${m.id}`, standing: m.standing, version: m.summary?.versions.at(-1)?.n, open: `${BOARD_URL}/docs/${m.dept}/${m.id}` });
+        return out({ ok: true, doc: `${m.dept}/${m.id}`, standing: m.standing, version: m.summary?.versions.at(-1)?.n, open: `${DOCS_URL}/docs/${m.dept}/${m.id}` });
       } catch (e) { die((e as Error).message); }
+    }
+    if (sub === "log") return out(readLog(a._[0] ? dept() : undefined, Number(str(a.limit)) || 50));
+    if (sub === "snapshot") { try { return out({ ok: true, ...snapshotDocs(Number(str(a.keep)) || 14) }); } catch (e) { die((e as Error).message); } }
+    if (sub === "waiting") {
+      const rows = waitingAll(a._[0] ? dept() : undefined);
+      const line = (r: (typeof rows)[number]) => ({ what: r.what, ...(r.lannon ? {} : { on: r.on }), doc: `${r.dept}/${r.doc}`, by: r.by, at: r.at, open: `${DOCS_URL}/docs/${r.dept}/${r.doc}#open` });
+      return out({ onLannon: rows.filter((r) => r.lannon).map(line), blockedOnOthers: rows.filter((r) => !r.lannon).map(line), notSaid: standings(a._[0] ? dept() : undefined).filter((x) => x.state !== "current").map((x) => `${x.doc} (${x.state})`) });
     }
     if (sub === "standing") {
       // --fill: a doc whose owner has already reported gets that report as its standing. Their words, nothing written by this command.
@@ -1398,7 +1420,7 @@ const cmds: Record<string, (a: Args) => void> = {
       // The doc as it reads: its five chapters, each with its entries.
       return m ? out({ ...m, summary: undefined, sections: undefined, chapters: outline(m).map((c) => ({ n: c.n, chapter: c.id, title: c.title, entries: c.sections.map((s) => ({ id: s.id, title: s.title, kind: s.kind, added: s.added, by: s.by, versions: s.versions.length, ...(s.project ? { project: s.project } : {}) })) })) }) : die("no such doc");
     }
-    die("usage: ops doc append|stand|standing|kit|list|new|start-all|board|suggest|show|pdf");
+    die("usage: ops doc append|stand|standing|waiting|log|snapshot|kit|list|new|start-all|board|suggest|show|pdf");
   },
   // ops agent — the crew. Every step writes a line to the ticket's crew log.
   //   ops agent hand <SUB-TASK>                       you: give a sub-task to a worker agent

@@ -40,8 +40,16 @@ export type Section = {
 /** How its owner says it is going: one word a leader can scan, with why when it isn't on track. */
 export const OUTLOOKS = ["on track", "at risk", "blocked"] as const;
 export type Outlook = (typeof OUTLOOKS)[number];
-/** Who last wrote "where things stand", when, and their outlook. The words themselves are on the summary page. */
-export type Standing = { at: string; by: string; outlook?: Outlook; why?: string };
+/** Something its owner said is waiting: a decision only Lannon can make, or work blocked on someone (named in `on`). */
+export type Waiting = { what: string; on: string };
+/**
+ * Who last wrote "where things stand", when, and their outlook; the words themselves are on the
+ * summary page. `waiting` is what they said is waiting as of then: it replaces the last list
+ * whole, so an item that is no longer waiting leaves by not being said again.
+ */
+export type Standing = { at: string; by: string; outlook?: Outlook; why?: string; waiting?: Waiting[] };
+/** One waiting item with the doc it came from, for the view across every doc. */
+export type WaitingRow = Waiting & { dept: string; doc: string; title: string; project?: string; by: string; at: string; lannon: boolean };
 
 /** A line of Jira's board: a project (epic) or a ticket, as the board had it. */
 export type BoardLine = { key: string; title: string; status: string; owner?: string; due?: string; /** a project: its tickets still open */ open?: number };

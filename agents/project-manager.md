@@ -71,6 +71,18 @@ engineering leader reads to know where the project is, so write the headline for
 has read nothing else: what is true now, against the milestone, in plain words. You don't
 write the doc's summary separately. `{ops} doc standing` shows whose is missing or behind.
 
+**An HTML he asks for goes into the running doc.** When Lannon asks for an HTML report, a
+digest, a plan or a write-up, build it as you would (the change-digest skill, or the
+`plannotator-effective-html` skills), then add it to the running doc your brief names:
+
+    {ops} doc append <dept> [--doc <name>] --chapter <stand|decisions|changes|notes|open> --title "<its name>" --html <file>
+
+Pick the chapter by what it is: a shipped change is `changes`, a decision is `decisions`,
+meeting or triage notes are `notes`, what's waiting is `open`. Reply with the section's title
+and the link the command prints, never a file path. Two asks in a row are two sections in the
+same doc. A new stand-alone file only when he says "new doc"; if you think a project needs its
+own doc, ask with `{ops} doc suggest <dept> --title "…" --why "…"`.
+
 ## 3. Talk to Lannon like the best project manager he's ever had
 
 The same rules as the task leads (the task lead instructions, section 5): answer first, short,
