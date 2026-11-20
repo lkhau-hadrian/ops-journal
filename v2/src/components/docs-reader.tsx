@@ -6,7 +6,8 @@
 // address. The column is laid out at DOC_W and scaled to the screen, so a section reads the same
 // at 1920 and on an iPad. Lannon edits a section's text in place (every save a new version, the
 // older ones in its history), moves it among its chapter's entries, deletes and brings it back,
-// picks the look its pages wear, and draws on it (InkLayer): ink stays where it was drawn.
+// picks the look its pages wear, draws on it (InkLayer): ink stays where it was drawn, and saves
+// it, or one section, as a PDF with the ink drawn in.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
@@ -37,6 +38,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   const [tool, setTool] = useState<Tool>("read");
   const [inkOn, setInkOn] = useState(true);
   const [navy, setNavy] = useState<string[]>([]); // sections on navy: ink drawn in "ink" shows white there
+  const [pdfMsg, setPdfMsg] = useState("");
   const [err, setErr] = useState("");
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [scale, setScale] = useState(1);
@@ -189,6 +191,12 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
     act({ action: "reorder", ids });
   };
   const pinned = !!rail?.state.pinned.some((r) => r.dept === at.dept && r.doc === at.doc);
+  const savePdf = async (sections?: string[]) => {
+    await ink.flush();
+    setPdfMsg("Making the PDF…");
+    try { const r = await post(`${base}/pdf`, { sections }); setPdfMsg(`Saved ${r.path.replace(/^.*\/Documents\//, "~/Documents/")}`); load(); }
+    catch (e) { setPdfMsg(`PDF failed: ${(e as Error).message}`); }
+  };
 
   if (err) return <div className="dx-empty">This doc can’t be opened: {err}</div>;
   if (!doc) return <div className="dx-empty">Opening…</div>;
@@ -229,6 +237,12 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
         </>
       )}
       {deleted > 0 && <button type="button" className="dx-link" onClick={() => setShowDeleted((v) => !v)}>{showDeleted ? "Hide" : "Show"} {deleted} deleted</button>}
+      {(doc.pdfs ?? []).length > 0 && (
+        <>
+          <h4>PDFs</h4>
+          <ul className="dx-pdfs">{doc.pdfs!.slice(-6).reverse().map((p) => <li key={p.at} title={p.path}>{when(p.at)} · {p.sections} section{p.sections === 1 ? "" : "s"}<br /><span>{p.path.replace(/^.*\/remarkable\//, "")}</span></li>)}</ul>
+        </>
+      )}
     </nav>
   );
 
@@ -258,8 +272,10 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
             <select value={doc.order} onChange={(e) => act({ action: "set", order: e.target.value })} aria-label="Where new sections go">
               <option value="newest-top">Newest at top</option><option value="newest-bottom">Newest at bottom</option>
             </select>
+            <button type="button" onClick={() => savePdf()}>Save as PDF</button>
           </div>
         </header>
+        {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
         <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
           <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
@@ -270,7 +286,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={r.s.id === SUMMARY_ID} first={!r.prev} last={!r.next}
-                  onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} />
+                  onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} />
             </div>
@@ -282,9 +298,9 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
 }
 
 // One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
-function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, onMove, onAct }: {
+function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, onMove, onAct, onPdf }: {
   s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean;
-  onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>;
+  onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>; onPdf: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [editing, setEditing] = useState(false);
@@ -344,6 +360,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
               {newest > 0 && <button type="button" onClick={startEdit}>Edit</button>}
               {!cover && <button type="button" onClick={() => onMove(-1)} disabled={first} aria-label="Move up">↑</button>}
               {!cover && <button type="button" onClick={() => onMove(1)} disabled={last} aria-label="Move down">↓</button>}
+              <button type="button" onClick={onPdf}>PDF</button>
               {!cover && <button type="button" onClick={() => { if (confirm(`Delete “${s.title}” from this doc? Every version is kept and it can be brought back.`)) onAct({ action: "delete", section: s.id }); }}>Delete</button>}
             </>
           )}

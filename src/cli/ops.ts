@@ -1290,6 +1290,7 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops doc append <dept> --chapter stand|decisions|changes|notes|open [--doc <name>] --title "…" --html <file> [--living] [--key <JIRA>] [--project "…"] [--line "…"]
   //   ops doc append <dept> --chapter … --body <file> [--eyebrow "…"] [--lede "…"] [--fact "When=18 Nov"…] [--foot "…"…]   the chapter's own blocks, put in the running-doc look
   //   ops doc stand <dept> [--doc <name>] --text "…" | --html <file>     where things stand, on the doc's summary
+  //   ops doc pdf <dept> <doc> [--section <id>…]                         Save as PDF, ink drawn in, into ~/Documents/remarkable
   //   ops doc kit [<chapter>]                                            each chapter's block, for a --body page
   //   Every doc has the same five chapters, and every section goes in one: append refuses without --chapter.
   //   ops doc start-all [--dry] [--word "…"]                             a doc for every department (its director's) and every project on the board (its PM's) that has none; the Start cards' notes go in
@@ -1329,6 +1330,11 @@ const cmds: Record<string, (a: Args) => void> = {
       return out({ ok: true, suggestion: s, note: "Lannon sees a Start / No card in the Docs tab; keep appending to the running doc until he starts it" });
     }
     if (sub === "suggestions") return out(readSuggestions());
+    if (sub === "pdf") {
+      const d = dept(), name = a._[1] ?? die("usage: ops doc pdf <dept> <doc> [--section <id>…] [--no-ink]");
+      return import("../lib/doc-pdf.ts").then(({ docPdf }) => docPdf(d, slugOf(name), { sections: arr(a.section), ink: a["no-ink"] !== true }))
+        .then((r) => out({ ok: true, ...r })).catch((e) => die((e as Error).message));
+    }
     // What the board says about a department, or about one of its projects: open tickets with status, owner and due date. Facts only.
     const boardOf = (d: string, epic?: string) => {
       const rows = boardRows(d), open = (r: BoardRow) => r.statusCategory !== "done";
@@ -1364,7 +1370,7 @@ const cmds: Record<string, (a: Args) => void> = {
       // The doc as it reads: its five chapters, each with its entries.
       return m ? out({ ...m, summary: undefined, sections: undefined, chapters: outline(m).map((c) => ({ n: c.n, chapter: c.id, title: c.title, entries: c.sections.map((s) => ({ id: s.id, title: s.title, kind: s.kind, added: s.added, by: s.by, versions: s.versions.length, ...(s.project ? { project: s.project } : {}) })) })) }) : die("no such doc");
     }
-    die("usage: ops doc append|stand|kit|list|new|start-all|board|suggest|show");
+    die("usage: ops doc append|stand|kit|list|new|start-all|board|suggest|show|pdf");
   },
   // ops agent — the crew. Every step writes a line to the ticket's crew log.
   //   ops agent hand <SUB-TASK>                       you: give a sub-task to a worker agent

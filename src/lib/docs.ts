@@ -249,6 +249,11 @@ export function setDoc(dept: string, doc: string, patch: Partial<Pick<DocMeta, "
   });
 }
 
+/** A PDF saved from the doc (lib/doc-pdf.ts): where it went and how many sections it has. */
+export function addPdf(dept: string, doc: string, file: string, sections: number) {
+  changeDoc(dept, doc, (m) => { (m.pdfs ??= []).push({ at: now(), path: file, sections }); });
+}
+
 // ---- the summary: a running doc's cover, kept current ----------------------------------------
 
 /** A new version of a running doc's summary whenever its title, facts, tickets or timeline changed (or `stand` is given). */
