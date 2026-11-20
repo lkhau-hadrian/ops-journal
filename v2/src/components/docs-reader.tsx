@@ -6,15 +6,16 @@
 // address. The column is laid out at DOC_W and scaled to the screen, so a section reads the same
 // at 1920 and on an iPad. Lannon edits a section's text in place (every save a new version, the
 // older ones in its history), moves it among its chapter's entries, deletes and brings it back,
-// and picks the look its pages wear.
+// picks the look its pages wear, and draws on it (InkLayer): ink stays where it was drawn.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
+import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
+import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
 
-export const DOC_W = 1040; // the doc column's width in doc units; narrower screens scale it
 const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
 const HEAD = 96, SUB = 44; // a chapter's heading and a project's sub-heading inside it, in doc units
@@ -32,6 +33,10 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "nu
 export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { at: DocRef; rail: Rail | null; reloadRail: () => void; railOpen?: boolean; onRail?: () => void }) {
   const router = useRouter();
   const [doc, setDoc] = useState<DocMeta | null>(null);
+  const [inkInit, setInkInit] = useState<Ink[] | null>(null);
+  const [tool, setTool] = useState<Tool>("read");
+  const [inkOn, setInkOn] = useState(true);
+  const [navy, setNavy] = useState<string[]>([]); // sections on navy: ink drawn in "ink" shows white there
   const [err, setErr] = useState("");
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [scale, setScale] = useState(1);
@@ -46,8 +51,8 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; heights?: DocHeights }) => {
-      setDoc(j.doc);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[] }; navy?: string[]; heights?: DocHeights }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink.shapes);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
@@ -84,14 +89,14 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   const look = lookOf(doc?.look);
   const chapters = useMemo(() => (doc ? outline(doc, showDeleted) : []), [doc, showDeleted]);
   // A section's band keeps its size on screen however far the column is scaled down (two rows
-  // when the column is narrow), so its buttons stay big enough to press. Each section's page
-  // sits below its band.
+  // when the column is narrow), so its buttons stay big enough to press. The layout the ink
+  // uses is each section's page, below its band: ink is anchored to the page, not the band.
   const bandPx = DOC_W * scale < 560 ? 88 : 56, band = bandPx / scale;
   // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
   // project's sub-heading where the doc has several. A section moves only among its own neighbours.
   const { layout, rows, total } = useMemo(() => {
     let y = 0;
-    const layout: { id: string; top: number; h: number }[] = [], rows: Row[] = [];
+    const layout: Layout = [], rows: Row[] = [];
     for (const c of chapters) {
       rows.push({ kind: "chapter", c, top: y }); y += HEAD + GAP;
       for (const g of c.groups.length ? c.groups : [{ project: "", sections: c.sections }]) {
@@ -106,6 +111,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
     }
     return { layout, rows, total: Math.max(0, y - GAP) };
   }, [chapters, heights, band]);
+  const ink = useInk(base, inkInit);
   const chapterOfId = useMemo(() => new Map(chapters.flatMap((c) => c.sections.map((s) => [s.id, c.id] as const))), [chapters]);
 
   // Where he left off: the section in view and the scroll, saved as he reads; restored on open.
@@ -246,7 +252,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
           </div>
           <div className="dx-acts">
             <button type="button" onClick={() => post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, pin: !pinned }).then(reloadRail)}>{pinned ? "Unpin" : "Pin"}</button>
-            <select value={look} aria-label="The look of this doc's pages" title="The look of this doc's pages. Navy prints light." onChange={(e) => { setHeights({}); act({ action: "set", look: e.target.value }); }}>
+            <select value={look} aria-label="The look of this doc's pages" title="The look of this doc's pages. Navy prints light." onChange={(e) => { if (ink.shapes.length && !confirm("Your ink was drawn on the current look. Text can sit a little differently in another look, so ink may end up slightly off. Switch anyway?")) return; setHeights({}); act({ action: "set", look: e.target.value }); }}>
               {LOOKS.map((l) => <option key={l} value={l}>{LOOK_NAME[l]}</option>)}
             </select>
             <select value={doc.order} onChange={(e) => act({ action: "set", order: e.target.value })} aria-label="Where new sections go">
@@ -254,7 +260,8 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
             </select>
           </div>
         </header>
-        <div className="dx-pane" ref={pane}>
+        <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
+        <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
           <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
             <div className="dx-col" style={{ width: DOC_W, height: total, transform: `scale(${scale})` }}>
               {rows.map((r) => r.kind === "chapter" ? (
@@ -265,6 +272,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={r.s.id === SUMMARY_ID} first={!r.prev} last={!r.next}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} />
               ))}
+              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} />
             </div>
           </div>
         </div>

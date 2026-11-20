@@ -10,6 +10,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "ops-docs-"));
 process.env.OPS_HOME = home;
 process.env.OPS_DOCS = path.join(home, "docs"); // never ~/.ops/docs, even when OPS_DOCS is set outside
 const docs = await import("../docs.ts");
+const ink = await import("../doc-ink.ts");
 const kit = await import("../doc-kit.ts");
 const page = (h1: string) => `<!doctype html><html><head><title>${h1}</title><style>h1{color:#b400ff}</style></head><body><h1>${h1}</h1><p>Body of ${h1}.</p></body></html>`;
 
@@ -137,4 +138,55 @@ test("a doc's look is laid over a page on the way out; the stored page stays as 
   assert.equal(skin.groundOf("hadrian-navy", "<style>@media (prefers-color-scheme: dark){:root{--bg:#000}}</style>"), "navy");
   docs.setDoc("finance", r.doc.id, { look: "hadrian" });
   assert.equal(docs.readDoc("finance", r.doc.id)!.look, "hadrian");
+});
+
+test("ink on section 2 stays on section 2 when a section is appended above it; an arrow 1→3 survives a reload", () => {
+  const { doc } = docs.newDoc("legal", { name: "ink-test" });
+  for (const t of ["Three", "Two", "One"].reverse()) docs.appendSection("legal", { doc: "ink-test", title: t, html: page(t), chapter: "changes" });
+  let m = docs.readDoc("legal", doc.id)!;
+  const ids = Object.fromEntries(m.sections.map((s) => [s.title, s.id]));
+  const lay = (secs: { id: string }[]): import("../doc-ink.ts").Layout => { let y = 0; return secs.map((s) => { const l = { id: s.id, top: y, h: 1000 }; y += 1028; return l; }); };
+  // Order is newest-top: One, Two, Three... reversed: appended Three, Two, One → One at top.
+  let layout = lay(m.sections);
+  const top2 = layout.find((l) => l.id === ids.Two)!.top;
+  const penAt = ink.anchorAt({ x: 200, y: top2 + 300 }, layout)!;
+  const noteAt = ink.anchorAt({ x: 500, y: top2 + 420 }, layout)!;
+  assert.equal(penAt.s, ids.Two);
+  const from = ink.anchorAt({ x: 100, y: layout.find((l) => l.id === ids.One)!.top + 50 }, layout)!;
+  const to = ink.anchorAt({ x: 100, y: layout.find((l) => l.id === ids.Three)!.top + 50 }, layout)!;
+  docs.saveInk("legal", doc.id, [
+    { id: "p", kind: "pen", s: penAt.s, pts: [[penAt.x, penAt.y, 0.5], [penAt.x + 80, penAt.y + 10, 0.9]], color: "red", w: 3, z: 1 },
+    { id: "n", kind: "sticky", s: noteAt.s, box: { x: noteAt.x, y: noteAt.y, w: 200, h: 120 }, text: "here", color: "yellow", z: 2 },
+    { id: "a", kind: "arrow", from, to, text: "", color: "blue", z: 3 },
+  ]);
+  // A new section lands at the top: everything below it moves down a section.
+  docs.appendSection("legal", { doc: "ink-test", title: "Zero", html: page("Zero"), chapter: "changes" });
+  m = docs.readDoc("legal", doc.id)!;
+  layout = lay(m.sections);
+  const saved = docs.readInk("legal", doc.id).shapes; // read back from disk: the reload
+  const pen = ink.placed(saved.find((s) => s.id === "p")!, layout)!, note = ink.placed(saved.find((s) => s.id === "n")!, layout)!;
+  const newTop2 = layout.find((l) => l.id === ids.Two)!.top;
+  assert.ok(newTop2 > top2);
+  assert.equal(ink.sectionAt((pen as { pts: [number, number, number][] }).pts[0][1], layout), ids.Two);
+  assert.equal((pen as { pts: [number, number, number][] }).pts[0][1], newTop2 + 300);
+  assert.equal(ink.sectionAt((note as { box: { y: number } }).box.y, layout), ids.Two);
+  const arrow = saved.find((s) => s.id === "a")!;
+  assert.equal(arrow.kind, "arrow");
+  if (arrow.kind === "arrow") { assert.equal(arrow.from.s, ids.One); assert.equal(arrow.to.s, ids.Three); }
+  // Every save is in the history log.
+  const log = fs.readFileSync(path.join(docs.docDir("legal", doc.id), "ink.log.jsonl"), "utf8").trim().split("\n");
+  assert.equal(log.length, 1);
+  assert.equal(JSON.parse(log[0]).added.length, 3);
+});
+test("a doc's ink is kept apart from the flow map's sketch", () => {
+  const cur = docs.runningDoc("legal")!;
+  assert.ok(fs.existsSync(path.join(docs.docDir("legal", cur.id), "ink.json")));
+  assert.ok(!fs.existsSync(path.join(home, "sketch.json")));
+  assert.ok(docs.docDir("legal", cur.id).startsWith(path.join(home, "docs")));
+});
+test("bad ink is cleaned, not saved: unknown kinds, missing sections, bad points", () => {
+  const c = ink.cleanInk([{ kind: "pen", s: "Bad Id", pts: [[1, 2]] }, { kind: "laser" }, { id: "ok", kind: "pen", s: "a-b", pts: [[1, 2, 0.4], ["x", 3]], color: "nope", w: 999 }]);
+  assert.equal(c.length, 1);
+  assert.deepEqual(c[0], { id: "ok", kind: "pen", s: "a-b", pts: [[1, 2, 0.4]], color: "ink", w: 60, z: 0 });
+  assert.throws(() => docs.readDoc("../etc", "x") ?? docs.docDir("../etc", "x"));
 });

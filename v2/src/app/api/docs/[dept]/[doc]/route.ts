@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
-import { LOOKS, type Look } from "@/lib/doc-skin";
-import { deleteSection, editSection, readDoc, readHeights, reorderSections, restoreVersion, saveHeights, setDoc, type DocHeights } from "@/lib/docs";
+import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
+import { deleteSection, editSection, readDoc, readHeights, readInk, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
-// GET → one doc: its sections (deleted ones too, flagged), and each section's last measured height.
+// GET → one doc: its sections (deleted ones too, flagged), its ink, and each section's last measured height.
 export async function GET(_req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
   const m = (() => { try { return readDoc(dept, doc); } catch { return null; } })();
   if (!m) return NextResponse.json({ error: "no such doc" }, { status: 404 });
-  return NextResponse.json({ doc: m, heights: readHeights(dept, doc) }, { headers: { "Cache-Control": "no-store" } });
+  // A navy doc: which sections can go navy (the rest stay light), so the ink on them shows light.
+  const look = lookOf(m.look);
+  const navy = look === "hadrian-navy" ? m.sections.filter((s) => groundOf(look, sectionHtml(dept, doc, s.id) ?? "") === "navy").map((s) => s.id) : [];
+  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST, Lannon's edits. Every text change is a new version; nothing an agent wrote is lost.

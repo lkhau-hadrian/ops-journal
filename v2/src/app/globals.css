@@ -1459,3 +1459,26 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-hist button { height: 26px; padding: 0 8px; font-size: 11.5px; }
 .dx-viewing { position: absolute; left: 12px; top: calc(100% + 8px); z-index: 5; white-space: nowrap; margin: 0; padding: 6px 10px; font-size: 12.5px; background: var(--plan); color: #1b2333; border: 1px solid var(--plan-edge); }
 .dx-viewing button { height: 24px; margin-left: 6px; font-size: 11.5px; }
+/* Ink on a doc (#108): the tools above it, and the strokes and notes over its pages. */
+.dx-ink { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 16px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-tools { display: flex; gap: 2px; }
+.dx-tools button { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid transparent; background: none; color: var(--ink-2); cursor: pointer; border-radius: 0; }
+.dx-tools button:hover:not(:disabled) { background: var(--sheet-2); color: var(--ink); }
+.dx-tools button.on { border-color: var(--ink); color: var(--ink); background: var(--sheet-2); }
+.dx-tools button:disabled { opacity: .35; cursor: default; }
+.dx-colors { display: flex; gap: 2px; padding-left: 8px; border-left: 1px solid var(--rule); }
+.dx-colors button { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid transparent; background: none; cursor: pointer; border-radius: 0; }
+.dx-colors button i { width: 14px; height: 14px; background: var(--c); border-radius: 50%; }
+.dx-colors button.on { border-color: var(--ink); }
+.dx-toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); padding-left: 8px; border-left: 1px solid var(--rule); }
+.dx-saved { margin-left: auto; font-size: 12px; color: var(--ink-3); } .dx-saved.failed { color: var(--late); font-weight: 700; } .dx-saved.saved::before { content: "✓ "; color: var(--ok); }
+.dx-inksvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.dx-inksvg.t-erase { cursor: cell; }
+.dx-inksvg .grab { pointer-events: stroke; cursor: move; }
+.dx-inksvg.t-erase .dx-mark { pointer-events: visiblePainted; }
+.dx-sticky-fo { overflow: visible; }
+.dx-sticky { box-sizing: border-box; width: 100%; height: 100%; padding: 12px 14px; pointer-events: auto; cursor: move; box-shadow: 0 6px 18px rgb(16 23 37 / .18); color: #1b2333; font: 15px/1.4 var(--f-body); overflow: hidden; }
+.dx-sticky p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .dx-sticky .dx-quiet { padding: 0; color: #6b7487; font-size: 13px; }
+.dx-sticky textarea { width: 100%; height: 100%; border: 0; background: transparent; resize: none; outline: none; font: inherit; color: inherit; padding: 0; }
+.dx-sticky.edit { cursor: text; outline: 2px solid #1b2333; }
