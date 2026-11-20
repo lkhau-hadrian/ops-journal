@@ -21,6 +21,7 @@ export function Nav({ depts }: { depts: Dept[] }) {
       <Link href="/flow" className={`v2-org${path.startsWith("/flow") ? " on" : ""}`}>Flow map</Link>
       <Link href="/org" className={`v2-org v2-org-2${path.startsWith("/org") ? " on" : ""}`}>Control room</Link>
       <Link href="/prs" className={`v2-org v2-org-2${path.startsWith("/prs") ? " on" : ""}`}>PRs</Link>
+      <Link href="/docs" className={`v2-org v2-org-2${path.startsWith("/docs") ? " on" : ""}`}>Docs</Link>
       <Bell />
     </header>
   );
