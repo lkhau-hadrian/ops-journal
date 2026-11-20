@@ -1365,7 +1365,91 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-sug { margin: 6px 12px; padding: 8px 10px; }
 .dx-sug span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .dx-sug div { margin-top: 2px; } .dx-sug button { padding: 2px 12px; }
-.dx-open { display: flex; align-items: center; gap: 10px; margin: 0; }
 .dx-foldb { all: unset; display: grid; place-items: center; width: 30px; height: 30px; color: var(--ink-3); cursor: pointer; } .dx-foldb:hover { color: var(--ink); background: var(--sheet-2); } .dx-foldb:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
+/* One doc: the outline, the chapters and each section in its frame. */
+.dx-main { grid-column: 3; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet-2); }
+.dx-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 16px; flex-wrap: wrap; padding: 14px 24px 12px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-head h1 { margin: 2px 0 2px; font: 700 22px var(--f-display); color: var(--ink); }
+.dx-eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-sub { margin: 0; font-size: 12.5px; color: var(--ink-2); } .dx-sub code, .dx-none code { font: 12px var(--f-mono); background: var(--sheet-2); border: 1px solid var(--rule); padding: 0 4px; }
+.dx-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dx-acts button, .dx-acts select, .dx-sec-a button { font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
+.dx-acts button:hover, .dx-sec-a button:hover:not(:disabled) { border-color: var(--ink-2); }
+
+
+.dx-pane { flex: 1; min-height: 0; overflow: auto; padding: 16px; overscroll-behavior: contain; }
+.dx-outer { margin: 0 auto; position: relative; }
+.dx-col { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.dx-sec { position: absolute; left: 0; right: 0; background: #fff; border: 1px solid var(--rule); box-sizing: border-box; }
+.dx-sec.del { opacity: .45; }
+.dx-sec-h { position: relative; background: var(--sheet); border-bottom: 1px solid var(--rule); box-sizing: border-box; z-index: 3; }
+.dx-sec-hi { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 14px; box-sizing: border-box; transform-origin: 0 0; }
+.dx-sec-hi.two { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 0 10px; } .dx-sec-hi.two .dx-sec-a { flex-wrap: nowrap; overflow-x: auto; }
+.dx-sec-t { display: flex; flex-direction: column; min-width: 0; }
+.dx-sec-t em { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.dx-sec-t b { font: 700 16px var(--f-display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-sec-a { display: flex; gap: 4px; flex: none; }
+.dx-sec-a button { height: 28px; padding: 0 10px; font-size: 12px; } .dx-sec-a button:disabled { opacity: .35; cursor: default; }
+.dx-sec iframe { display: block; width: 100%; border: 0; background: #fff; }
+.dx-skel { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 16px; padding: 44px 48px; background: var(--sheet); overflow: hidden; pointer-events: none; }
+.dx-skel b { margin-bottom: 8px; font: 700 30px/1.15 var(--f-display); color: var(--ink-3); }
+.dx-skel i { flex: none; height: 12px; width: 100%; background: var(--rule-soft); } .dx-skel i:nth-of-type(even) { width: 78%; } .dx-skel i:last-child { width: 46%; }
+.dx-none { padding: 40px; text-align: center; color: var(--ink-2); }
+
+/* The ink sits over the sections; in Read it lets clicks through to the pages, except on notes. */
+
+/* The outline (#124): on the doc's left edge, slim, as Google Docs shows one. The five chapters,
+   numbered, each with its count; its entries indented under it, one line each. It folds to one button. */
+.dx-outline { grid-column: 2; width: 204px; overflow-y: auto; padding-bottom: 20px; background: var(--sheet); border-right: 1px solid var(--rule); font-size: 12.5px; }
+.dx-outline header { display: flex; align-items: center; justify-content: space-between; padding: 8px 6px 4px 12px; }
+.dx-outline header b, .dx-outline h4 { font: 700 10.5px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-outline h4 { margin: 14px 0 4px; padding: 0 12px; }
+.dx-outline.over { position: absolute; left: 0; top: 47px; bottom: 0; z-index: 9; width: 220px; border-right: 1px solid var(--ink-2); box-shadow: 14px 0 30px rgb(16 23 37 / .18); }
+.dx-chs, .dx-chs ol { margin: 0; padding: 0; list-style: none; }
+.dx-chrow { display: flex; align-items: stretch; border-left: 3px solid transparent; }
+.dx-chs > li.on > .dx-chrow { border-left-color: var(--dk-gold); }
+.dx-fold { all: unset; flex: none; width: 16px; text-align: center; font-size: 11px; line-height: 28px; color: var(--ink-3); cursor: pointer; } .dx-fold:hover { color: var(--ink); }
+.dx-chgo { all: unset; flex: 1; min-width: 0; display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 5px; align-items: baseline; padding: 5px 10px 5px 0; cursor: pointer; }
+.dx-chgo i { font: 700 11px var(--dk-mono); font-style: normal; color: var(--dk-rich); }
+.dx-chgo span { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dx-chgo em { font: 500 10px var(--dk-mono); font-style: normal; color: var(--ink-3); }
+.dx-chgo:hover span { text-decoration: underline; }
+.dx-chs > li.none .dx-chgo span, .dx-chs > li.none .dx-chgo i { font-weight: 500; color: var(--ink-3); }
+.dx-chs ol { padding-bottom: 4px; }
+.dx-chs ol button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 3px 10px 3px 33px; border-left: 3px solid transparent; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.dx-chs ol button:hover { background: var(--sheet-2); color: var(--ink); }
+.dx-chs ol li.on button { border-left-color: var(--dk-gold); background: var(--sheet-2); font-weight: 600; color: var(--ink); }
+.dx-chs ol li.del button { text-decoration: line-through; color: var(--ink-3); }
+.dx-toc-sub { padding: 5px 10px 1px 36px; font: 700 9.5px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The two folds, at the doc's top left: the docs list and the outline. Both shut is a full-width read. */
+.dx-folds { display: flex; gap: 2px; align-self: flex-start; margin-left: -10px; }
+.dx-foldb { all: unset; display: grid; place-items: center; width: 30px; height: 30px; box-sizing: border-box; border: 1px solid transparent; color: var(--ink-3); cursor: pointer; }
+.dx-foldb:hover { color: var(--ink); background: var(--sheet-2); } .dx-foldb.on { color: var(--ink); } .dx-foldb:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
+.dx-headt { flex: 1; min-width: 0; }
+/* A chapter's heading in the column, and a project's sub-heading inside it (doc units: they scale with the page). */
+.dx-ch { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 18px; padding: 10px 4px 0; box-sizing: border-box; border-bottom: 2px solid var(--ink); }
+.dx-ch i { min-width: 38px; font: 700 46px/1 var(--dk-mono); font-style: normal; color: var(--dk-gold); }
+.dx-ch b { display: block; font: 700 30px/1.15 var(--f-display); color: var(--ink); }
+.dx-ch em { font: 700 12px var(--dk-mono); font-style: normal; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-chsub { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 4px 10px; box-sizing: border-box; font: 700 13px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); }
+/* The doc's own frame in the running-doc look (#124, lib/doc-kit.ts): mono labels, a gold rule on its head and on each section. */
+.dx-main, .dx-outline { --dk-rich: #14406f; --dk-gold: #f3a000; --dk-mono: "JetBrains Mono", var(--f-mono); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.dx-main, .dx-outline) { --dk-rich: #7fb8f0; } }
+:root[data-theme="dark"] :is(.dx-main, .dx-outline) { --dk-rich: #7fb8f0; }
+.dx-eyebrow, .dx-sec-t em { font-family: var(--dk-mono); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.dx-eyebrow, .dx-sec-t em { font-size: 10.5px; color: var(--dk-rich); }
+.dx-head, .dx-sec-h { box-shadow: inset 0 3px 0 var(--dk-gold); }
+.dx-link { all: unset; display: block; margin: 10px 12px 0; font-size: 12px; color: var(--now); cursor: pointer; }
+
+/* A laptop: the contents go narrow. An iPad: the rail becomes a drawer, the contents hide. */
+/* With the Docs tab the top bar needs less air to fit an iPad held upright. */
+@media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
+@media (max-width: 1100px) {
+  /* No room for a column: the outline lies over the doc, from its left edge. */
+  .dx > .dx-outline { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; width: 220px; border-right: 1px solid var(--ink-2); box-shadow: 14px 0 30px rgb(16 23 37 / .18); }
+  .dx-head { padding: 12px 16px; } .dx-pane { padding: 10px; }
+}
+
+/* ---- The running doc in the flow map's drawer (#108): one column, its own width ---- */
 /* With the Docs tab the top bar needs less air to fit an iPad held upright. */
 @media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
