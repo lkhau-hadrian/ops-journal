@@ -7,7 +7,8 @@
 //   docs/<dept>/<doc>/s/<section>/v<n>.txt     the same, as plain text, for search
 //   docs/<dept>/<doc>/s/where-things-stand/    its summary (lib/doc-kit.ts), kept current on every change
 //   docs/<dept>/<doc>/heights.json             how tall each section's page is in the reader
-//   docs/<dept>/<doc>/ink.json                 Lannon's ink on it (only search reads it here)
+//   docs/<dept>/<doc>/ink.json                 Lannon's ink on it (lib/doc-ink.ts)
+//   docs/<dept>/<doc>/ink.log.jsonl            every ink save, as what changed
 //   docs/state.json                            recent, pinned, where he left each doc
 //   docs/suggestions.json                      agents' "start a new doc?" cards
 //
@@ -21,6 +22,7 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
+import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
 import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage } from "./doc-kit.ts";
 import { CHAPTERS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
@@ -428,4 +430,26 @@ export function searchDocs(q: string, limit = 40): SearchHit[] {
   }
   // His own notes first: they're what he's looking for when he searches.
   return hits.sort((a, b) => (a.where === "note" ? 0 : 1) - (b.where === "note" ? 0 : 1)).slice(0, limit);
+}
+
+// ---- ink ----------------------------------------------------------------------------------
+
+const inkFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "ink.json");
+export function readInk(dept: string, doc: string): { shapes: Ink[]; rev: number } {
+  try { const r = readJson<{ shapes: unknown; rev?: number }>(inkFile(dept, doc)); return { shapes: cleanInk(r.shapes), rev: r.rev ?? 0 }; } catch { return { shapes: [], rev: 0 }; }
+}
+/**
+ * Saves a doc's ink whole, as the reader has it after a stroke. Under the doc's ink lock; each
+ * save appends what changed to ink.log.jsonl, so the history keeps every stroke ever drawn.
+ */
+export function saveInk(dept: string, doc: string, shapes: unknown): { rev: number; count: number } {
+  if (!readDoc(dept, doc)) throw new Error(`no doc ${dept}/${doc}`);
+  const next = cleanInk(shapes);
+  return withLock(inkFile(dept, doc), () => {
+    const cur = readInk(dept, doc), d = inkDiff(cur.shapes, next), rev = cur.rev + 1;
+    if (!d.added.length && !d.changed.length && !d.removed.length) return { rev: cur.rev, count: next.length };
+    writeJson(inkFile(dept, doc), { rev, at: now(), shapes: next });
+    fs.appendFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), JSON.stringify({ rev, at: now(), ...d }) + "\n");
+    return { rev, count: next.length };
+  });
 }
