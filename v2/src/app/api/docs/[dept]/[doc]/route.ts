@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
+import { isChapter } from "@/lib/doc-kit";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
-import { deleteSection, editSection, readDoc, readHeights, readInk, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, type DocHeights } from "@/lib/docs";
+import { addSection, deleteSection, editSection, readDoc, readHeights, readInk, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
@@ -16,6 +17,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 }
 
 // POST, Lannon's edits. Every text change is a new version; nothing an agent wrote is lost.
+//   { action: "add", title, html, chapter, note? }   a new section from the chat or a note, in the chapter he picked
 //   { action: "edit", section, html }   { action: "restore", section, version }
 //   { action: "delete" | "undelete", section }   { action: "reorder", ids }
 //   { action: "set", title?, order?, look? }   { action: "heights", heights }   what the reader measured, kept with the doc
@@ -25,6 +27,10 @@ export async function POST(req: Request, ctx: Ctx) {
   if (!b) return NextResponse.json({ error: "send JSON" }, { status: 400 });
   const sec = typeof b.section === "string" ? b.section : "";
   try {
+    if (b.action === "add" && typeof b.html === "string" && typeof b.title === "string") {
+      if (!isChapter(b.chapter)) return NextResponse.json({ error: "pick the chapter it goes in" }, { status: 400 });
+      return NextResponse.json({ ok: true, section: addSection(dept, doc, { title: b.title, html: b.html, chapter: b.chapter, note: typeof b.note === "string" ? b.note.slice(0, 200) : undefined }) });
+    }
     if (b.action === "edit" && typeof b.html === "string") return NextResponse.json({ ok: true, section: editSection(dept, doc, sec, stripHelper(b.html)) });
     if (b.action === "restore" && typeof b.version === "number") return NextResponse.json({ ok: true, section: restoreVersion(dept, doc, sec, b.version) });
     if (b.action === "delete" || b.action === "undelete") return NextResponse.json({ ok: true, section: deleteSection(dept, doc, sec, b.action === "undelete") });

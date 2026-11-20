@@ -31,7 +31,12 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "nu
  * docs list and the page; in a narrow window it starts folded and opens over the doc, so it
  * never takes width from the page.
  */
-export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { at: DocRef; rail: Rail | null; reloadRail: () => void; railOpen?: boolean; onRail?: () => void }) {
+/**
+ * In the flow map's drawer (`panel`) the doc is one column: the outline starts folded and opens
+ * over the doc, so it never takes width from the page; the doc picker sits on top. `added` bumps
+ * when something outside (the chat) added a section.
+ */
+export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added = 0, railOpen = true, onRail }: { at: DocRef; rail: Rail | null; reloadRail: () => void; panel?: boolean; onClose?: () => void; onPick?: (r: DocRef) => void; added?: number; railOpen?: boolean; onRail?: () => void }) {
   const router = useRouter();
   const [doc, setDoc] = useState<DocMeta | null>(null);
   const [inkInit, setInkInit] = useState<Ink[] | null>(null);
@@ -46,8 +51,8 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   // The outline: a column when there is room for one (open unless he folded it); over the doc in a
   // narrow window, where it starts folded. Each remembers how he left it.
-  const roomy = typeof window === "undefined" || window.innerWidth > 1100;
-  const [outlined, setOutlined] = useKept(roomy ? "mc-docs-outline" : "mc-docs-outline-narrow", roomy);
+  const roomy = !panel && (typeof window === "undefined" || window.innerWidth > 1100);
+  const [outlined, setOutlined] = useKept(panel ? "mc-docs-outline-panel" : roomy ? "mc-docs-outline" : "mc-docs-outline-narrow", roomy);
   const [showDeleted, setShowDeleted] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const base = `/api/docs/${at.dept}/${at.doc}`;
@@ -59,6 +64,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
   useEffect(() => { load(); post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, opened: true }).then(reloadRail).catch(() => {}); }, [load, at.dept, at.doc, reloadRail]);
+  useEffect(() => { if (added) load(); }, [added, load]);
 
   // Heights: each frame reports where its page's content ends, and the frame is made exactly that
   // tall. The newest version's height is saved with the doc a moment later.
@@ -175,13 +181,13 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
       if (!m?.mc || !m.sid) return;
       // Another doc (a department's summary lists its projects' docs): "<dept>/<doc>", or "<dept>/<doc>:<section>".
       const to = m.t === "open" ? /^([a-z0-9-]+)\/([a-z0-9-]+)(?::([a-z0-9-]+))?$/.exec(m.doc ?? "") : null;
-      if (to) router.push(`/docs/${to[1]}/${to[2]}${to[3] ? `#s=${to[3]}` : ""}`);
+      if (to) { if (panel) onPick?.({ dept: to[1], doc: to[2] }); else router.push(`/docs/${to[1]}/${to[2]}${to[3] ? `#s=${to[3]}` : ""}`); }
       if (m.t === "goto" && m.id) go({ section: m.id });
       if (m.t === "jump" && typeof m.y === "number") go({ section: m.sid }, m.y);
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
-  }, [layout, rows, scale, band, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only the first four
+  }, [layout, rows, scale, band, panel, onPick, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only the first four
   const act = async (body: Record<string, unknown>) => { try { await post(base, body); await load(); reloadRail(); } catch (e) { alert((e as Error).message); } };
   // Up or down among its own chapter's (and project's) entries: the two swap places in the doc's order.
   const swap = (id: string, other?: string) => {
@@ -205,7 +211,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   // The outline: the five chapters, numbered, each with its count and its entries indented under it,
   // one line each (the whole title on hover). A chapter folds; an empty one is lighter; what he's reading is marked.
   const outline_ = outlined && (
-    <nav className="dx-outline" aria-label="Outline">
+    <nav className={`dx-outline${panel ? " over" : ""}`} aria-label="Outline">
       <header><b>Outline</b><Fold icon="outline" on label="Fold the outline" onClick={() => setOutlined(false)} /></header>
       <ol className="dx-chs">
         {chapters.map((c) => {
@@ -248,13 +254,30 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
 
   return (
     <>
-      {outline_}
-      <div className="dx-main">
-        <header className="dx-head">
-          <div className="dx-folds">
-            <Fold icon="list" on={railOpen} label={railOpen ? "Fold the docs list" : "Open the docs list"} onClick={() => onRail?.()} />
+      {!panel && outline_}
+      <div className={`dx-main${panel ? " dx-panel" : ""}`}>
+        {panel && (
+          <div className="dx-ph">
             <Fold icon="outline" on={outlined} label={outlined ? "Fold the outline" : "Open the outline"} onClick={() => setOutlined(!outlined)} />
+            <select value={keyOf(at)} onChange={(e) => { const [dept, doc] = e.target.value.split("/"); onPick?.({ dept, doc }); }} aria-label="Which doc">
+              {[...new Set((rail?.docs ?? []).map((d) => d.dept))].map((dept) => (
+                <optgroup key={dept} label={rail?.names[dept] ?? dept}>
+                  {(rail?.docs ?? []).filter((d) => d.dept === dept).map((d) => <option key={d.id} value={`${d.dept}/${d.id}`}>{d.status === "running" ? "● " : "○ "}{d.title}{d.project ? ` · ${d.project.replace(/-/g, " ")}` : ""}</option>)}
+                </optgroup>
+              ))}
+              {!(rail?.docs ?? []).some((d) => d.dept === at.dept && d.id === at.doc) && <option value={keyOf(at)}>{at.dept}/{at.doc}</option>}
+            </select>
+            <a href={`/docs/${at.dept}/${at.doc}`} target="_blank" rel="noreferrer" title="Open the full Docs page">Full view ↗</a>
+            {onClose && <button type="button" className="dx-px" onClick={onClose} aria-label="Close the doc">×</button>}
           </div>
+        )}
+        <header className="dx-head">
+          {!panel && (
+            <div className="dx-folds">
+              <Fold icon="list" on={railOpen} label={railOpen ? "Fold the docs list" : "Open the docs list"} onClick={() => onRail?.()} />
+              <Fold icon="outline" on={outlined} label={outlined ? "Fold the outline" : "Open the outline"} onClick={() => setOutlined(!outlined)} />
+            </div>
+          )}
           <div className="dx-headt">
             <p className="dx-eyebrow">{deptLabel}{doc.project ? ` · ${doc.project.replace(/-/g, " ")}` : ""} · {doc.status === "running" ? "running doc" : `archived ${doc.archived ? day(doc.archived) : ""}`}</p>
             <h1>{doc.title}</h1>
@@ -275,6 +298,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
             <button type="button" onClick={() => savePdf()}>Save as PDF</button>
           </div>
         </header>
+        {panel && outline_}
         {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
         <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>

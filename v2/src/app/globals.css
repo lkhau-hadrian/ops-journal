@@ -1485,3 +1485,38 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 /* Save as PDF: the note when it's made, and the PDFs listed under the outline. */
 .dx-pdfmsg { margin: 0; padding: 6px 24px; font-size: 12.5px; background: var(--ok-soft); color: var(--ink); border-bottom: 1px solid var(--rule); }
 .dx-pdfs { margin: 0; padding: 0 12px; list-style: none; font-size: 12px; color: var(--ink-2); } .dx-pdfs li { padding: 4px 0; border-bottom: 1px solid var(--rule-soft); } .dx-pdfs span { color: var(--ink-3); font-size: 11px; overflow-wrap: anywhere; }
+/* The running doc in the flow map's drawer (#108, #123): one column, its own width; Add to doc. */
+.dr-doc { background: var(--sheet-2); border-left: 1px solid var(--rule); display: flex; }
+.dx-panelwrap { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.dx-panelwrap > .dx-empty { flex: 1; }
+.dx-main.dx-panel { flex: 1; height: 100%; }
+.dx-ph { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.dx-ph select { min-width: 0; height: 30px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 600 12.5px var(--f-body); border-radius: 0; }
+.dx-ph select { flex: 1; }
+.dx-ph a { font-size: 12px; color: var(--ink-2); white-space: nowrap; text-decoration: none; } .dx-ph a:hover { color: var(--ink); }
+.dx-px { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--ink-3); cursor: pointer; padding: 2px 6px; } .dx-px:hover { color: var(--ink); }
+.dx-panel .dx-head { padding: 10px 14px; } .dx-panel .dx-head h1 { font-size: 18px; }
+.dx-panel .dx-cmd { display: none; }
+.dx-panel .dx-ink { padding: 4px 8px; gap: 6px; } .dx-panel .dx-tools button { width: 30px; height: 30px; } .dx-panel .dx-colors button { width: 22px; height: 22px; }
+.dx-panel .dx-pane { padding: 10px; }
+.dx-add { position: absolute; inset: 44px 10px 10px; z-index: 20; display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--ink-2); box-shadow: 0 14px 40px rgb(16 23 37 / .22); }
+.dx-add header { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.dx-add header em { display: block; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); } .dx-add header b { font-size: 15px; color: var(--ink); }
+.dx-add-edit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.dx-add-edit input, .dx-add-edit textarea { font: 13.5px var(--f-body); padding: 6px 8px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 0; resize: vertical; }
+.dx-add-prev { position: relative; flex: 1; min-height: 0; margin: 10px 12px; border: 2px solid var(--ok); background: #fff; }
+.dx-add-prev iframe { width: 100%; height: 100%; border: 0; display: block; }
+.dx-add-new { position: absolute; left: -2px; top: -22px; padding: 1px 8px; background: var(--ok); color: #fff; font: 700 11px var(--f-body); letter-spacing: .04em; }
+.dx-add-ch { display: flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-add-ch select { height: 30px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 600 12.5px var(--f-body); letter-spacing: 0; text-transform: none; border-radius: 0; }
+.dx-add footer { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--rule); }
+.dx-add footer button { font: 600 12.5px var(--f-body); height: 32px; padding: 0 14px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
+.dx-add footer .dx-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); } .dx-add footer button:disabled { opacity: .4; cursor: default; }
+.dx-add-err { margin: 0 12px; color: var(--late); font-size: 12.5px; }
+.cvs-todoc { margin-top: 6px; border: 1px dashed var(--rule); background: none; color: var(--ink-2); font: 600 11.5px var(--f-body); padding: 2px 8px; cursor: pointer; border-radius: 0; } .cvs-todoc:hover { color: var(--ink); border-color: var(--ink-2); }
+.cvs-todoc-b { flex: none; white-space: nowrap; font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--ink-2); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; } .cvs-todoc-b:disabled { opacity: .4; cursor: default; }
+.dx-nodoc { align-items: flex-start; gap: 10px; padding: 28px 24px; background: var(--sheet); }
+.dx-nodoc h3 { margin: 0; font: 700 17px var(--f-display); color: var(--ink); } .dx-nodoc p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.dx-nodoc .dx-px { position: absolute; right: 8px; top: 8px; }
+.dx-nodoc .dx-primary, .dx-nodoc select { font: 600 13px var(--f-body); height: 34px; padding: 0 14px; border: 1px solid var(--ink); background: var(--ink); color: var(--sheet); cursor: pointer; border-radius: 0; }
+.dx-nodoc select { background: var(--sheet); color: var(--ink); border-color: var(--rule); max-width: 100%; }
