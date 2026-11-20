@@ -22,9 +22,9 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
-import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
 import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage } from "./doc-kit.ts";
-import { CHAPTERS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type Outlook, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -85,10 +85,10 @@ const kidsOf = (m: DocMeta) => (m.project || lineOf(m) !== m.dept ? [] : listDoc
 const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 export const titleOfHtml = (html: string) => (/<title>([^<]*)<\/title>/i.exec(html) ?? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html))?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() ?? "";
 
-function writeVersion(dept: string, doc: string, sid: string, n: number, html: string) {
+function writeVersion(dept: string, doc: string, sid: string, n: number, html: string, again = false) {
   const dir = secDir(dept, doc, sid);
   const f = path.join(dir, `v${n}.html`);
-  if (fs.existsSync(f)) throw new Error(`version ${n} of ${sid} already saved`); // versions are never overwritten
+  if (!again && fs.existsSync(f)) throw new Error(`version ${n} of ${sid} already saved`); // a person's or an agent's version is never overwritten
   writeFileAtomic(f, html);
   writeFileAtomic(path.join(dir, `v${n}.txt`), textOf(html));
 }
@@ -256,7 +256,13 @@ export function addPdf(dept: string, doc: string, file: string, sections: number
 
 // ---- the summary: a running doc's cover, kept current ----------------------------------------
 
-/** A new version of a running doc's summary whenever its title, facts, tickets or timeline changed (or `stand` is given). */
+/**
+ * Brings a running doc's summary up to date when its title, facts, board or list changed (or
+ * `stand` is given). A written standing or a person's edit is a version, kept for good. Mission
+ * Control's own refreshes are not: one refresh after another rewrites the same version, so the
+ * history holds what people wrote and at most one refresh on top.
+ */
+const MACHINE = "mission-control";
 function syncSummary(m: DocMeta, stand?: { html: string; by: string }) {
   const cur = m.summary;
   if (m.status !== "running") return;
@@ -265,15 +271,70 @@ function syncSummary(m: DocMeta, stand?: { html: string; by: string }) {
   try { if (n) prev = fs.readFileSync(path.join(secDir(m.dept, m.id, SUMMARY_ID), `v${n}.html`), "utf8"); } catch {}
   const html = summaryPage(m, m.project || lineOf(m) !== m.dept ? deptLabel(m.dept) : m.title, prev, stand?.html, kidsOf(m));
   if (html === prev) return;
-  const at = now(), by = stand?.by ?? "mission-control";
-  writeVersion(m.dept, m.id, SUMMARY_ID, n + 1, html);
-  m.summary = { ...(cur ?? { id: SUMMARY_ID, title: "Where things stand", kind: "living" as const, chapter: "stand" as const, added: at, by }), versions: [...(cur?.versions ?? []), { n: n + 1, at, by, bytes: Buffer.byteLength(html) }] };
+  const at = now(), by = stand?.by ?? MACHINE, last = cur?.versions.at(-1);
+  // His own refresh on top of his own refresh: the same version, rewritten.
+  const again = !!last && by === MACHINE && last.by === MACHINE && cur!.versions.length > 1;
+  const v = again ? n : n + 1;
+  writeVersion(m.dept, m.id, SUMMARY_ID, v, html, again);
+  const entry = { n: v, at, by, bytes: Buffer.byteLength(html) };
+  m.summary = { ...(cur ?? { id: SUMMARY_ID, title: "Where things stand", kind: "living" as const, chapter: "stand" as const, added: at, by }), versions: again ? [...cur!.versions.slice(0, -1), entry] : [...(cur?.versions ?? []), entry] };
 }
 
-/** Where a line's running doc stands, in plain words (HTML blocks): the summary's own part, kept across every new section. */
-export function setStand(dept: string, input: { html: string; doc?: string; by?: string }): DocMeta {
+/**
+ * Where a line's running doc stands, in plain words (HTML blocks): the summary's own part, kept
+ * across every new section, with who wrote it and when. `outlook` is its owner's one word on
+ * how it's going; anything but "on track" needs its reason.
+ */
+export function setStand(dept: string, input: { html: string; doc?: string; by?: string; outlook?: Outlook; why?: string; at?: string }): DocMeta {
   const cur = runningDoc(dept, slugOf(input.doc ?? dept)) ?? (() => { throw new Error(`no running doc for ${dept}`); })();
-  return changeDoc(dept, cur.id, (m) => { syncSummary(m, { html: input.html, by: input.by ?? "agent" }); return m; });
+  if (!input.html.replace(/<[^>]+>/g, "").trim()) throw new Error("say where things stand: it can't be empty");
+  if (input.outlook && !OUTLOOKS.includes(input.outlook)) throw new Error(`the outlook is one of: ${OUTLOOKS.join(" | ")}`);
+  const why = input.why?.trim().replace(/\s+/g, " ").slice(0, 160) || undefined;
+  if (input.outlook && input.outlook !== "on track" && !why) throw new Error(`"${input.outlook}" needs its reason in a line: what it's waiting on, or what's in the way`);
+  const by = input.by ?? "agent";
+  return changeDoc(dept, cur.id, (m) => { m.standing = { at: input.at ?? now(), by, ...(input.outlook ? { outlook: input.outlook } : {}), ...(why ? { why } : {}) }; syncSummary(m, { html: input.html, by }); return m; });
+}
+
+/** A status report, as a director or a project manager already writes one (lib/chain.ts Report): only what the doc needs of it. */
+export type ReportLike = { level: string; scope: string; health: string; headline: string; at?: string; by?: string; next?: string[]; blocked?: { what: string; on: string }[]; needsLannon?: string[] };
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/**
+ * A director's or a project manager's report becomes its doc's "where things stand": the
+ * headline in their words, then what's next, what's blocked and on whom, and what needs Lannon,
+ * so the doc is current whenever they report and nobody writes it twice. Returns the doc, or
+ * null when that scope has no running doc (a report never starts one). Only a report its agent
+ * wrote counts: the heartbeat's own roll-up ("2 tickets reporting") isn't anyone's words. One
+ * older than the standing already there is left out too.
+ */
+export function standFromReport(r: ReportLike, by: string): DocMeta | null {
+  if ((r.level !== "director" && r.level !== "pm") || r.by === "rollup") return null;
+  const epic = r.level === "pm" ? r.scope.toLowerCase() : "";
+  const row = listDocs().find((d) => d.status === "running" && (epic ? d.project?.toLowerCase() === epic : d.dept === r.scope && lineOf(d) === d.dept && !d.project));
+  if (!row) return null;
+  const had = readDoc(row.dept, row.id)?.standing;
+  if (had && r.at && had.at >= r.at) return null;
+  const list = (label: string, items: string[]) => (items.length ? `<h3>${label}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+  const blocked = r.blocked ?? [];
+  const html = `<p>${esc(r.headline.trim())}</p>`
+    + list("Needs Lannon", r.needsLannon ?? []) + list("Blocked", blocked.map((b) => `${b.what} (waiting on ${b.on})`)) + list("Next", (r.next ?? []).slice(0, 4));
+  const outlook: Outlook = r.health === "blocked" ? "blocked" : r.health === "at-risk" ? "at risk" : "on track";
+  // "At risk" and "blocked" carry their reason: the first thing blocked, else the report's own sentence.
+  const why = outlook === "on track" ? undefined : blocked[0] ? `${blocked[0].what}: waiting on ${blocked[0].on}` : r.headline.trim();
+  return setStand(row.dept, { doc: lineOf(row), html, outlook, why, by, at: r.at });
+}
+
+/** A running doc's standing, for whoever chases it: not written, or how many entries were added since it was. */
+export type Owed = { doc: string; title: string; project?: string; owner: "director" | "project manager"; state: "not written" | "behind" | "current"; since: number; at?: string; by?: string; outlook?: Outlook; why?: string };
+/** Every running doc and what its standing owes, the ones that owe something first. */
+export function standings(dept?: string): Owed[] {
+  const rank = { "not written": 0, behind: 1, current: 2 };
+  return listDocs(dept).filter((r) => r.status === "running").flatMap((r) => {
+    const m = readDoc(r.dept, r.id);
+    if (!m) return [];
+    const st = m.standing, live = [...m.sections, ...kidsOf(m).flatMap((k) => k.sections)].filter((s) => !s.deleted);
+    const since = st ? live.filter((s) => s.added > st.at).length : live.length;
+    return [{ doc: `${m.dept}/${m.id}`, title: m.title, project: m.project, owner: m.project ? "project manager" as const : "director" as const, state: !st ? "not written" as const : since ? "behind" as const : "current" as const, since, at: st?.at, by: st?.by, outlook: st?.outlook, why: st?.why }];
+  }).sort((a, b) => rank[a.state] - rank[b.state] || b.since - a.since || a.doc.localeCompare(b.doc));
 }
 
 /** What Jira's board says about a doc's scope, kept on the doc and shown in its summary. Facts from the board only. */

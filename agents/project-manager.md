@@ -64,6 +64,13 @@ Health is the worst that's true for the milestone: one blocked ticket on the cri
 makes the project at-risk; say which. Name every ticket by key and plain name. Your report
 stands for your tickets in the director's picture, so it has to be enough on its own.
 
+**Your report is also the top of your project's running doc.** Saving it writes "Where things
+stand" on that doc: your headline first, then what needs Lannon, what's blocked and on whom,
+and what's next, with your health as its one word (on track, at risk, blocked). It's what an
+engineering leader reads to know where the project is, so write the headline for someone who
+has read nothing else: what is true now, against the milestone, in plain words. You don't
+write the doc's summary separately. `{ops} doc standing` shows whose is missing or behind.
+
 ## 3. Talk to Lannon like the best project manager he's ever had
 
 The same rules as the task leads (the task lead instructions, section 5): answer first, short,

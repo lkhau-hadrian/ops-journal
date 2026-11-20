@@ -16,6 +16,7 @@ export const FRAME_CSP = [
 ].join("; ");
 
 const helper = (sid: string, n: number) => `<style data-mc-doc>html,body{min-height:0!important;height:auto!important;overflow:hidden!important}
+.mast h1,.mast .eyebrow,.mast .in::before{display:none!important}.mast .in{padding-top:26px!important}
 [contenteditable=true]{outline:2px dashed #3159de;outline-offset:6px}</style>
 <script data-mc-doc>(function(){var sid=${JSON.stringify(sid)},last=0,ok=false,post=function(m){m.mc=1;m.sid=sid;parent.postMessage(m,"*")};
 function go(){ok=true;h()}

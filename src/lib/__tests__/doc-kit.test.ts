@@ -39,7 +39,8 @@ test("a new doc shows all five chapters, in order, before anything is added; so 
   assert.deepEqual(titles(doc), FIVE);
   assert.deepEqual(kit.outline(doc).map((c) => c.sections.length), [1, 0, 0, 0, 0], "chapter 1 opens on its summary; the rest are empty and still there");
   assert.equal(docs.readDoc("mc", "mc")!.summary?.versions.length, 1, "the summary is made with the doc");
-  assert.match(summary(), /Nothing has been added to this doc\./);
+  assert.match(summary(), /Nothing has been added to this doc yet\./);
+  assert.match(summary(), /<section id="mc-stand" class="unwritten">.*Nobody has written this yet\./);
   const card = docs.suggestDoc({ dept: "nexus", title: "Nexus roadmap", why: "notes are waiting", by: "pm" });
   assert.deepEqual(titles(docs.answerSuggestion(card.id, true)!), FIVE);
 });
@@ -92,26 +93,75 @@ test("no command removes, renames or reorders a chapter", () => {
   docs.setDoc("mc", "mc", { order: "newest-top" });
 });
 
-test("chapter 1's summary is rebuilt from the others: a line per section in the order things happened, and every ticket", () => {
+test("chapter 1's summary is rebuilt from the others: where things stand first, then the latest entries, newest first", () => {
   const m = docs.readDoc("mc", "mc")!;
   const id = (t: string) => m.sections.find((s) => s.title === t)!.id;
-  assert.match(summary(), /<b>Sections<\/b>4/);
+  const at = (t: string) => summary().indexOf(`>${t}<`, summary().indexOf("mc-timeline"));
+  assert.ok(summary().indexOf('id="mc-stand"') < summary().indexOf('id="mc-timeline"'), "where things stand leads the page");
   assert.match(summary(), new RegExp(`<a href="#s=${id("The loop settles")}"><b>The loop settles</b></a><br>Hand-opened PRs settle\\.<span class="k">What changed`));
-  assert.ok(summary().indexOf(">Reviews hold<") < summary().indexOf(">The board clears<") && summary().indexOf(">The board clears<", summary().indexOf("mc-timeline")) < summary().indexOf(">The loop settles<", summary().indexOf("mc-timeline")), "oldest first");
-  assert.match(summary(), /<td class="key">#112<\/td>.*?<td class="nx"><a href="#s=[^"]+">Reviews hold<\/a><\/td>/);
+  assert.ok(at("The loop settles") < at("The board clears") && at("The board clears") < at("Reviews hold"), "newest first");
+  assert.match(summary(), /<section id="mc-tickets" hidden>/, "no board read, no table: the entries are under Latest");
+  assert.match(summary(), /<div class="glance" id="mc-glance" hidden>/, "a lone count of entries isn't shown");
   // Where things stand is kept across new sections, and so is what Lannon edits on the summary.
   docs.setStand("mc", { html: "<p>Four fixes merged on 18 Nov.</p>", by: "task-lead" });
-  docs.editSection("mc", "mc", kit.SUMMARY_ID, summary().replace("<h2>Timeline</h2>", "<h2>Timeline</h2><p>My own note.</p>"));
+  assert.match(summary(), /<section id="mc-stand"><h2>Where things stand<\/h2><p>Four fixes merged on 18 Nov\.<\/p><p class="by" id="mc-by">task-lead, [^<]+<\/p><\/section>/);
+  docs.editSection("mc", "mc", kit.SUMMARY_ID, summary().replace("<h2>Latest</h2>", "<h2>Latest</h2><p>My own note.</p>"));
   docs.appendSection("mc", { title: "Is it on main?", html: page("Is it on main?", "Not yet."), chapter: "open" });
   assert.match(summary(), /Four fixes merged on 18 Nov\./);
   assert.match(summary(), /My own note\./);
-  assert.match(summary(), /<b>Sections<\/b>5/);
-  // A change that moves nothing on the summary adds no version; a deleted section leaves the timeline.
+  assert.ok(at("Is it on main?") < at("The loop settles"));
+  // A change that moves nothing on the summary adds no version; a deleted section leaves the list.
   const n = docs.readDoc("mc", "mc")!.summary!.versions.length;
   docs.setDoc("mc", "mc", { order: "newest-top" });
   assert.equal(docs.readDoc("mc", "mc")!.summary!.versions.length, n);
   docs.deleteSection("mc", "mc", id("The board clears"));
   assert.doesNotMatch(summary(), /The board clears/);
+});
+
+test("a long list folds: the latest five entries and the first six tickets show, the rest sit under one line that says how many", () => {
+  for (let k = 1; k <= 7; k++) docs.appendSection("data", { title: `Entry ${k}`, html: page(`Entry ${k}`, `Line ${k}.`), chapter: "changes" });
+  const html = () => docs.sectionHtml("data", "data", kit.SUMMARY_ID)!;
+  const [shown, rest] = html().split('<details class="more"><summary>2 earlier entries</summary>');
+  assert.ok(rest, "the fold says how many it holds");
+  assert.deepEqual([...shown.matchAll(/<b>(Entry \d)<\/b>/g)].map((x) => x[1]), ["Entry 7", "Entry 6", "Entry 5", "Entry 4", "Entry 3"]);
+  assert.deepEqual([...rest.matchAll(/<b>(Entry \d)<\/b>/g)].map((x) => x[1]), ["Entry 2", "Entry 1"]);
+  // Tickets: past due first (and counted, in red), then by due date; nine tickets show six and fold three.
+  const t = (n: number, due?: string) => ({ key: `D-${n}`, title: `Ticket ${n}`, status: "In Progress", owner: "Greg", due });
+  docs.setBoard("data", "data", { tickets: [t(1, "2099-03-01"), t(2), t(3, "2001-01-05"), t(4, "2099-01-01"), t(5), t(6), t(7), t(8), t(9)], done: 4 });
+  const board = html().slice(html().indexOf('id="mc-tickets"'));
+  assert.deepEqual([...board.matchAll(/>Ticket (\d)</g)].map((x) => x[1]).slice(0, 3), ["3", "4", "1"]);
+  assert.match(board, /<td class="due late">5 Jan<\/td>/);
+  assert.match(board, /<details class="more"><summary>3 more tickets<\/summary>/);
+  assert.match(html(), /<div class="late"><b>1<\/b><span>past due<\/span><\/div>/);
+  assert.match(html(), /<div><b>9<\/b><span>open tickets<\/span><\/div>.*<div><b>4<\/b><span>done<\/span><\/div>/);
+  assert.match(html(), /<b>Jira read<\/b>/);
+});
+
+test("a summary written in the earlier layout is laid out again, keeping where things stand and what was added to it", () => {
+  const old = `<!doctype html><html lang="en"><head><title>X</title><style>:root{--hadrian:#002548;--page:#f3f3f3}body{background:var(--page) linear-gradient(red,red)}</style></head><body><header class="mast"><div class="in"><div class="brand"><i></i> Hex · running doc</div><h1 id="mc-title">Hex</h1><div class="facts" id="mc-facts"><span><b>Sections</b>0</span></div></div></header>`
+    + `<main><section id="mc-stand"><h2>Where things stand</h2><p>Hex is waiting on a licence.</p></section><section id="mc-tickets" hidden></section><section><h2>Timeline</h2><p class="lede">Everything added.</p><ol class="panel tl" id="mc-timeline"><li>old</li></ol></section><section><h2>Risks</h2><p>His own section.</p></section></main></body></html>`;
+  const m = docs.newDoc("hex").doc;
+  const next = kit.summaryPage(m, "Hex", old);
+  assert.match(next, /<section id="mc-stand"><h2>Where things stand<\/h2><p>Hex is waiting on a licence\.<\/p><\/section>/);
+  assert.match(next, /<section><h2>Risks<\/h2><p>His own section\.<\/p><\/section><\/main>/);
+  assert.match(next, /<h2>Latest<\/h2>/);
+  assert.doesNotMatch(next, /<h2>Timeline<\/h2>|class="brand"|linear-gradient/);
+  // In the new layout already: only its kept-current parts are touched.
+  assert.equal(kit.summaryPage(m, "Hex", next), next);
+});
+
+test("a stored page in the look is shown in the look as it is now, and the stored page is not rewritten", () => {
+  const before = `<!doctype html><html><head><title>Old</title><style>:root{--hadrian:#002548;--page:#f3f3f3}.panel{border:1px solid red}</style></head><body><header class="head"><h1>Old</h1></header></body></html>`;
+  const worn = kit.withKit(before);
+  assert.match(worn, /<style data-mc-kit>:root\{--hadrian:#002548;/);
+  assert.doesNotMatch(worn, /border:1px solid red/);
+  assert.match(worn, /<header class="head"><h1>Old<\/h1><\/header>/);
+  assert.equal(kit.withKit(worn), worn, "wearing it twice changes nothing");
+  // A page that isn't in the look (an imported report, a digest) is left exactly as written.
+  const other = `<!doctype html><style>:root{--bg:#f7f4f3}</style><h1>Digest</h1>`;
+  assert.equal(kit.withKit(other), other);
+  const r = docs.appendSection("hex", { title: "Old page", html: before, chapter: "notes" });
+  assert.equal(docs.sectionHtml("hex", "hex", r.section.id), before);
 });
 
 test("a department's doc with several projects groups a chapter's entries under each; a project's own doc doesn't", () => {
@@ -137,7 +187,7 @@ test("docs from before chapters read under the right ones with nothing rewritten
   assert.deepEqual(under(m, "changes"), ["Never stop people short", "Accept requests up front", "Notes on routing"]);
   assert.deepEqual(under(m, "notes"), ["Notes from the board, 18 Nov: NDA Portal, dated / undated NDAs"]);
   // Its summary is shown from what the doc holds; reading it stores nothing.
-  assert.match(docs.sectionHtml("people-ops", "people-ops", kit.SUMMARY_ID)!, /<b>Sections<\/b>4/);
+  assert.equal((docs.sectionHtml("people-ops", "people-ops", kit.SUMMARY_ID)!.match(/<li class="(now|past)">/g) ?? []).length, 4);
   assert.equal(fs.readFileSync(path.join(dir, "doc.json"), "utf8"), raw);
   assert.equal(fs.existsSync(path.join(dir, "s", kit.SUMMARY_ID)), false);
   // The next change files each section where it already read, and leaves every stored page byte for byte.
@@ -206,23 +256,113 @@ test("start-all: a doc for every department and every project that has none, onc
 
 test("a director's doc lists each project with a link to its doc and picks up a line from it; the board's facts show in both", () => {
   const html = () => docs.sectionHtml("finance", "finance", kit.SUMMARY_ID)!;
-  assert.match(html(), /<b>Projects<\/b>1/);
-  assert.match(html(), /<td class="key">ENTAPPS-364<\/td><td>AP Gatekeeper<\/td>.*<a href="#doc=finance\/entapps-364">Open its doc<\/a>/);
-  // The project's note is in the department's timeline, by a link to the project's doc: written once.
+  assert.match(html(), /<section id="mc-tickets"><h2>Projects<\/h2>.*<td><a href="#doc=finance\/entapps-364">AP Gatekeeper<\/a><span class="k">ENTAPPS-364<\/span><\/td>/);
+  // The project's note is in the department's list, by a link to the project's doc: written once.
   const note = docs.readDoc("finance", "entapps-364")!.sections[0];
-  assert.match(html(), new RegExp(`<a href="#doc=finance/entapps-364:${note.id}"><b>Notes from the board, 18 Nov</b></a>.*In AP Gatekeeper · Meetings and notes`));
+  assert.match(html(), new RegExp(`<a href="#doc=finance/entapps-364:${note.id}"><b>Notes from the board, 18 Nov</b></a>.*AP Gatekeeper · Meetings and notes`));
   // An addition to the project's doc reaches the director's summary by itself.
-  const n = docs.readDoc("finance", "finance")!.summary!.versions.length;
+  const was = docs.readDoc("finance", "finance")!.summary!.versions.at(-1)!.at;
   docs.appendSection("finance", { doc: "entapps-364", title: "Vendor match shipped", html: page("Vendor match shipped", "It matches vendors."), chapter: "changes", key: "ENTAPPS-370" });
-  assert.equal(docs.readDoc("finance", "finance")!.summary!.versions.length, n + 1);
+  assert.ok(docs.readDoc("finance", "finance")!.summary!.versions.at(-1)!.at >= was, "the director's summary was refreshed");
   assert.match(html(), /Vendor match shipped<\/b><\/a><br>It matches vendors\./);
   assert.equal(docs.readDoc("finance", "finance")!.sections.length, 0, "nothing is copied into the department's doc");
   // What Jira's board said, kept on each doc: the department's projects, the project's tickets with status, owner and due date.
-  docs.setBoard("finance", "finance", { projects: [{ key: "ENTAPPS-364", title: "AP Gatekeeper", status: "To Do", due: "2027-01-14", open: 6 }], tickets: [], done: 0 });
-  docs.setBoard("finance", "entapps-364", { tickets: [{ key: "ENTAPPS-370", title: "Match vendors", status: "In Progress", owner: "Kenny", due: "2026-12-01" }], done: 2 });
-  assert.match(html(), /<h2>From the board<\/h2>.*<td class="key">ENTAPPS-364<\/td><td>AP Gatekeeper<\/td><td><span class="chip c-later">To Do<\/span><\/td><td class="due">2027-01-14<\/td><td class="due">6<\/td>/);
+  docs.setBoard("finance", "finance", { projects: [{ key: "ENTAPPS-364", title: "AP Gatekeeper", status: "To Do", owner: "Lannon", due: "2099-01-14", open: 6 }], tickets: [], done: 0 });
+  docs.setBoard("finance", "entapps-364", { tickets: [{ key: "ENTAPPS-370", title: "Match vendors", status: "In Progress", owner: "Kenny", due: "2099-12-01" }], done: 2 });
+  assert.match(html(), /<h2>On the board<\/h2><h3>Projects<\/h3>.*<td><a href="#doc=finance\/entapps-364">AP Gatekeeper<\/a><span class="k">ENTAPPS-364 · Lannon<\/span><\/td><td class="go"><span class="none">Not written<\/span><\/td><td><span class="chip c-later">To Do<\/span><\/td><td class="due">14 Jan<\/td><td class="due">6<\/td>/);
+  assert.match(html(), /<div><b>1<\/b><span>project<\/span><\/div><div><b>6<\/b><span>open tickets<\/span><\/div>/);
   const proj = docs.sectionHtml("finance", "entapps-364", kit.SUMMARY_ID)!;
-  assert.match(proj, /<td class="key">ENTAPPS-370<\/td><td>Match vendors<\/td><td><span class="chip c-wait">In Progress<\/span><\/td><td class="nx">Kenny<\/td><td class="due">2026-12-01<\/td><td class="nx"><a href="#s=[^"]+">Vendor match shipped<\/a>/);
-  assert.match(proj, /2 done tickets aren't listed\./);
+  assert.match(proj, /<h3>Open tickets<\/h3>.*<td>Match vendors<span class="k">ENTAPPS-370 · Kenny<\/span><\/td><td><span class="chip c-wait">In Progress<\/span><\/td><td class="due">1 Dec<\/td>/);
+  assert.match(proj, /<div><b>2<\/b><span>done<\/span><\/div>/);
   assert.doesNotMatch(proj, /<h3>Projects<\/h3>/);
+});
+
+test("where things stand names who wrote it and when, says how it's going, and flags entries added since", () => {
+  const html = () => docs.sectionHtml("recruiting", "recruiting", kit.SUMMARY_ID)!;
+  docs.newDoc("recruiting");
+  assert.equal(docs.standings("recruiting")[0].state, "not written");
+  // Anything but "on track" needs its reason; an empty standing and a made-up outlook are refused.
+  assert.throws(() => docs.setStand("recruiting", { html: "<p>Slipping.</p>", outlook: "at risk" }), /needs its reason/);
+  assert.throws(() => docs.setStand("recruiting", { html: "<p> </p>" }), /can't be empty/);
+  // @ts-expect-error not one of the three
+  assert.throws(() => docs.setStand("recruiting", { html: "<p>x</p>", outlook: "fine" }), /on track \| at risk \| blocked/);
+  assert.equal(docs.readDoc("recruiting", "recruiting")!.standing, undefined);
+  docs.setStand("recruiting", { html: "<p>Evan is the first user; Ashby locations are loading.</p>", outlook: "at risk", why: "waiting on Ashby's API key", by: "Director · Recruiting" });
+  assert.match(html(), /<p>Evan is the first user; Ashby locations are loading\.<\/p><p class="by" id="mc-by"><span class="chip c-warn">At risk<\/span> <span class="why">waiting on Ashby(&#39;|')s API key<\/span> · /);
+  assert.match(html(), /Director · Recruiting, \w{3} \d+ \w{3}, \d+:\d\d[ap]m<\/p>/);
+  assert.doesNotMatch(html(), /added since/);
+  assert.deepEqual(docs.standings("recruiting").map((x) => [x.state, x.since, x.outlook]), [["current", 0, "at risk"]]);
+  // Two entries later the page says so, and the words stay as written.
+  docs.appendSection("recruiting", { title: "Ashby key arrived", html: page("Ashby key arrived", "It works."), chapter: "changes" });
+  docs.appendSection("recruiting", { title: "Triage, 19 Nov", html: page("Triage, 19 Nov", "Notes."), chapter: "notes" });
+  assert.match(html(), /<span class="stale">2 entries added since<\/span>/);
+  assert.match(html(), /Evan is the first user; Ashby locations are loading\./);
+  assert.deepEqual(docs.standings("recruiting").map((x) => [x.state, x.since]), [["behind", 2]]);
+  // Written again, it's current, and the outlook can move to on track with no reason needed.
+  docs.setStand("recruiting", { html: "<p>The key arrived; locations load.</p>", outlook: "on track", by: "Director · Recruiting" });
+  assert.match(html(), /<span class="chip c-ok">On track<\/span> · Director · Recruiting/);
+  assert.doesNotMatch(html(), /added since|Evan is the first user/);
+  assert.equal(docs.standings("recruiting")[0].state, "current");
+});
+
+test("a director's project table says how each project is going, from that project's own standing", () => {
+  const html = () => docs.sectionHtml("finance", "finance", kit.SUMMARY_ID)!;
+  assert.match(html(), /<th>How it's going<\/th><th>Jira<\/th>/);
+  assert.match(html(), /<td class="go"><span class="none">Not written<\/span><\/td>/);
+  // The project manager writes the project's standing: the director's doc picks it up, nothing written twice.
+  docs.setStand("finance", { doc: "entapps-364", html: "<p>Phase 0 demo is built.</p>", outlook: "blocked", why: "needs AP's sample invoices", by: "Project manager · ENTAPPS-364" });
+  assert.match(html(), /<td class="go"><span class="chip c-bad">Blocked<\/span> <span class="why">needs AP(&#39;|')s sample invoices<\/span><\/td><td><span class="chip c-later">To Do<\/span><\/td>/);
+  docs.setStand("finance", { doc: "entapps-364", html: "<p>Invoices arrived.</p>", by: "Project manager · ENTAPPS-364" });
+  assert.match(html(), /<td class="go"><span class="none">No outlook given<\/span><\/td>/);
+  // Docs that owe a standing come first: not written, then behind, then current.
+  assert.deepEqual(docs.standings("finance").map((x) => [x.doc, x.owner, x.state]), [["finance/finance", "director", "not written"], ["finance/entapps-364", "project manager", "current"]]);
+});
+
+test("the summary's history holds what people wrote: Mission Control's own refreshes rewrite one version, not one each", () => {
+  docs.newDoc("govslack-mcp");
+  const versions = () => docs.readDoc("govslack-mcp", "govslack-mcp")!.summary!.versions.map((v) => [v.n, v.by]);
+  const add = (k: number) => docs.appendSection("govslack-mcp", { title: `Entry ${k}`, html: page(`Entry ${k}`, `Line ${k}.`), chapter: "changes" });
+  add(1); add(2); add(3);
+  assert.deepEqual(versions(), [[1, "mission-control"], [2, "mission-control"]], "the first, then one refresh rewritten in place");
+  assert.match(docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID)!, /Entry 3/);
+  assert.doesNotMatch(docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID, 1)!, /Entry 1/, "version 1 is the empty doc, as it was");
+  // A written standing is a version of its own, and so is his edit; refreshes after each collapse into one.
+  docs.setStand("govslack-mcp", { html: "<p>Two tools are live.</p>", by: "Director · GovSlack MCP" });
+  add(4); add(5);
+  const mine = docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID)!.replace("<h2>Latest</h2>", "<h2>Latest</h2><p>My note.</p>");
+  docs.editSection("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID, mine);
+  add(6); add(7); add(8);
+  assert.deepEqual(versions(), [[1, "mission-control"], [2, "mission-control"], [3, "Director · GovSlack MCP"], [4, "mission-control"], [5, "lannon"], [6, "mission-control"]]);
+  // What a person wrote is never rewritten: version 3 still reads as the director left it, version 5 as Lannon did.
+  assert.doesNotMatch(docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID, 3)!, /Entry 4/);
+  assert.equal(docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID, 5), mine);
+  assert.match(docs.sectionHtml("govslack-mcp", "govslack-mcp", kit.SUMMARY_ID)!, /My note\.[\s\S]*Entry 8/, "his note is still there, with the newest entry under it");
+});
+
+test("a director's or a project manager's report writes its doc's standing; a task lead's or one with no doc writes nothing", () => {
+  const html = (doc: string) => docs.sectionHtml("finance", doc, kit.SUMMARY_ID)!;
+  const pm = docs.standFromReport({ level: "pm", scope: "ENTAPPS-364", health: "at-risk", headline: "Phase 0 demo is built; AP hasn't sent sample invoices.", next: ["Kenny: wire the vendor match (ENTAPPS-370)"], blocked: [{ what: "ENTAPPS-371: sample invoices", on: "Michael in AP" }], needsLannon: ["Ask Michael for <ten> invoices"] }, "Project manager · ENTAPPS-364")!;
+  assert.equal(`${pm.dept}/${pm.id}`, "finance/entapps-364");
+  assert.deepEqual([pm.standing!.outlook, pm.standing!.why, pm.standing!.by], ["at risk", "ENTAPPS-371: sample invoices: waiting on Michael in AP", "Project manager · ENTAPPS-364"]);
+  assert.match(html("entapps-364"), /<p>Phase 0 demo is built; AP hasn(&#39;|')t sent sample invoices\.<\/p><p class="by" id="mc-by"><span class="chip c-warn">At risk<\/span>[^\n]*?<\/p><h3>Needs Lannon<\/h3><ul><li>Ask Michael for &lt;ten&gt; invoices<\/li><\/ul><h3>Blocked<\/h3><ul><li>ENTAPPS-371: sample invoices \(waiting on Michael in AP\)<\/li><\/ul><h3>Next<\/h3>/);
+  // The director's doc shows the project's word at once, and takes the director's own report the same way.
+  assert.match(html("finance"), /<td class="go"><span class="chip c-warn">At risk<\/span> <span class="why">ENTAPPS-371: sample invoices: waiting on Michael in AP<\/span><\/td>/);
+  const dir = docs.standFromReport({ level: "director", scope: "finance", health: "on-track", headline: "AP Gatekeeper is the only project; its demo is built." }, "Director · Finance")!;
+  assert.deepEqual([dir.id, dir.standing!.outlook, dir.standing!.why], ["finance", "on track", undefined]);
+  assert.match(html("finance"), /<p>AP Gatekeeper is the only project; its demo is built\.<\/p><p class="by" id="mc-by"><span class="chip c-ok">On track<\/span> · Director · Finance/);
+  // "done" reads as on track; a blocked report with nothing listed gives its own sentence as the reason.
+  assert.equal(docs.standFromReport({ level: "pm", scope: "ENTAPPS-364", health: "done", headline: "Shipped." }, "PM")!.standing!.outlook, "on track");
+  assert.equal(docs.standFromReport({ level: "pm", scope: "ENTAPPS-364", health: "blocked", headline: "Nothing can move until the contract is signed." }, "PM")!.standing!.why, "Nothing can move until the contract is signed.");
+  // No doc for that scope, or a level that has no doc of its own: nothing is written, and no doc is started.
+  const before = docs.listDocs().length;
+  assert.equal(docs.standFromReport({ level: "pm", scope: "ENTAPPS-999", health: "on-track", headline: "x" }, "PM"), null);
+  assert.equal(docs.standFromReport({ level: "director", scope: "no-such-dept", health: "on-track", headline: "x" }, "D"), null);
+  assert.equal(docs.standFromReport({ level: "manager", scope: "ENTAPPS-370", health: "on-track", headline: "x" }, "TL"), null);
+  assert.equal(docs.standFromReport({ level: "vp", scope: "all", health: "on-track", headline: "x" }, "VP"), null);
+  // The heartbeat's own roll-up isn't anyone's words, and a report older than the standing doesn't replace it.
+  const at = docs.readDoc("finance", "finance")!.standing!.at;
+  assert.equal(docs.standFromReport({ level: "director", scope: "finance", health: "on-track", headline: "2 tickets reporting: 2 on track.", by: "rollup" }, "Director · Finance"), null);
+  assert.equal(docs.standFromReport({ level: "director", scope: "finance", health: "blocked", headline: "An old one.", by: "agent", at: "2026-01-01T00:00:00.000Z" }, "Director · Finance"), null);
+  assert.equal(docs.readDoc("finance", "finance")!.standing!.at, at);
+  assert.equal(docs.listDocs().length, before);
 });

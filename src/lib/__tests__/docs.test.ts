@@ -136,6 +136,13 @@ test("a doc's look is laid over a page on the way out; the stored page stays as 
   assert.equal(docs.sectionHtml("finance", r.doc.id, r.section.id), stored);
   assert.equal(skin.groundOf("hadrian-navy", stored), "light");
   assert.equal(skin.groundOf("hadrian-navy", "<style>@media (prefers-color-scheme: dark){:root{--bg:#000}}</style>"), "navy");
+  // A page in the running-doc look takes the look's colours and keeps its own type: no serif headings, no gold caps laid over it.
+  const kit = await import("../doc-kit.ts");
+  const page = kit.kitPage({ title: "Notes", body: "<section><h2>x</h2></section>" });
+  assert.equal(skin.groundOf("hadrian-navy", page), "navy");
+  assert.match(skin.withSkin(page, "hadrian-navy"), /--page:var\(--d-ground\)/);
+  assert.doesNotMatch(skin.withSkin(page, "hadrian-navy"), /Instrument\+Serif|html body h2\{/);
+  assert.match(skin.withSkin(stored, "hadrian-navy"), /html body h2\{/, "a page that isn't in the look still wears the whole Hadrian look");
   docs.setDoc("finance", r.doc.id, { look: "hadrian" });
   assert.equal(docs.readDoc("finance", r.doc.id)!.look, "hadrian");
 });
