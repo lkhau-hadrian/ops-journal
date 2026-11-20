@@ -41,6 +41,9 @@ import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from ".
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
+import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readSuggestions, runningDoc, setBoard, setStand, slugOf, startDocs, suggestDoc } from "../lib/docs.ts";
+import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
+import { CHAPTERS } from "../lib/docs-types.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -1282,6 +1285,86 @@ const cmds: Record<string, (a: Args) => void> = {
       return r ? out({ ok: true, removed: r }) : die(`no rule ${a._[0]}`);
     }
     die("usage: ops rule add|list|rm");
+  },
+  // ops doc — running docs (#108): one living HTML doc per department that agents add to.
+  //   ops doc append <dept> --chapter stand|decisions|changes|notes|open [--doc <name>] --title "…" --html <file> [--living] [--key <JIRA>] [--project "…"] [--line "…"]
+  //   ops doc append <dept> --chapter … --body <file> [--eyebrow "…"] [--lede "…"] [--fact "When=18 Nov"…] [--foot "…"…]   the chapter's own blocks, put in the running-doc look
+  //   ops doc stand <dept> [--doc <name>] --text "…" | --html <file>     where things stand, on the doc's summary
+  //   ops doc kit [<chapter>]                                            each chapter's block, for a --body page
+  //   Every doc has the same five chapters, and every section goes in one: append refuses without --chapter.
+  //   ops doc start-all [--dry] [--word "…"]                             a doc for every department (its director's) and every project on the board (its PM's) that has none; the Start cards' notes go in
+  //   ops doc board [<dept>]                                             read Jira's board again into each running doc's "Where things stand"
+  //   ops doc list [<dept>]
+  //   ops doc new <dept> [--doc <name>] [--title "…"] [--project "…"]   Lannon only: archives the running one
+  //   ops doc suggest <dept> --title "…" --why "…" [--project "…"]       an agent's ask; Lannon answers in the app
+  doc(a) {
+    const sub = a._.shift();
+    const dept = () => deptIdFor(a._[0] ?? die("which department? e.g. legal"));
+    const agent = () => !!(process.env.OPS_ROLE || process.env.OPS_SEAT || process.env.OPS_WORKER);
+    if (sub === "append") {
+      const five = CHAPTERS.map((c) => `${c.id} (${c.title})`).join(", ");
+      const chapter = isChapter(a.chapter) ? a.chapter : die(`${a.chapter === undefined ? "which chapter?" : `no chapter "${String(a.chapter)}".`} Every section goes in one of the five: --chapter ${five}. Nothing was added.`);
+      const file = str(a.html) ?? str(a.body) ?? die('usage: ops doc append <dept> --chapter <chapter> [--doc <name>] --title "…" --html <file> | --body <file> [--living]');
+      const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`);
+      const needs = str(a.body) ? CHAPTER_BLOCK[chapter].needs : null;
+      if (needs && !raw.includes(needs)) die(`a ${chapter} page is ${CHAPTER_BLOCK[chapter].block.split("\n")[0]} It needs ${needs}; see ops doc kit ${chapter}. Nothing was added.`);
+      const title = str(a.title) ?? (/<title>([^<]*)<\/title>/i.exec(raw)?.[1].trim() || die("pass --title"));
+      const facts = arr(a.fact).map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)] as [string, string]);
+      const html = str(a.body) ? kitPage({ title, eyebrow: str(a.eyebrow), lede: str(a.lede), facts, foot: arr(a.foot), body: raw }) : raw;
+      const r = appendSection(dept(), { title, html, chapter, project: str(a.project), doc: str(a.doc), living: a.living === true, key: str(a.key), line: str(a.line) ?? str(a.lede), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
+      const live = r.doc.sections.filter((s) => !s.deleted).length;
+      return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, chapter, section: r.section.id, title: r.section.title, updated: r.updated, version: r.section.versions.at(-1)!.n, sections: live, open: `${BOARD_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
+    }
+    if (sub === "list" || sub === undefined) {
+      const d = a._[0] ? dept() : undefined;
+      return out(listDocs(d).map((r) => ({ doc: `${r.dept}/${r.id}`, title: r.title, status: r.status, sections: r.count, updated: r.updated, ...(r.project ? { project: r.project } : {}) })));
+    }
+    if (sub === "new") {
+      if (agent()) die("only Lannon starts a new doc: suggest one instead with ops doc suggest <dept> --title \"…\" --why \"…\"");
+      const r = newDoc(dept(), { name: str(a.doc), title: str(a.title), project: str(a.project) });
+      return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, archived: r.archived ? `${r.archived.dept}/${r.archived.id}` : null, chapters: outline(r.doc).map((c) => `${c.n}. ${c.title}`) });
+    }
+    if (sub === "suggest") {
+      const s = suggestDoc({ dept: dept(), title: str(a.title) ?? die('pass --title "…"'), why: str(a.why) ?? die('pass --why "…"'), project: str(a.project), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
+      return out({ ok: true, suggestion: s, note: "Lannon sees a Start / No card in the Docs tab; keep appending to the running doc until he starts it" });
+    }
+    if (sub === "suggestions") return out(readSuggestions());
+    // What the board says about a department, or about one of its projects: open tickets with status, owner and due date. Facts only.
+    const boardOf = (d: string, epic?: string) => {
+      const rows = boardRows(d), open = (r: BoardRow) => r.statusCategory !== "done";
+      const line = (r: BoardRow) => ({ key: r.key, title: r.title, status: r.status, owner: r.owner || undefined, due: r.planEnd || undefined });
+      const mine = rows.filter((r) => !r.isEpic && (epic ? r.epic === epic : !r.epic));
+      const projects = rows.filter((r) => r.isEpic && open(r)).map((e) => ({ ...line(e), open: rows.filter((r) => !r.isEpic && r.epic === e.key && open(r)).length }));
+      return { ...(epic ? {} : { projects }), tickets: mine.filter(open).map(line), done: mine.length - mine.filter(open).length };
+    };
+    const readBoards = (depts: string[]) => depts.flatMap((d) => listDocs(d).filter((r) => r.status === "running" && (r.project || lineOf(r) === d)).map((r) => { setBoard(d, r.id, boardOf(d, r.project)); return `${d}/${r.id}`; }));
+    if (sub === "board") {
+      if (!allRows().length) die(`can't reach the board at ${BOARD_URL}: nothing changed`);
+      return out({ ok: true, read: readBoards(a._[0] ? [dept()] : Object.keys(DEPT_NAMES)) });
+    }
+    if (sub === "start-all") {
+      const dry = a.dry === true;
+      if (!dry && agent() && !str(a.word)) die('starting docs is Lannon\'s to ask for: pass --word "<where he said it>", or --dry to see what it would start');
+      if (!allRows().length) die(`can't reach the board at ${BOARD_URL}: nothing started`);
+      const scopes = [...new Set([...Object.keys(DEPT_NAMES), MC_SCOPE])].map((d) => ({ dept: d, name: DEPT_NAMES[d]?.name, epics: boardRows(d).filter((r) => r.isEpic && r.statusCategory !== "done").map((r) => ({ key: r.key, title: r.title })) }));
+      const started = startDocs(scopes, dry);
+      const notes = filePending(dry, dry ? started : []);
+      const read = dry ? [] : readBoards(Object.keys(DEPT_NAMES));
+      return out({ ok: true, dry, ...(str(a.word) ? { word: str(a.word) } : {}), started, notes, boardRead: read.length, running: listDocs().filter((r) => r.status === "running").length + (dry ? started.length : 0) });
+    }
+    if (sub === "kit") return console.log(kitHelp(a._[0] === undefined ? undefined : isChapter(a._[0]) ? a._[0] : die(`no chapter "${a._[0]}": ${CHAPTERS.map((c) => c.id).join(" | ")}`)));
+    if (sub === "stand") {
+      const file = str(a.html), text = str(a.text) ?? (file ? "" : die('usage: ops doc stand <dept> [--doc <name>] --text "…" | --html <file>'));
+      const html = file ? (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`)) : text.split(/\n\s*\n/).map((p) => `<p>${esc(p.trim())}</p>`).join("");
+      const m = setStand(dept(), { html, doc: str(a.doc), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
+      return out({ ok: true, doc: `${m.dept}/${m.id}`, version: m.summary?.versions.at(-1)?.n, open: `${BOARD_URL}/docs/${m.dept}/${m.id}` });
+    }
+    if (sub === "show") {
+      const d = dept(), m = a._[1] ? readDoc(d, slugOf(a._[1])) : runningDoc(d, slugOf(str(a.doc) ?? d));
+      // The doc as it reads: its five chapters, each with its entries.
+      return m ? out({ ...m, summary: undefined, sections: undefined, chapters: outline(m).map((c) => ({ n: c.n, chapter: c.id, title: c.title, entries: c.sections.map((s) => ({ id: s.id, title: s.title, kind: s.kind, added: s.added, by: s.by, versions: s.versions.length, ...(s.project ? { project: s.project } : {}) })) })) }) : die("no such doc");
+    }
+    die("usage: ops doc append|stand|kit|list|new|start-all|board|suggest|show");
   },
   // ops agent — the crew. Every step writes a line to the ticket's crew log.
   //   ops agent hand <SUB-TASK>                       you: give a sub-task to a worker agent

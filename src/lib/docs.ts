@@ -5,6 +5,7 @@
 //   docs/<dept>/<doc>/doc.json                 the doc: title, status, order, its sections
 //   docs/<dept>/<doc>/s/<section>/v<n>.html    every saved text of a section (never overwritten)
 //   docs/<dept>/<doc>/s/<section>/v<n>.txt     the same, as plain text, for search
+//   docs/<dept>/<doc>/s/where-things-stand/    its summary (lib/doc-kit.ts), kept current on every change
 //   docs/<dept>/<doc>/heights.json             how tall each section's page is in the reader
 //   docs/<dept>/<doc>/ink.json                 Lannon's ink on it (only search reads it here)
 //   docs/state.json                            recent, pinned, where he left each doc
@@ -20,8 +21,8 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
-import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf } from "./doc-kit.ts";
-import { CHAPTERS, type ChapterId, type DocHeights, type DocMeta, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage } from "./doc-kit.ts";
+import { CHAPTERS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -56,15 +57,28 @@ export function readDoc(dept: string, doc: string): DocMeta | null {
 function saveDoc(m: DocMeta) { writeJson(metaFile(m.dept, m.id), m); }
 /** Read → change → save one doc under its lock, so the app and an agent's `ops doc` never undo each other. */
 export function changeDoc<T>(dept: string, doc: string, fn: (m: DocMeta) => T): T {
-  return withLock(metaFile(dept, doc), () => {
+  let project = false;
+  const r = withLock(metaFile(dept, doc), () => {
     const m = readDoc(dept, doc);
     if (!m) throw new Error(`no doc ${dept}/${doc}`);
     const r = fn(m);
     for (const s of m.sections) s.chapter ??= chapterOf(s); // one filed before chapters is filed now, where it already read
+    syncSummary(m);
     saveDoc(m);
+    project = !!m.project && m.status === "running";
     return r;
   });
+  if (project) syncParent(dept, doc);
+  return r;
 }
+/** A project's doc changed: its department's own doc picks the change up in its summary, so nothing is written twice. */
+function syncParent(dept: string, doc: string) {
+  const p = runningDoc(dept);
+  if (!p || p.id === doc || p.project) return;
+  withLock(metaFile(dept, p.id), () => { const m = readDoc(dept, p.id); if (m) { syncSummary(m); saveDoc(m); } });
+}
+/** A department's own doc lists its projects' docs: the running ones under it. */
+const kidsOf = (m: DocMeta) => (m.project || lineOf(m) !== m.dept ? [] : listDocs(m.dept).filter((r) => r.status === "running" && r.project && r.id !== m.id).flatMap((r) => readDoc(r.dept, r.id) ?? []));
 
 const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 export const titleOfHtml = (html: string) => (/<title>([^<]*)<\/title>/i.exec(html) ?? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html))?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() ?? "";
@@ -77,9 +91,10 @@ function writeVersion(dept: string, doc: string, sid: string, n: number, html: s
   writeFileAtomic(path.join(dir, `v${n}.txt`), textOf(html));
 }
 
-/** A section's text: its newest version, or the one asked for. */
+/** A section's text: its newest version, or the one asked for. A doc that hasn't saved its summary yet gets it from what it holds. */
 export function sectionHtml(dept: string, doc: string, sid: string, n?: number): string | null {
   const m = readDoc(dept, doc), s = m && secOf(m, sid);
+  if (m && sid === SUMMARY_ID && !s && !n) return summaryPage(m, m.project ? deptLabel(m.dept) : m.title, null, undefined, kidsOf(m));
   const v = n ?? s?.versions.at(-1)?.n;
   if (!s || !v) return null;
   try { return fs.readFileSync(path.join(secDir(dept, doc, sid), `v${v}.html`), "utf8"); } catch { return null; }
@@ -127,7 +142,8 @@ export function newDoc(dept: string, opts: { name?: string; title?: string; proj
     look: prev?.look, // absent: its pages show as written
   };
   fs.mkdirSync(docDir(dept, id), { recursive: true });
-  withLock(metaFile(dept, id), () => saveDoc(doc));
+  withLock(metaFile(dept, id), () => { syncSummary(doc); saveDoc(doc); }); // all five chapters from the start
+  if (doc.project) syncParent(dept, id);
   return { doc, archived };
 }
 
@@ -185,6 +201,7 @@ export function addSection(dept: string, doc: string, input: { title: string; ht
 export function editSection(dept: string, doc: string, sid: string, html: string, by = "lannon", note?: string): Section {
   if (!html.trim()) throw new Error("an empty section: delete it instead");
   return changeDoc(dept, doc, (m) => {
+    if (sid === SUMMARY_ID && !m.summary) syncSummary(m); // his first edit of a summary that was only shown so far
     const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
     const n = (s.versions.at(-1)?.n ?? 0) + 1;
     writeVersion(dept, doc, sid, n, html);
@@ -228,6 +245,76 @@ export function setDoc(dept: string, doc: string, patch: Partial<Pick<DocMeta, "
     if (patch.order && patch.order !== m.order) { m.order = patch.order; m.sections.reverse(); }
     return m;
   });
+}
+
+// ---- the summary: a running doc's cover, kept current ----------------------------------------
+
+/** A new version of a running doc's summary whenever its title, facts, tickets or timeline changed (or `stand` is given). */
+function syncSummary(m: DocMeta, stand?: { html: string; by: string }) {
+  const cur = m.summary;
+  if (m.status !== "running") return;
+  const n = cur?.versions.at(-1)?.n ?? 0;
+  let prev: string | null = null;
+  try { if (n) prev = fs.readFileSync(path.join(secDir(m.dept, m.id, SUMMARY_ID), `v${n}.html`), "utf8"); } catch {}
+  const html = summaryPage(m, m.project || lineOf(m) !== m.dept ? deptLabel(m.dept) : m.title, prev, stand?.html, kidsOf(m));
+  if (html === prev) return;
+  const at = now(), by = stand?.by ?? "mission-control";
+  writeVersion(m.dept, m.id, SUMMARY_ID, n + 1, html);
+  m.summary = { ...(cur ?? { id: SUMMARY_ID, title: "Where things stand", kind: "living" as const, chapter: "stand" as const, added: at, by }), versions: [...(cur?.versions ?? []), { n: n + 1, at, by, bytes: Buffer.byteLength(html) }] };
+}
+
+/** Where a line's running doc stands, in plain words (HTML blocks): the summary's own part, kept across every new section. */
+export function setStand(dept: string, input: { html: string; doc?: string; by?: string }): DocMeta {
+  const cur = runningDoc(dept, slugOf(input.doc ?? dept)) ?? (() => { throw new Error(`no running doc for ${dept}`); })();
+  return changeDoc(dept, cur.id, (m) => { syncSummary(m, { html: input.html, by: input.by ?? "agent" }); return m; });
+}
+
+/** What Jira's board says about a doc's scope, kept on the doc and shown in its summary. Facts from the board only. */
+export function setBoard(dept: string, doc: string, board: { projects?: BoardLine[]; tickets: BoardLine[]; done?: number }): DocMeta {
+  return changeDoc(dept, doc, (m) => { m.board = { at: now(), ...board }; return m; });
+}
+
+/** A department on the board and its projects (Jira epics), for `startDocs`. */
+export type Scope = { dept: string; name?: string; epics: { key: string; title: string }[] };
+/**
+ * A running doc for every department and every project given that has none: the department's
+ * own (its director's), and one per project (its project manager's). Run again, it makes none.
+ */
+export function startDocs(scopes: Scope[], dry = false): { doc: string; title: string; project?: string }[] {
+  const made: { doc: string; title: string; project?: string }[] = [];
+  for (const sc of scopes) {
+    const running = listDocs(sc.dept).filter((d) => d.status === "running");
+    if (!running.some((d) => lineOf(d) === sc.dept && !d.project)) { made.push({ doc: `${sc.dept}/${sc.dept}`, title: sc.name ?? deptLabel(sc.dept) }); if (!dry) newDoc(sc.dept, { title: sc.name }); }
+    for (const e of sc.epics) {
+      if (running.some((d) => d.project?.toLowerCase() === e.key.toLowerCase())) continue;
+      made.push({ doc: `${sc.dept}/${dry ? slugOf(e.key) : newDoc(sc.dept, { name: e.key, title: e.title, project: e.key }).doc.id}`, title: e.title, project: e.key });
+    }
+  }
+  return made;
+}
+
+/**
+ * Each Start card's waiting page goes into its doc under Meetings and notes (its project's doc
+ * when the page names one that has a doc, else its department's own), and the card is cleared.
+ * The page is kept, moved to _pending/added. A card whose doc doesn't exist yet is left.
+ */
+export function filePending(dry = false, planned: { doc: string; project?: string }[] = []): { card: string; doc: string | null }[] {
+  const out: { card: string; doc: string | null }[] = [];
+  for (const s of readSuggestions()) {
+    const p = pendingFor(s);
+    if (!p) continue;
+    // In a dry run the docs that would be started count as there, so each note shows where it would go.
+    const running = [...listDocs(s.dept).filter((d) => d.status === "running"), ...planned.filter((x) => x.doc.startsWith(`${s.dept}/`)).map((x) => ({ dept: s.dept, id: x.doc.split("/")[1], project: x.project }))];
+    const to = (p.epic && running.find((d) => d.project?.toLowerCase() === p.epic!.toLowerCase())) || running.find((d) => lineOf(d) === s.dept && !d.project);
+    out.push({ card: s.title, doc: to ? `${to.dept}/${to.id}` : null });
+    if (dry || !to) continue;
+    const html = fs.readFileSync(p.file, "utf8");
+    appendSection(s.dept, { doc: lineOf(to), title: titleOfHtml(html) || s.title, html, chapter: "notes", key: p.epic, by: s.by });
+    withLock(sugFile(), () => writeJson(sugFile(), readSuggestions().filter((x) => x.id !== s.id)));
+    fs.mkdirSync(path.join(path.dirname(p.file), "added"), { recursive: true });
+    fs.renameSync(p.file, path.join(path.dirname(p.file), "added", path.basename(p.file)));
+  }
+  return out;
 }
 
 // ---- suggestions: agents may only ask -----------------------------------------------------
