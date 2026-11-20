@@ -1482,3 +1482,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-sticky p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .dx-sticky .dx-quiet { padding: 0; color: #6b7487; font-size: 13px; }
 .dx-sticky textarea { width: 100%; height: 100%; border: 0; background: transparent; resize: none; outline: none; font: inherit; color: inherit; padding: 0; }
 .dx-sticky.edit { cursor: text; outline: 2px solid #1b2333; }
+/* Save as PDF: the note when it's made, and the PDFs listed under the outline. */
+.dx-pdfmsg { margin: 0; padding: 6px 24px; font-size: 12.5px; background: var(--ok-soft); color: var(--ink); border-bottom: 1px solid var(--rule); }
+.dx-pdfs { margin: 0; padding: 0 12px; list-style: none; font-size: 12px; color: var(--ink-2); } .dx-pdfs li { padding: 4px 0; border-bottom: 1px solid var(--rule-soft); } .dx-pdfs span { color: var(--ink-3); font-size: 11px; overflow-wrap: anywhere; }
