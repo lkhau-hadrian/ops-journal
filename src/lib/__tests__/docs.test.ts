@@ -122,3 +122,19 @@ test("search finds a section's text and a word only in a sticky note; a bad id i
   assert.ok(docs.searchDocs("Body of After").some((h) => h.where === "text"));
   assert.throws(() => docs.readDoc("../etc", "x") ?? docs.docDir("../etc", "x"));
 });
+
+test("a doc's look is laid over a page on the way out; the stored page stays as written", async () => {
+  const skin = await import("../doc-skin.ts");
+  const r = docs.appendSection("finance", { title: "Look test", html: "<!doctype html><html><head><style>h1{color:#b400ff}</style></head><body><h1>x</h1></body></html>", chapter: "changes" });
+  const stored = docs.sectionHtml("finance", r.doc.id, r.section.id)!;
+  assert.equal(skin.lookOf(r.doc.look), "own", "a new running doc shows its pages as written");
+  const worn = skin.withSkin(stored, "hadrian");
+  assert.match(worn, /--h-navy:#002548/);
+  assert.ok(worn.indexOf('data-look="hadrian"') > worn.indexOf("h1{color:#b400ff}"), "after the page's own styles");
+  assert.equal(skin.withSkin(stored, "own"), stored);
+  assert.equal(docs.sectionHtml("finance", r.doc.id, r.section.id), stored);
+  assert.equal(skin.groundOf("hadrian-navy", stored), "light");
+  assert.equal(skin.groundOf("hadrian-navy", "<style>@media (prefers-color-scheme: dark){:root{--bg:#000}}</style>"), "navy");
+  docs.setDoc("finance", r.doc.id, { look: "hadrian" });
+  assert.equal(docs.readDoc("finance", r.doc.id)!.look, "hadrian");
+});

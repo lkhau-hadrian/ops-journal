@@ -1373,7 +1373,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .dx-sub { margin: 0; font-size: 12.5px; color: var(--ink-2); } .dx-sub code, .dx-none code { font: 12px var(--f-mono); background: var(--sheet-2); border: 1px solid var(--rule); padding: 0 4px; }
 .dx-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.dx-acts button, .dx-acts select, .dx-sec-a button { font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
 .dx-acts button:hover, .dx-sec-a button:hover:not(:disabled) { border-color: var(--ink-2); }
 
 
@@ -1441,7 +1440,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-head, .dx-sec-h { box-shadow: inset 0 3px 0 var(--dk-gold); }
 .dx-link { all: unset; display: block; margin: 10px 12px 0; font-size: 12px; color: var(--now); cursor: pointer; }
 
-/* A laptop: the contents go narrow. An iPad: the rail becomes a drawer, the contents hide. */
 /* With the Docs tab the top bar needs less air to fit an iPad held upright. */
 @media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
 @media (max-width: 1100px) {
@@ -1450,6 +1448,14 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
   .dx-head { padding: 12px 16px; } .dx-pane { padding: 10px; }
 }
 
-/* ---- The running doc in the flow map's drawer (#108): one column, its own width ---- */
-/* With the Docs tab the top bar needs less air to fit an iPad held upright. */
-@media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
+/* Editing a section: its history, the version shown, a deleted one dimmed. */
+.dx-acts button, .dx-acts select, .dx-sec-a button, .dx-hist button, .dx-viewing button { font: 600 12.5px var(--f-body); height: 30px; padding: 0 12px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; border-radius: 0; }
+.dx-sec.editing { outline: 2px solid var(--now); }
+.dx-sec-a .dx-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.dx-sec-a .dx-ver { color: var(--ink-2); border-style: dashed; }
+.dx-hist { position: absolute; right: 12px; top: calc(100% + 4px); z-index: 6; margin: 0; padding: 6px; list-style: none; width: 460px; max-height: 320px; overflow-y: auto; background: var(--sheet); border: 1px solid var(--ink-2); box-shadow: 0 10px 30px rgb(16 23 37 / .18); }
+.dx-hist li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; font-size: 12.5px; color: var(--ink-2); border-bottom: 1px solid var(--rule-soft); }
+.dx-hist li span { flex: 1; } .dx-hist li.on span { color: var(--ink); font-weight: 600; }
+.dx-hist button { height: 26px; padding: 0 8px; font-size: 11.5px; }
+.dx-viewing { position: absolute; left: 12px; top: calc(100% + 8px); z-index: 5; white-space: nowrap; margin: 0; padding: 6px 10px; font-size: 12.5px; background: var(--plan); color: #1b2333; border: 1px solid var(--plan-edge); }
+.dx-viewing button { height: 24px; margin-left: 6px; font-size: 11.5px; }
