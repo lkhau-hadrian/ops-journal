@@ -1,7 +1,7 @@
 /* Mission Control V2. One bar on top, the work below. The tracker brings its own
    stylesheet (scoped under .pm); this file styles V2's shell and the ticket page,
    using the same tokens so the two read as one app. */
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700&display=swap");
 /* Tailwind for layout only (gh#75): its theme and utilities, never its preflight, so nothing
    restyles. They sit in layers, so a hand-written rule below always wins over a utility: an
    element laid out with utilities keeps no layout of its own here. */
@@ -1324,3 +1324,48 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .fm-draw-b em { font: 700 10.5px var(--f-mono); font-style: normal; opacity: .8; }
 /* the map's own bars stay above the workshop */
 .fm-top, .fm-tools, .fm-legend, .ask, .fm-err { z-index: 9; }
+
+/* Running docs (#108): the Docs page. */
+.dx { position: relative; display: grid; grid-template-columns: auto auto minmax(0, 1fr); height: calc(100vh - 56px); background: var(--sheet); }
+.dx-rail { grid-column: 1; width: 272px; background: var(--nav); color: var(--nav-ink); overflow-y: auto; padding: 12px 0 24px; border-right: 1px solid #1e2738; font-size: 13px; }
+.dx-rail h4 { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 4px; padding: 0 14px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--nav-mut); }
+.dx-rail h4 button { all: unset; cursor: pointer; } .dx-rail h4 button:hover { color: #fff; }
+.dx-rail h4 .dx-new { font-size: 10.5px; letter-spacing: .04em; border: 1px solid #2c3546; padding: 1px 6px; }
+.dx-rail h5 { margin: 8px 0 2px; padding: 0 14px 0 26px; font-size: 11px; font-weight: 600; color: var(--nav-mut); text-transform: capitalize; }
+.dx-search { padding: 0 12px 4px; }
+.dx-search input { width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid #2c3546; background: #0b1019; color: #fff; font: 13px var(--f-body); outline: none; border-radius: 0; }
+.dx-search input:focus { border-color: #5b73dc; }
+.dx-doc { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 5px 14px 5px 26px; color: var(--nav-ink); text-decoration: none; line-height: 1.3; }
+.dx-proj .dx-doc { padding-left: 38px; }
+.dx-doc i { font-style: normal; font-size: 9px; color: #4fb286; } .dx-doc.old i { color: var(--nav-mut); }
+.dx-doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-doc em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-doc.old span { color: #a9b3c4; }
+.dx-doc:hover { background: rgb(255 255 255 / .05); color: #fff; }
+.dx-doc.on { background: rgb(91 115 220 / .22); color: #fff; box-shadow: inset 3px 0 0 #5b73dc; }
+.dx-hits h4 { margin-top: 8px; }
+.dx-hit { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; color: var(--nav-ink); text-decoration: none; border-bottom: 1px solid #1e2738; }
+.dx-hit b { font-size: 12.5px; color: #fff; } .dx-hit span { font-size: 12px; color: #c3ccdb; line-height: 1.35; } .dx-hit em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-hit:hover { background: rgb(255 255 255 / .05); }
+.dx-sug { margin: 8px 12px; padding: 10px; border: 1px solid #5b73dc; display: flex; flex-direction: column; gap: 3px; }
+.dx-sug b { color: #fff; font-size: 12.5px; } .dx-sug span { font-size: 12px; color: #c3ccdb; } .dx-sug em { font-style: normal; font-size: 11px; color: var(--nav-mut); }
+.dx-sug div { display: flex; gap: 6px; margin-top: 4px; }
+.dx-sug button { font: 600 12px var(--f-body); padding: 4px 12px; border: 1px solid #2c3546; background: none; color: #fff; cursor: pointer; } .dx-sug button:first-child { background: #3159de; border-color: #3159de; }
+.dx-quiet { color: var(--ink-3); padding: 0 14px; }
+.dx-railtoggle { display: none; }
+.dx-empty { display: grid; place-items: center; color: var(--ink-2); font-size: 14px; grid-column: 2 / 4; }
+@media (min-width: 1101px) { .dx-norail > .dx-rail { display: none; } }
+@media (max-width: 1360px) { .dx-rail { width: 248px; } }
+@media (max-width: 1100px) {
+  .dx-rail { position: fixed; left: 0; top: 56px; bottom: 0; width: 300px; z-index: 40; transform: translateX(-100%); transition: transform .18s; }
+  .dx-drawer .dx-rail { transform: none; box-shadow: 0 0 40px rgb(0 0 0 / .35); }
+  .dx-railtoggle { display: block; position: fixed; left: 12px; bottom: 16px; z-index: 41; font: 600 13px var(--f-body); height: 36px; padding: 0 16px; border: 0; background: var(--nav); color: #fff; cursor: pointer; }
+}
+/* Agents' "new doc?" cards: short, so nine of them don't bury the docs below. */
+.dx-sug { margin: 6px 12px; padding: 8px 10px; }
+.dx-sug span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dx-sug div { margin-top: 2px; } .dx-sug button { padding: 2px 12px; }
+.dx-open { display: flex; align-items: center; gap: 10px; margin: 0; }
+.dx-foldb { all: unset; display: grid; place-items: center; width: 30px; height: 30px; color: var(--ink-3); cursor: pointer; } .dx-foldb:hover { color: var(--ink); background: var(--sheet-2); } .dx-foldb:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
+/* With the Docs tab the top bar needs less air to fit an iPad held upright. */
+@media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
