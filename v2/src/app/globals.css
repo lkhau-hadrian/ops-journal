@@ -1381,7 +1381,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-col { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .dx-sec { position: absolute; left: 0; right: 0; background: #fff; border: 1px solid var(--rule); box-sizing: border-box; }
 .dx-sec.del { opacity: .45; }
-.dx-sec-h { position: relative; background: var(--sheet); border-bottom: 1px solid var(--rule); box-sizing: border-box; z-index: 3; }
+.dx-sec-h { position: relative; background: var(--sheet); box-sizing: border-box; z-index: 3; }
 .dx-sec-hi { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 14px; box-sizing: border-box; transform-origin: 0 0; }
 .dx-sec-hi.two { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 0 10px; } .dx-sec-hi.two .dx-sec-a { flex-wrap: nowrap; overflow-x: auto; }
 .dx-sec-t { display: flex; flex-direction: column; min-width: 0; }
@@ -1426,10 +1426,11 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-foldb:hover { color: var(--ink); background: var(--sheet-2); } .dx-foldb.on { color: var(--ink); } .dx-foldb:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
 .dx-headt { flex: 1; min-width: 0; }
 /* A chapter's heading in the column, and a project's sub-heading inside it (doc units: they scale with the page). */
-.dx-ch { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 18px; padding: 10px 4px 0; box-sizing: border-box; border-bottom: 2px solid var(--ink); }
-.dx-ch i { min-width: 38px; font: 700 46px/1 var(--dk-mono); font-style: normal; color: var(--dk-gold); }
-.dx-ch b { display: block; font: 700 30px/1.15 var(--f-display); color: var(--ink); }
-.dx-ch em { font: 700 12px var(--dk-mono); font-style: normal; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.dx-ch { position: absolute; left: 0; right: 0; display: flex; align-items: baseline; gap: 12px; padding: 22px 2px 0; box-sizing: border-box; border-bottom: 1px solid var(--rule); }
+.dx-ch i { font: 700 13px var(--dk-mono); font-style: normal; color: var(--dk-rich); }
+.dx-ch > div { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.dx-ch b { font: 700 21px/1.2 var(--f-display); color: var(--ink); white-space: nowrap; }
+.dx-ch em { font: 500 11.5px var(--dk-mono); font-style: normal; color: var(--ink-3); white-space: nowrap; }
 .dx-chsub { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 4px 10px; box-sizing: border-box; font: 700 13px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); }
 /* The doc's own frame in the running-doc look (#124, lib/doc-kit.ts): mono labels, a gold rule on its head and on each section. */
 .dx-main, .dx-outline { --dk-rich: #14406f; --dk-gold: #f3a000; --dk-mono: "JetBrains Mono", var(--f-mono); }
@@ -1437,7 +1438,14 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 :root[data-theme="dark"] :is(.dx-main, .dx-outline) { --dk-rich: #7fb8f0; }
 .dx-eyebrow, .dx-sec-t em { font-family: var(--dk-mono); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .dx-eyebrow, .dx-sec-t em { font-size: 10.5px; color: var(--dk-rich); }
-.dx-head, .dx-sec-h { box-shadow: inset 0 3px 0 var(--dk-gold); }
+.dx-head { box-shadow: inset 0 3px 0 var(--dk-gold); }
+/* A section's band is quiet (#124, calmer): when, which ticket, who; its actions are plain words that come forward on hover. */
+.dx-sec-a button { border-color: transparent; background: none; color: var(--ink-3); height: 26px; padding: 0 8px; font-weight: 500; }
+.dx-sec-a button:hover:not(:disabled) { border-color: transparent; background: var(--sheet-2); color: var(--ink); }
+.dx-sec-a .dx-ver { border-style: solid; border-color: transparent; }
+.dx-sec-a .dx-primary { background: var(--ink); color: var(--sheet); }
+.dx-sec:not(:hover):not(:focus-within):not(.editing) .dx-sec-a { opacity: .55; }
+.dx-cmd { display: none; }
 .dx-link { all: unset; display: block; margin: 10px 12px 0; font-size: 12px; color: var(--now); cursor: pointer; }
 
 /* With the Docs tab the top bar needs less air to fit an iPad held upright. */

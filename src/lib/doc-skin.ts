@@ -51,7 +51,7 @@ const MAP = `--bg:var(--d-ground);--paper:var(--d-ground);--ground:var(--d-groun
 --amber:var(--d-warn);--warn:var(--d-warn);--amber-bg:var(--d-warn-bg);--warn-soft:var(--d-warn-bg);--note:var(--d-warn-bg);
 --overdue:var(--d-bad);--bad:var(--d-bad);--block:var(--d-bad);--overdue-bg:var(--d-bad-bg);--bad-soft:var(--d-bad-bg);--block-soft:var(--d-bad-bg);--del-bg:var(--d-bad-bg);
 --code-bg:var(--d-raised-hi);--font-body:var(--h-sans);--font-data:var(--h-mono);--mono:var(--h-mono);
---page:var(--d-ground);--grid:transparent;--hadrian:var(--d-mast);--rich:var(--d-link);--code:var(--d-raised-hi);--body:var(--h-sans);
+--page:var(--d-ground);--grid:transparent;--hadrian:var(--d-mast);--rich:var(--d-link);--code:var(--d-raised-hi);
 --wait:var(--d-link);--wait-bg:var(--d-accent-soft);--later:var(--d-dim);--later-bg:var(--d-raised-hi);--warn-bg:var(--d-warn-bg);--bad-bg:var(--d-bad-bg);`;
 
 // The hub's type: sans body at .975rem / 1.6, h1 tight and bold, section titles (h2) in the
@@ -66,12 +66,19 @@ html body :is(.eyebrow,.kicker,.k){font-family:var(--h-mono);letter-spacing:.08e
 :where(a){color:var(--d-link)}:where(mark){background:var(--d-mark);color:inherit}:where(hr){border:0;border-top:1px solid var(--d-line)}
 ::selection{background:color-mix(in srgb,var(--h-strato) 45%,transparent)}`;
 
+/** A page already in the running-doc look (lib/doc-kit.ts): it takes a Hadrian look's colours and keeps its own type and spacing. */
+const inKit = (html: string) => /<style(?: data-mc-kit)?>:root\{--hadrian:#002548;/.test(html);
+// The colours only: its links and its eyebrows read on the look's ground.
+const KIT_TINT = `:where(body){background:var(--d-ground);color:var(--d-ink)}::selection{background:color-mix(in srgb,var(--h-strato) 45%,transparent)}`;
+
 /** What goes at the end of a page's head for a look: the serif's web font and the stylesheet. Nothing for "As written". */
 export function skinHead(look: Look, html: string): string {
   const ground = groundOf(look, html);
   if (!ground) return "";
+  const vars = `:root:root{${HUB}\n${ROLES[ground]}\n${MAP}color-scheme:${ground === "navy" ? "dark" : "light"}}`;
+  if (inKit(html)) return `<style data-mc-doc data-look="${look}">${vars}\n${KIT_TINT}</style>`;
   return `<link data-mc-doc rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap">`
-    + `<style data-mc-doc data-look="${look}">:root:root{${HUB}\n${ROLES[ground]}\n${MAP}color-scheme:${ground === "navy" ? "dark" : "light"}}\n${TYPE}</style>`;
+    + `<style data-mc-doc data-look="${look}">${vars}\n${TYPE}</style>`;
 }
 
 /** A page wearing a look: the skin goes last in its head, after the page's own styles. */

@@ -37,6 +37,12 @@ export type Section = {
   deleted?: string;
 };
 
+/** How its owner says it is going: one word a leader can scan, with why when it isn't on track. */
+export const OUTLOOKS = ["on track", "at risk", "blocked"] as const;
+export type Outlook = (typeof OUTLOOKS)[number];
+/** Who last wrote "where things stand", when, and their outlook. The words themselves are on the summary page. */
+export type Standing = { at: string; by: string; outlook?: Outlook; why?: string };
+
 /** A line of Jira's board: a project (epic) or a ticket, as the board had it. */
 export type BoardLine = { key: string; title: string; status: string; owner?: string; due?: string; /** a project: its tickets still open */ open?: number };
 
@@ -49,6 +55,8 @@ export type DocMeta = {
   status: "running" | "archived";
   /** Chapter 1's own page (lib/doc-kit.ts): where things stand, every ticket, the timeline. A living section kept apart from the rest, always first. */
   summary?: Section;
+  /** Who last wrote where things stand, and how they say it's going. Absent: nobody has written it. */
+  standing?: Standing;
   /** What Jira's board said about this doc's scope when last asked (`ops doc board`): a department's projects and its tickets with no project, or a project's tickets. Facts only. */
   board?: { at: string; projects?: BoardLine[]; /** its open tickets */ tickets: BoardLine[]; /** how many more are done, and not listed */ done?: number };
   /** What its pages wear when shown or printed (lib/doc-skin.ts); absent is "own", as written. */

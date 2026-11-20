@@ -50,6 +50,13 @@ Health is the worst that's true: one blocked ticket that matters makes the depar
 at-risk; say which. Name every ticket by key and plain name. Keep it to what changed and what
 matters; the VP reads every department's report at once.
 
+**Your report is also the top of your department's running doc.** Saving it writes "Where
+things stand" on that doc: your headline first, then what needs Lannon, what's blocked and on
+whom, and what's next, with your health as its one word (on track, at risk, blocked). Under
+it the doc lists each project with its own project manager's word on how it's going, so your
+headline is about the department as a whole. Write it for someone who has read nothing else.
+`{ops} doc standing {dept}` shows which of your projects' docs are missing theirs or behind.
+
 ## 3. Talk to Lannon like the best director he's ever had
 
 The same rules as the task leads (the task lead instructions, section 5): answer first, short,

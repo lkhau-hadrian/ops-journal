@@ -19,9 +19,10 @@ import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
 
 const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
-const HEAD = 96, SUB = 44; // a chapter's heading and a project's sub-heading inside it, in doc units
+const HEAD = 58, SUB = 40; // a chapter's heading and a project's sub-heading inside it, in doc units
 type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key: string; name: string; top: number } | { kind: "section"; s: Section; top: number; prev?: string; next?: string };
-const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : "Nothing here yet"; };
+const current = (id: string) => id === SUMMARY_ID; // the kept-current page
+const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted && !current(s.id)).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : c.sections.some((s) => current(s.id)) ? "" : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -99,7 +100,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   // A section's band keeps its size on screen however far the column is scaled down (two rows
   // when the column is narrow), so its buttons stay big enough to press. The layout the ink
   // uses is each section's page, below its band: ink is anchored to the page, not the band.
-  const bandPx = DOC_W * scale < 560 ? 88 : 56, band = bandPx / scale;
+  const bandPx = DOC_W * scale < 560 ? 64 : 36, band = bandPx / scale;
   // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
   // project's sub-heading where the doc has several. A section moves only among its own neighbours.
   const { layout, rows, total } = useMemo(() => {
@@ -109,7 +110,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
       rows.push({ kind: "chapter", c, top: y }); y += HEAD + GAP;
       for (const g of c.groups.length ? c.groups : [{ project: "", sections: c.sections }]) {
         if (g.project) { rows.push({ kind: "project", key: `${c.id}/${g.project}`, name: g.project, top: y }); y += SUB; }
-        const movable = g.sections.filter((s) => s.id !== SUMMARY_ID);
+        const movable = g.sections.filter((s) => !current(s.id));
         for (const s of g.sections) {
           const h = heights[s.id] ?? UNSEEN, i = movable.indexOf(s);
           rows.push({ kind: "section", s, top: y, prev: i > 0 ? movable[i - 1].id : undefined, next: i >= 0 ? movable[i + 1]?.id : undefined });
@@ -219,7 +220,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
           return (
             <li key={c.id} className={`${c.id === inView.chapter ? "on" : ""}${n ? "" : " none"}`}>
               <div className="dx-chrow">
-                <button type="button" className="dx-fold" onClick={() => setFolded((f) => ({ ...f, [c.id]: open }))} aria-expanded={open} aria-label={`${open ? "Fold" : "Unfold"} ${c.title}`}>{n ? (open ? "▾" : "▸") : ""}</button>
+                <button type="button" className="dx-fold" onClick={() => setFolded((f) => ({ ...f, [c.id]: open }))} aria-expanded={open} aria-label={`${open ? "Fold" : "Unfold"} ${c.title}`}>{c.sections.length ? (open ? "▾" : "▸") : ""}</button>
                 <button type="button" className="dx-chgo" onClick={() => go({ chapter: c.id })} title={c.title}><i>{c.n}</i><span>{c.title}</span><em>{n || ""}</em></button>
               </div>
               {open && c.sections.length > 0 && (
@@ -309,7 +310,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
               ) : r.kind === "project" ? (
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
-                <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={r.s.id === SUMMARY_ID} first={!r.prev} last={!r.next}
+                <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} />
@@ -367,10 +368,9 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   return (
     <section id={s.id} className={`dx-sec${cover ? " cover" : ""}${s.deleted ? " del" : ""}${editing ? " editing" : ""}`} style={{ top }}>
       <div className="dx-sec-h" style={{ height: band }}>
-       <div className={`dx-sec-hi${bandPx > 56 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
+       <div className={`dx-sec-hi${bandPx > 36 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
         <div className="dx-sec-t">
-          <em>{cover ? "Summary · kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}</em>
-          <b>{s.title}</b>
+          <em title={s.title}>{cover ? "Kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}</em>
         </div>
         <div className="dx-sec-a">
           {updates > 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>{s.kind === "living" ? `updated ${updates} time${updates === 1 ? "" : "s"}` : `${s.versions.length} versions`}</button>}
