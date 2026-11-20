@@ -1,7 +1,8 @@
 // What the Docs tab puts around a section's page in its sandboxed iframe (#108). The frame has
 // scripts but no same-origin, and the CSP below lets it load nothing but fonts and images: it
 // can't call the app's API, read its storage or post a form. The helper script talks to the
-// reader only through postMessage: the page's height, and a link that goes to another section.
+// reader only through postMessage: the page's height, a link that goes to another section, and
+// in edit mode its edited HTML.
 // The height is where the page's content ends (the html box, or the lowest thing in body), never
 // scrollHeight: that is at least the frame's own height, so a short page could never shrink.
 // Nothing is reported until the page and its fonts have loaded: until then the reader keeps the
@@ -14,7 +15,8 @@ export const FRAME_CSP = [
   "connect-src 'none'", "form-action 'none'", "frame-src 'none'", "base-uri 'none'",
 ].join("; ");
 
-const helper = (sid: string, n: number) => `<style data-mc-doc>html,body{min-height:0!important;height:auto!important;overflow:hidden!important}</style>
+const helper = (sid: string, n: number) => `<style data-mc-doc>html,body{min-height:0!important;height:auto!important;overflow:hidden!important}
+[contenteditable=true]{outline:2px dashed #3159de;outline-offset:6px}</style>
 <script data-mc-doc>(function(){var sid=${JSON.stringify(sid)},last=0,ok=false,post=function(m){m.mc=1;m.sid=sid;parent.postMessage(m,"*")};
 function go(){ok=true;h()}
 function h(){var d=document.documentElement,b=document.body;if(!b||!ok)return;var low=0,k=b.children,i,r,c=getComputedStyle(b);
@@ -27,7 +29,10 @@ if(window.ResizeObserver){new ResizeObserver(h).observe(document.documentElement
 document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a)return;var u=a.getAttribute("href");if(u&&u.indexOf("#s=")===0){e.preventDefault();post({t:"goto",id:u.slice(3)});return}
 if(u&&u.indexOf("#doc=")===0){e.preventDefault();post({t:"open",doc:u.slice(5)});return}
 if(u&&u.charAt(0)==="#"){e.preventDefault();var t=document.getElementById(u.slice(1));if(t)post({t:"jump",y:t.getBoundingClientRect().top+scrollY});}},true);
-})();</script>`;
+addEventListener("message",function(e){var m=e.data||{};if(e.source!==parent||!m.mc)return;
+if(m.t==="edit"){document.body.contentEditable=m.on?"true":"false";if(m.on)document.body.focus();else document.body.removeAttribute("contenteditable");}
+if(m.t==="get"){document.body.removeAttribute("contenteditable");var c=document.documentElement.cloneNode(true);c.querySelectorAll("[data-mc-doc]").forEach(function(x){x.remove()});c.querySelectorAll("[data-mc-lazy]").forEach(function(x){x.removeAttribute("data-mc-lazy");x.setAttribute("loading","lazy")});
+var dt=document.doctype?"<!DOCTYPE "+document.doctype.name+">\\n":"";post({t:"html",html:dt+c.outerHTML})}});})();</script>`;
 
 /** A section's page (its version `n`) with the helper added at the end of its head (or its top, if it has none), and links opening outside. */
 export function withHelper(html: string, sid: string, n = 0): string {

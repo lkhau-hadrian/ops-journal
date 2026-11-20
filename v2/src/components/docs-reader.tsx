@@ -4,18 +4,21 @@
 // styles. Every doc reads as the same five chapters (#124): the column shows all five in order,
 // an empty one too, and the outline lists them with their entries, each a jump with its own
 // address. The column is laid out at DOC_W and scaled to the screen, so a section reads the same
-// at 1920 and on an iPad.
+// at 1920 and on an iPad. Lannon edits a section's text in place (every save a new version, the
+// older ones in its history), moves it among its chapter's entries, deletes and brings it back,
+// and picks the look its pages wear.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
+import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
 
 export const DOC_W = 1040; // the doc column's width in doc units; narrower screens scale it
 const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
 const HEAD = 96, SUB = 44; // a chapter's heading and a project's sub-heading inside it, in doc units
-type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key: string; name: string; top: number } | { kind: "section"; s: Section; top: number };
+type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key: string; name: string; top: number } | { kind: "section"; s: Section; top: number; prev?: string; next?: string };
 const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -38,6 +41,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   // narrow window, where it starts folded. Each remembers how he left it.
   const roomy = typeof window === "undefined" || window.innerWidth > 1100;
   const [outlined, setOutlined] = useKept(roomy ? "mc-docs-outline" : "mc-docs-outline-narrow", roomy);
+  const [showDeleted, setShowDeleted] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
@@ -77,13 +81,14 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
     return () => ro.disconnect();
   }, [!!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the pane appears once the doc has loaded
 
-  const chapters = useMemo(() => (doc ? outline(doc) : []), [doc]);
+  const look = lookOf(doc?.look);
+  const chapters = useMemo(() => (doc ? outline(doc, showDeleted) : []), [doc, showDeleted]);
   // A section's band keeps its size on screen however far the column is scaled down (two rows
   // when the column is narrow), so its buttons stay big enough to press. Each section's page
   // sits below its band.
   const bandPx = DOC_W * scale < 560 ? 88 : 56, band = bandPx / scale;
   // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
-  // project's sub-heading where the doc has several.
+  // project's sub-heading where the doc has several. A section moves only among its own neighbours.
   const { layout, rows, total } = useMemo(() => {
     let y = 0;
     const layout: { id: string; top: number; h: number }[] = [], rows: Row[] = [];
@@ -91,9 +96,10 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
       rows.push({ kind: "chapter", c, top: y }); y += HEAD + GAP;
       for (const g of c.groups.length ? c.groups : [{ project: "", sections: c.sections }]) {
         if (g.project) { rows.push({ kind: "project", key: `${c.id}/${g.project}`, name: g.project, top: y }); y += SUB; }
+        const movable = g.sections.filter((s) => s.id !== SUMMARY_ID);
         for (const s of g.sections) {
-          const h = heights[s.id] ?? UNSEEN;
-          rows.push({ kind: "section", s, top: y });
+          const h = heights[s.id] ?? UNSEEN, i = movable.indexOf(s);
+          rows.push({ kind: "section", s, top: y, prev: i > 0 ? movable[i - 1].id : undefined, next: i >= 0 ? movable[i + 1]?.id : undefined });
           layout.push({ id: s.id, top: y + BORDER + band, h }); y += BORDER + band + h + BORDER + GAP;
         }
       }
@@ -168,12 +174,20 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
   }, [layout, rows, scale, band, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only the first four
+  const act = async (body: Record<string, unknown>) => { try { await post(base, body); await load(); reloadRail(); } catch (e) { alert((e as Error).message); } };
+  // Up or down among its own chapter's (and project's) entries: the two swap places in the doc's order.
+  const swap = (id: string, other?: string) => {
+    const ids = doc!.sections.map((s) => s.id), i = ids.indexOf(id), j = other ? ids.indexOf(other) : -1;
+    if (i < 0 || j < 0) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    act({ action: "reorder", ids });
+  };
   const pinned = !!rail?.state.pinned.some((r) => r.dept === at.dept && r.doc === at.doc);
 
   if (err) return <div className="dx-empty">This doc can’t be opened: {err}</div>;
   if (!doc) return <div className="dx-empty">Opening…</div>;
   const deptLabel = rail?.names[doc.dept] ?? doc.dept;
-  const live = doc.sections.filter((s) => !s.deleted).length;
+  const deleted = doc.sections.filter((s) => s.deleted).length, live = doc.sections.length - deleted;
   // The outline: the five chapters, numbered, each with its count and its entries indented under it,
   // one line each (the whole title on hover). A chapter folds; an empty one is lighter; what he's reading is marked.
   const outline_ = outlined && (
@@ -208,6 +222,7 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
           <ul className="dx-pdfs">{doc.pdfs!.slice(-6).reverse().map((p) => <li key={p.at} title={p.path}>{when(p.at)} · {p.sections} section{p.sections === 1 ? "" : "s"}<br /><span>{p.path.replace(/^.*\/remarkable\//, "")}</span></li>)}</ul>
         </>
       )}
+      {deleted > 0 && <button type="button" className="dx-link" onClick={() => setShowDeleted((v) => !v)}>{showDeleted ? "Hide" : "Show"} {deleted} deleted</button>}
     </nav>
   );
 
@@ -231,6 +246,12 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
           </div>
           <div className="dx-acts">
             <button type="button" onClick={() => post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, pin: !pinned }).then(reloadRail)}>{pinned ? "Unpin" : "Pin"}</button>
+            <select value={look} aria-label="The look of this doc's pages" title="The look of this doc's pages. Navy prints light." onChange={(e) => { setHeights({}); act({ action: "set", look: e.target.value }); }}>
+              {LOOKS.map((l) => <option key={l} value={l}>{LOOK_NAME[l]}</option>)}
+            </select>
+            <select value={doc.order} onChange={(e) => act({ action: "set", order: e.target.value })} aria-label="Where new sections go">
+              <option value="newest-top">Newest at top</option><option value="newest-bottom">Newest at bottom</option>
+            </select>
           </div>
         </header>
         <div className="dx-pane" ref={pane}>
@@ -241,7 +262,8 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
               ) : r.kind === "project" ? (
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
-                <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} cover={r.s.id === SUMMARY_ID} />
+                <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={r.s.id === SUMMARY_ID} first={!r.prev} last={!r.next}
+                  onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} />
               ))}
             </div>
           </div>
@@ -251,14 +273,34 @@ export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { a
   );
 }
 
-// One section: its header (date, title, who) and its page in a sandboxed frame.
-function SectionBlock({ s, top, band, bandPx, scale, h, base, cover }: {
-  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; cover: boolean;
+// One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
+function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, onMove, onAct }: {
+  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean;
+  onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState(""); // the page (src) the frame has finished loading
   const newest = s.versions.at(-1)?.n ?? 0; // 0: chapter 1's summary, shown from the doc before its first save
-  const src = `${base}/s/${s.id}?v=${newest}`;
+  const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}&look=${look}`; // look: reload when the doc's look changes
+  const send = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ mc: 1, ...m }, "*");
+
+  const startEdit = () => { setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
+  const cancel = () => { setEditing(false); setNonce((n) => n + 1); };
+  const save = () => new Promise<void>((done) => {
+    const on = (e: MessageEvent) => {
+      const m = e.data as { mc?: number; t?: string; sid?: string; html?: string };
+      if (e.source !== frame.current?.contentWindow || !m?.mc || m.t !== "html" || m.sid !== s.id) return;
+      window.removeEventListener("message", on);
+      onAct({ action: "edit", section: s.id, html: m.html }).then(() => { setEditing(false); setNonce((n) => n + 1); done(); });
+    };
+    window.addEventListener("message", on);
+    send({ t: "get" });
+  });
+  const updates = s.versions.length - 1;
   // A page's ticked steps (lib/doc-kit.ts) are kept here: its sandboxed frame has no storage of its own.
   useEffect(() => {
     const k = `mc-doc-ticks:${base}/${s.id}`;
@@ -275,13 +317,41 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, cover }: {
   }, [base, s.id]);
 
   return (
-    <section id={s.id} className={`dx-sec${cover ? " cover" : ""}`} style={{ top }}>
+    <section id={s.id} className={`dx-sec${cover ? " cover" : ""}${s.deleted ? " del" : ""}${editing ? " editing" : ""}`} style={{ top }}>
       <div className="dx-sec-h" style={{ height: band }}>
        <div className={`dx-sec-hi${bandPx > 56 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
         <div className="dx-sec-t">
           <em>{cover ? "Summary · kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}</em>
           <b>{s.title}</b>
         </div>
+        <div className="dx-sec-a">
+          {updates > 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>{s.kind === "living" ? `updated ${updates} time${updates === 1 ? "" : "s"}` : `${s.versions.length} versions`}</button>}
+          {updates === 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>History</button>}
+          {editing ? (
+            <><button type="button" className="dx-primary" onClick={save}>Save</button><button type="button" onClick={cancel}>Cancel</button></>
+          ) : s.deleted ? (
+            <button type="button" onClick={() => onAct({ action: "undelete", section: s.id })}>Bring back</button>
+          ) : (
+            <>
+              {newest > 0 && <button type="button" onClick={startEdit}>Edit</button>}
+              {!cover && <button type="button" onClick={() => onMove(-1)} disabled={first} aria-label="Move up">↑</button>}
+              {!cover && <button type="button" onClick={() => onMove(1)} disabled={last} aria-label="Move down">↓</button>}
+              {!cover && <button type="button" onClick={() => { if (confirm(`Delete “${s.title}” from this doc? Every version is kept and it can be brought back.`)) onAct({ action: "delete", section: s.id }); }}>Delete</button>}
+            </>
+          )}
+        </div>
+        {history && (
+          <ol className="dx-hist">
+            {[...s.versions].reverse().map((v) => (
+              <li key={v.n} className={(viewing ?? newest) === v.n ? "on" : ""}>
+                <span>v{v.n} · {when(v.at)} · {v.by}{v.note ? ` · ${v.note}` : ""}</span>
+                <button type="button" onClick={() => setViewing(v.n === newest ? null : v.n)}>{(viewing ?? newest) === v.n ? "Showing" : "Show"}</button>
+                {v.n !== newest && <button type="button" onClick={() => { onAct({ action: "restore", section: s.id, version: v.n }); setViewing(null); }}>Restore</button>}
+              </li>
+            ))}
+          </ol>
+        )}
+        {viewing && <p className="dx-viewing">Showing version {viewing} of {newest}. <button type="button" onClick={() => setViewing(null)}>Back to the latest</button></p>}
        </div>
       </div>
       <iframe ref={frame} src={src} title={s.title} loading="lazy" style={{ height: h ?? UNSEEN }} onLoad={() => setLoaded(src)}
