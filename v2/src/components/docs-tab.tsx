@@ -1,10 +1,11 @@
 "use client";
 // The Docs tab (#108): every department's running doc and the reports before it. On the left a
 // graphite rail (Recent, Pinned, Department → project → doc, search, agents' "new doc?" cards);
-// beside it the doc that's open. The docs list folds, for a full-width read.
+// beside it the doc that's open (DocReader, docs-reader.tsx). The docs list folds, for a full-width read.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { DocReader } from "./docs-reader";
 import type { DocRef, DocRow, DocsState, DocSuggestion, SearchHit } from "@/lib/docs-types";
 
 export type Rail = { docs: DocRow[]; names: Record<string, string>; state: DocsState; suggestions: DocSuggestion[] };
@@ -48,7 +49,7 @@ export function DocsTab({ open }: { open?: DocRef }) {
     <div className={`dx${drawer ? " dx-drawer" : ""}${railOpen ? "" : " dx-norail"}`}>
       <DocRail rail={rail} open={open} reload={loadRail} onPick={() => setDrawer(false)} />
       <button type="button" className="dx-railtoggle" onClick={() => setDrawer((d) => !d)} aria-expanded={drawer}>{drawer ? "Close" : "Docs"}</button>
-      {open ? <DocOpen at={open} rail={rail} railOpen={railOpen} onRail={onRail} /> : <div className="dx-empty">{rail && !rail.docs.length ? "No docs yet. The first `ops doc append` makes one." : "Opening…"}</div>}
+      {open ? <DocReader key={keyOf(open)} at={open} rail={rail} reloadRail={loadRail} railOpen={railOpen} onRail={onRail} /> : <div className="dx-empty">{rail && !rail.docs.length ? "No docs yet. The first `ops doc append` makes one." : "Opening…"}</div>}
     </div>
   );
 }
@@ -142,16 +143,5 @@ function DocRail({ rail, open, reload, onPick }: { rail: Rail | null; open?: Doc
         </>
       )}
     </aside>
-  );
-}
-
-/** The doc that's open, by name and size: its pages are read in the next part (3/9 b). */
-function DocOpen({ at, rail, railOpen, onRail }: { at: DocRef; rail: Rail | null; railOpen: boolean; onRail: () => void }) {
-  const d = rail?.docs.find((x) => x.dept === at.dept && x.id === at.doc);
-  return (
-    <div className="dx-empty">
-      <p className="dx-open"><Fold icon="list" on={railOpen} label={railOpen ? "Fold the docs list" : "Open the docs list"} onClick={onRail} />
-        {d ? <span><b>{d.title}</b> · {rail?.names[d.dept] ?? d.dept} · {d.count} section{d.count === 1 ? "" : "s"}</span> : "Opening…"}</p>
-    </div>
   );
 }

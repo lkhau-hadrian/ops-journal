@@ -1,0 +1,293 @@
+"use client";
+// One running doc on the Docs page (#108): its outline on its left edge, slim, as Google Docs
+// shows one, and the doc, each section the page an agent wrote, in a sandboxed frame with its own
+// styles. Every doc reads as the same five chapters (#124): the column shows all five in order,
+// an empty one too, and the outline lists them with their entries, each a jump with its own
+// address. The column is laid out at DOC_W and scaled to the screen, so a section reads the same
+// at 1920 and on an iPad.
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
+import { SUMMARY_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
+import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
+
+export const DOC_W = 1040; // the doc column's width in doc units; narrower screens scale it
+const GAP = 28; // between sections, in doc units
+const BORDER = 1; // a section's rule, inside which its band and page sit
+const HEAD = 96, SUB = 44; // a chapter's heading and a project's sub-heading inside it, in doc units
+type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key: string; name: string; top: number } | { kind: "section"; s: Section; top: number };
+const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : "Nothing here yet"; };
+const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+/**
+ * One doc, with its outline on its left edge. On /docs the outline is a slim column between the
+ * docs list and the page; in a narrow window it starts folded and opens over the doc, so it
+ * never takes width from the page.
+ */
+export function DocReader({ at, rail, reloadRail, railOpen = true, onRail }: { at: DocRef; rail: Rail | null; reloadRail: () => void; railOpen?: boolean; onRail?: () => void }) {
+  const router = useRouter();
+  const [doc, setDoc] = useState<DocMeta | null>(null);
+  const [err, setErr] = useState("");
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const [scale, setScale] = useState(1);
+  const [inView, setInView] = useState({ section: "", chapter: "" }); // what he's reading, marked in the contents
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  // The outline: a column when there is room for one (open unless he folded it); over the doc in a
+  // narrow window, where it starts folded. Each remembers how he left it.
+  const roomy = typeof window === "undefined" || window.innerWidth > 1100;
+  const [outlined, setOutlined] = useKept(roomy ? "mc-docs-outline" : "mc-docs-outline-narrow", roomy);
+  const pane = useRef<HTMLDivElement>(null);
+  const base = `/api/docs/${at.dept}/${at.doc}`;
+
+  const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
+    .then((j: { doc: DocMeta; heights?: DocHeights }) => {
+      setDoc(j.doc);
+      // Each section's last measured height comes with the doc, so it lays out before any frame loads.
+      setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
+    }).catch((e) => setErr(String(e.message ?? e))), [base]);
+  useEffect(() => { load(); post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, opened: true }).then(reloadRail).catch(() => {}); }, [load, at.dept, at.doc, reloadRail]);
+
+  // Heights: each frame reports where its page's content ends, and the frame is made exactly that
+  // tall. The newest version's height is saved with the doc a moment later.
+  const measured = useRef<DocHeights>({});
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: MessageEvent) => {
+      const m = e.data as { mc?: number; t?: string; sid?: string; h?: number; n?: number };
+      if (!m?.mc || m.t !== "h" || !m.sid || !m.h) return;
+      setHeights((cur) => (cur[m.sid!] === m.h ? cur : { ...cur, [m.sid!]: m.h! }));
+      const s = doc && pagesOf(doc, true).find((x) => x.id === m.sid);
+      if (!s || (s.versions.at(-1)?.n ?? 0) !== (m.n ?? 0)) return; // an older version being looked at: not the section's height
+      measured.current[s.id] = { h: m.h, n: m.n ?? 0 };
+      t ??= setTimeout(save, 1200); // at most this long after a measure, however many more arrive
+    };
+    const save = () => { t = undefined; const heights = measured.current; measured.current = {}; if (Object.keys(heights).length) post(base, { action: "heights", heights }).catch(() => {}); };
+    window.addEventListener("message", on);
+    return () => { window.removeEventListener("message", on); clearTimeout(t); save(); };
+  }, [doc, base]);
+
+  // The column is DOC_W wide, scaled down to fit the pane.
+  useEffect(() => {
+    const el = pane.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setScale(Math.min(1, (el.clientWidth - (el.clientWidth < 900 ? 20 : 32)) / DOC_W)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the pane appears once the doc has loaded
+
+  const chapters = useMemo(() => (doc ? outline(doc) : []), [doc]);
+  // A section's band keeps its size on screen however far the column is scaled down (two rows
+  // when the column is narrow), so its buttons stay big enough to press. Each section's page
+  // sits below its band.
+  const bandPx = DOC_W * scale < 560 ? 88 : 56, band = bandPx / scale;
+  // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
+  // project's sub-heading where the doc has several.
+  const { layout, rows, total } = useMemo(() => {
+    let y = 0;
+    const layout: { id: string; top: number; h: number }[] = [], rows: Row[] = [];
+    for (const c of chapters) {
+      rows.push({ kind: "chapter", c, top: y }); y += HEAD + GAP;
+      for (const g of c.groups.length ? c.groups : [{ project: "", sections: c.sections }]) {
+        if (g.project) { rows.push({ kind: "project", key: `${c.id}/${g.project}`, name: g.project, top: y }); y += SUB; }
+        for (const s of g.sections) {
+          const h = heights[s.id] ?? UNSEEN;
+          rows.push({ kind: "section", s, top: y });
+          layout.push({ id: s.id, top: y + BORDER + band, h }); y += BORDER + band + h + BORDER + GAP;
+        }
+      }
+    }
+    return { layout, rows, total: Math.max(0, y - GAP) };
+  }, [chapters, heights, band]);
+  const chapterOfId = useMemo(() => new Map(chapters.flatMap((c) => c.sections.map((s) => [s.id, c.id] as const))), [chapters]);
+
+  // Where he left off: the section in view and the scroll, saved as he reads; restored on open.
+  const restored = useRef(false);
+  useEffect(() => {
+    const el = pane.current;
+    if (!el || !doc || restored.current || !rail) return;
+    // The address names a chapter (#decisions) or an entry (#s=<id>; a bare id is how links were written before chapters).
+    const hash = decodeURIComponent(location.hash.slice(1));
+    const place = rail.state.places[keyOf(at)];
+    const target = hash && layout.find((l) => l.id === (hash.startsWith("s=") ? hash.slice(2) : hash));
+    const chapter = !target && hash ? rows.find((r) => r.kind === "chapter" && r.c.id === hash) : undefined;
+    if (!target && !chapter && !place) { restored.current = true; return; }
+    // Wait until the frames above the target have reported their heights.
+    const t = setTimeout(() => {
+      restored.current = true;
+      if (target) el.scrollTo({ top: (target.top - band - BORDER) * scale });
+      else if (chapter) el.scrollTo({ top: chapter.top * scale });
+      else if (place) { const l = place.section && layout.find((x) => x.id === place.section); el.scrollTo({ top: l ? l.top * scale + place.scroll : place.scroll }); }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [doc, rail, layout, rows, scale, at.dept, at.doc]); // eslint-disable-line react-hooks/exhaustive-deps -- at is a new object on every render of the page above
+  useEffect(() => {
+    const el = pane.current;
+    if (!el) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = () => {
+      const y = el.scrollTop / scale + 80;
+      const cur = [...layout].reverse().find((l) => l.top - band <= y) ?? layout[0];
+      // The chapter whose heading he has passed, and its entry in view (none while he is on an empty chapter's heading).
+      const head = [...rows].reverse().find((r) => r.kind === "chapter" && r.top <= y) ?? rows[0];
+      const chapter = head?.kind === "chapter" ? head.c.id : "", section = cur && chapterOfId.get(cur.id) === chapter ? cur.id : "";
+      setInView((v) => (v.section === section && v.chapter === chapter ? v : { section, chapter }));
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (!restored.current || !cur) return;
+        post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, place: { section: cur.id, scroll: Math.max(0, el.scrollTop - cur.top * scale) } }).catch(() => {});
+      }, 900);
+    };
+    el.addEventListener("scroll", on, { passive: true });
+    on();
+    return () => { el.removeEventListener("scroll", on); clearTimeout(t); };
+  }, [layout, rows, chapterOfId, scale, band, at.dept, at.doc]);
+
+  // To a chapter or an entry, and the address gets its anchor, so a link to it lands in the same place.
+  const go = (to: { section?: string; chapter?: string }, y = 0) => {
+    const l = to.section ? layout.find((x) => x.id === to.section) : undefined;
+    const head = to.chapter ? rows.find((r) => r.kind === "chapter" && r.c.id === to.chapter) : undefined;
+    const top = l ? (y ? l.top + y - 12 : l.top - band - BORDER) : head?.top;
+    if (top === undefined || !pane.current) return;
+    pane.current.scrollTo({ top: top * scale, behavior: "smooth" });
+    history.replaceState(null, "", l ? `#s=${l.id}` : `#${to.chapter}`);
+    if (!roomy) setOutlined(false); // there the outline lies over the doc: out of the way of what he asked for
+  };
+  // A link in a page: to another section of the doc (the summary's timeline), or to a heading of its own.
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const m = e.data as { mc?: number; t?: string; sid?: string; id?: string; y?: number; doc?: string };
+      if (!m?.mc || !m.sid) return;
+      // Another doc (a department's summary lists its projects' docs): "<dept>/<doc>", or "<dept>/<doc>:<section>".
+      const to = m.t === "open" ? /^([a-z0-9-]+)\/([a-z0-9-]+)(?::([a-z0-9-]+))?$/.exec(m.doc ?? "") : null;
+      if (to) router.push(`/docs/${to[1]}/${to[2]}${to[3] ? `#s=${to[3]}` : ""}`);
+      if (m.t === "goto" && m.id) go({ section: m.id });
+      if (m.t === "jump" && typeof m.y === "number") go({ section: m.sid }, m.y);
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [layout, rows, scale, band, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only the first four
+  const pinned = !!rail?.state.pinned.some((r) => r.dept === at.dept && r.doc === at.doc);
+
+  if (err) return <div className="dx-empty">This doc can’t be opened: {err}</div>;
+  if (!doc) return <div className="dx-empty">Opening…</div>;
+  const deptLabel = rail?.names[doc.dept] ?? doc.dept;
+  const live = doc.sections.filter((s) => !s.deleted).length;
+  // The outline: the five chapters, numbered, each with its count and its entries indented under it,
+  // one line each (the whole title on hover). A chapter folds; an empty one is lighter; what he's reading is marked.
+  const outline_ = outlined && (
+    <nav className="dx-outline" aria-label="Outline">
+      <header><b>Outline</b><Fold icon="outline" on label="Fold the outline" onClick={() => setOutlined(false)} /></header>
+      <ol className="dx-chs">
+        {chapters.map((c) => {
+          const open = !folded[c.id], n = c.sections.filter((s) => !s.deleted).length;
+          return (
+            <li key={c.id} className={`${c.id === inView.chapter ? "on" : ""}${n ? "" : " none"}`}>
+              <div className="dx-chrow">
+                <button type="button" className="dx-fold" onClick={() => setFolded((f) => ({ ...f, [c.id]: open }))} aria-expanded={open} aria-label={`${open ? "Fold" : "Unfold"} ${c.title}`}>{n ? (open ? "▾" : "▸") : ""}</button>
+                <button type="button" className="dx-chgo" onClick={() => go({ chapter: c.id })} title={c.title}><i>{c.n}</i><span>{c.title}</span><em>{n || ""}</em></button>
+              </div>
+              {open && c.sections.length > 0 && (
+                <ol>
+                  {(c.groups.length ? c.groups : [{ project: "", sections: c.sections }]).flatMap((g) => [
+                    ...(g.project ? [<li key={`p:${g.project}`} className="dx-toc-sub" title={g.project}>{g.project}</li>] : []),
+                    ...g.sections.map((s) => { const t = s.id === SUMMARY_ID ? "Summary and timeline" : s.title; return (
+                      <li key={s.id} className={`${s.id === inView.section ? "on" : ""}${s.deleted ? " del" : ""}`}><button type="button" onClick={() => go({ section: s.id })} title={`${t} · ${day(s.versions.at(-1)?.at ?? s.added)}`}>{t}</button></li>
+                    ); }),
+                  ])}
+                </ol>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {(doc.pdfs ?? []).length > 0 && (
+        <>
+          <h4>PDFs</h4>
+          <ul className="dx-pdfs">{doc.pdfs!.slice(-6).reverse().map((p) => <li key={p.at} title={p.path}>{when(p.at)} · {p.sections} section{p.sections === 1 ? "" : "s"}<br /><span>{p.path.replace(/^.*\/remarkable\//, "")}</span></li>)}</ul>
+        </>
+      )}
+    </nav>
+  );
+
+  return (
+    <>
+      {outline_}
+      <div className="dx-main">
+        <header className="dx-head">
+          <div className="dx-folds">
+            <Fold icon="list" on={railOpen} label={railOpen ? "Fold the docs list" : "Open the docs list"} onClick={() => onRail?.()} />
+            <Fold icon="outline" on={outlined} label={outlined ? "Fold the outline" : "Open the outline"} onClick={() => setOutlined(!outlined)} />
+          </div>
+          <div className="dx-headt">
+            <p className="dx-eyebrow">{deptLabel}{doc.project ? ` · ${doc.project.replace(/-/g, " ")}` : ""} · {doc.status === "running" ? "running doc" : `archived ${doc.archived ? day(doc.archived) : ""}`}</p>
+            <h1>{doc.title}</h1>
+            <p className="dx-sub">
+              {live} section{live === 1 ? "" : "s"} · started {day(doc.created)}
+              {doc.status === "running" && <span className="dx-cmd"> · agents add here: <code>ops doc append {doc.dept}{doc.id !== doc.dept ? ` --doc ${doc.id.replace(/-\d{8}-\d{4}.*$/, "")}` : ""}</code></span>}
+              {doc.source && <> · copied from {doc.source.replace(/^.*\/Documents\//, "~/Documents/")}</>}
+            </p>
+          </div>
+          <div className="dx-acts">
+            <button type="button" onClick={() => post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, pin: !pinned }).then(reloadRail)}>{pinned ? "Unpin" : "Pin"}</button>
+          </div>
+        </header>
+        <div className="dx-pane" ref={pane}>
+          <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
+            <div className="dx-col" style={{ width: DOC_W, height: total, transform: `scale(${scale})` }}>
+              {rows.map((r) => r.kind === "chapter" ? (
+                <div key={r.c.id} id={r.c.id} className={`dx-ch${r.c.id === inView.chapter ? " on" : ""}`} style={{ top: r.top, height: HEAD }}><i>{r.c.n}</i><div><b>{r.c.title}</b><em>{entries(r.c)}</em></div></div>
+              ) : r.kind === "project" ? (
+                <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
+              ) : (
+                <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} cover={r.s.id === SUMMARY_ID} />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// One section: its header (date, title, who) and its page in a sandboxed frame.
+function SectionBlock({ s, top, band, bandPx, scale, h, base, cover }: {
+  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; cover: boolean;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [loaded, setLoaded] = useState(""); // the page (src) the frame has finished loading
+  const newest = s.versions.at(-1)?.n ?? 0; // 0: chapter 1's summary, shown from the doc before its first save
+  const src = `${base}/s/${s.id}?v=${newest}`;
+  // A page's ticked steps (lib/doc-kit.ts) are kept here: its sandboxed frame has no storage of its own.
+  useEffect(() => {
+    const k = `mc-doc-ticks:${base}/${s.id}`;
+    const on = (e: MessageEvent) => {
+      const m = e.data as { mc?: number; t?: string; ticks?: Record<string, boolean> };
+      if (e.source !== frame.current?.contentWindow || !m?.mc) return;
+      try {
+        if (m.t === "ticks" && m.ticks) localStorage.setItem(k, JSON.stringify(m.ticks));
+        if (m.t === "ticks?") frame.current?.contentWindow?.postMessage({ mc: 1, t: "ticks", ticks: JSON.parse(localStorage.getItem(k) ?? "{}") }, "*");
+      } catch {}
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [base, s.id]);
+
+  return (
+    <section id={s.id} className={`dx-sec${cover ? " cover" : ""}`} style={{ top }}>
+      <div className="dx-sec-h" style={{ height: band }}>
+       <div className={`dx-sec-hi${bandPx > 56 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
+        <div className="dx-sec-t">
+          <em>{cover ? "Summary · kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}</em>
+          <b>{s.title}</b>
+        </div>
+       </div>
+      </div>
+      <iframe ref={frame} src={src} title={s.title} loading="lazy" style={{ height: h ?? UNSEEN }} onLoad={() => setLoaded(src)}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" />
+      {/* Until its page has loaded a section shows what it is, at its last known height: never an empty block. */}
+      {loaded !== src && <div className="dx-skel" style={{ top: band }} aria-hidden="true"><b>{s.title}</b><i /><i /><i /><i /><i /></div>}
+    </section>
+  );
+}
