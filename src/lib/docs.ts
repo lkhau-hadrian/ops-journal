@@ -11,6 +11,7 @@
 //   docs/<dept>/<doc>/ink.log.jsonl            every ink save, as what changed
 //   docs/state.json                            recent, pinned, where he left each doc
 //   docs/suggestions.json                      agents' "start a new doc?" cards
+//   docs/log.jsonl                             who started, archived, renamed or added to which doc, and when (#137)
 //
 // Every doc reads as the same five chapters (docs-types.ts CHAPTERS); a section is filed in
 // exactly one, and nothing here can rename, reorder or remove a chapter.
@@ -22,9 +23,9 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
-import { SUMMARY_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage } from "./doc-kit.ts";
 import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type Outlook, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { SUMMARY_ID, WAITING_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage, waitingPage } from "./doc-kit.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -44,6 +45,50 @@ const secOf = (m: DocMeta, sid: string) => (m.summary?.id === sid ? m.summary : 
 const filed = (v: unknown): ChapterId => (isChapter(v) ? v : (() => { throw new Error(`which chapter? Every section goes in one: ${CHAPTERS.map((c) => c.id).join(" | ")}`); })());
 /** A department's name: the listed one, else what its own doc is called (a department found on the board), else made from its id. */
 const deptLabel = (id: string) => DEPARTMENTS.find((d) => d.id === id)?.name ?? (id === "mc" ? "Mission Control" : readDoc(id, id)?.title ?? prettyName(id));
+
+// ---- the log: who did what to which doc (#137) ------------------------------------------------
+
+/** One thing done to a doc. `by` is whoever did it: a seat, "lannon", or "mission-control" for the app itself. */
+export type LogLine = { at: string; by: string; did: "started" | "archived" | "renamed" | "look" | "added" | "edited" | "restored" | "deleted" | "brought back" | "stood"; doc: string; what?: string };
+const logFile = () => path.join(docsRoot(), "log.jsonl");
+/** Writes one line. A log that can't be written never stops the change it records. */
+function logDid(line: Omit<LogLine, "at">) {
+  try { fs.mkdirSync(docsRoot(), { recursive: true }); fs.appendFileSync(logFile(), JSON.stringify({ at: now(), ...line }) + "\n"); } catch { /* the change still stands */ }
+}
+/** The log, newest first: every line, or one department's. */
+export function readLog(dept?: string, limit = 200): LogLine[] {
+  let raw = "";
+  try { raw = fs.readFileSync(logFile(), "utf8"); } catch { return []; }
+  const rows = raw.split("\n").flatMap((l) => { try { return l.trim() ? [JSON.parse(l) as LogLine] : []; } catch { return []; } });
+  return rows.filter((r) => !dept || r.doc.startsWith(`${dept}/`)).reverse().slice(0, limit);
+}
+
+// ---- a snapshot of the whole folder, kept for 14 days (#137) ---------------------------------
+
+export const snapshotsRoot = () => process.env.OPS_DOCS_SNAPSHOTS ?? path.join(OPS_HOME, "backups", "docs");
+/**
+ * Copies the docs folder to snapshots/<day>, once a day (a second the same day replaces the
+ * first), and keeps the newest `keep`. Only reads the docs. Returns where it went and what it dropped.
+ */
+export function snapshotDocs(keep = 14, day = localDay()): { path: string; files: number; dropped: string[] } {
+  const root = docsRoot(), dir = path.join(snapshotsRoot(), day), tmp = `${dir}.part`;
+  if (!fs.existsSync(root)) throw new Error(`no docs folder at ${root}`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  fs.cpSync(root, tmp, { recursive: true, preserveTimestamps: true });
+  // The copy is whole before it takes the day's name, so a snapshot is never half there.
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.renameSync(tmp, dir);
+  const days = fs.readdirSync(snapshotsRoot()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const dropped = days.slice(0, Math.max(0, days.length - keep));
+  for (const d of dropped) fs.rmSync(path.join(snapshotsRoot(), d), { recursive: true, force: true });
+  let files = 0;
+  const count = (p: string) => { for (const e of fs.readdirSync(p, { withFileTypes: true })) if (e.isDirectory()) count(path.join(p, e.name)); else files++; };
+  count(dir);
+  return { path: dir, files, dropped };
+}
+/** Whether today's snapshot is taken. */
+export const snappedToday = (day = localDay()) => fs.existsSync(path.join(snapshotsRoot(), day));
 
 /** A department id from what a person or a folder calls it: "legal", "Legal", "EnterpriseApps". */
 export function deptIdFor(name: string): string {
@@ -96,6 +141,7 @@ function writeVersion(dept: string, doc: string, sid: string, n: number, html: s
 /** A section's text: its newest version, or the one asked for. A doc that hasn't saved its summary yet gets it from what it holds. */
 export function sectionHtml(dept: string, doc: string, sid: string, n?: number): string | null {
   const m = readDoc(dept, doc), s = m && secOf(m, sid);
+  if (m && sid === WAITING_ID) return m.standing ? waitingPage(m) : null; // shown from the doc, never stored
   if (m && sid === SUMMARY_ID && !s && !n) return summaryPage(m, m.project ? deptLabel(m.dept) : m.title, null, undefined, kidsOf(m));
   const v = n ?? s?.versions.at(-1)?.n;
   if (!s || !v) return null;
@@ -130,11 +176,12 @@ export function runningDoc(dept: string, name = dept): DocMeta | null {
  * Starts a doc on a line. If one is running there it is archived first (still readable).
  * Only Lannon starts docs: from the Docs tab, or `ops doc new` in his own terminal.
  */
-export function newDoc(dept: string, opts: { name?: string; title?: string; project?: string; order?: DocMeta["order"] } = {}): { doc: DocMeta; archived: DocMeta | null } {
+export function newDoc(dept: string, opts: { name?: string; title?: string; project?: string; order?: DocMeta["order"]; by?: string } = {}): { doc: DocMeta; archived: DocMeta | null } {
   must(dept, "department");
   const name = slugOf(opts.name ?? dept);
   const prev = runningDoc(dept, name);
   const archived = prev ? changeDoc(dept, prev.id, (m) => { m.status = "archived"; m.archived = now(); return m; }) : null;
+  if (archived) logDid({ by: opts.by ?? "lannon", did: "archived", doc: `${dept}/${archived.id}`, what: "a new doc was started on its line" });
   const at = now();
   // The first doc on a line is just its name; later ones carry the day they started.
   const id = !fs.existsSync(path.join(docsRoot(), dept, name)) ? name : `${name}-${stamp()}${fs.existsSync(path.join(docsRoot(), dept, `${name}-${stamp()}`)) ? `-${rid()}` : ""}`;
@@ -146,6 +193,7 @@ export function newDoc(dept: string, opts: { name?: string; title?: string; proj
   fs.mkdirSync(docDir(dept, id), { recursive: true });
   withLock(metaFile(dept, id), () => { syncSummary(doc); saveDoc(doc); }); // all five chapters from the start
   if (doc.project) syncParent(dept, id);
+  logDid({ by: opts.by ?? "lannon", did: "started", doc: `${dept}/${id}`, what: doc.title });
   return { doc, archived };
 }
 
@@ -161,8 +209,8 @@ export function appendSection(dept: string, input: { title: string; html: string
   if (!title) throw new Error("a section needs a title");
   if (!input.html.trim()) throw new Error("a section needs some HTML");
   const name = slugOf(input.doc ?? dept);
-  const cur = runningDoc(dept, name) ?? newDoc(dept, { name }).doc;
-  return changeDoc(dept, cur.id, (m) => {
+  const cur = runningDoc(dept, name) ?? newDoc(dept, { name, by: input.by ?? "agent" }).doc;
+  const r = changeDoc(dept, cur.id, (m) => {
     const by = input.by ?? "agent", at = now(), line = input.line?.trim() || lineOfHtml(input.html) || undefined;
     const same = input.living ? m.sections.find((s) => s.kind === "living" && !s.deleted && chapterOf(s) === chapter && s.title.toLowerCase() === title.toLowerCase()) : undefined;
     if (same) {
@@ -180,7 +228,10 @@ export function appendSection(dept: string, input: { title: string; html: string
     if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
     return { doc: m, section, updated: false };
   });
+  logDid({ by: input.by ?? "agent", did: r.updated ? "edited" : "added", doc: `${dept}/${r.doc.id}`, what: `${titleOf(r.section.chapter)}: ${r.section.title}` });
+  return r;
 }
+const titleOf = (c?: ChapterId) => CHAPTERS.find((x) => x.id === c)?.title ?? "";
 
 /** Lannon's own addition to a doc he has open (from the chat, a note): a new section in that doc, running or not, in the chapter he picked. */
 export function addSection(dept: string, doc: string, input: { title: string; html: string; chapter: ChapterId; by?: string; key?: string; note?: string }): Section {
@@ -193,6 +244,7 @@ export function addSection(dept: string, doc: string, input: { title: string; ht
     let sid = `${localDay()}-${slugOf(title).slice(0, 40)}`;
     while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
     writeVersion(dept, m.id, sid, 1, input.html);
+    logDid({ by, did: "added", doc: `${dept}/${m.id}`, what: `${titleOf(chapter)}: ${title}` });
     const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(input.html) }] };
     if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
     return section;
@@ -208,6 +260,7 @@ export function editSection(dept: string, doc: string, sid: string, html: string
     const n = (s.versions.at(-1)?.n ?? 0) + 1;
     writeVersion(dept, doc, sid, n, html);
     s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(html) });
+    logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${dept}/${doc}`, what: `${s.title}${note ? ` (${note})` : ""}` });
     return s;
   });
 }
@@ -225,6 +278,7 @@ export function deleteSection(dept: string, doc: string, sid: string, undelete =
   return changeDoc(dept, doc, (m) => {
     const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
     if (undelete) delete s.deleted; else s.deleted = now();
+    logDid({ by: "lannon", did: undelete ? "brought back" : "deleted", doc: `${dept}/${doc}`, what: s.title });
     return s;
   });
 }
@@ -241,6 +295,8 @@ export function reorderSections(dept: string, doc: string, ids: string[]): strin
 
 export function setDoc(dept: string, doc: string, patch: Partial<Pick<DocMeta, "title" | "order" | "project" | "look">>): DocMeta {
   return changeDoc(dept, doc, (m) => {
+    if (patch.look && patch.look !== m.look) logDid({ by: "lannon", did: "look", doc: `${dept}/${doc}`, what: `${m.look ?? "own"} → ${patch.look}` });
+    if (patch.title?.trim() && patch.title.trim() !== m.title) logDid({ by: "lannon", did: "renamed", doc: `${dept}/${doc}`, what: `${m.title} → ${patch.title.trim()}` });
     if (patch.look) m.look = patch.look;
     if (patch.title?.trim()) m.title = patch.title.trim();
     if (patch.project !== undefined) m.project = patch.project.trim() || undefined;
@@ -285,19 +341,41 @@ function syncSummary(m: DocMeta, stand?: { html: string; by: string }) {
  * across every new section, with who wrote it and when. `outlook` is its owner's one word on
  * how it's going; anything but "on track" needs its reason.
  */
-export function setStand(dept: string, input: { html: string; doc?: string; by?: string; outlook?: Outlook; why?: string; at?: string }): DocMeta {
+export function setStand(dept: string, input: { html: string; doc?: string; by?: string; outlook?: Outlook; why?: string; at?: string; waiting?: Waiting[] }): DocMeta {
   const cur = runningDoc(dept, slugOf(input.doc ?? dept)) ?? (() => { throw new Error(`no running doc for ${dept}`); })();
   if (!input.html.replace(/<[^>]+>/g, "").trim()) throw new Error("say where things stand: it can't be empty");
   if (input.outlook && !OUTLOOKS.includes(input.outlook)) throw new Error(`the outlook is one of: ${OUTLOOKS.join(" | ")}`);
   const why = input.why?.trim().replace(/\s+/g, " ").slice(0, 160) || undefined;
   if (input.outlook && input.outlook !== "on track" && !why) throw new Error(`"${input.outlook}" needs its reason in a line: what it's waiting on, or what's in the way`);
   const by = input.by ?? "agent";
-  return changeDoc(dept, cur.id, (m) => { m.standing = { at: input.at ?? now(), by, ...(input.outlook ? { outlook: input.outlook } : {}), ...(why ? { why } : {}) }; syncSummary(m, { html: input.html, by }); return m; });
+  const tidy = (t: string) => t.trim().replace(/\s+/g, " ").slice(0, 400);
+  const waiting = (input.waiting ?? []).map((w) => ({ what: tidy(w.what), on: tidy(w.on) || "Lannon" })).filter((w) => w.what);
+  logDid({ by, did: "stood", doc: `${dept}/${cur.id}`, what: `${input.outlook ?? "no outlook"}${why ? `: ${why}` : ""}` });
+  return changeDoc(dept, cur.id, (m) => { m.standing = { at: input.at ?? now(), by, ...(input.outlook ? { outlook: input.outlook } : {}), ...(why ? { why } : {}), ...(waiting.length ? { waiting } : {}) }; syncSummary(m, { html: input.html, by }); return m; });
 }
 
 /** A status report, as a director or a project manager already writes one (lib/chain.ts Report): only what the doc needs of it. */
 export type ReportLike = { level: string; scope: string; health: string; headline: string; at?: string; by?: string; next?: string[]; blocked?: { what: string; on: string }[]; needsLannon?: string[] };
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Two waiting items are the same thing said twice when they name the same ticket or PR (#161,
+// ENTAPPS-624, a bare 650), or share two longer words (hold folder, priority tracker).
+const COMMON = new Set(["with", "from", "that", "this", "then", "into", "what", "when", "will", "have", "send", "test", "about", "after", "again", "before", "could", "first", "lannon", "lannons", "merge", "needs", "their", "there", "these", "today", "tomorrow", "until", "which", "while", "would", "staging", "production", "review", "ticket"]);
+const refs = (t: string) => new Set([...t.matchAll(/(?:[A-Z][A-Z0-9]+-|#)?\b(\d{2,5})\b/g)].map((m) => m[1]));
+const words = (t: string) => new Set(t.toLowerCase().replace(/'s\b/g, "").split(/[^a-z]+/).map((w) => w.replace(/s$/, "")).filter((w) => w.length >= 4 && !COMMON.has(w)));
+const shared = <T,>(a: Set<T>, b: Set<T>) => [...a].filter((x) => b.has(x)).length;
+const onLannon = (on: string) => /\blannon\b/i.test(on);
+/** Whether two waiting items say the same thing. */
+export const sameItem = (a: string, b: string) => shared(refs(a), refs(b)) > 0 || shared(words(a), words(b)) >= 2;
+/**
+ * Whether `item` is wholly said by `others`: every ticket or PR it names is named there, or (when
+ * it names none) one of them shares two longer words with it. "#161 …; #158 …" isn't covered by
+ * an item about #161 alone, so nothing it asks is lost.
+ */
+export const coveredBy = (item: string, others: string[]) => {
+  const mine = refs(item);
+  if (mine.size) return [...mine].every((r) => others.some((o) => refs(o).has(r)));
+  return others.some((o) => shared(words(item), words(o)) >= 2);
+};
 /**
  * A director's or a project manager's report becomes its doc's "where things stand": the
  * headline in their words, then what's next, what's blocked and on whom, and what needs Lannon,
@@ -315,12 +393,31 @@ export function standFromReport(r: ReportLike, by: string): DocMeta | null {
   if (had && r.at && had.at >= r.at) return null;
   const list = (label: string, items: string[]) => (items.length ? `<h3>${label}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
   const blocked = r.blocked ?? [];
-  const html = `<p>${esc(r.headline.trim())}</p>`
-    + list("Needs Lannon", r.needsLannon ?? []) + list("Blocked", blocked.map((b) => `${b.what} (waiting on ${b.on})`)) + list("Next", (r.next ?? []).slice(0, 4));
+  // What needs Lannon and what's blocked are kept as data (the doc's "Open and next" and the view across docs show them); the prose is the headline and what's next.
+  // Something blocked on Lannon that is one of his decisions already said once is that decision: kept once.
+  const asks = r.needsLannon ?? [];
+  const said: Waiting[] = [...asks.map((what) => ({ what, on: "Lannon" })), ...blocked.filter((b) => !(onLannon(b.on) && coveredBy(b.what, asks))).map((b) => ({ what: b.what, on: b.on }))];
+  const waiting = said.filter((w, k) => !coveredBy(w.what, said.slice(0, k).filter((x) => onLannon(x.on) === onLannon(w.on)).map((x) => x.what)));
+  const html = `<p>${esc(r.headline.trim())}</p>` + list("Next", (r.next ?? []).slice(0, 4));
   const outlook: Outlook = r.health === "blocked" ? "blocked" : r.health === "at-risk" ? "at risk" : "on track";
   // "At risk" and "blocked" carry their reason: the first thing blocked, else the report's own sentence.
   const why = outlook === "on track" ? undefined : blocked[0] ? `${blocked[0].what}: waiting on ${blocked[0].on}` : r.headline.trim();
-  return setStand(row.dept, { doc: lineOf(row), html, outlook, why, by, at: r.at });
+  return setStand(row.dept, { doc: lineOf(row), html, outlook, why, by, at: r.at, waiting });
+}
+
+/**
+ * Everything waiting, across every running doc (or one department's): what needs Lannon first,
+ * then what is blocked on someone else, newest said first. Each row names its doc, who said it
+ * and when. A project's item shows once, from the project's own doc.
+ */
+export function waitingAll(dept?: string): WaitingRow[] {
+  const all = listDocs(dept).filter((r) => r.status === "running").flatMap((r) => {
+    const m = readDoc(r.dept, r.id), st = m?.standing;
+    return (st?.waiting ?? []).map((w) => ({ ...w, dept: m!.dept, doc: m!.id, title: m!.title, project: m!.project, by: st!.by, at: st!.at, lannon: onLannon(w.on) }));
+  });
+  // A director's item that one of its projects already says is the project's, said more closely: it shows once, there.
+  const kept = all.filter((w) => w.project || !coveredBy(w.what, all.filter((p) => p.project && p.dept === w.dept && p.lannon === w.lannon).map((p) => p.what)));
+  return kept.sort((a, b) => Number(b.lannon) - Number(a.lannon) || b.at.localeCompare(a.at) || a.dept.localeCompare(b.dept));
 }
 
 /** A running doc's standing, for whoever chases it: not written, or how many entries were added since it was. */
@@ -340,6 +437,35 @@ export function standings(dept?: string): Owed[] {
 /** What Jira's board says about a doc's scope, kept on the doc and shown in its summary. Facts from the board only. */
 export function setBoard(dept: string, doc: string, board: { projects?: BoardLine[]; tickets: BoardLine[]; done?: number }): DocMeta {
   return changeDoc(dept, doc, (m) => { m.board = { at: now(), ...board }; return m; });
+}
+
+/** A ticket as a department's board serves it (the app's /api/pm/<dept>/board): only what a doc keeps. */
+export type BoardTicket = { key: string; title: string; status: string; statusCategory: string; owner?: string; epic?: string; isEpic?: boolean; planEnd?: string };
+/** What the board says about a department (its projects, and its tickets with no project) or about one project: open tickets with status, owner and due date. */
+export function boardFacts(rows: BoardTicket[], epic?: string): { projects?: BoardLine[]; tickets: BoardLine[]; done: number } {
+  const open = (r: BoardTicket) => r.statusCategory !== "done";
+  const line = (r: BoardTicket): BoardLine => ({ key: r.key, title: r.title, status: r.status, owner: r.owner || undefined, due: r.planEnd || undefined });
+  const mine = rows.filter((r) => !r.isEpic && (epic ? r.epic === epic : !r.epic));
+  const projects = rows.filter((r) => r.isEpic && open(r)).map((e) => ({ ...line(e), open: rows.filter((r) => !r.isEpic && r.epic === e.key && open(r)).length }));
+  return { ...(epic ? {} : { projects }), tickets: mine.filter(open).map(line), done: mine.length - mine.filter(open).length };
+}
+/** The same facts, as one string: two boards that say the same thing compare equal, whatever order the board listed them in. */
+const factsKey = (b: { projects?: BoardLine[]; tickets: BoardLine[]; done?: number }) => JSON.stringify([
+  [...(b.projects ?? [])].map((p) => [p.key, p.title, p.status, p.owner ?? "", p.due ?? "", p.open ?? 0]).sort(),
+  [...b.tickets].map((t) => [t.key, t.title, t.status, t.owner ?? "", t.due ?? ""]).sort(), b.done ?? 0]);
+/**
+ * Each running doc of a department (its own, and its projects') gets the board's facts, written
+ * only when a fact changed. The board not answering (no rows) changes nothing. Returns the docs
+ * that changed.
+ */
+export function refreshBoards(dept: string, rows: BoardTicket[]): string[] {
+  if (!rows.length) return [];
+  return listDocs(dept).filter((r) => r.status === "running" && (r.project || lineOf(r) === dept)).flatMap((r) => {
+    const facts = boardFacts(rows, r.project), had = readDoc(dept, r.id)?.board;
+    if (had && factsKey(had) === factsKey(facts)) return [];
+    setBoard(dept, r.id, facts);
+    return [`${dept}/${r.id}`];
+  });
 }
 
 /** A department on the board and its projects (Jira epics), for `startDocs`. */

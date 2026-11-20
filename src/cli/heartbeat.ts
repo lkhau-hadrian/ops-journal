@@ -16,6 +16,7 @@ import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
+import { refreshBoards, snappedToday, snapshotDocs, type BoardTicket } from "../lib/docs.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
@@ -206,11 +207,14 @@ function tick() {
     // Each department's board, once a tick: its tickets (epics are projects, not tickets) and
     // the epic each belongs to, which says which project manager a ticket reports through.
     const boards = new Map<string, { key: string; epic: string }[]>();
+    const rowsOf = new Map<string, BoardTicket[]>(); // the same read, whole, for the running docs below
     const boardOf = (dept: string) => {
       if (!boards.has(dept)) {
         try {
           const raw = execFileSync("curl", ["-sS", "-m", "60", `http://localhost:3010/api/pm/${dept}/board`], { encoding: "utf8" });
-          boards.set(dept, (JSON.parse(raw) as { tasks: { key: string; epic?: string; isEpic?: boolean }[] }).tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
+          const b = JSON.parse(raw) as { tasks: BoardTicket[]; epics?: BoardTicket[] };
+          rowsOf.set(dept, [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))]);
+          boards.set(dept, b.tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
         } catch { boards.set(dept, []); }
       }
       return boards.get(dept)!;
@@ -239,7 +243,13 @@ function tick() {
       if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
       if (q.done) console.log(`[request ${q.id}] done`);
     }
+    // The running docs keep Jira's facts current from the boards read above (#133): a doc is written only when a fact changed.
+    try {
+      for (const d of depts) { boardOf(d); const changed = refreshBoards(d, rowsOf.get(d) ?? []); if (changed.length) console.log(`[docs] board facts: ${changed.join(", ")}`); }
+    } catch (e) { console.error("docs board refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
+  // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
+  try { if (!snappedToday()) { const sn = snapshotDocs(); console.log(`[docs] snapshot: ${sn.files} files → ${sn.path}${sn.dropped.length ? ` (dropped ${sn.dropped.join(", ")})` : ""}`); } } catch (e) { console.error("docs snapshot failed:", e); }
   // Last: every seat with unread inbox files hears its one-line doorbell (inbox.ts), once when
   // they arrive and again while they sit unread.
   try {

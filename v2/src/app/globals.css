@@ -1389,7 +1389,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-sec-t b { font: 700 16px var(--f-display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-sec-a { display: flex; gap: 4px; flex: none; }
 .dx-sec-a button { height: 28px; padding: 0 10px; font-size: 12px; } .dx-sec-a button:disabled { opacity: .35; cursor: default; }
-.dx-sec iframe { display: block; width: 100%; border: 0; background: #fff; }
+.dx-sec iframe { display: block; width: 100%; border: 0; background: #fbfbfa; }
 .dx-skel { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 16px; padding: 44px 48px; background: var(--sheet); overflow: hidden; pointer-events: none; }
 .dx-skel b { margin-bottom: 8px; font: 700 30px/1.15 var(--f-display); color: var(--ink-3); }
 .dx-skel i { flex: none; height: 12px; width: 100%; background: var(--rule-soft); } .dx-skel i:nth-of-type(even) { width: 78%; } .dx-skel i:last-child { width: 46%; }
@@ -1413,6 +1413,8 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-chgo span { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dx-chgo em { font: 500 10px var(--dk-mono); font-style: normal; color: var(--ink-3); }
 .dx-chgo:hover span { text-decoration: underline; }
+.dx-chgo em.mine { color: #9a5b00; font-weight: 700; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dx-chgo em.mine { color: #f7c56b; } } :root[data-theme="dark"] .dx-chgo em.mine { color: #f7c56b; }
 .dx-chs > li.none .dx-chgo span, .dx-chs > li.none .dx-chgo i { font-weight: 500; color: var(--ink-3); }
 .dx-chs ol { padding-bottom: 4px; }
 .dx-chs ol button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 3px 10px 3px 33px; border-left: 3px solid transparent; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -1420,6 +1422,16 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-chs ol li.on button { border-left-color: var(--dk-gold); background: var(--sheet-2); font-weight: 600; color: var(--ink); }
 .dx-chs ol li.del button { text-decoration: line-through; color: var(--ink-3); }
 .dx-toc-sub { padding: 5px 10px 1px 36px; font: 700 9.5px var(--dk-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dk-rich); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Waiting on me (#132): everything waiting across every running doc, in one reading column. */
+.dx-waitlink { margin: 4px 0 6px; } .dx-waitlink i { color: #f3a000; } .dx-waitlink em { color: #f7c56b; font-weight: 700; }
+.dx-waitpane { background: var(--sheet); } .dx-waitcol { max-width: 760px; margin: 0 auto; padding: 12px 24px 60px; }
+.dx-waitcol h2 { margin: 36px 0 4px; font: 700 18px var(--f-display); color: var(--ink); } .dx-waitcol h2 span, .dx-waitcol h3 span { margin-left: 6px; font: 500 12px var(--f-mono); color: var(--ink-3); }
+.dx-waitcol h3 { margin: 22px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font: 700 11px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.dx-waitcol ul { margin: 0; padding: 0; list-style: none; }
+.dx-waitcol li { display: flex; flex-direction: column; gap: 2px; padding: 11px 0; border-bottom: 1px solid var(--rule-soft); }
+.dx-waitcol li a { color: var(--ink); text-decoration: none; font-size: 15.5px; line-height: 1.4; } .dx-waitcol li a:hover { text-decoration: underline; }
+.dx-waitcol li em { font-style: normal; font-size: 12.5px; color: var(--ink-3); }
+.dx-waitnote { margin: 0 0 4px; font-size: 13.5px; color: var(--ink-2); max-width: 62ch; } .dx-owed li a { font-size: 14.5px; }
 /* The two folds, at the doc's top left: the docs list and the outline. Both shut is a full-width read. */
 .dx-folds { display: flex; gap: 2px; align-self: flex-start; margin-left: -10px; }
 .dx-foldb { all: unset; display: grid; place-items: center; width: 30px; height: 30px; box-sizing: border-box; border: 1px solid transparent; color: var(--ink-3); cursor: pointer; }
@@ -1450,6 +1462,13 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 
 /* With the Docs tab the top bar needs less air to fit an iPad held upright. */
 @media (max-width: 900px) { .v2-nav { gap: 12px; padding: 0 14px; } .v2-org { padding: 0 9px; } }
+/* A phone (#138): the bar keeps to the screen. The brand is its mark, and the tabs scroll inside the bar, never the page. */
+@media (max-width: 640px) {
+  .v2-nav { gap: 8px; padding: 0 10px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .v2-nav::-webkit-scrollbar { display: none; }
+  .v2-brand { font-size: 0; gap: 0; } .v2-brand small { display: none; }
+  .v2-nav > * { flex: none; } .v2-org { padding: 0 7px; font-size: 13px; }
+}
 @media (max-width: 1100px) {
   /* No room for a column: the outline lies over the doc, from its left edge. */
   .dx > .dx-outline { position: absolute; left: 0; top: 0; bottom: 0; z-index: 30; width: 220px; border-right: 1px solid var(--ink-2); box-shadow: 14px 0 30px rgb(16 23 37 / .18); }

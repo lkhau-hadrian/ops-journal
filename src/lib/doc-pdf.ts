@@ -23,6 +23,13 @@ export const BORDER = 1;
 const PAGE_W = DOC_W - 2 * BORDER, PAGE_H = Math.round(PAGE_W * 11 / 8.5); // Letter's shape
 
 /** The reMarkable folder for a department: the one already there (Legal, EnterpriseApps, Nexus…), else its name. */
+// Mission Control isn't a department on the board: its reports have always been filed under EnterpriseApps.
+const HOMES: Record<string, [string, string]> = { mc: ["entapps", "ops-journal"] };
+/** Where a doc's PDFs go under the reMarkable folder: its department's folder, and its project's (or the department's) topic. */
+export function pdfFolder(dept: string, project?: string, root = LIBRARY_ROOT): [string, string] {
+  return !project && HOMES[dept] ? [deptFolder(HOMES[dept][0], root), HOMES[dept][1]] : [deptFolder(dept, root), slugOf(project ?? dept)];
+}
+
 export function deptFolder(dept: string, root = LIBRARY_ROOT): string {
   const want = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const d = DEPARTMENTS.find((x) => x.id === dept);
@@ -218,7 +225,7 @@ export async function docPdf(dept: string, doc: string, opts: { sections?: strin
   if (!secs.length) throw new Error("nothing to print: no sections");
   const ink = opts.ink === false ? [] : readInk(dept, doc).shapes;
   const root = opts.root ?? LIBRARY_ROOT;
-  const dir = path.join(root, deptFolder(dept, root), slugOf(m.project ?? m.dept));
+  const dir = path.join(root, ...pdfFolder(m.dept, m.project, root));
   fs.mkdirSync(dir, { recursive: true });
   const today = new Date().toLocaleDateString("en-CA");
   const base = `${today}-${slugOf(secs.length === 1 && want ? secs[0].title : m.title)}`;

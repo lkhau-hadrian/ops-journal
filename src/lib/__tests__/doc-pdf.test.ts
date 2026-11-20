@@ -3,7 +3,10 @@
 // is left mostly empty.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paginate, type Part } from "../doc-pdf.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { paginate, pdfFolder, type Part } from "../doc-pdf.ts";
 
 const H = 1343;
 /** A page of text: a free row every 25px. */
@@ -61,4 +64,13 @@ test("a chapter's heading stays with its first entry: no page ends between the h
   // Two empty chapters and the next one's heading stay together too.
   const run = paginate([{ i: 0, h: Math.round(H * 0.9), gaps: lines(Math.round(H * 0.9)) }, { i: 1, h: 96, divider: true }, { i: 2, h: 96, divider: true }, { i: 3, h: 96, divider: true }, { i: 4, h: 72, divider: true }, { i: 5, h: 900, gaps: lines(900) }], H);
   assert.deepEqual(run[1].slices.map((s) => s.i), [1, 2, 3, 4, 5]);
+});
+
+test("a doc's PDFs go to its department's reMarkable folder; Mission Control's beside its other reports", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rm-"));
+  for (const d of ["EnterpriseApps", "Legal"]) fs.mkdirSync(path.join(root, d));
+  assert.deepEqual(pdfFolder("mc", undefined, root), ["EnterpriseApps", "ops-journal"]);
+  assert.deepEqual(pdfFolder("legal", undefined, root), ["Legal", "legal"]);
+  assert.deepEqual(pdfFolder("legal", "ENTAPPS-313", root), ["Legal", "entapps-313"]);
+  assert.deepEqual(pdfFolder("entapps", undefined, root), ["EnterpriseApps", "entapps"]);
 });

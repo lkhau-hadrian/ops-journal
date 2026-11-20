@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { answerSuggestion, listDocs, newDoc, readState, readSuggestions, touchState } from "@/lib/docs";
+import { answerSuggestion, listDocs, newDoc, readState, readSuggestions, touchState, waitingAll } from "@/lib/docs";
 import { deptName } from "@v2/lib/depts";
 export const dynamic = "force-dynamic";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const docs = listDocs(), suggestions = readSuggestions();
   const names = Object.fromEntries([...new Set([...docs.map((d) => d.dept), ...suggestions.map((s) => s.dept)])].map((d) => [d, deptName(d)]));
-  return NextResponse.json({ docs, names, state: readState(), suggestions }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ docs, names, state: readState(), suggestions, waiting: waitingAll().filter((w) => w.lannon).length }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST, Lannon's actions from the rail:

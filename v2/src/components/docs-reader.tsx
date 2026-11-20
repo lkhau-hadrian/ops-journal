@@ -11,7 +11,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
-import { SUMMARY_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
+import { SUMMARY_ID, WAITING_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
@@ -21,7 +21,7 @@ const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
 const HEAD = 58, SUB = 40; // a chapter's heading and a project's sub-heading inside it, in doc units
 type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key: string; name: string; top: number } | { kind: "section"; s: Section; top: number; prev?: string; next?: string };
-const current = (id: string) => id === SUMMARY_ID; // the kept-current page
+const current = (id: string) => id === SUMMARY_ID || id === WAITING_ID; // the two kept-current pages
 const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted && !current(s.id)).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : c.sections.some((s) => current(s.id)) ? "" : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -216,12 +216,13 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
       <header><b>Outline</b><Fold icon="outline" on label="Fold the outline" onClick={() => setOutlined(false)} /></header>
       <ol className="dx-chs">
         {chapters.map((c) => {
-          const open = !folded[c.id], n = c.sections.filter((s) => !s.deleted).length;
+          const wait = c.id === "open" ? doc.standing?.waiting ?? [] : [], mine = wait.filter((w) => /\blannon\b/i.test(w.on)).length;
+          const open = !folded[c.id], n = c.sections.filter((s) => !s.deleted && s.id !== WAITING_ID).length + wait.length;
           return (
             <li key={c.id} className={`${c.id === inView.chapter ? "on" : ""}${n ? "" : " none"}`}>
               <div className="dx-chrow">
                 <button type="button" className="dx-fold" onClick={() => setFolded((f) => ({ ...f, [c.id]: open }))} aria-expanded={open} aria-label={`${open ? "Fold" : "Unfold"} ${c.title}`}>{c.sections.length ? (open ? "▾" : "▸") : ""}</button>
-                <button type="button" className="dx-chgo" onClick={() => go({ chapter: c.id })} title={c.title}><i>{c.n}</i><span>{c.title}</span><em>{n || ""}</em></button>
+                <button type="button" className="dx-chgo" onClick={() => go({ chapter: c.id })} title={c.title}><i>{c.n}</i><span>{c.title}</span><em className={mine ? "mine" : ""} title={mine ? `${mine} waiting on Lannon` : undefined}>{n || ""}</em></button>
               </div>
               {open && c.sections.length > 0 && (
                 <ol>

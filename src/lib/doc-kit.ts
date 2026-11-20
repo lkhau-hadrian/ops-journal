@@ -6,9 +6,11 @@
 // Every running doc reads as the same five chapters (docs-types.ts CHAPTERS), each with its own
 // block; `outline` is the doc in that order, for the reader, its contents and the PDF.
 // Pure and client-safe.
-import { CHAPTERS, type BoardLine, type ChapterId, type DocMeta, type Section, type Standing } from "./docs-types.ts";
+import { CHAPTERS, type BoardLine, type ChapterId, type DocMeta, type Section, type Standing, type Waiting } from "./docs-types.ts";
 
 export const SUMMARY_ID = "where-things-stand";
+/** "Open and next" opens on what the doc's owner said is waiting: a page of its own, kept current, never stored. */
+export const WAITING_ID = "whats-waiting";
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export const isChapter = (v: unknown): v is ChapterId => CHAPTERS.some((c) => c.id === v);
@@ -16,9 +18,11 @@ export const isChapter = (v: unknown): v is ChapterId => CHAPTERS.some((c) => c.
 export const chapterOf = (s: Pick<Section, "id" | "chapter" | "title" | "by">): ChapterId =>
   s.id === SUMMARY_ID ? "stand" : s.chapter ?? (s.by !== "import" && /^(notes?|meeting|triage)\b/i.test(s.title) ? "notes" : "changes");
 
-type Doc = Pick<DocMeta, "summary" | "sections" | "created" | "project">;
+type Doc = Pick<DocMeta, "summary" | "sections" | "created" | "project" | "standing">;
 /** Chapter 1's page for a doc that hasn't saved one yet: shown from what the doc holds, stored on its next change. */
 const unsaved = (m: Doc): Section => ({ id: SUMMARY_ID, title: "Where things stand", kind: "living", chapter: "stand", added: m.created, by: "mission-control", versions: [] });
+/** What's waiting, as the first page of "Open and next": there once its owner has written a standing. Shown from the doc, so it has no versions. */
+const waitingOf = (m: Doc): Section[] => (m.standing ? [{ id: WAITING_ID, title: "What's waiting", kind: "living", chapter: "open", added: m.standing.at, by: m.standing.by, versions: [] }] : []);
 
 export type Chapter = { id: ChapterId; n: number; title: string; sections: Section[]; /** In a department's doc with several projects: its entries under each project's sub-heading ("" for none). */ groups: { project: string; sections: Section[] }[] };
 /**
@@ -31,7 +35,8 @@ export function outline(m: Doc, deleted = false): Chapter[] {
     const own = live.filter((s) => chapterOf(s) === c.id);
     const named = m.project || c.id === "stand" ? [] : [...new Set(own.flatMap((s) => (s.project ? [s.project] : [])))];
     const groups = named.length ? [{ project: "", sections: own.filter((s) => !s.project) }, ...named.map((p) => ({ project: p, sections: own.filter((s) => s.project === p) }))].filter((g) => g.sections.length) : [];
-    const sections = c.id === "stand" ? [m.summary ?? unsaved(m), ...own] : groups.length ? groups.flatMap((g) => g.sections) : own;
+    const sections = c.id === "stand" ? [m.summary ?? unsaved(m), ...own] : c.id === "open" ? [...waitingOf(m), ...(groups.length ? groups.flatMap((g) => g.sections) : own)] : groups.length ? groups.flatMap((g) => g.sections) : own;
+    if (c.id === "open" && groups.length && m.standing) groups.unshift({ project: "", sections: waitingOf(m) });
     return { id: c.id, n: k + 1, title: c.title, sections, groups };
   });
 }
@@ -62,6 +67,8 @@ h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}p{margin:0;max-width:68ch}
 main{padding-block:30px 56px;display:grid;gap:44px}main>*,section>*,.pair>*{min-width:0}
 section{display:grid;gap:14px}section>h2{font-size:20px;letter-spacing:-.01em}section>h3{margin-top:10px}.lede,.src{font-size:14.5px;color:var(--muted)}
 #mc-stand p{font-size:18px;line-height:1.55;max-width:62ch}#mc-stand.unwritten{gap:6px}#mc-stand .lede{font-size:14px}[hidden]{display:none!important}
+.wait{display:grid;gap:6px;margin-top:6px;padding:12px 14px;background:var(--warn-bg)}.wait h3{color:var(--warn)}.wait h3 span{margin-left:4px;font-variant-numeric:tabular-nums}
+.wait ul{font-size:15px!important}.wait a{font-size:13.5px;font-weight:600}.open li>strong{font-weight:500}
 #mc-stand h3{margin-top:6px}#mc-stand ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:15.5px;max-width:68ch}
 #mc-stand .by{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:13.5px;line-height:1.4;color:var(--muted);max-width:none}.stale{color:var(--warn);font-weight:600}
 .why{color:var(--muted)}td.go{font-size:14px}td.go .why{display:block;font-size:13px}.none{font-size:13.5px;color:var(--muted)}
@@ -171,6 +178,21 @@ const OUTLOOK = { "on track": "ok", "at risk": "warn", blocked: "bad" } as const
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 /** How its owner says it's going, as a status word with the reason beside it. */
 const outlook = (st?: Standing) => (st?.outlook ? `<span class="chip c-${OUTLOOK[st.outlook]}">${cap(st.outlook)}</span>${st.why ? ` <span class="why">${esc(st.why)}</span>` : ""}` : "");
+const forLannon = (w: Waiting) => /\blannon\b/i.test(w.on);
+/** What's waiting, as the "open" list: his items first, each with who it waits on. */
+export const waitingList = (items: Waiting[]) => `<ul class="open">${[...items].sort((a, b) => Number(forLannon(b)) - Number(forLannon(a))).map((w) => `<li><strong>${esc(w.what)}</strong><span class="chip c-${forLannon(w) ? "warn" : "later"}">Waits on ${esc(w.on)}</span></li>`).join("")}</ul>`;
+/** "Open and next"'s first page: what the doc's owner said is waiting when they last reported, or that nothing is. */
+export function waitingPage(m: Pick<DocMeta, "title" | "standing">): string {
+  const st = m.standing, items = st?.waiting ?? [], mine = items.filter(forLannon).length;
+  const lede = !items.length ? "Nothing is waiting on anyone." : `${plural(items.length, "thing")} waiting${mine ? `, ${mine} on Lannon` : ""}.`;
+  return kitPage({ title: "What's waiting", eyebrow: `${m.title} · open and next`, lede, facts: st ? [["Said by", st.by], ["When", clock(st.at)]] : [], body: items.length ? `<section>${waitingList(items)}</section>` : "" });
+}
+/** Under the headline on the summary: how many things wait on him, and the first three. The rest are in Open and next. */
+const waitingStrip = (m: DocMeta) => {
+  const mine = (m.standing?.waiting ?? []).filter(forLannon);
+  if (!mine.length) return "";
+  return `<div class="wait" id="mc-wait"><h3>Waiting on Lannon <span>${mine.length}</span></h3><ul>${mine.slice(0, 3).map((w) => `<li>${esc(w.what)}</li>`).join("")}</ul>${mine.length > 3 ? `<a href="#s=${WAITING_ID}">${mine.length - 3} more in Open and next</a>` : ""}</div>`;
+};
 /** The newest thing added to a doc or its projects' docs. */
 const newest = (m: DocMeta, kids: Kid[]) => [...entries(m).map((s) => s.added), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted).map((s) => s.added))].sort().at(-1);
 /** Under where things stand: its outlook, who wrote it and when, and a plain flag when entries have been added since. */
@@ -237,7 +259,7 @@ const timeline = (m: DocMeta, kids: Kid[]) => {
 const PART = { title: /<h1 id="mc-title">[\s\S]*?<\/h1>/, facts: /<div class="facts" id="mc-facts">[\s\S]*?<\/div>/, stand: /<section id="mc-stand"[^>]*>[\s\S]*?<\/section>/, glance: /<div class="glance" id="mc-glance"[^>]*>[\s\S]*?<\/div><\/div>/, tickets: /<section id="mc-tickets"[^>]*>[\s\S]*?<\/section>/, timeline: /<div id="mc-timeline">[\s\S]*?<\/div>(?=<\/section>)/ };
 const standPart = (inner: string, unwritten = false, by = "") => `<section id="mc-stand"${unwritten ? ' class="unwritten"' : ""}><h2>Where things stand</h2>${/<\/p>/.test(inner) ? inner.replace(/<\/p>/, () => `</p>${by}`) : `${inner}${by}`}</section>`;
 /** What an earlier summary said about where things stand, whichever layout it was written in. */
-const standOf = (prev: string) => PART.stand.exec(prev)?.[0].replace(/^<section id="mc-stand"[^>]*><h2>[\s\S]*?<\/h2>|<\/section>$/g, "").replace(/<p class="by" id="mc-by">[\s\S]*?<\/p>/, "");
+const standOf = (prev: string) => PART.stand.exec(prev)?.[0].replace(/^<section id="mc-stand"[^>]*><h2>[\s\S]*?<\/h2>|<\/section>$/g, "").replace(/<p class="by" id="mc-by">[\s\S]*?<\/p>/, "").replace(/<div class="wait" id="mc-wait">[\s\S]*?<\/div>/, "");
 /** Anything he or an agent added to an earlier summary beyond its kept-current parts is carried over whole. */
 const extrasOf = (prev: string) => { const main = /<main>([\s\S]*)<\/main>/.exec(prev)?.[1] ?? ""; return main.replace(PART.stand, "").replace(PART.tickets, "").replace(PART.glance, "").replace(/<section[^>]*><h2>(Timeline|Latest)<\/h2>[\s\S]*?<\/section>/, "").trim(); };
 
@@ -251,7 +273,8 @@ export function summaryPage(m: DocMeta, deptName: string, prev?: string | null, 
   const title = `<h1 id="mc-title">${esc(m.title)}</h1>`, line = m.id.replace(/-\d{8}-\d{4}.*$/, "");
   const kept = stand ?? (prev ? standOf(prev) : undefined);
   const unwritten = !kept || /^<p class="lede">(Not written yet|Nobody has written this yet)\./.test(kept);
-  const where = standPart(unwritten ? `<p class="lede">Nobody has written this yet. Its ${m.project ? "project manager" : "director"} writes it with <code>ops doc stand ${m.dept}${line === m.dept ? "" : ` --doc ${line}`}</code>.</p>` : kept!, unwritten, unwritten ? "" : byline(m, kids));
+  const strip = unwritten ? "" : waitingStrip(m);
+  const where = standPart(unwritten ? `<p class="lede">Nobody has written this yet. Its ${m.project ? "project manager" : "director"} writes it with <code>ops doc stand ${m.dept}${line === m.dept ? "" : ` --doc ${line}`}</code>.</p>` : kept!, unwritten, unwritten ? "" : `${byline(m, kids)}${strip}`);
   // The standing section is rebuilt whole each time, so its byline ("3 entries added since") stays true.
   if (prev && Object.values(PART).every((re) => re.test(prev))) return prev.replace(PART.title, () => title).replace(PART.facts, () => facts(m, kids)).replace(PART.stand, () => where).replace(PART.glance, () => glance(m, kids)).replace(PART.tickets, () => tickets(m, kids)).replace(PART.timeline, () => timeline(m, kids));
   const extras = prev ? extrasOf(prev) : "";
