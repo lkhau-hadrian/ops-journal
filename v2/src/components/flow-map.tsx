@@ -502,15 +502,19 @@ function isUnder(id: string, top: string, parentOf: (id: string) => string | nul
 // card is hand-sized (then the words wrap or clip to the size you chose).
 function Measured({ id, onHeight, fixed, children }: { id: string; onHeight: (h: number) => void; fixed: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // The latest onHeight, read by the observer: the map hands a fresh one every frame while
+  // pulses animate, and re-observing on each one looped setState (gh#127).
+  const cb = useRef(onHeight);
+  useEffect(() => { cb.current = onHeight; });
   useEffect(() => {
     const el = ref.current; if (!el || fixed) return;
     // offsetHeight is unscaled (the canvas zoom is a CSS transform), so no correction needed.
-    const report = () => onHeight(el.offsetHeight + 22); // + the card's padding
+    const report = () => cb.current(el.offsetHeight + 22); // + the card's padding
     report();
     const ro = new ResizeObserver(report);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [id, fixed, onHeight]);
+  }, [id, fixed]);
   return <div ref={ref} className="fm-c-body">{children}</div>;
 }
 
