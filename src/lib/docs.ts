@@ -24,8 +24,9 @@ import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
 import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
+import { briefOf } from "./doc-brief.ts";
 import { SUMMARY_ID, WAITING_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage, waitingPage } from "./doc-kit.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -560,20 +561,43 @@ export function answerSuggestion(id: string, start: boolean): DocMeta | null {
 
 const stateFile = () => path.join(docsRoot(), "state.json");
 export function readState(): DocsState {
-  try { const s = readJson<Partial<DocsState>>(stateFile()); return { recent: s.recent ?? [], pinned: s.pinned ?? [], places: s.places ?? {} }; } catch { return { recent: [], pinned: [], places: {} }; }
+  try { const s = readJson<Partial<DocsState>>(stateFile()); return { recent: s.recent ?? [], pinned: s.pinned ?? [], places: s.places ?? {}, seen: s.seen ?? {}, readFrom: s.readFrom }; } catch { return { recent: [], pinned: [], places: {}, seen: {} }; }
 }
 const same = (a: DocRef, b: DocRef) => a.dept === b.dept && a.doc === b.doc;
-export function touchState(ref: DocRef, change: { opened?: boolean; pin?: boolean; place?: Omit<DocPlace, "at"> }): DocsState {
+/** Opening a doc again within this long of his last look there is the same visit: what was new stays marked. */
+export const VISIT_GAP = 30 * 60_000;
+/**
+ * Recent, pinned, where he left off, and his visits (#150): every open or scroll is a look at the
+ * doc; an open after a gap starts a new visit, so "new since you last looked" counts from the
+ * look before it. `seen` marks everything read now.
+ */
+export function touchState(ref: DocRef, change: { opened?: boolean; pin?: boolean; place?: Omit<DocPlace, "at">; seen?: boolean }, at = now()): DocsState {
   must(ref.dept, "department"); must(ref.doc, "doc");
   return withLock(stateFile(), () => {
-    const s = readState();
+    const s = readState(), k = `${ref.dept}/${ref.doc}`, was = s.seen[k];
     if (change.opened) s.recent = [ref, ...s.recent.filter((r) => !same(r, ref))].slice(0, 8);
     if (change.pin === true && !s.pinned.some((r) => same(r, ref))) s.pinned.push(ref);
     if (change.pin === false) s.pinned = s.pinned.filter((r) => !same(r, ref));
-    if (change.place) s.places[`${ref.dept}/${ref.doc}`] = { ...change.place, at: now() };
+    const left = s.places[k]?.at;
+    if (change.place) s.places[k] = { ...change.place, at };
+    if (change.seen) s.seen[k] = { at, prev: at };
+    // His first visit since visits were kept: where he left off last is when he last looked.
+    else if (change.opened) s.seen[k] = !was ? { at, prev: left } : Date.parse(at) - Date.parse(was.at) > VISIT_GAP ? { at, prev: was.at } : { ...was, at };
+    else if (change.place && was) s.seen[k] = { ...was, at };
     writeJson(stateFile(), s);
     return s;
   });
+}
+/** When "new since you last looked" counts from: during a visit, the look before it; otherwise his last look. Absent: he has never looked. */
+export function sinceOf(st: DocsState, ref: DocRef, at = now()): string | undefined {
+  const k = `${ref.dept}/${ref.doc}`, seen = st.seen[k];
+  if (!seen) return st.places[k]?.at;
+  return Date.parse(at) - Date.parse(seen.at) <= VISIT_GAP ? seen.prev : seen.at;
+}
+/** A doc's brief (#150): what needs him, what's new since he last looked, what's at risk, and every ticket, from the doc and its projects' docs. */
+export function docBrief(dept: string, doc: string, since?: string, today?: string): Brief | null {
+  const m = readDoc(dept, doc);
+  return m ? briefOf(m, kidsOf(m), since, coveredBy, today) : null;
 }
 
 // ---- heights: the reader's last measure of each section, so nothing opens as a blank block ----
@@ -625,6 +649,31 @@ export function searchDocs(q: string, limit = 40): SearchHit[] {
 }
 
 // ---- ink ----------------------------------------------------------------------------------
+
+/** When pages were first shown for reading (doc-kit forReading, #150): kept once, the first time it's asked. */
+export function readFrom(): string {
+  const had = readState().readFrom;
+  if (had) return had;
+  return withLock(stateFile(), () => { const s = readState(); s.readFrom ??= now(); writeJson(stateFile(), s); return s.readFrom; });
+}
+/**
+ * Whether a section is shown as written rather than for reading: it carries ink drawn before
+ * pages were shown for reading, on the layout as written. Ink drawn since was drawn on the page
+ * for reading, so that page stays for reading; either way a page never changes under its ink.
+ */
+export function asWritten(dept: string, doc: string, sid: string): boolean {
+  const mine = readInk(dept, doc).shapes.filter((i) => (i.kind === "arrow" ? i.from.s === sid || i.to.s === sid : i.s === sid));
+  if (!mine.length) return false;
+  const from = readFrom(), first = new Map<string, string>();
+  try {
+    for (const l of fs.readFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), "utf8").split("\n")) {
+      if (!l.trim()) continue;
+      const e = JSON.parse(l) as { at?: string; added?: { id?: string }[] };
+      for (const a of e.added ?? []) if (a.id && e.at && !first.has(a.id)) first.set(a.id, e.at);
+    }
+  } catch { /* no log: every mark is older than it */ }
+  return mine.some((i) => (first.get(i.id) ?? "") < from);
+}
 
 const inkFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "ink.json");
 export function readInk(dept: string, doc: string): { shapes: Ink[]; rev: number } {

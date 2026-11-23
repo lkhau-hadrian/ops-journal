@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { DocReader } from "./docs-reader";
 import type { DocRef, DocRow, DocsState, DocSuggestion, SearchHit, WaitingRow } from "@/lib/docs-types";
 
-export type Rail = { docs: DocRow[]; names: Record<string, string>; state: DocsState; suggestions: DocSuggestion[]; /** how many things wait on Lannon, across every running doc */ waiting?: number };
+export type Rail = { docs: DocRow[]; names: Record<string, string>; state: DocsState; suggestions: DocSuggestion[]; /** how many things wait on Lannon, across every running doc */ waiting?: number; /** per doc he has looked at: how much is new since (#150) */ fresh?: Record<string, number> };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 export const keyOf = (r: DocRef) => `${r.dept}/${r.doc}`;
 export const post = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error ?? r.statusText); return j; });
@@ -75,7 +75,7 @@ function DocRail({ rail, open, waiting, reload, onPick }: { rail: Rail | null; o
     <Link key={`${d.dept}/${d.id}`} href={`/docs/${d.dept}/${d.id}`} onClick={onPick} className={`dx-doc${d.status === "archived" ? " old" : ""}${isOpen(d) ? " on" : ""}`}>
       <i aria-hidden="true">{d.status === "running" ? "●" : "○"}</i>
       <span>{label ?? d.title}</span>
-      <em>{d.status === "running" ? `running · ${d.count}` : `${d.count}`}</em>
+      {rail.fresh?.[`${d.dept}/${d.id}`] ? <b className="dx-docnew" title={`${rail.fresh[`${d.dept}/${d.id}`]} new since you last looked`}>{rail.fresh[`${d.dept}/${d.id}`]} new</b> : <em>{d.status === "running" ? `running · ${d.count}` : `${d.count}`}</em>}
     </Link>
   );
   const quick = (refs: DocRef[]) => refs.flatMap((r) => { const d = byKey.get(keyOf(r)); return d ? [row(d, `${rail.names[d.dept] ?? d.dept} · ${d.title}`)] : []; });

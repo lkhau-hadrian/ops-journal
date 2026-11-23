@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { readDoc, sectionHtml } from "@/lib/docs";
-import { pagesOf, withKit } from "@/lib/doc-kit";
+import { asWritten, readDoc, sectionHtml } from "@/lib/docs";
+import { SUMMARY_ID, forReading, pagesOf, withKit } from "@/lib/doc-kit";
 import { lookOf, withSkin } from "@/lib/doc-skin";
 import { FRAME_CSP, withHelper } from "@v2/lib/doc-frame";
 export const dynamic = "force-dynamic";
@@ -14,12 +14,14 @@ type Ctx = { params: Promise<{ dept: string; doc: string; sid: string }> };
 export async function GET(req: Request, ctx: Ctx) {
   const { dept, doc, sid } = await ctx.params;
   const v = Number(new URL(req.url).searchParams.get("v")) || undefined;
-  let html: string | null = null, look = lookOf(null), n = v ?? 0;
-  try { const m = readDoc(dept, doc); look = lookOf(m?.look); html = m ? sectionHtml(dept, doc, sid, v) : null; n = v ?? (m && pagesOf(m, true).find((s) => s.id === sid)?.versions.at(-1)?.n) ?? 0; } catch {}
+  let html: string | null = null, look = lookOf(null), n = v ?? 0, newest = 0;
+  try { const m = readDoc(dept, doc); look = lookOf(m?.look); html = m ? sectionHtml(dept, doc, sid, v) : null; newest = (m && pagesOf(m, true).find((s) => s.id === sid)?.versions.at(-1)?.n) ?? 0; n = v ?? newest; } catch {}
   if (html == null) return new NextResponse("not found", { status: 404 });
   // The doc's look goes on after the page's own styles; the stored page stays as written.
-  // A page in the running-doc look wears that look as it is today; the stored page stays as written.
-  return new NextResponse(withHelper(withSkin(withKit(html), look), sid, n), {
+  // A page in the running-doc look wears that look as it is today, and is shown for reading (#150)
+  // unless ink drawn on it as written holds it there. An older version shows as it was.
+  const kit = n === newest && !asWritten(dept, doc, sid) ? forReading(withKit(html), sid === SUMMARY_ID) : withKit(html);
+  return new NextResponse(withHelper(withSkin(kit, look), sid, n), {
     headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": FRAME_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" },
   });
 }

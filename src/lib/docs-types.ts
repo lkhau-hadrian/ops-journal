@@ -80,6 +80,26 @@ export type DocMeta = {
   pdfs?: { at: string; path: string; sections: number }[];
 };
 
+/** Where a line of a doc's brief opens: another doc ("<dept>/<doc>"), and a section or chapter in it (#150). */
+export type BriefTo = { doc?: string; section?: string; chapter?: ChapterId };
+/** One line of a doc's brief: read in two seconds, its detail one click away. */
+export type BriefItem = { id: string; text: string; sub?: string; when?: string; /** a board date, YYYY-MM-DD */ due?: string; tone?: "late" | "soon" | "risk" | "blocked" | "new" | "updated"; to?: BriefTo };
+/**
+ * A doc's brief (#150): what a leader asks of it first, in that order: what needs him, what's new
+ * since he last looked, what's at risk and when, then everything else (folded). Worked out from
+ * the doc and its projects' docs when shown; nothing is stored.
+ */
+export type Brief = {
+  /** What "new" counts from; absent when he has never looked, and the last week is shown. */
+  since?: string;
+  needs: BriefItem[]; fresh: BriefItem[]; risks: BriefItem[];
+  /** Waiting on someone else. */
+  others: BriefItem[];
+  /** Every open project and ticket on the board, and how many more are done. */
+  tickets: BriefItem[]; ticketsAt?: string; done?: number;
+  outlook?: Pick<Standing, "outlook" | "why" | "by" | "at">;
+};
+
 /** A doc as the rail lists it: no section bodies. */
 export type DocRow = Pick<DocMeta, "id" | "dept" | "project" | "title" | "status" | "created" | "archived" | "source" | "look"> & { count: number; updated: string };
 
@@ -91,6 +111,8 @@ export type DocRef = { dept: string; doc: string };
 export type DocHeights = Record<string, { h: number; n: number }>;
 /** Where he left a doc: the section in view and how far down the page. */
 export type DocPlace = { section?: string; scroll: number; at: string };
-export type DocsState = { recent: DocRef[]; pinned: DocRef[]; places: Record<string, DocPlace> };
+/** His visits to a doc (#150): `at` his last look, `prev` the visit before this one, which "new since you last looked" counts from. */
+export type DocSeen = { at: string; prev?: string };
+export type DocsState = { recent: DocRef[]; pinned: DocRef[]; places: Record<string, DocPlace>; seen: Record<string, DocSeen>; /** when pages were first shown for reading (#150) */ readFrom?: string };
 
 export type SearchHit = { dept: string; doc: string; docTitle: string; section?: string; sectionTitle?: string; where: "title" | "text" | "note"; snippet: string };

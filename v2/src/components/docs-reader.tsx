@@ -8,9 +8,14 @@
 // older ones in its history), moves it among its chapter's entries, deletes and brings it back,
 // picks the look its pages wear, draws on it (InkLayer): ink stays where it was drawn, and saves
 // it, or one section, as a PDF with the ink drawn in.
+// It opens on its brief (#150, DocBrief): what needs him, what's new since he last looked, what's
+// at risk, the rest folded. Where the column would be scaled down to small print (the doc beside
+// the chat on a laptop) a page with no ink on it is laid out at the pane's own width instead, so it
+// reads at full size; a page with ink keeps the width it was drawn at, and picking up a pen lays
+// every page out at that width again, so ink is always drawn on, and anchored to, the same layout.
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
@@ -24,6 +29,9 @@ type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key
 const current = (id: string) => id === SUMMARY_ID || id === WAITING_ID; // the two kept-current pages
 const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted && !current(s.id)).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : c.sections.some((s) => current(s.id)) ? "" : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
+const FLOW_BELOW = 0.8; // a column scaled below this is small print: pages with no ink are laid out at the pane's width
+const SIDE = 380; // the brief's width beside the doc, when the pane has room for both
+const PAGE_W = DOC_W - 2 * BORDER; // a section's page inside its rule: the width ink is drawn at
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -47,20 +55,27 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const [pdfMsg, setPdfMsg] = useState("");
   const [err, setErr] = useState("");
   const [heights, setHeights] = useState<Record<string, number>>({});
+  const [flowH, setFlowH] = useState<Record<string, number>>({}); // a page laid out at the pane's width: its height there, in screen px
+  const [brief, setBrief] = useState<Brief | null>(null);
+  const [paneW, setPaneW] = useState(0);
+  const [lead, setLead] = useState(0); // the brief above the column, in screen px: every scroll into the column starts below it
+  const briefEl = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [inView, setInView] = useState({ section: "", chapter: "" }); // what he's reading, marked in the contents
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   // The outline: a column when there is room for one (open unless he folded it); over the doc in a
   // narrow window, where it starts folded. Each remembers how he left it.
+  // On a screen held upright (#150) the doc is one long column and the outline starts folded.
   const roomy = !panel && (typeof window === "undefined" || window.innerWidth > 1100);
-  const [outlined, setOutlined] = useKept(panel ? "mc-docs-outline-panel" : roomy ? "mc-docs-outline" : "mc-docs-outline-narrow", roomy);
+  const tall = !panel && typeof window !== "undefined" && window.innerHeight > window.innerWidth;
+  const [outlined, setOutlined] = useKept(panel ? "mc-docs-outline-panel" : !roomy ? "mc-docs-outline-narrow" : tall ? "mc-docs-outline-tall" : "mc-docs-outline", roomy && !tall);
   const [showDeleted, setShowDeleted] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; ink: { shapes: Ink[] }; navy?: string[]; heights?: DocHeights }) => {
-      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink.shapes);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[] }; navy?: string[]; heights?: DocHeights; brief?: Brief | null }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink.shapes); setBrief(j.brief ?? null);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
@@ -73,8 +88,10 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;
     const on = (e: MessageEvent) => {
-      const m = e.data as { mc?: number; t?: string; sid?: string; h?: number; n?: number };
+      const m = e.data as { mc?: number; t?: string; sid?: string; h?: number; n?: number; w?: number };
       if (!m?.mc || m.t !== "h" || !m.sid || !m.h) return;
+      // A page laid out at the pane's width: its height there, never the doc's.
+      if (m.w && Math.abs(m.w - PAGE_W) > 1) { setFlowH((cur) => (cur[m.sid!] === m.h ? cur : { ...cur, [m.sid!]: m.h! })); return; }
       setHeights((cur) => (cur[m.sid!] === m.h ? cur : { ...cur, [m.sid!]: m.h! }));
       const s = doc && pagesOf(doc, true).find((x) => x.id === m.sid);
       if (!s || (s.versions.at(-1)?.n ?? 0) !== (m.n ?? 0)) return; // an older version being looked at: not the section's height
@@ -90,10 +107,19 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   useEffect(() => {
     const el = pane.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setScale(Math.min(1, (el.clientWidth - (el.clientWidth < 900 ? 20 : 32)) / DOC_W)));
+    const ro = new ResizeObserver(() => { setScale(Math.min(1, (el.clientWidth - (el.clientWidth < 900 ? 20 : 32)) / DOC_W)); setPaneW(el.clientWidth); });
     ro.observe(el);
     return () => ro.disconnect();
   }, [!!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the pane appears once the doc has loaded
+  // A wide pane has room for the brief beside the doc, where it stays in view as he reads.
+  const side = !panel && paneW >= DOC_W * scale + SIDE + 72;
+  useEffect(() => {
+    const el = briefEl.current;
+    if (side || !el) { setLead(0); return; }
+    const ro = new ResizeObserver(() => setLead(el.offsetHeight + 16));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [side, !!brief, !!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the brief appears with the doc
 
   const look = lookOf(doc?.look);
   const chapters = useMemo(() => (doc ? outline(doc, showDeleted) : []), [doc, showDeleted]);
@@ -101,6 +127,11 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   // when the column is narrow), so its buttons stay big enough to press. The layout the ink
   // uses is each section's page, below its band: ink is anchored to the page, not the band.
   const bandPx = DOC_W * scale < 560 ? 64 : 36, band = bandPx / scale;
+  const ink = useInk(base, inkInit);
+  // The pages with ink on them keep the width the ink was drawn at; the rest may reflow.
+  const inked = useMemo(() => new Set(ink.shapes.flatMap((i) => (i.kind === "arrow" ? [i.from.s, i.to.s] : [i.s]))), [ink.shapes]);
+  const reflow = tool === "read" && scale < FLOW_BELOW;
+  const flows = useCallback((id: string) => reflow && !inked.has(id), [reflow, inked]);
   // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
   // project's sub-heading where the doc has several. A section moves only among its own neighbours.
   const { layout, rows, total } = useMemo(() => {
@@ -112,44 +143,58 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
         if (g.project) { rows.push({ kind: "project", key: `${c.id}/${g.project}`, name: g.project, top: y }); y += SUB; }
         const movable = g.sections.filter((s) => !current(s.id));
         for (const s of g.sections) {
-          const h = heights[s.id] ?? UNSEEN, i = movable.indexOf(s);
+          const h = flows(s.id) ? (flowH[s.id] ?? (heights[s.id] ?? UNSEEN) * scale) / scale : heights[s.id] ?? UNSEEN, i = movable.indexOf(s);
           rows.push({ kind: "section", s, top: y, prev: i > 0 ? movable[i - 1].id : undefined, next: i >= 0 ? movable[i + 1]?.id : undefined });
           layout.push({ id: s.id, top: y + BORDER + band, h }); y += BORDER + band + h + BORDER + GAP;
         }
       }
     }
     return { layout, rows, total: Math.max(0, y - GAP) };
-  }, [chapters, heights, band]);
-  const ink = useInk(base, inkInit);
+  }, [chapters, heights, flowH, flows, scale, band]);
   const chapterOfId = useMemo(() => new Map(chapters.flatMap((c) => c.sections.map((s) => [s.id, c.id] as const))), [chapters]);
 
-  // Where he left off: the section in view and the scroll, saved as he reads; restored on open.
+  // Where he left off: the section in view and the scroll, saved as he reads. The doc opens on its
+  // brief (#150); an address naming a chapter or an entry still lands there, and the brief offers
+  // the way back to where he left off.
   const restored = useRef(false);
   useEffect(() => {
     const el = pane.current;
     if (!el || !doc || restored.current || !rail) return;
     // The address names a chapter (#decisions) or an entry (#s=<id>; a bare id is how links were written before chapters).
     const hash = decodeURIComponent(location.hash.slice(1));
-    const place = rail.state.places[keyOf(at)];
     const target = hash && layout.find((l) => l.id === (hash.startsWith("s=") ? hash.slice(2) : hash));
     const chapter = !target && hash ? rows.find((r) => r.kind === "chapter" && r.c.id === hash) : undefined;
-    if (!target && !chapter && !place) { restored.current = true; return; }
+    if (!target && !chapter) { restored.current = true; return; }
     // Wait until the frames above the target have reported their heights.
     const t = setTimeout(() => {
       restored.current = true;
-      if (target) el.scrollTo({ top: (target.top - band - BORDER) * scale });
-      else if (chapter) el.scrollTo({ top: chapter.top * scale });
-      else if (place) { const l = place.section && layout.find((x) => x.id === place.section); el.scrollTo({ top: l ? l.top * scale + place.scroll : place.scroll }); }
+      if (target) el.scrollTo({ top: lead + (target.top - band - BORDER) * scale });
+      else if (chapter) el.scrollTo({ top: lead + chapter.top * scale });
     }, 700);
     return () => clearTimeout(t);
-  }, [doc, rail, layout, rows, scale, at.dept, at.doc]); // eslint-disable-line react-hooks/exhaustive-deps -- at is a new object on every render of the page above
+  }, [doc, rail, layout, rows, scale, lead, at.dept, at.doc]); // eslint-disable-line react-hooks/exhaustive-deps -- at is a new object on every render of the page above
+  const place = rail?.state.places[keyOf(at)];
+  const leftAt = place?.section && place.section !== SUMMARY_ID ? doc?.sections.find((s) => s.id === place.section && !s.deleted) : undefined;
+  const backTo = () => { const l = leftAt && layout.find((x) => x.id === leftAt.id); if (l && pane.current) pane.current.scrollTo({ top: lead + l.top * scale + (place?.scroll ?? 0), behavior: "smooth" }); };
+  // Picking up a pen lays the pages out at the ink's width again (or back): the page he was reading stays where it was on screen.
+  const reading = useRef<{ id: string; f: number } | null>(null);
+  const wasFlow = useRef<boolean | null>(null);
+  useLayoutEffect(() => {
+    if (!paneW) return; // the pane's width isn't known yet: nothing has been laid out
+    const was = wasFlow.current;
+    wasFlow.current = reflow;
+    if (was === null || was === reflow) return;
+    const r = reading.current, l = r && layout.find((x) => x.id === r.id), el = pane.current;
+    if (l && el && el.scrollTop > lead) el.scrollTo({ top: lead + (l.top + r.f * l.h) * scale - 80 });
+  }, [reflow, paneW, layout, lead, scale]);
   useEffect(() => {
     const el = pane.current;
     if (!el) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const on = () => {
-      const y = el.scrollTop / scale + 80;
+      const y = (el.scrollTop - lead) / scale + 80;
       const cur = [...layout].reverse().find((l) => l.top - band <= y) ?? layout[0];
+      if (cur && el.scrollTop > lead) reading.current = { id: cur.id, f: Math.max(0, Math.min(1, (y - cur.top) / (cur.h || 1))) };
       // The chapter whose heading he has passed, and its entry in view (none while he is on an empty chapter's heading).
       const head = [...rows].reverse().find((r) => r.kind === "chapter" && r.top <= y) ?? rows[0];
       const chapter = head?.kind === "chapter" ? head.c.id : "", section = cur && chapterOfId.get(cur.id) === chapter ? cur.id : "";
@@ -157,13 +202,13 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
       clearTimeout(t);
       t = setTimeout(() => {
         if (!restored.current || !cur) return;
-        post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, place: { section: cur.id, scroll: Math.max(0, el.scrollTop - cur.top * scale) } }).catch(() => {});
+        post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, place: { section: cur.id, scroll: Math.max(0, el.scrollTop - lead - cur.top * scale) } }).catch(() => {});
       }, 900);
     };
     el.addEventListener("scroll", on, { passive: true });
     on();
     return () => { el.removeEventListener("scroll", on); clearTimeout(t); };
-  }, [layout, rows, chapterOfId, scale, band, at.dept, at.doc]);
+  }, [layout, rows, chapterOfId, scale, band, lead, at.dept, at.doc]);
 
   // To a chapter or an entry, and the address gets its anchor, so a link to it lands in the same place.
   const go = (to: { section?: string; chapter?: string }, y = 0) => {
@@ -171,7 +216,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     const head = to.chapter ? rows.find((r) => r.kind === "chapter" && r.c.id === to.chapter) : undefined;
     const top = l ? (y ? l.top + y - 12 : l.top - band - BORDER) : head?.top;
     if (top === undefined || !pane.current) return;
-    pane.current.scrollTo({ top: top * scale, behavior: "smooth" });
+    pane.current.scrollTo({ top: lead + top * scale, behavior: "smooth" });
     history.replaceState(null, "", l ? `#s=${l.id}` : `#${to.chapter}`);
     if (!roomy) setOutlined(false); // there the outline lies over the doc: out of the way of what he asked for
   };
@@ -184,11 +229,23 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
       const to = m.t === "open" ? /^([a-z0-9-]+)\/([a-z0-9-]+)(?::([a-z0-9-]+))?$/.exec(m.doc ?? "") : null;
       if (to) { if (panel) onPick?.({ dept: to[1], doc: to[2] }); else router.push(`/docs/${to[1]}/${to[2]}${to[3] ? `#s=${to[3]}` : ""}`); }
       if (m.t === "goto" && m.id) go({ section: m.id });
-      if (m.t === "jump" && typeof m.y === "number") go({ section: m.sid }, m.y);
+      if (m.t === "jump" && typeof m.y === "number") go({ section: m.sid }, flows(m.sid) ? m.y / scale : m.y);
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
-  }, [layout, rows, scale, band, panel, onPick, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only the first four
+  }, [layout, rows, scale, band, lead, flows, panel, onPick, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only these
+  // A line of the brief: to its entry or chapter here, or to another doc.
+  const open = (to?: BriefTo) => {
+    if (!to) return;
+    if (to.doc && to.doc !== keyOf(at)) {
+      const [dept, d] = to.doc.split("/");
+      if (panel) onPick?.({ dept, doc: d }); else router.push(`/docs/${to.doc}${to.section ? `#s=${to.section}` : to.chapter ? `#${to.chapter}` : ""}`);
+      return;
+    }
+    go(to.section ? { section: to.section } : { chapter: to.chapter ?? "stand" });
+  };
+  const seenAll = () => post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, seen: true }).then(() => { load(); reloadRail(); }).catch(() => {});
+  const freshHere = useMemo(() => new Map((brief?.fresh ?? []).flatMap((i) => (!i.to?.doc && i.to?.section ? [[i.to.section, i.tone === "new" ? "New" : "Updated"] as const] : []))), [brief]);
   const act = async (body: Record<string, unknown>) => { try { await post(base, body); await load(); reloadRail(); } catch (e) { alert((e as Error).message); } };
   // Up or down among its own chapter's (and project's) entries: the two swap places in the doc's order.
   const swap = (id: string, other?: string) => {
@@ -229,7 +286,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                   {(c.groups.length ? c.groups : [{ project: "", sections: c.sections }]).flatMap((g) => [
                     ...(g.project ? [<li key={`p:${g.project}`} className="dx-toc-sub" title={g.project}>{g.project}</li>] : []),
                     ...g.sections.map((s) => { const t = s.id === SUMMARY_ID ? "Summary and timeline" : s.title; return (
-                      <li key={s.id} className={`${s.id === inView.section ? "on" : ""}${s.deleted ? " del" : ""}`}><button type="button" onClick={() => go({ section: s.id })} title={`${t} · ${day(s.versions.at(-1)?.at ?? s.added)}`}>{t}</button></li>
+                      <li key={s.id} className={`${s.id === inView.section ? "on" : ""}${s.deleted ? " del" : ""}${freshHere.has(s.id) ? " fresh" : ""}`}><button type="button" onClick={() => go({ section: s.id })} title={`${freshHere.has(s.id) ? `${freshHere.get(s.id)} since you last looked · ` : ""}${t} · ${day(s.versions.at(-1)?.at ?? s.added)}`}>{t}</button></li>
                     ); }),
                   ])}
                 </ol>
@@ -264,7 +321,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
             <select value={keyOf(at)} onChange={(e) => { const [dept, doc] = e.target.value.split("/"); onPick?.({ dept, doc }); }} aria-label="Which doc">
               {[...new Set((rail?.docs ?? []).map((d) => d.dept))].map((dept) => (
                 <optgroup key={dept} label={rail?.names[dept] ?? dept}>
-                  {(rail?.docs ?? []).filter((d) => d.dept === dept).map((d) => <option key={d.id} value={`${d.dept}/${d.id}`}>{d.status === "running" ? "● " : "○ "}{d.title}{d.project ? ` · ${d.project.replace(/-/g, " ")}` : ""}</option>)}
+                  {(rail?.docs ?? []).filter((d) => d.dept === dept).map((d) => <option key={d.id} value={`${d.dept}/${d.id}`}>{d.status === "running" ? "● " : "○ "}{d.title}{d.project ? ` · ${d.project.replace(/-/g, " ")}` : ""}{rail?.fresh?.[`${d.dept}/${d.id}`] ? ` · ${rail.fresh[`${d.dept}/${d.id}`]} new` : ""}</option>)}
                 </optgroup>
               ))}
               {!(rail?.docs ?? []).some((d) => d.dept === at.dept && d.id === at.doc) && <option value={keyOf(at)}>{at.dept}/{at.doc}</option>}
@@ -304,6 +361,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
         {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
         <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
+         <div className={`dx-read${side ? " side" : ""}`}>
+          {brief && !side && <div ref={briefEl} className="dx-brief-top" style={{ width: DOC_W * scale }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} leftAt={leftAt?.title} onBack={backTo} /></div>}
           <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
             <div className="dx-col" style={{ width: DOC_W, height: total, transform: `scale(${scale})` }}>
               {rows.map((r) => r.kind === "chapter" ? (
@@ -312,11 +371,14 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
+                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && inked.has(r.s.id)} fresh={freshHere.get(r.s.id)}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
-              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} />
+              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} fixed={(id) => !flows(id)} />
             </div>
           </div>
+          {brief && side && <aside className="dx-brief-side" style={{ width: SIDE }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} leftAt={leftAt?.title} onBack={backTo} /></aside>}
+         </div>
         </div>
       </div>
     </>
@@ -324,8 +386,9 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
 }
 
 // One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
-function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, onMove, onAct, onPdf }: {
-  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean;
+// `flow`: the page is laid out at the pane's own width, this tall on screen; `asDrawn`: it keeps the ink's width while the rest reflow.
+function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, onMove, onAct, onPdf }: {
+  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean; flow?: number; asDrawn?: boolean; fresh?: string;
   onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>; onPdf: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -371,7 +434,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
       <div className="dx-sec-h" style={{ height: band }}>
        <div className={`dx-sec-hi${bandPx > 36 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
         <div className="dx-sec-t">
-          <em title={s.title}>{cover ? "Kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}</em>
+          <em title={s.title}>{fresh && <span className="dx-secnew">{fresh}</span>}{cover ? "Kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}{asDrawn && <span className="dx-drawn" title="Your ink is on this page, so it keeps the width you drew at"> · as drawn</span>}</em>
         </div>
         <div className="dx-sec-a">
           {updates > 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>{s.kind === "living" ? `updated ${updates} time${updates === 1 ? "" : "s"}` : `${s.versions.length} versions`}</button>}
@@ -404,10 +467,100 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
         {viewing && <p className="dx-viewing">Showing version {viewing} of {newest}. <button type="button" onClick={() => setViewing(null)}>Back to the latest</button></p>}
        </div>
       </div>
-      <iframe ref={frame} src={src} title={s.title} loading="lazy" style={{ height: h ?? UNSEEN }} onLoad={() => setLoaded(src)}
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" />
+      {/* One frame either way, so moving between the two widths never reloads the page. */}
+      <div className="dx-flow" style={{ height: flow !== undefined ? flow / scale : h ?? UNSEEN }}>
+        <iframe ref={frame} src={src} title={s.title} loading="lazy" onLoad={() => setLoaded(src)}
+          style={flow !== undefined ? { width: PAGE_W * scale, height: flow, transform: `scale(${1 / scale})` } : { width: "100%", height: h ?? UNSEEN }}
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" />
+      </div>
       {/* Until its page has loaded a section shows what it is, at its last known height: never an empty block. */}
       {loaded !== src && <div className="dx-skel" style={{ top: band }} aria-hidden="true"><b>{s.title}</b><i /><i /><i /><i /><i /></div>}
     </section>
+  );
+}
+
+// ---- the brief (#150) -------------------------------------------------------------------------
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dueOf = (ymd: string) => { const d = new Date(`${ymd}T12:00:00`); return `${d.getDate()} ${MON[d.getMonth()]}`; };
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  return m < 60 ? `${Math.max(1, m)} min ago` : m < 24 * 60 ? `${Math.round(m / 60)} h ago` : `${day(iso)}`;
+};
+const daysLeft = (ymd: string) => Math.round((Date.parse(`${ymd}T12:00:00`) - Date.parse(`${new Date().toLocaleDateString("en-CA")}T12:00:00`)) / 86_400_000);
+const dueWord = (ymd: string) => { const n = daysLeft(ymd); return n < 0 ? `${-n} day${n === -1 ? "" : "s"} late` : n === 0 ? "due today" : n === 1 ? "due tomorrow" : `due in ${n} days`; };
+const FIRST = 5; // lines a part shows before "N more"
+
+/**
+ * The doc as a leader reads it first: what needs him, what's new since he last looked, what's at
+ * risk and when, then everything else folded. One line each; a click opens its detail.
+ */
+function DocBrief({ brief: b, onOpen, onSeen, leftAt, onBack }: { brief: Brief; onOpen: (to?: BriefTo) => void; onSeen: () => void; leftAt?: string; onBack: () => void }) {
+  const [more, setMore] = useState<Record<string, boolean>>({});
+  const [rest, setRest] = useKept("mc-docs-brief-rest", false);
+  const [all, setAll] = useKept("mc-docs-brief-tickets", false);
+  const list = (key: string, items: BriefItem[], none: string) => {
+    if (!items.length) return <p className="dx-bnone">{none}</p>;
+    const open = more[key] || items.length <= FIRST + 1, shown = open ? items : items.slice(0, FIRST);
+    return (
+      <>
+        <ul className="dx-blist">{shown.map((i) => <Line key={i.id} i={i} onOpen={onOpen} />)}</ul>
+        {!open && <button type="button" className="dx-bmore" onClick={() => setMore((m) => ({ ...m, [key]: true }))}>{items.length - FIRST} more</button>}
+      </>
+    );
+  };
+  const since = b.since ? `since you last looked, ${ago(b.since)}` : "this past week";
+  return (
+    <section className="dx-brief" aria-label="This doc at a glance">
+      {b.outlook?.outlook && (
+        <p className={`dx-bout o-${b.outlook.outlook.replace(" ", "-")}`}>
+          <b>{b.outlook.outlook === "on track" ? "On track" : b.outlook.outlook === "at risk" ? "At risk" : "Blocked"}</b>
+          <span>{b.outlook.by}, {ago(b.outlook.at!)}</span>
+        </p>
+      )}
+      <div className="dx-bpart need">
+        <h2>Needs you <em>{b.needs.length || ""}</em></h2>
+        {list("needs", b.needs, "Nothing is waiting on you.")}
+      </div>
+      <div className="dx-bpart fresh">
+        <h2>New since you last looked <em>{b.fresh.length || ""}</em></h2>
+        <p className="dx-bsince">{b.since ? `Added or rewritten ${since}.` : "Added or rewritten this past week. From your next visit, only what's new since."}{b.fresh.length > 0 && b.since && <> <button type="button" className="dx-blink" onClick={onSeen}>Mark all read</button></>}</p>
+        {list("fresh", b.fresh, "Nothing new.")}
+      </div>
+      <div className="dx-bpart risk">
+        <h2>At risk <em>{b.risks.length || ""}</em></h2>
+        {list("risks", b.risks, "Nothing at risk, and no date in the next week.")}
+      </div>
+      <details className="dx-bfold" open={rest} onToggle={(e) => setRest((e.target as HTMLDetailsElement).open)}>
+        <summary>Everything else{b.others.length ? <em>{b.others.length} waiting on others</em> : null}</summary>
+        {b.others.length > 0 ? <ul className="dx-blist">{b.others.map((i) => <Line key={i.id} i={i} onOpen={onOpen} />)}</ul> : <p className="dx-bnone">Nothing is waiting on anyone else.</p>}
+      </details>
+      {b.tickets.length > 0 && (
+        <details className="dx-bfold" open={all} onToggle={(e) => setAll((e.target as HTMLDetailsElement).open)}>
+          <summary>All tickets <em>{b.tickets.length} open{b.done ? `, ${b.done} done` : ""}</em></summary>
+          <ul className="dx-blist">{b.tickets.map((i) => <Line key={i.id} i={i} onOpen={onOpen} />)}</ul>
+          {b.ticketsAt && <p className="dx-bnone">From the board, read {ago(b.ticketsAt)}. The table is in Where things stand, under All tickets.</p>}
+        </details>
+      )}
+      {leftAt && <button type="button" className="dx-blink dx-bback" onClick={onBack}>Back to where you left off: {leftAt}</button>}
+    </section>
+  );
+}
+
+function Line({ i, onOpen }: { i: BriefItem; onOpen: (to?: BriefTo) => void }) {
+  const tag = i.due ? (daysLeft(i.due) < 0 ? "late" : "due") : i.tone === "new" ? "new" : i.tone === "updated" ? "upd" : i.tone === "blocked" ? "late" : i.tone === "risk" ? "due" : "";
+  return (
+    <li className={tag ? `t-${tag}` : ""}>
+      <button type="button" onClick={() => onOpen(i.to)} title={[i.text, i.sub].filter(Boolean).join(" · ")}>
+        <span className="dx-bt">{i.text}</span>
+        <span className="dx-bs">
+          {i.due && <b>{dueOf(i.due)}, {dueWord(i.due)}</b>}
+          {!i.due && i.tone === "new" && <b>New</b>}
+          {!i.due && i.tone === "updated" && <b>Updated</b>}
+          {i.sub && <span>{i.sub}</span>}
+          {i.when && !i.due && <span>{ago(i.when)}</span>}
+        </span>
+      </button>
+    </li>
   );
 }
