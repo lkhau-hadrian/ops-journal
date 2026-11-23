@@ -235,7 +235,7 @@ export function appendSection(dept: string, input: { title: string; html: string
 const titleOf = (c?: ChapterId) => CHAPTERS.find((x) => x.id === c)?.title ?? "";
 
 /** Lannon's own addition to a doc he has open (from the chat, a note): a new section in that doc, running or not, in the chapter he picked. */
-export function addSection(dept: string, doc: string, input: { title: string; html: string; chapter: ChapterId; by?: string; key?: string; note?: string }): Section {
+export function addSection(dept: string, doc: string, input: { title: string; html: string; chapter: ChapterId; by?: string; key?: string; note?: string; line?: string }): Section {
   const chapter = filed(input.chapter);
   const title = input.title.trim().replace(/\s+/g, " ");
   if (!title) throw new Error("a section needs a title");
@@ -246,7 +246,7 @@ export function addSection(dept: string, doc: string, input: { title: string; ht
     while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
     writeVersion(dept, m.id, sid, 1, input.html);
     logDid({ by, did: "added", doc: `${dept}/${m.id}`, what: `${titleOf(chapter)}: ${title}` });
-    const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(input.html) }] };
+    const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: input.line?.trim() || lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(input.html) }] };
     if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
     return section;
   });

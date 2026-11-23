@@ -1,6 +1,7 @@
 // Adding to a running doc from the flow map (#108): which doc a seat points at, and what he
 // typed (or an agent's reply) written as a section page. Pure and client-safe.
 import type { ChapterId, DocRef, DocRow } from "@/lib/docs-types";
+import { kitPage } from "../../../src/lib/doc-kit.ts";
 
 /** What a seat on the map points the doc at: its department, and its project's epic when it has one. */
 export type DocFor = { dept: string | null; epic?: string | null };
@@ -71,4 +72,33 @@ strong{font-weight:650}code{font:14px ui-monospace,Menlo,monospace;background:va
 .key{font:600 13px ui-monospace,Menlo,monospace;background:var(--accent-soft);color:var(--accent);padding:1px 5px}
 figure{margin:18px 0}img{max-width:100%;border:1px solid var(--rule)}
 </style></head><body><main><p class="k">${esc(from)} · ${esc(when)}</p><h1>${esc(title)}</h1>${blocks.join("\n")}${shots}</main></body></html>`;
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const inlineOf = (t: string) => esc(t).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\b([A-Z][A-Z0-9]+-\d+)\b/g, '<span class="key">$1</span>');
+/** A note's lines as card blocks: paragraphs and lists, as he wrote them. */
+const blocksOf = (lines: string[]) => {
+  const out: string[] = []; let list: string[] = [];
+  const flush = () => { if (list.length) { out.push(`<ul>${list.map((l) => `<li>${inlineOf(l)}</li>`).join("")}</ul>`); list = []; } };
+  for (const raw of lines) { const l = raw.trim(), li = /^[-*•]\s+(.*)$/.exec(l) ?? /^\d+[.)]\s+(.*)$/.exec(l); if (li) { list.push(li[1]); continue; } flush(); if (l) out.push(`<p>${inlineOf(l)}</p>`); }
+  flush();
+  return out.join("");
+};
+
+/**
+ * Sticky notes as one Meetings-and-notes page, his words as they are (#128): titled from the
+ * first note's first line, dated, one "In plain words" card per note (its first line in bold,
+ * the rest below). No model in between.
+ */
+export function notesSection(texts: string[], from: string, now = new Date()): { title: string; html: string; line: string } {
+  const notes = texts.map((t) => t.trim()).filter(Boolean);
+  if (!notes.length) throw new Error("the note is empty");
+  const title = titleFrom(notes[0]);
+  const h = now.getHours(), day = `${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`;
+  const clock = `${day}, ${h % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
+  const cards = notes.map((t) => { const [first, ...rest] = t.split("\n"); return `<div class="panel plain"><p class="eyebrow">In plain words</p><p><b>${inlineOf(first.replace(/^#+\s*/, "").trim())}</b></p>${blocksOf(rest)}</div>`; });
+  const rest = notes[0].split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
+  const line = notes.length > 1 ? `${notes.length} notes: ${notes.map((t) => titleFrom(t)).join(" · ")}` : rest || title;
+  const html = kitPage({ title, eyebrow: `Meetings and notes · ${day}`, facts: [["Added", clock], ["From", from], ...(notes.length > 1 ? [["Notes", String(notes.length)] as [string, string]] : [])], body: `<section><h2>${notes.length > 1 ? "The notes" : "The note"}</h2><div class="changes">${cards.join("")}</div></section>` });
+  return { title, html, line: line.length > 180 ? `${line.slice(0, 177).replace(/\s+\S*$/, "")}…` : line };
 }

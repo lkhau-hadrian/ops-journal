@@ -16,9 +16,15 @@
 // The board as a whole: "Put away" saves every note to ~/.ops/sketch-archive and clears the
 // map, "Saved" brings one of those boards back, "Hide" takes the layer off the map for a
 // meeting without changing anything.
+//
+// A sticky is tied to a card by its connector (#128): dragged from a dot on its side (or drawn
+// with the arrow tool) onto any card, or onto a sticky that is tied; "Add note" on a card draws
+// one for him. One small icon above the sticky's top-right corner sends it to that card's
+// running doc under Meetings and notes; the sticky stays, and an edit since sends an update.
+// Its face holds only his words. A hidden card leaves the connector a small labelled home.
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, thin, type Box, type Color, type Kind, type Pt, type Resolve, type Shape } from "@v2/lib/sketch";
+import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, tagKey, thin, tiedByArrows, besideCard, type Box, type Color, type Kind, type Pt, type Resolve, type Shape, type Tag, type TieCard } from "@v2/lib/sketch";
 
 export type Tool = "select" | Kind;
 type View = { x: number; y: number; k: number };
@@ -72,10 +78,17 @@ export function useSketch() {
   const setShapes = useCallback((fn: (s: Shape[]) => Shape[], mark = true) => {
     setShapesRaw((cur) => { const next = fn(cur); if (mark && next !== cur) { undo.current = [...undo.current.slice(-80), cur]; redo.current = []; } return next; });
   }, []);
+  // A sticky added from a card: beside it, connected to it, open to write in.
+  const [focusNote, setFocusNote] = useState<string | null>(null);
+  const addBeside = useCallback((card: TieCard) => {
+    const id = newId();
+    setShapes((cur) => { const z = Math.max(0, ...cur.map((s) => s.z)) + 1; return [...cur, { id, kind: "sticky", box: besideCard(card.box, cur), text: "", color: "yellow", z, tag: { ...card.tag, seat: card.id } }, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: z + 1 }]; });
+    setHidden(false); setFocusNote(id);
+  }, [setShapes]);
   const checkpoint = useCallback((before: Shape[]) => { undo.current = [...undo.current.slice(-80), before]; redo.current = []; }, []);
   const doUndo = useCallback(() => setShapesRaw((cur) => { const p = undo.current.pop(); if (!p) return cur; redo.current.push(cur); return p; }), []);
   const doRedo = useCallback(() => setShapesRaw((cur) => { const n = redo.current.pop(); if (!n) return cur; undo.current.push(cur); return n; }), []);
-  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden };
+  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden, addBeside, focusNote, setFocusNote };
 }
 
 type Drag =
@@ -87,7 +100,19 @@ type Drag =
   | { kind: "end"; id: string; which: "from" | "to"; before: Shape[] }
   | { kind: "marquee"; start: Pt; at: Pt };
 
-export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part }: {
+/** The cards a sticky can be tied to, what each tie is called, and the card picked on the map. */
+export type Ties = {
+  /** Any card's tie by seat id (its doc's department and project), shown or hidden. */
+  tagOf: (id: string) => Tag | null;
+  /** The tie's name for a hidden card's home: "Legal · NDA lifecycle". */
+  nameOf: (t: Tag) => string;
+  /** What the send icon names: the card the connector lands on. */
+  sendName: (t: Tag) => string;
+  /** The director or project manager card selected on the map, for "Add note". */
+  selCard: TieCard | null;
+};
+
+export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch, part, ties, controls = true }: {
   view: View; wrap: React.RefObject<HTMLDivElement | null>; tool: Tool; setTool: (t: Tool) => void;
   /** A card's box on the map, by seat id, for pinned arrows. */
   seatBox: (id: string) => Box | null;
@@ -95,6 +120,9 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   seatAt: (p: Pt) => string | null;
   sketch: ReturnType<typeof useSketch>;
   part: "under" | "over";
+  ties?: Ties;
+  /** The drawing layer draws each connected sticky's send icon (off while the controls layer is up and draws it). */
+  controls?: boolean;
 }) {
   const { shapes, setShapes, checkpoint } = sketch;
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -105,12 +133,27 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
   const [hoverPin, setHoverPin] = useState<string | null>(null);
 
   const byId = useMemo(() => new Map(shapes.map((s) => [s.id, s])), [shapes]);
+  // A connector whose card is hidden (its branch filtered, folded, or Active only) ends in a small
+  // labelled home beside its sticky instead, so the sticky still shows where it belongs.
+  const homes = useMemo(() => {
+    const m = new Map<string, Box & { label: string }>();
+    if (!ties) return m;
+    for (const a of [...shapes].sort((x, y) => x.z - y.z)) {
+      if (a.kind !== "arrow" || !("to" in a.from) || !("to" in a.to)) continue;
+      for (const [card, note] of [[a.to.to, a.from.to], [a.from.to, a.to.to]]) {
+        const t = ties.tagOf(card), n = byId.get(note);
+        if (m.has(card) || !t || seatBox(card) || !n || !isBoxed(n)) continue;
+        m.set(card, { x: n.box.x + n.box.w + 56, y: n.box.y + 6, w: 200, h: 30, label: ties.nameOf(t) });
+      }
+    }
+    return m;
+  }, [shapes, ties, byId, seatBox]);
   const resolve: Resolve = useCallback((id) => {
     const s = byId.get(id);
     if (s && isBoxed(s)) return { box: s.box, shape: s.kind === "ellipse" ? "ellipse" : s.kind === "diamond" ? "diamond" : "rect" };
-    const b = seatBox(id);
+    const b = seatBox(id) ?? homes.get(id);
     return b ? { box: b, shape: "rect" } : null;
-  }, [byId, seatBox]);
+  }, [byId, seatBox, homes]);
   const top = useCallback(() => Math.max(0, ...shapes.map((s) => s.z)) + 1, [shapes]);
   // A screen point (the board's own coordinates) as a map point.
   const toMap = useCallback((e: { clientX: number; clientY: number }): Pt => {
@@ -122,6 +165,64 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
     const n = hit(shapes.filter((s) => s.id !== self && isBoxed(s)), p, resolve);
     return n ? n.id : seatAt(p);
   }, [shapes, resolve, seatAt]);
+
+  // The connectors are the ties: worked out a moment after the board settles, so a drag in flight never unties a sticky.
+  const derived = useRef<Shape[] | null>(null);
+  useEffect(() => {
+    if (part !== "under" || !ties) return;
+    const t = window.setTimeout(() => sketch.setShapesRaw((cur) => { const next = tiedByArrows(cur, ties.tagOf, derived.current); derived.current = next; return next; }), 250);
+    return () => window.clearTimeout(t);
+  }, [part, shapes, ties, sketch]);
+  // A sticky added from a card: select it and write in it, once.
+  const [took, setTook] = useState<string | null>(null);
+  if (part === "over" && sketch.focusNote && took !== sketch.focusNote) { setTook(sketch.focusNote); setSel(new Set([sketch.focusNote])); setEditing(sketch.focusNote); }
+  // Sending: the stickies asked for, connected and not yet sent, one section per card. A sent
+  // sticky edited since sends again as an update: a new version of the same section.
+  const [sending, setSending] = useState<Set<string>>(new Set());
+  const post = async (body: Record<string, unknown>) => {
+    const r = await fetch("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "note", ...body }) });
+    const b = (await r.json().catch(() => ({}))) as { dept?: string; doc?: string; section?: string; at?: string; error?: string };
+    if (!r.ok || !b.dept || !b.doc || !b.section) throw new Error(b.error ?? "the doc didn't answer");
+    return b as { dept: string; doc: string; section: string; at?: string };
+  };
+  const send = async (ids: string[]) => {
+    const want = new Set(ids), fresh = new Map<string, Boxed[]>(), updates: Boxed[] = [];
+    for (const s of [...shapes].sort((a, b) => (isBoxed(a) && isBoxed(b) ? a.box.y - b.box.y || a.box.x - b.box.x : 0))) {
+      if (!want.has(s.id) || s.kind !== "sticky" || !s.tag || !s.text.trim()) continue;
+      if (s.doc) { if (s.doc.text !== s.text) updates.push(s); continue; }
+      fresh.set(tagKey(s.tag), [...(fresh.get(tagKey(s.tag)) ?? []), s]);
+    }
+    const jobs: [Boxed[], () => ReturnType<typeof post>][] = [
+      ...[...fresh.values()].map((g): [Boxed[], () => ReturnType<typeof post>] => [g, () => post({ dept: g[0].tag!.dept, project: g[0].tag!.project, texts: g.map((n) => n.text), from: g.length > 1 ? "Sticky notes on the flow map" : "A sticky note on the flow map" })]),
+      ...updates.map((n): [Boxed[], () => ReturnType<typeof post>] => [[n], () => post({ dept: n.doc!.dept, doc: n.doc!.doc, section: n.doc!.section, texts: [n.text], from: "A sticky note on the flow map, updated" })]),
+    ];
+    for (const [g, run] of jobs) {
+      const gi = new Set(g.map((n) => n.id)), text = new Map(g.map((n) => [n.id, n.text]));
+      setSending((x) => new Set([...x, ...gi]));
+      try {
+        const b = await run(), at = b.at ?? new Date().toISOString();
+        setShapes((cur) => cur.map((s) => (gi.has(s.id) && s.kind === "sticky" ? { ...s, doc: { dept: b.dept, doc: b.doc, section: b.section, at, text: text.get(s.id) } } : s)));
+      } catch (e) { setBoardErr(`Couldn't send it to ${g[0].tag && ties ? ties.sendName(g[0].tag) : "its doc"}: ${(e as Error).message}`); }
+      setSending((x) => { const n = new Set(x); for (const i of gi) n.delete(i); return n; });
+    }
+  };
+  // Dragging from one of a selected sticky's side dots draws a connector, no tool needed: let go
+  // on a card or a note and it's pinned there; on empty map, or back on its own sticky, no line.
+  const startDot = (e: React.PointerEvent, s: Boxed) => {
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement; el.setPointerCapture(e.pointerId);
+    checkpoint(shapes);
+    const id = newId();
+    setShapes((cur) => [...cur, { id, kind: "arrow", from: { to: s.id }, to: { at: toMap(e) }, text: "", color: "grey", z: Math.max(0, ...cur.map((x) => x.z)) + 1 }], false);
+    const follow = (ev: PointerEvent) => { const p = toMap(ev); setHoverPin(pinAt(p, id)); setShapes((cur) => cur.map((x) => (x.id === id && x.kind === "arrow" ? { ...x, to: { at: p } } : x)), false); };
+    const done = (ev: PointerEvent) => {
+      el.removeEventListener("pointermove", follow); el.removeEventListener("pointerup", done); el.removeEventListener("pointercancel", done);
+      setHoverPin(null);
+      const pin = ev.type === "pointerup" ? pinAt(toMap(ev), id) : null;
+      setShapes((cur) => (pin && pin !== s.id ? cur.map((x) => (x.id === id && x.kind === "arrow" ? { ...x, to: { to: pin } } : x)) : cur.filter((x) => x.id !== id)), false);
+    };
+    el.addEventListener("pointermove", follow); el.addEventListener("pointerup", done); el.addEventListener("pointercancel", done);
+  };
 
   // ── keys ───────────────────────────────────────────────────────────────────
   const clip = useRef<Shape[]>([]);
@@ -312,7 +413,17 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
     return (
       <svg className="sk-under" width="100%" height="100%">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          {[...homes].map(([id, h]) => (
+            <foreignObject key={`home:${id}`} x={h.x} y={h.y} width={h.w} height={h.h}>
+              <div className="sk-home" title={`${h.label} is hidden on the map right now; show its branch and the connector goes back to its card`}><span>{h.label}</span></div>
+            </foreignObject>
+          ))}
           {sorted.map((s) => <ShapeView key={s.id} s={s} resolve={resolve} editing={editing === s.id} />)}
+          {controls && sorted.map((s) => {
+            if (s.kind !== "sticky" || !s.tag || editing === s.id) return null;
+            const z = sendSize(view.k);
+            return <foreignObject key={`send:${s.id}`} x={s.box.x + s.box.w - z} y={s.box.y - z - 16 / view.k} width={z} height={z}><SendIcon s={s} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send([s.id])} /></foreignObject>;
+          })}
         </g>
       </svg>
     );
@@ -351,15 +462,32 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       </svg>
       {/* Handles: corners on a boxed note, both ends on an arrow. */}
       <div className="sk-handles" style={{ transform: t }}>
+        {one && isBoxed(one) && one.kind === "sticky" && ([[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]] as const).map(([fx, fy]) => {
+          // A selected sticky's connector dots, just outside each side: drag one onto a card.
+          const dot = 14 / view.k;
+          return <span key={`${fx}${fy}`} className="sk-dot" title="Drag to a card to connect this note to it" style={{ left: one.box.x + one.box.w * fx - dot / 2 + (fx === 1 ? dot : fx === 0 ? -dot : 0), top: one.box.y + one.box.h * fy - dot / 2 + (fy === 1 ? dot : fy === 0 ? -dot : 0), width: dot, height: dot }}
+            onPointerDown={(e) => startDot(e, one)} />;
+        })}
         {one && isBoxed(one) && (["nw", "ne", "sw", "se"] as const).map((c) => (
           <span key={c} className={`sk-h ${c}`} style={{ left: (c.includes("w") ? one.box.x : one.box.x + one.box.w) - 6 / view.k - 6, top: (c.includes("n") ? one.box.y : one.box.y + one.box.h) - 6 / view.k - 6, width: 12 / view.k, height: 12 / view.k }} onPointerDown={(e) => startResize(e, one, c)} onPointerMove={move} onPointerUp={up} />
         ))}
         {one && one.kind === "arrow" && (() => { const ends = arrowEnds(one, resolve); if (!ends) return null; return (["from", "to"] as const).map((w, i) => (
           <span key={w} className={`sk-h end${"to" in one[w] ? " pinned" : ""}`} style={{ left: ends[i].x - 7 / view.k, top: ends[i].y - 7 / view.k, width: 14 / view.k, height: 14 / view.k }} title={"to" in one[w] ? "Pinned: it follows what it points at. Drag to move it." : "Drag onto a card or a note to pin it"} onPointerDown={(e) => startEnd(e, one, w)} onPointerMove={move} onPointerUp={up} />
         )); })()}
+        {sorted.map((s) => {
+          if (s.kind !== "sticky" || !s.tag || editing === s.id) return null;
+          // Several selected stickies on the same card, none sent yet: one press sends them as one section.
+          const mates = sel.has(s.id) && !s.doc ? shapes.filter((x) => sel.has(x.id) && x.kind === "sticky" && x.tag && tagKey(x.tag) === tagKey(s.tag!) && !x.doc && x.text.trim()).map((x) => x.id) : [s.id];
+          const z = sendSize(view.k);
+          return (
+            <div key={`send:${s.id}`} className="sk-sendat" style={{ left: s.box.x + s.box.w - z, top: s.box.y - z - 16 / view.k, width: z, height: z }}>
+              <SendIcon s={s} to={ties?.sendName(s.tag) ?? s.tag.dept} sending={sending.has(s.id)} onSend={() => void send(mates)} n={mates.length} />
+            </div>
+          );
+        })}
         {edit && (isBoxed(edit) || edit.kind === "arrow") && <Editor s={edit} resolve={resolve} onText={(v) => setText(edit.id, v)} onDone={() => { setEditing(null); checkpoint(shapes); if (edit.kind === "text" && !edit.text.trim()) setShapes((cur) => cur.filter((x) => x.id !== edit.id)); }} />}
       </div>
-      <Toolbar tool={tool} setTool={pick} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size}
+      <Toolbar tool={tool} setTool={pick} color={(one?.color as Color) ?? color} onColor={recolor} sel={sel.size} note={ties?.selCard ? { name: ties.sendName({ ...ties.selCard.tag, seat: ties.selCard.id }), add: () => { setTool("select"); sketch.addBeside(ties.selCard!); } } : null}
         onDelete={() => { setShapes((cur) => removed(cur, sel, resolve)); setSel(new Set()); }} onFront={() => order(true)} onBack={() => order(false)} onUndo={sketch.undo} onRedo={sketch.redo} board={board} />
     </>
   );
@@ -409,9 +537,33 @@ function Editor({ s, resolve, onText, onDone }: { s: Boxed | Arrow; resolve: Res
   );
 }
 
+// ── a connected sticky's send icon, just above its top-right corner, off its face ──
+/** The icon's size in map units: 22 px on screen at full zoom, never under 17 px zoomed out, never over 22. */
+const sendSize = (k: number) => Math.min(22, Math.max(17, 22 * k)) / k;
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase();
+const PLANE = <path d="M21 3L3 10.5l7 2.5M21 3l-7.5 18-3.5-8M21 3L10 13" />;
+const CHECK = <path d="M5 12.5l4.5 4.5L19 7.5" />;
+/** Three states in one spot: send (accent), sent (a muted check that opens the entry), edited since (send with a dot: an update). */
+function SendIcon({ s, to, onSend, sending, n = 1 }: { s: Boxed; to: string; onSend: () => void; sending?: boolean; n?: number }) {
+  const stop = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onDoubleClick: (e: React.MouseEvent) => e.stopPropagation() };
+  const glyph = (d: React.ReactNode) => <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+  if (!s.text.trim()) return null;
+  const edited = !!s.doc && s.doc.text !== undefined && s.doc.text !== s.text;
+  if (s.doc && !edited) {
+    const label = `Sent${s.doc.at ? ` ${timeOf(s.doc.at)}` : ""} · open in the doc`;
+    return <a className="sk-send sent" {...stop} href={`/docs/${s.doc.dept}/${s.doc.doc}#s=${s.doc.section}`} target="_blank" rel="noreferrer" title={label} aria-label={label}>{glyph(CHECK)}</a>;
+  }
+  const label = edited ? `Send update to ${to}` : n > 1 ? `Send ${n} notes to ${to}` : `Send to ${to}`;
+  return (
+    <button type="button" className={`sk-send${edited ? " update" : ""}`} {...stop} onClick={onSend} disabled={sending} title={sending ? "Sending…" : label} aria-label={label}>
+      {glyph(PLANE)}{n > 1 && !edited && <b>{n}</b>}
+    </button>
+  );
+}
+
 // ── the toolbar ─────────────────────────────────────────────────────────────
 type BoardCtl = { count: number; hidden: boolean; onHide: (h: boolean) => void; onPutAway: () => void; boards: SavedBoard[] | null; onBoards: () => void; onBringBack: (b: SavedBoard) => void; err: string; onErr: () => void };
-function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, board }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; board: BoardCtl }) {
+function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack, onUndo, onRedo, board, note = null }: { tool: Tool; setTool: (t: Tool) => void; color: Color; onColor: (c: Color) => void; sel: number; onDelete: () => void; onFront: () => void; onBack: () => void; onUndo: () => void; onRedo: () => void; board: BoardCtl; note?: { name: string; add: () => void } | null }) {
   const { count, hidden } = board;
   return (
     <>
@@ -436,6 +588,9 @@ function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack
         <button type="button" className="sk-act" onClick={onBack} title="Send to back" aria-label="Send to back"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="4" width="12" height="12" rx="2" /><path d="M20 8v11a1 1 0 0 1-1 1H8" /></svg></button>
         <button type="button" className="sk-act del" onClick={onDelete} title="Delete · ⌫" aria-label="Delete"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button>
       </>}
+      {note && <><span className="sk-sep" /><button type="button" className="sk-act sk-wide sk-note-b" onClick={note.add} title={`A sticky beside ${note.name}, connected to it`} aria-label={`Add a note connected to ${note.name}`}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M12 8v6M9 11h6" /></svg><span>Add note</span>
+      </button></>}
       <span className="sk-sep" />
       <button type="button" className="sk-act sk-wide" onClick={board.onPutAway} disabled={!count} title={count ? `Put the board away: save all ${plural(count, "note")} and clear the map` : "Nothing on the map to put away"} aria-label="Put the board away">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4" /></svg><span className="@max-5xl:hidden">Put away</span>
