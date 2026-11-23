@@ -1547,3 +1547,54 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-nodoc .dx-px { position: absolute; right: 8px; top: 8px; }
 .dx-nodoc .dx-primary, .dx-nodoc select { font: 600 13px var(--f-body); height: 34px; padding: 0 14px; border: 1px solid var(--ink); background: var(--ink); color: var(--sheet); cursor: pointer; border-radius: 0; }
 .dx-nodoc select { background: var(--sheet); color: var(--ink); border-color: var(--rule); max-width: 100%; }
+
+/* A doc's brief (#150): what needs him, what's new since he last looked, what's at risk, the rest
+   folded. Above the doc, at its width; beside it when the pane has room, where it stays in view. */
+.dx-read.side { display: flex; justify-content: center; align-items: flex-start; gap: 28px; }
+.dx-read.side > .dx-outer { margin: 0; flex: none; }
+.dx-brief-top { margin: 0 auto 16px; max-width: 100%; }
+.dx-brief-side { position: sticky; top: 0; flex: none; max-height: calc(100vh - 210px); overflow-y: auto; overscroll-behavior: contain; }
+.dx-brief { display: grid; gap: 20px; padding: 18px 22px 20px; background: var(--sheet); border: 1px solid var(--rule); box-shadow: inset 0 3px 0 var(--dk-gold); }
+.dx-bout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; font-size: 12.5px; color: var(--ink-3); }
+.dx-bout b { font: 700 12px var(--dk-mono); letter-spacing: .06em; text-transform: uppercase; }
+.dx-bout.o-on-track b { color: var(--ok); } .dx-bout.o-at-risk b { color: var(--dx-warn); } .dx-bout.o-blocked b { color: var(--late); }
+.dx-bpart { display: grid; gap: 2px; min-width: 0; }
+.dx-bpart h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font: 700 16px var(--f-display); color: var(--ink); }
+.dx-bpart h2 em { font: 700 12px var(--dk-mono); font-style: normal; color: var(--ink-3); }
+.dx-bpart.need h2 em { color: var(--dx-warn); } .dx-bpart.risk h2 em { color: var(--late); } .dx-bpart.fresh h2 em { color: var(--ok); }
+.dx-bsince { margin: 0 0 4px; max-width: 460px; font-size: 12.5px; color: var(--ink-3); }
+.dx-blist { margin: 0; padding: 0; list-style: none; }
+.dx-blist button { all: unset; box-sizing: border-box; display: grid; gap: 2px; width: 100%; padding: 7px 4px 7px 11px; border-bottom: 1px solid var(--rule-soft); border-left: 3px solid transparent; cursor: pointer; }
+.dx-blist button:hover { background: var(--sheet-2); } .dx-blist button:focus-visible { outline: 2px solid var(--now); outline-offset: -2px; }
+.dx-blist .t-late button { border-left-color: var(--late); } .dx-blist .t-due button { border-left-color: var(--dx-warn); }
+.dx-blist .t-new button { border-left-color: var(--ok); } .dx-blist .t-upd button { border-left-color: var(--now); }
+.dx-bt { max-width: 540px; font-size: 15px; line-height: 1.4; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dx-bs { display: flex; flex-wrap: wrap; gap: 0 10px; max-width: 460px; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); min-width: 0; }
+.dx-bs > span { overflow-wrap: anywhere; }
+.dx-bs b { font-weight: 700; } .t-late .dx-bs b { color: var(--late); } .t-due .dx-bs b { color: var(--dx-warn); } .t-new .dx-bs b { color: var(--ok); } .t-upd .dx-bs b { color: var(--now); }
+.dx-bnone { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-3); }
+.dx-bmore, .dx-blink { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--now); } .dx-bmore { margin-top: 6px; }
+.dx-bmore:hover, .dx-blink:hover { text-decoration: underline; } .dx-bmore:focus-visible, .dx-blink:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+.dx-bback { justify-self: start; }
+.dx-bfold { border-top: 1px solid var(--rule); }
+.dx-bfold > summary { display: flex; align-items: baseline; gap: 8px; padding: 10px 0 4px; list-style: none; cursor: pointer; font: 700 14px var(--f-display); color: var(--ink-2); }
+.dx-bfold > summary::-webkit-details-marker { display: none; }
+.dx-bfold > summary::before { content: "+"; width: 12px; font: 500 15px var(--dk-mono); color: var(--ink-3); } .dx-bfold[open] > summary::before { content: "−"; }
+.dx-bfold > summary em { font: 500 12px var(--dk-mono); font-style: normal; color: var(--ink-3); }
+.dx-bfold > summary:hover { color: var(--ink); }
+.dx-main { --dx-warn: #9a5b00; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dx-main { --dx-warn: #f7c56b; } }
+:root[data-theme="dark"] .dx-main { --dx-warn: #f7c56b; }
+/* New since he last looked: on the doc's row in the rail, its entry in the outline, its section's band. */
+.dx-docnew { font: 700 10.5px var(--f-body); color: #6fd3a0; white-space: nowrap; }
+.dx-chs ol li.fresh button { color: var(--ink); font-weight: 600; }
+.dx-chs ol li.fresh button::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px -12px; background: var(--ok); vertical-align: middle; }
+.dx-secnew { margin-right: 8px; padding: 1px 5px; background: var(--ok); color: var(--sheet); }
+.dx-drawn { color: var(--ink-3); }
+/* A page laid out at the pane's width (or the ink's): one frame either way. */
+.dx-flow { position: relative; overflow: hidden; }
+.dx-flow iframe { display: block; border: 0; transform-origin: 0 0; background: #fbfbfa; }
+/* A narrow doc (beside the chat): the title takes the whole line, the doc's settings under it. */
+@container (max-width: 760px) { .dx-head { flex-direction: column; align-items: stretch; gap: 8px; } .dx-acts { justify-content: flex-start; } }
+.dx-main { container-type: inline-size; }
+.dx-panel .dx-brief { padding: 14px 16px 16px; gap: 16px; }

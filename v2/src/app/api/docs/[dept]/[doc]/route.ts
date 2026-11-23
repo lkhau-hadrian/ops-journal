@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { isChapter } from "@/lib/doc-kit";
+import { isChapter, unfoldBoard } from "@/lib/doc-kit";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
-import { addSection, deleteSection, editSection, readDoc, readHeights, readInk, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, type DocHeights } from "@/lib/docs";
+import { addSection, deleteSection, docBrief, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
-// GET → one doc: its sections (deleted ones too, flagged), its ink, and each section's last measured height.
+// GET → one doc: its sections (deleted ones too, flagged), its ink, each section's last measured
+// height, and its brief (#150): what needs him, what's new since he last looked, what's at risk.
 export async function GET(_req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
   const m = (() => { try { return readDoc(dept, doc); } catch { return null; } })();
@@ -13,7 +14,8 @@ export async function GET(_req: Request, ctx: Ctx) {
   // A navy doc: which sections can go navy (the rest stay light), so the ink on them shows light.
   const look = lookOf(m.look);
   const navy = look === "hadrian-navy" ? m.sections.filter((s) => groundOf(look, sectionHtml(dept, doc, s.id) ?? "") === "navy").map((s) => s.id) : [];
-  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc) }, { headers: { "Cache-Control": "no-store" } });
+  const brief = docBrief(dept, doc, sinceOf(readState(), { dept, doc }));
+  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc), brief }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST, Lannon's edits. Every text change is a new version; nothing an agent wrote is lost.
@@ -42,4 +44,4 @@ export async function POST(req: Request, ctx: Ctx) {
 }
 
 // The reader's own helper script and edit marks never go into a saved version.
-const stripHelper = (html: string) => html.replace(/<(base|link) data-mc-doc[^>]*>/g, "").replace(/<script data-mc-doc[^>]*>[\s\S]*?<\/script>/g, "").replace(/<style data-mc-doc[^>]*>[\s\S]*?<\/style>/g, "").replace(/\s(contenteditable|spellcheck)="[^"]*"/g, "");
+const stripHelper = (html: string) => unfoldBoard(html).replace(/<(base|link) data-mc-doc[^>]*>/g, "").replace(/<script data-mc-doc[^>]*>[\s\S]*?<\/script>/g, "").replace(/<style data-mc-doc[^>]*>[\s\S]*?<\/style>/g, "").replace(/\s(contenteditable|spellcheck)="[^"]*"/g, "");

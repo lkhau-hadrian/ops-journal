@@ -129,7 +129,8 @@ type Draft =
   | { kind: "erase"; pointer: number };
 
 /** The ink over the column, in doc units (the column is scaled, so this is too). */
-export function InkLayer({ ink, layout, height, scale, tool, visible, navy }: { ink: InkStore; layout: Layout; height: number; scale: number; tool: Tool; visible: boolean; navy?: string[] }) {
+/** `fixed`: the pages laid out at the ink's width (in Read the others may reflow, #150); a note moved there is anchored only to one of these. */
+export function InkLayer({ ink, layout, height, scale, tool, visible, navy, fixed }: { ink: InkStore; layout: Layout; height: number; scale: number; tool: Tool; visible: boolean; navy?: string[]; fixed?: (id: string) => boolean }) {
   // On a navy page the dark "ink" colour is drawn white, so a stroke reads on either ground.
   const hex = (c: InkColor, s?: string) => (c === "ink" && s && navy?.includes(s) ? "#ffffff" : HEX[c]);
   const svg = useRef<SVGSVGElement>(null);
@@ -204,7 +205,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy }: { 
         if (!("box" in m)) return m;
         // A note dragged onto another section belongs to that one now.
         const col = placed(m, layout);
-        const a = col && "box" in col ? anchorAt({ x: col.box.x, y: col.box.y }, layout) : null;
+        const a = col && "box" in col ? anchorAt({ x: col.box.x, y: col.box.y }, fixed ? layout.filter((l) => fixed(l.id)) : layout) : null;
         return a ? ({ ...m, s: a.s, box: { ...m.box, x: a.x, y: a.y } } as Ink) : m;
       }));
     }

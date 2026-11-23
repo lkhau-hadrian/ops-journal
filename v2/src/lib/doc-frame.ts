@@ -23,7 +23,7 @@ function go(){ok=true;h()}
 function h(){var d=document.documentElement,b=document.body;if(!b||!ok)return;var low=0,k=b.children,i,r,c=getComputedStyle(b);
 for(i=0;i<k.length;i++){r=k[i].getBoundingClientRect();if(r.height&&r.bottom>low)low=r.bottom}
 low+=scrollY+(parseFloat(c.paddingBottom)||0)+(parseFloat(c.borderBottomWidth)||0)+(parseFloat(c.marginBottom)||0);
-var n=Math.ceil(Math.max(low,document.compatMode==="CSS1Compat"?d.getBoundingClientRect().height:0));if(n>0&&Math.abs(n-last)>1){last=n;post({t:"h",h:n,n:${n}})}}
+var n=Math.ceil(Math.max(low,document.compatMode==="CSS1Compat"?d.getBoundingClientRect().height:0));if(n>0&&Math.abs(n-last)>1){last=n;post({t:"h",h:n,n:${n},w:innerWidth})}}
 addEventListener("DOMContentLoaded",function(){document.querySelectorAll('img[loading="lazy"]').forEach(function(i){i.setAttribute("data-mc-lazy","");i.loading="eager"})});
 addEventListener("load",function(){var f=document.fonts&&document.fonts.ready;if(f)f.then(go,go);else go();setTimeout(go,4000);document.querySelectorAll("details").forEach(function(x){x.addEventListener("toggle",h)});});
 if(window.ResizeObserver){new ResizeObserver(h).observe(document.documentElement)}setInterval(h,1500);

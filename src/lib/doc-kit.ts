@@ -282,6 +282,24 @@ export function summaryPage(m: DocMeta, deptName: string, prev?: string | null, 
     + `<main>${where}${glance(m, kids)}${tickets(m, kids)}<section><h2>Latest</h2>${timeline(m, kids)}</section>${extras}</main>`);
 }
 
+/**
+ * A page as the reader shows it (#150): its lines kept to about 75 characters, and on the
+ * summary the board's tables folded under "All tickets", one click to open (`open` prints it
+ * open). Applied when shown or printed, never stored; `unfoldBoard` takes the fold out again when
+ * he saves an edit. A page whose ink was drawn before this existed is shown as written instead
+ * (docs.ts asWritten), so the ink stays on its words.
+ */
+export const READ_LINE = `<style data-mc-doc data-mc-read>html body :is(p,li,dd,blockquote,figcaption){max-width:min(100%,36em)!important}</style>`;
+export function forReading(html: string, summary = false, open = false): string {
+  const folded = !summary ? html : html.replace(/(<section id="mc-tickets"(?![^>]*hidden)[^>]*>)(<h2>[\s\S]*?<\/h2>)([\s\S]*?)(<\/section>)/, (_m, start: string, h2: string, body: string, close: string) => {
+    const n = (body.match(/<tr><td/g) ?? []).length;
+    return `${start}${h2}<details class="more" data-mc-fold${open ? " open" : ""}><summary>All tickets${n ? ` (${n})` : ""}</summary>${body}</details><!--/mc-fold-->${close}`;
+  });
+  if (/<\/head>/i.test(folded)) return folded.replace(/<\/head>/i, () => `${READ_LINE}</head>`);
+  return READ_LINE + folded;
+}
+export const unfoldBoard = (html: string) => html.replace(/<details class="more" data-mc-fold[^>]*><summary>[\s\S]*?<\/summary>([\s\S]*?)<\/details><!--\/mc-fold-->/g, "$1");
+
 /** Each chapter's own block: what a page added with --body must hold, and how it's written. */
 export const CHAPTER_BLOCK: Record<ChapterId, { needs: string | null; block: string }> = {
   stand: { needs: null, block: `a status table, kept current (add it with --living so it is updated in place):
