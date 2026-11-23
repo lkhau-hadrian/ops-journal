@@ -12,6 +12,7 @@
 // liveness check (a surface that Ghostty no longer lists is a closed window).
 import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
+import type { DialogKind } from "./quiet.ts";
 
 // ---------- pure helpers (unit-tested) ----------
 
@@ -291,13 +292,64 @@ export function withoutSuggestion(raw: string): string {
   return out.replace(/\r/g, "");
 }
 
-/** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. */
-export function promptOn(screen: string | null): { prompt: string; answer: string } | null {
+/** A prompt Claude is stopped at, read off its screen, or null when it isn't at one. `text` is
+ *  what the dialog says (the tool, the command, the question), so the same dialog reads the same
+ *  on every beat and a different one doesn't (quiet.ts dialogStep). */
+export function promptOn(screen: string | null): { prompt: string; answer: string; kind: DialogKind; text: string } | null {
   if (!screen) return null;
-  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\r" }; // Down to "Yes", Enter
-  if (/Please run \/login|Select login method|Sign in to Claude/i.test(screen) && !/❯\s*$/m.test(screen.trimEnd())) return { prompt: "Needs a login", answer: "" };
-  if (/Do you want to proceed\?[\s\S]*❯\s*1\. Yes/.test(screen)) return { prompt: "Waiting for a permission answer", answer: "" };
+  if (/Is this a project you created or one you trust\?/.test(screen) && /Yes, I trust this folder/.test(screen)) return { prompt: "Waiting at the trust-this-folder question", answer: "\x1b[B\r", kind: "trust", text: "Is this a project you created or one you trust?" }; // Down to "Yes", Enter
+  if (/Please run \/login|Select login method|Sign in to Claude/i.test(screen) && !/❯\s*$/m.test(screen.trimEnd())) return { prompt: "Needs a login", answer: "", kind: "login", text: "Needs a login" };
+  const text = permissionText(screen);
+  if (text) return { prompt: "Waiting for a permission answer", answer: "", kind: "permission", text };
   return null;
+}
+
+/** A permission dialog's words, from its top rule to its question ("Bash command · git push · Do you
+ *  want to proceed?"), or null when the screen isn't at one. Any "Do you want to …?" counts (run, edit,
+ *  create); one answered and left in the scrollback above the input box does not. */
+function permissionText(screen: string): string | null {
+  const lines = screen.split("\n");
+  const q = lines.findLastIndex((l) => /Do you want to [^?]*\?/.test(l));
+  if (q < 0) return null;
+  const tail = lines.slice(q).join("\n");
+  if (!/❯\s*1\. Yes/.test(tail) || promptLine(tail) !== null) return null;
+  const top = lines.slice(0, q).findLastIndex((l) => /^\s*[╭┌]?─{3,}/.test(l));
+  // Lines of one paragraph join with a space, paragraphs with " · ": a window resized between beats
+  // rewraps the dialog, and it must still read as the same one.
+  const words = lines.slice(Math.max(top + 1, q - 12), q + 1).map((l) => l.replace(/^\s*│|│\s*$/g, "").replace(/\s+/g, " ").trim());
+  const text = words.join("\n").split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter(Boolean).join(" · ");
+  return text.length > 240 ? `${text.slice(0, 239)}…` : text;
+}
+
+// ---------- any seat's window: WezTerm or tmux ----------
+// A seat's surface is "wezterm:<pane>" or, for the sessions run inside tmux (gh#152),
+// "tmux:<session name>". Reading the window goes through here so the beat needs neither.
+
+const TMUX_ENV = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
+const tmux = (args: string[]) => execFileSync("tmux", args, { encoding: "utf8", timeout: 4000, env: TMUX_ENV, stdio: ["ignore", "pipe", "ignore"] });
+
+/** A window's last lines: its screen, gone when the window is closed, null when it couldn't be read. */
+export function readWindow(surface: string, lines = 40): { screen: string } | { gone: true } | null {
+  if (surface.startsWith("tmux:")) {
+    const name = surface.slice(5);
+    try { tmux(["has-session", "-t", `=${name}`]); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : { gone: true }; } // no tmux at all: can't say
+    try { return { screen: withoutSuggestion(tmux(["capture-pane", "-p", "-e", "-t", `=${name}:`, "-S", String(-lines)])) }; } catch { return null; }
+  }
+  const panes = wezPanes();
+  if (!panes) return null; // WezTerm unreachable: can't say
+  const p = panes.find((x) => x.surface === surface);
+  if (!p) return { gone: true };
+  const screen = readPane(String(p.pane), lines);
+  return screen === null ? null : { screen };
+}
+
+/** The dialog a window is stopped at: null when there's none (or the window is gone), undefined when it couldn't be read. */
+export function windowDialog(surface: string): { kind: DialogKind; text: string } | null | undefined {
+  const w = readWindow(surface);
+  if (!w) return undefined;
+  if ("gone" in w) return null;
+  const p = promptOn(w.screen);
+  return p ? { kind: p.kind, text: p.text } : null;
 }
 
 // Press Escape in a WezTerm pane: Claude Code stops what it's doing and waits, keeping the

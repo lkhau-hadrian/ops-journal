@@ -10,7 +10,7 @@ const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
-import { paneScreen, promptLine, promptOn, typeIntoWezPane, wezPanes } from "./surface.ts";
+import { promptLine, promptOn, readWindow, typeIntoWezPane, wezPanes, windowDialog } from "./surface.ts";
 import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
@@ -262,12 +262,13 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     progress: (item, since) => loopProgress(c, item, since),
     lastActive: () => builderLastActive(c),
     showing: (s) => {
-      const screen = paneScreen(s);
+      const w = readWindow(s), screen = w && "screen" in w ? w.screen : null;
       const at = promptOn(screen);
       if (at) return `the window is at a prompt: ${at.prompt.toLowerCase()}`;
       const box = promptLine(screen);
       return box ? `its input box already holds text: "${box.slice(0, 80)}"` : null;
     },
+    dialog: windowDialog,
     lead: () => managerWindow(c.key),
   });
 }

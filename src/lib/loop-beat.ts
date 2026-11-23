@@ -8,7 +8,7 @@
 import { current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, wake, type Io } from "./loop-cli.ts";
-import { nudgeText, quietStep } from "./quiet.ts";
+import { DIALOG_WORD, dialogStep, nudgeText, quietStep, type DialogKind } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
@@ -26,6 +26,8 @@ export type LoopIo = Io & {
   lastActive?: () => string | null;
   /** What a window shows that stops a message being typed (a permission dialog, text in its box), or null. */
   showing?: (surface: string) => string | null;
+  /** The dialog a window is stopped at (surface.ts windowDialog): null for none, undefined when it couldn't be read. */
+  dialog?: (surface: string) => { kind: DialogKind; text: string } | null | undefined;
   /** Review by label (review-labels.ts): the PR's facts, null when gh can't say. Without it, the beat only watches for the merge. */
   facts?: (number: number) => Facts | null;
   /** Whether Lannon turned auto-merge on for this ticket's repo. */
@@ -37,6 +39,8 @@ export type LoopIo = Io & {
   lead: () => string | null;
   at?: string;
 };
+
+const SEAT_NAME = { builder: "Builder", reviewer: "Reviewer", lead: "Task lead" } as const;
 
 export type LoopBeat = { key: string; merged: string[]; started: string[]; lines: string[]; told: boolean };
 
@@ -98,6 +102,24 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     if (line) log(c, line, null, cur.key);
   }
 
+  // 3b. At a dialog (quiet.ts dialogStep, Trailboss #390): each live seat's window is read; the
+  //     dialog it's stopped at is kept on the item, and 10 minutes at the same one is one stuck ping.
+  if (cur && io.dialog) {
+    const wins = { builder: l.seats.builder.surface, reviewer: l.seats.reviewer.surface, lead: io.lead() };
+    const kept: NonNullable<Item["dialog"]> = {};
+    for (const seat of ["builder", "reviewer", "lead"] as const) {
+      const s = wins[seat];
+      const { dialog, ping } = dialogStep(cur.dialog?.[seat], s ? io.dialog(s) : null, at);
+      if (dialog) kept[seat] = dialog;
+      if (!ping || !dialog) continue;
+      const who = SEAT_NAME[seat], min = Math.round((Date.parse(at) - Date.parse(dialog.since)) / 60_000);
+      io.ping({ kind: "stuck", subtask: cur.key, title: `${who} on ${cur.key}: ${DIALOG_WORD[dialog.kind].toLowerCase()} for ${min} min`, body: `Its window has shown the same dialog since ${new Date(dialog.since).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}: ${dialog.text}` });
+      log(c, `The ${who.toLowerCase()} on ${cur.key} has been at a dialog for ${min} minutes (${dialog.text}). Lannon has been told.`, null, cur.key);
+    }
+    for (const i of l.items) if (i !== cur) i.dialog = undefined; // only the item on the branch has seats on it
+    cur.dialog = Object.keys(kept).length ? kept : undefined;
+  }
+
   // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the
   //    item → one nudge in the Builder's window; 30 more → stuck, and Lannon hears. Anything
   //    the Builder does (a commit, a word, the item changing state) starts the clock again.
@@ -116,6 +138,8 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
       }
     } else if (step.act === "nudge") {
       q.nudged = at; // no window to nudge: the next step is the same, stuck in 30 minutes
+    } else if (step.act === "stuck" && cur.dialog?.builder?.pinged) {
+      q.stuck = at; // Lannon already heard of the dialog that kept the nudge out: one ping for it
     } else if (step.act === "stuck") {
       q.stuck = at;
       const last = cur.summary ?? l.seats.builder.history.at(-1)?.what ?? "nothing on record";

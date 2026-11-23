@@ -58,6 +58,7 @@ export type Item = {
   tests?: string; // what the builder says it ran, and the result
   question?: string; // what the builder is asking Lannon
   quiet?: { lastMove: string; nudged?: string; stuck?: string; untyped?: { since: string; why: string } }; // stuck detection (quiet.ts): when it last moved, and what was done about the quiet
+  dialog?: Partial<Record<"builder" | "reviewer" | "lead", { kind: "permission" | "trust" | "login"; text: string; since: string; pinged?: string }>>; // the dialog each seat's window is stopped at (quiet.ts dialogStep)
   verdict?: { ready: boolean; why: string; evidence: string[] }; // the task lead's, on approval
   report?: string; // the delivery report's folder, once the builder says done
   pr?: { number: number; url: string; merged?: string }; // its pull request, and when GitHub said merged
