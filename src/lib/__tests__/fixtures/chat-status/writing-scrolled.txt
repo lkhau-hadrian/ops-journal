@@ -1,0 +1,25 @@
+
+  Early European mills were post mills. The whole wooden body sat on a single
+  heavy post, and the miller turned it by hand to face the wind. Later came
+  tower mills, built of brick or stone, where only the cap at the top rotated.
+  This made it possible to build taller, stronger mills with larger sails.
+  Clever details followed, such as the fantail, a small wheel at the back that
+  turned the cap into the wind automatically.
+
+  The Netherlands became the most famous windmill country. Much of its land lies
+  below sea level, and windmills pumped water out of low fields into canals and
+  rivers, turning marsh and lake bottom into farmland. Thousands of mills also
+  sawed timber, pressed oil from seeds, and ground spices and paint pigments.
+  They helped make the Dutch one of the richest trading nations of the
+  seventeenth century.
+
+  Life as a miller was skilled and demanding. The miller had to read the
+  weather, adjust the canvas on the sails, and slow the mill before a storm
+  could tear it apart. A mill running too fast could overheat its millstones and
+                        Update available! Run: brew upgrade claude-code@latest
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents
+

@@ -1,0 +1,29 @@
+{"type":"user","timestamp":"2026-11-23T17:23:07.030Z","message":{"content":"Write a 600-word plain essay about lighthouses, then run the shell command: touch /tmp/mc149/x.txt"}}
+{"type":"assistant","timestamp":"2026-11-23T17:23:09.957Z","message":{"id":"msg_bdrk_t5d3z6iyyiz5hsinjxj5fmr3vhj3x3ewiybbziwllrw5icgiu5vq","stop_reason":"tool_use","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:23:22.957Z","message":{"id":"msg_bdrk_t5d3z6iyyiz5hsinjxj5fmr3vhj3x3ewiybbziwllrw5icgiu5vq","stop_reason":"tool_use","content":[{"type":"text","text":"**Lighthouses**\n\nFor most of history, the sea was the fastes"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:23:22.963Z","message":{"id":"msg_bdrk_t5d3z6iyyiz5hsinjxj5fmr3vhj3x3ewiybbziwllrw5icgiu5vq","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_bdrk_01WHP49dRqvn8k5PZ77WuQPm","name":"Bash","input":{"command":"touch /tmp/mc149/x.txt && ls -l /tmp/mc149/x.txt","description":"Create the empty file x.txt and confirm it exists"}}]}}
+{"type":"user","timestamp":"2026-11-23T17:23:52.495Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_bdrk_01WHP49dRqvn8k5PZ77WuQPm"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:23:53.992Z","message":{"id":"msg_bdrk_imfncsp6f6gkb3rtctnzo6to7xls6rzi4u2lpflqopc6t4f4duja","stop_reason":"end_turn","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:23:53.994Z","message":{"id":"msg_bdrk_imfncsp6f6gkb3rtctnzo6to7xls6rzi4u2lpflqopc6t4f4duja","stop_reason":"end_turn","content":[{"type":"text","text":"I wrote the essay above, about 600 words, and ran `touch /tm"}]}}
+{"type":"system","timestamp":"2026-11-23T17:23:54.031Z","subtype":"stop_hook_summary"}
+{"type":"system","timestamp":"2026-11-23T17:23:54.034Z","subtype":"turn_duration"}
+{"type":"user","timestamp":"2026-11-23T17:24:26.182Z","message":{"content":"Run the shell command `sleep 12` and then write a 500-word plain essay about rivers."}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:28.878Z","message":{"id":"msg_bdrk_7d5egzol74zalmcg6abkr4asrvwrolvaiui6hpb2m6ggqdup6d7q","stop_reason":"tool_use","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:28.906Z","message":{"id":"msg_bdrk_7d5egzol74zalmcg6abkr4asrvwrolvaiui6hpb2m6ggqdup6d7q","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_bdrk_01NwA9HSp1rUEU4N3uc7Xb9N","name":"Bash","input":{"command":"sleep 12","description":"Wait 12 seconds"}}]}}
+{"type":"user","timestamp":"2026-11-23T17:24:28.972Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_bdrk_01NwA9HSp1rUEU4N3uc7Xb9N"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:30.917Z","message":{"id":"msg_bdrk_cd6yjytsjlpb6tpb4fbyfjflcytixxjke5vw7y6vgnpbte2mvelq","stop_reason":"end_turn","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:30.919Z","message":{"id":"msg_bdrk_cd6yjytsjlpb6tpb4fbyfjflcytixxjke5vw7y6vgnpbte2mvelq","stop_reason":"end_turn","content":[{"type":"text","text":"`sleep 12` is running in the background, because this enviro"}]}}
+{"type":"system","timestamp":"2026-11-23T17:24:30.967Z","subtype":"stop_hook_summary"}
+{"type":"system","timestamp":"2026-11-23T17:24:30.968Z","subtype":"turn_duration"}
+{"type":"user","timestamp":"2026-11-23T17:24:40.979Z","message":{"content":"<task-notification>\n<task-id>b1zyfykix</task-id>\n<tool-use-id>toolu_bdrk_01NwA9HSp1rUEU4N3uc7Xb9N</tool-use-id>\n<output-file>/private/tmp/claude-502/-private-tmp-mc149/cec9971a-bdb1-483b-8e2f-1908b014"}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:42.358Z","message":{"id":"msg_bdrk_4vezhpv5i2tlqyecbmmtfwyxgfgpv4hs4c6qyx5wowsveu7hbxlq","stop_reason":"end_turn","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:24:53.447Z","message":{"id":"msg_bdrk_4vezhpv5i2tlqyecbmmtfwyxgfgpv4hs4c6qyx5wowsveu7hbxlq","stop_reason":"end_turn","content":[{"type":"text","text":"`sleep 12` finished without errors. Here is the essay.\n\n**Ri"}]}}
+{"type":"system","timestamp":"2026-11-23T17:24:53.531Z","subtype":"stop_hook_summary"}
+{"type":"system","timestamp":"2026-11-23T17:24:53.532Z","subtype":"turn_duration"}
+{"type":"user","timestamp":"2026-11-23T17:28:49.536Z","message":{"content":"Think carefully about it, then write a 400-word plain essay about bridges."}}
+{"type":"assistant","timestamp":"2026-11-23T17:28:50.890Z","message":{"id":"msg_bdrk_sdx2dftjwyc4aacqbxgzkemawbsdgcpfgjdwwjnt52f2awodqxfa","stop_reason":"end_turn","content":[{"type":"thinking"}]}}
+{"type":"assistant","timestamp":"2026-11-23T17:28:59.555Z","message":{"id":"msg_bdrk_sdx2dftjwyc4aacqbxgzkemawbsdgcpfgjdwwjnt52f2awodqxfa","stop_reason":"end_turn","content":[{"type":"text","text":"**Bridges**\n\nA bridge is a promise that the other side can b"}]}}
+{"type":"system","timestamp":"2026-11-23T17:28:59.615Z","subtype":"stop_hook_summary"}
+{"type":"system","timestamp":"2026-11-23T17:28:59.617Z","subtype":"turn_duration"}
+{"type":"user","timestamp":"2026-11-23T17:35:33.573Z","message":{"content":"Create the file /tmp/mc149/notes.md containing the single line hello."}}
+{"type":"assistant","timestamp":"2026-11-23T17:35:34.999Z","message":{"id":"msg_bdrk_67bnapy2zipborn2ftkc2pdede534gledormpstpyrrnvci3vcdq","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_bdrk_01KdstL6nz3gSXLHjnG48wEL","name":"Write","input":{"file_path":"/tmp/mc149/notes.md"}}]}}

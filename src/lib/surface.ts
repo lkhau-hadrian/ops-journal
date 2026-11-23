@@ -316,7 +316,8 @@ function permissionText(screen: string): string | null {
   const top = lines.slice(0, q).findLastIndex((l) => /^\s*[╭┌]?─{3,}/.test(l));
   // Lines of one paragraph join with a space, paragraphs with " · ": a window resized between beats
   // rewraps the dialog, and it must still read as the same one.
-  const words = lines.slice(Math.max(top + 1, q - 12), q + 1).map((l) => l.replace(/^\s*│|│\s*$/g, "").replace(/\s+/g, " ").trim());
+  // A ╌ divider (around the command or the file's new text in today's dialogs) is a paragraph break.
+  const words = lines.slice(Math.max(top + 1, q - 12), q + 1).map((l) => /^\s*╌{3,}\s*$/.test(l) ? "" : l.replace(/^\s*│|│\s*$/g, "").replace(/\s+/g, " ").trim());
   const text = words.join("\n").split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter(Boolean).join(" · ");
   return text.length > 240 ? `${text.slice(0, 239)}…` : text;
 }
