@@ -1,0 +1,25 @@
+  depend on its flow, its temperature, and the floods that refresh its banks.
+  Salmon swim hundreds of miles upstream to lay their eggs in the same gravel
+  beds where they hatched. Wetlands along rivers filter water and soak up floods
+  like sponges. When a river is dammed, straightened, or polluted, these
+  connections can break in ways that take decades to repair.
+
+  People have often treated rivers as tools, using them to power mills, cool
+  factories, carry away waste, and generate electricity. Some of those uses
+  brought great benefits, but many rivers paid a heavy price. In recent decades,
+  communities in many countries have worked to clean rivers up, remove old
+  dams, and give floodplains room to breathe again. Some rivers that were once
+  too polluted to touch now hold fish and swimmers.
+
+  Perhaps that is the lasting lesson of rivers. They are never quite the same
+  from one moment to the next, yet they endure. Treated with care, a river keeps
+  giving, carrying life and water down to the sea.
+
+✻ Cogitated for 12s · done 9:24 AM
+                        Update available! Run: brew upgrade claude-code@latest
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on · ← 2 agents
+

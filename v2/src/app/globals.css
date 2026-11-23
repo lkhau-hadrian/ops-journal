@@ -1617,3 +1617,29 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 @container (max-width: 760px) { .dx-head { flex-direction: column; align-items: stretch; gap: 8px; } .dx-acts { justify-content: flex-start; } }
 .dx-main { container-type: inline-size; }
 .dx-panel .dx-brief { padding: 14px 16px 16px; gap: 16px; }
+
+/* The chat's status line (gh#149): under the last message, what the session is doing this
+   second. A dot that breathes while it works, green once it's done, amber when it's quiet too
+   long or a message didn't go, red when it's stopped at a permission dialog. */
+.cvs-st { align-self: stretch; display: grid; gap: 6px; font-size: 12.5px; color: var(--ink-2); padding: 2px 2px 0; --st: var(--cvs-c); }
+.cvs-st.done { --st: var(--ok); }
+.cvs-st.quiet { --st: var(--plan-edge); }
+.cvs-st.stuck { --st: var(--late); }
+.cvs-st-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; line-height: 1.45; }
+.cvs-st-row > .cvs-st-dot { margin-top: 5px; }
+.cvs-st-row.main { font-weight: 600; color: var(--ink); }
+.cvs-st.quiet .cvs-st-row.main { color: color-mix(in srgb, var(--plan-edge) 70%, var(--ink)); }
+.cvs-st.stuck .cvs-st-row.main { color: var(--late); }
+.cvs-st-l { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cvs-st-sub { flex: none; font-weight: 500; color: var(--ink-3); }
+.cvs-st-sub::before { content: "· "; }
+.cvs-st-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
+.cvs-st:is(.thinking, .running, .writing, .starting) .cvs-st-row.main .cvs-st-dot { animation: sm-breathe 1.4s ease-in-out infinite; }
+.cvs-st-row.pend { color: var(--ink-3); }
+.cvs-st-row.pend .cvs-st-dot { background: var(--ink-3); animation: sm-breathe 1.4s ease-in-out infinite; }
+.cvs-st-row.warn { align-items: flex-start; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--plan-edge) 60%, var(--sheet)); background: color-mix(in srgb, var(--plan) 22%, var(--sheet)); border-radius: 8px; color: var(--ink); }
+.cvs-st-row.warn .cvs-st-dot { background: var(--plan-edge); }
+.cvs-st-row.warn > span:not(.cvs-st-dot) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cvs-st-row button { flex: none; margin-left: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); color: var(--now); font: 600 12px var(--f-body); padding: 3px 9px; cursor: pointer; }
+.cvs-st.stuck .cvs-st-row.main button { border-color: var(--late); color: var(--late); }
+.cvs-st-draft { max-width: 88%; padding: 9px 13px; border: 1px dashed var(--rule); border-radius: 14px 14px 14px 4px; background: var(--sheet-2); color: var(--ink-2); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }

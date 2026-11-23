@@ -1,0 +1,25 @@
+
+⏺ Background command "Wait 12 seconds" completed (exit code 0)
+
+⏺ sleep 12 finished without errors. Here is the essay.
+
+  Rivers
+
+  A river is water going home. It starts as rain on a hillside, snowmelt on a
+  mountain, or a spring pushing up through rock. It gathers in small streams
+  that join and grow until they become something with a name. From there it runs
+  downhill, always downhill, toward a lake or the sea. That simple pull of
+  gravity has shaped the land and the people on it more than almost any other
+  force on Earth.
+
+  Rivers are patient sculptors. Over thousands and millions of years, moving
+  water wears away stone and carries it off grain by grain. The Grand Canyon was
+  cut this way by the Colorado River, which carved down through layer after
+  layer of rock as the land slowly rose around it. Rivers also build. When they
+                        Update available! Run: brew upgrade claude-code@latest
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on · ← 2 agents
+

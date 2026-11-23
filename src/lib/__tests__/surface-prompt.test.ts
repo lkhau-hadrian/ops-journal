@@ -62,3 +62,8 @@ test("an edit's \"Do you want to make this edit?\" is a permission dialog too", 
 test("a dialog answered and left in the scrollback, with the input box below it, is not one", () => {
   assert.equal(promptOn(`${PERMISSION("git push")}\n⏺ Pushed.\n${"─".repeat(40)}\n❯ \n${"─".repeat(40)}\n  ⏵⏵ auto mode on`), null);
 });
+
+test("today's dialogs set the command off with ╌ dividers: each is a break, not words (gh#149)", () => {
+  const p = promptOn(` Create file\n ../tmp/notes.md\n${"╌".repeat(40)}\n  1 hello\n${"╌".repeat(40)}\n Do you want to create notes.md?\n ❯ 1. Yes\n   3. No`);
+  assert.equal(p?.text, "Create file ../tmp/notes.md · 1 hello · Do you want to create notes.md?");
+});

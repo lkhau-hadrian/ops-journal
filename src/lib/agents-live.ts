@@ -11,6 +11,7 @@ import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
 import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
 import { deptOf } from "./departments.ts";
+import { hint } from "./chat-status.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer";
@@ -39,18 +40,9 @@ export type LiveAgent = {
 
 const BUSY_MS = 90_000;
 const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
-const VERB: Record<string, string> = { Edit: "Editing", Write: "Writing", Read: "Reading", Bash: "Running", Grep: "Searching", Glob: "Finding files", Agent: "Delegating", WebFetch: "Fetching", WebSearch: "Searching the web", TodoWrite: "Planning", Skill: "Using a skill" };
 
 type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
 const cache = new Map<string, { size: number; mtime: number; tail: Tail }>();
-
-function hint(name: string, input: Record<string, unknown> | undefined): string {
-  const s = (k: string) => (typeof input?.[k] === "string" ? (input[k] as string) : "");
-  const file = s("file_path").split("/").pop();
-  const what = s("description") || file || s("pattern") || s("command").slice(0, 70) || s("url") || s("query");
-  const v = VERB[name] ?? (name.startsWith("mcp__") ? name.split("__").slice(1).join(" · ").replace(/-/g, " ") : name);
-  return what ? `${v} · ${what}` : v;
-}
 
 /** One pass over a transcript, from `from`: its last state and its totals. Cached by size. */
 function readTail(file: string, from: string): Tail {

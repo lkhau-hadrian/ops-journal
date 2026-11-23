@@ -11,12 +11,16 @@ import * as React from "react";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { mergeTail } from "@v2/lib/chat-slice";
+import { seenIn, type ChatStatus } from "@/lib/chat-status";
 
 type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; summary: string | null; tools: string[]; images?: string[] };
 type Session = { ticket: { id: string; title: string }; live: boolean; started: string; ended: string | null; cwd: string | null; branch: string | null; noTranscript: boolean; count: number; journal: { ts: string; headline: string; body: string }[]; window: boolean; role: string | null };
 // What the route answers: the session, plus one page of turns (see the route's comment).
 type Page = Session & { turns: Turn[]; more?: boolean; reset?: boolean; error?: string };
 const PAGE = 50; // exchanges per page (gh#89: was 20)
+// What the status route answers (gh#149): the session's step this second, plus what's typed in
+// its box and not sent, and this chat's messages that didn't go.
+type Live = ChatStatus & { window: boolean; typed: string | null; undelivered: { id: string; text: string; ts: string; why: string }[]; error?: string };
 
 const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const LONG = 420; // characters before a reply folds
@@ -104,6 +108,39 @@ const Row = memo(function Row({ t, ticketId, manager, brief, options, busy, pick
   );
 });
 
+// "40 s", "3 min 05 s", "1 h 12 min": how long it's been at this step.
+const took = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
+
+/** The one line under the last message (gh#149): what the session is doing this second, with a
+ *  timer that rises between reads, the reply so far while it streams, and what you sent until
+ *  the session's transcript shows it arrived. Its own component: the timer ticks only this. */
+const StatusLine = memo(function StatusLine({ live, pending, focus }: { live: Live | null; pending: { text: string; at: string } | null; focus: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const draftBox = useRef<HTMLDivElement>(null); // the reply so far keeps its newest lines in view
+  useLayoutEffect(() => { const el = draftBox.current; if (el) el.scrollTop = el.scrollHeight; }, [live?.draft]);
+  const ticking = (!!live && live.state !== "done") || !!pending;
+  useEffect(() => { if (!ticking) return; const i = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(i); }, [ticking]);
+  if (!live) return <div className="cvs-st" aria-live="polite"><span className="cvs-st-dot" />Checking what it&apos;s doing…</div>;
+  const seen = pending ? seenIn(live.prompts, pending.text, pending.at) : null;
+  const timer = live.since && live.state !== "done" && live.state !== "starting" ? ` · ${took(now - Date.parse(live.since))}` : "";
+  const turn = live.turnSince && live.since && live.state !== "done" && Date.parse(live.since) - Date.parse(live.turnSince) > 10_000 ? <span className="cvs-st-sub">{took(now - Date.parse(live.turnSince))} on this turn</span> : null;
+  return (
+    <div className={`cvs-st ${live.state}`} aria-live="polite">
+      {/* Sent only once the transcript has it; until then, said as it is. */}
+      {pending && !seen && <div className="cvs-st-row pend"><span className="cvs-st-dot" />Typed into its terminal · waiting for it to show in its conversation · {took(now - Date.parse(pending.at))}</div>}
+      {live.typed && <div className="cvs-st-row warn"><span className="cvs-st-dot" /><span><b>Not delivered yet</b> · &ldquo;{live.typed.length > 90 ? `${live.typed.slice(0, 90)}…` : live.typed}&rdquo; is sitting in its input box, typed but not submitted. Press Enter in its terminal, or clear it there.</span><button type="button" onClick={focus}>↗ Go to its terminal</button></div>}
+      {live.undelivered.map((u) => <div key={u.id} className="cvs-st-row warn"><span className="cvs-st-dot" /><span><b>Not delivered yet</b> · &ldquo;{u.text.length > 90 ? `${u.text.slice(0, 90)}…` : u.text}&rdquo;: {u.why}. Send it again from Needs you.</span></div>)}
+      <div className="cvs-st-row main">
+        <span className="cvs-st-dot" />
+        <span className="cvs-st-l">{live.label}{live.state === "quiet" && live.doing ? ` · ${live.doing}` : timer}</span>
+        {turn}
+        {live.state === "stuck" && <button type="button" onClick={focus}>↗ Answer in its terminal</button>}
+      </div>
+      {live.state === "writing" && live.draft && <div className="cvs-st-draft" ref={draftBox}>{live.draft}</div>}
+    </div>
+  );
+});
+
 // The text box, its screenshots and Send. Its own component, so typing redraws only this.
 // The chat hands dropped screenshots in through add(); onSend resolves true once it's sent.
 type ComposerApi = { add: (files: Iterable<File>) => number };
@@ -181,6 +218,9 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
   // Talking to it: what you type goes into its window, as if you'd typed it there. The
   // reply shows up here on the next re-read.
   const [sent, setSent] = useState<{ busy: boolean; msg: string } | null>(null);
+  const [pending, setPending] = useState<{ text: string; at: string } | null>(null); // your last message, until its transcript shows it
+  const [live, setLive] = useState<Live | null>(null);
+  const [poke, setPoke] = useState(0); // a turn just ended: re-read the chat now
   const [dropping, setDropping] = useState(false);
   const composer = useRef<ComposerApi>(null);
   const url = `/api/session/${ticketId}/${segmentId}`;
@@ -191,12 +231,12 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
     setSent({ busy: true, msg: files.length ? `Sending with ${files.length} screenshot${files.length === 1 ? "" : "s"}…` : "Sending…" });
     const up = () => { const f = new FormData(); f.set("text", text); for (const x of files) f.append("image", x, x.name || "screenshot.png"); return fetch(url, { method: "POST", body: f }).then(async (r) => ({ ok: r.ok, b: await r.json().catch(() => ({})) })); };
     const { ok, b } = await (files.length ? up() : call({ text })).catch((e) => ({ ok: false, b: { error: String(e) } }));
-    if (ok) { setSent({ busy: false, msg: "Sent · the reply appears here in a few seconds" }); stick.current = true; }
-    else setSent({ busy: false, msg: `Not sent: ${b.error}` });
+    if (ok) { setSent({ busy: false, msg: b.queued ? "Typed in · it takes it once its current turn ends" : "Typed into its terminal · Sent once its conversation shows it" }); setPending({ text: text || (files.length === 1 ? "Here's a screenshot:" : `Here are ${files.length} screenshots:`), at: new Date(Date.now() - 2000).toISOString() }); stick.current = true; }
+    else setSent({ busy: false, msg: `Not sent: ${String(b.error ?? "").replace(/^Not sent:\s*/, "")}` });
     return ok;
   }, [url, call]);
   const pickOption = useCallback((n: string) => { void send(n, []); }, [send]);
-  const focus = async () => { const { ok, b } = await call({ focus: true }); setSent({ busy: false, msg: ok ? "Its terminal is in front now" : `Couldn't bring it forward: ${b.error}` }); };
+  const focus = useCallback(async () => { const { ok, b } = await call({ focus: true }); setSent({ busy: false, msg: ok ? "Its terminal is in front now" : `Couldn't bring it forward: ${b.error}` }); }, [call]);
   // A sub-task link in a reply ([ENTAPPS-144](#sub:ENTAPPS-144)) lights up its bar instead of navigating.
   // Read through a ref, so the rows keep one handler however often the page above redraws.
   const handlers = useRef({ onKey, onReport });
@@ -236,7 +276,30 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
     };
     load();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [url, watchUntil]);
+  }, [url, watchUntil, poke]);
+  // The status line's read (gh#149): every 2 s while it's working, 5 s once it's done, so a step
+  // change shows within a few seconds and a permission dialog well inside 30.
+  const talking = !!(s?.live && s.window);
+  useEffect(() => {
+    if (!talking) { setLive(null); return; }
+    let alive = true, timer = 0;
+    const read = () => {
+      fetch(`${url}/status`).then((r) => r.json()).then((b: Live) => {
+        if (!alive) return;
+        if (!b.error) setLive((cur) => (cur && JSON.stringify(cur) === JSON.stringify(b) ? cur : b));
+        timer = window.setTimeout(read, b.state === "done" || b.error ? 5000 : 2000);
+      }).catch(() => { if (alive) timer = window.setTimeout(read, 5000); });
+    };
+    read();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [url, talking]);
+  // Once the transcript has your message, it's sent: the box says so, and the pending line goes.
+  const arrived = pending && live ? seenIn(live.prompts, pending.text, pending.at) : null;
+  useEffect(() => { if (arrived) { setPending(null); setSent({ busy: false, msg: "Sent · it has your message" }); } }, [arrived]);
+  // A turn that ends re-reads the chat at once, so its reply lands with the Done line, not 5 s later.
+  const lastState = useRef<string | null>(null);
+  useEffect(() => { const was = lastState.current; lastState.current = live?.state ?? null; if (was && was !== "done" && live?.state === "done") setPoke((n) => n + 1); }, [live?.state]);
+  useEffect(() => { if (stick.current) end.current?.scrollIntoView({ block: "end" }); }, [live?.state, live?.draft, live?.typed, live?.undelivered.length, !!pending]);
   // The page above: loaded with the scroll held, so the message you were reading stays put.
   const below = useRef<number | null>(null); // distance from the bottom before the page went in
   const loadOlder = useCallback(() => {
@@ -263,7 +326,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (el.scrollTop < 60 && more && !older) loadOlder();
   };
-  const talk = !!(s?.live && s.window);
+  const talk = talking;
   const manager = s?.role === "manager";
   // Screenshots dropped for the doc go in as data URLs: the section carries them, the chat's files stay the chat's.
   const docBox = useCallback(async (text: string, files: File[]) => {
@@ -309,6 +372,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
           const options = t.role === "assistant" && manager && talk && i === turns.length - 1;
           return <Row key={t.id} t={t} ticketId={ticketId} manager={manager} brief={i === 0 && !more} options={options} busy={options && !!sent?.busy} pick={pickOption} opened={open.has(t.id)} toggle={toggle} keys={keys} keyClick={keyClick} toDoc={toDoc ? docReply : undefined} />;
         })}
+        {talk && <StatusLine live={live} pending={pending} focus={focus} />}
         <div ref={end} />
       </div>
       <footer className="cvs-f">
