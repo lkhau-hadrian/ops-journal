@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
 import { sheetVerdict } from "@/lib/criteria";
+import { dialogLine } from "@/lib/quiet";
 import { Conversation } from "./conversation";
 import { LoopWidget } from "./loop-widget";
 import { Drawer } from "./drawer";
@@ -63,6 +64,8 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
   if (err && !w) return <div className="ws ws-empty"><p>{/no crew yet/.test(err) ? "No agent has worked on this ticket yet. Hand a sub-task out from the stage map and its loop starts here." : err}</p></div>;
   if (!w) return <div className="ws ws-empty"><p className="quiet">Reading the loop…</p></div>;
   const { loop, summary } = w;
+  // A seat at a dialog (the beat keeps it on the item on the branch): its line replaces the seat's state.
+  const dialog = loop.items.find((i) => i.dialog)?.dialog;
   return (
     <div className="ws">
       <section className="ws-grid @container" aria-label="The build loop">
@@ -70,14 +73,17 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
           <div className="ws-seats">
             {(["builder", "reviewer"] as const).map((role) => {
               const s = summary.seats[role];
+              const d = dialog?.[role];
               return (
-                <button key={role} type="button" className={`ws-seat s-${s.state}${chat === role ? " on" : ""}`} onClick={() => setChat(chat === role ? null : role)} title={s.lastSaid || `${role}: ${SEAT_WORD[s.state]}`}>
+                <button key={role} type="button" className={`ws-seat s-${s.state}${d ? " s-dialog" : ""}${chat === role ? " on" : ""}`} onClick={() => setChat(chat === role ? null : role)} title={s.lastSaid || `${role}: ${SEAT_WORD[s.state]}`}>
                   <i /><b>{role === "builder" ? "Builder" : "Reviewer"}{s.agent ? <span className="ws-seat-ag"> {s.agent}</span> : null}</b>
-                  <span>{SEAT_WORD[s.state]}{s.item ? ` on ${s.item}` : ""}{s.since ? ` · ${ago(s.since, now)}` : ""}</span>
-                  {s.lastSaid && <em>“{s.lastSaid.slice(0, 90)}”</em>}
+                  <span>{d ? dialogLine(d, now) : SEAT_WORD[s.state]}{s.item ? ` on ${s.item}` : ""}{s.since && !d ? ` · ${ago(s.since, now)}` : ""}</span>
+                  {d && <em title={d.text}>{d.text.slice(0, 90)}</em>}
+                  {s.lastSaid && !d && <em>“{s.lastSaid.slice(0, 90)}”</em>}
                 </button>
               );
             })}
+            {dialog?.lead && <div className="ws-seat s-dialog" title={dialog.lead.text}><i /><b>Task lead</b><span>{dialogLine(dialog.lead, now)}</span><em>{dialog.lead.text.slice(0, 90)}</em></div>}
           </div>
           <div className="ws-ring"><LoopWidget loop={summary} /></div>
         </header>
@@ -87,9 +93,10 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
           {loop.items.map((i) => {
             const on = seatOn(i.state);
             const seat = on ? summary.seats[on] : null;
+            const d = on ? i.dialog?.[on] : undefined;
             return (
               <Row key={i.key} i={i} title={titles.get(i.key) ?? ""} selected={item?.key === i.key} onPick={() => setSel(i.key)} now={now}
-                lit={(c) => c.of(i.state)} who={seat && seat.item === i.key ? `${on === "builder" ? "Builder" : "Reviewer"} · ${SEAT_WORD[seat.state]}` : on ? (on === "builder" ? "Builder" : "Reviewer") : null} lastSaid={seat?.item === i.key ? seat.lastSaid : ""} />
+                lit={(c) => c.of(i.state)} who={d ? `${on === "builder" ? "Builder" : "Reviewer"} · ${dialogLine(d, now)}` : seat && seat.item === i.key ? `${on === "builder" ? "Builder" : "Reviewer"} · ${SEAT_WORD[seat.state]}` : on ? (on === "builder" ? "Builder" : "Reviewer") : null} lastSaid={seat?.item === i.key ? seat.lastSaid : ""} />
             );
           })}
           {!loop.items.length && <div className="ws-none quiet" style={{ gridColumn: "1 / -1" }}>Nothing on the loop yet. Queue a sub-task below.</div>}

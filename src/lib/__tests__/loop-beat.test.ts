@@ -312,3 +312,67 @@ test("407's real loop (17 Nov): ENTAPPS-577 in review with no PR settles as merg
   assert.deepEqual([l.items[2].state, b.started], ["merged", []], "nothing queued behind it");
   assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset ENTAPPS-577 merged=true held=null"]);
 });
+
+test("each live seat's window is read every beat: 10 minutes at the same dialog is one stuck ping naming it; unread keeps it, gone clears it (gh#111)", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T13:55:00.000Z";
+  w.io.lastActive = () => "2026-10-27T13:55:00.000Z";
+  const builder = c.loop.seats.builder.surface!;
+  const push = { kind: "permission" as const, text: "Bash command · git push origin agent/entapps-221 · Do you want to proceed?" };
+  const screens = new Map<string, ReturnType<NonNullable<LoopIo["dialog"]>>>([[builder, push], ["wezterm:lead", null]]);
+  const read: string[] = [];
+  w.io.dialog = (s) => { read.push(s); return screens.has(s) ? screens.get(s) : null; };
+  const at = (t: string) => { w.io.at = `2026-10-27T${t}:00.000Z`; read.length = 0; return beatLoop(c, w.io); };
+  const stuck = () => w.pings.filter((p) => p.kind === "stuck");
+
+  at("14:00");
+  assert.deepEqual(read.sort(), [builder, "wezterm:lead"].sort(), "the Builder's and the task lead's windows read; the Reviewer has none");
+  assert.equal(item.dialog!.builder!.since, "2026-10-27T14:00:00.000Z");
+  assert.equal(item.dialog!.lead, undefined, "the task lead's window is at no dialog");
+  at("14:05");
+  assert.equal(item.dialog!.builder!.since, "2026-10-27T14:00:00.000Z", "same dialog over two beats: since kept");
+  screens.set(builder, undefined); // WezTerm unreachable this beat
+  at("14:07");
+  assert.equal(item.dialog!.builder!.since, "2026-10-27T14:00:00.000Z", "a window that can't be read keeps the last known dialog");
+  assert.equal(stuck().length, 0, "under 10 minutes: nothing yet");
+  screens.set(builder, push);
+  at("14:10");
+  assert.equal(stuck().length, 1, "10 minutes: stuck");
+  assert.match(stuck()[0].title, /^Builder on A-1: at a permission prompt for 10 min$/);
+  assert.match(stuck()[0].body ?? "", /git push origin agent\/entapps-221/, "the ping names the dialog");
+  assert.ok(c.log.some((e) => e.text.includes("at a dialog for 10 minutes")), "the task lead hears it in its loop update");
+  for (const t of ["14:20", "14:30", "15:00"]) at(t);
+  assert.equal(stuck().length, 1, "exactly one ping per dialog");
+
+  // The task lead's window stops at a dialog of its own: its own clock and its own ping.
+  screens.set("wezterm:lead", { kind: "permission", text: "Bash command · ops tell · Do you want to proceed?" });
+  at("15:05"); at("15:15");
+  assert.equal(stuck().length, 2);
+  assert.match(stuck()[1].title, /^Task lead on A-1/);
+
+  // A different dialog in the Builder's window restarts its clock; none clears it.
+  screens.set(builder, { ...push, text: "Bash command · rm -rf dist · Do you want to proceed?" });
+  at("15:20");
+  assert.equal(item.dialog!.builder!.since, "2026-10-27T15:20:00.000Z", "a different dialog restarts since");
+  screens.set(builder, null);
+  at("15:25");
+  assert.equal(item.dialog!.builder, undefined, "dialog gone: cleared");
+  assert.equal(stuck().length, 2, "the second dialog went before 10 minutes: no ping");
+});
+
+test("a Builder held at a dialog past 90 quiet minutes: Lannon already heard of the dialog, so the quiet rule adds no second ping", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
+  const builder = c.loop.seats.builder.surface!;
+  const tell = w.io.tell;
+  w.io.tell = (s, text, m) => (s === builder ? false : tell(s, text, m));
+  w.io.dialog = (s) => (s === builder ? { kind: "permission", text: "git push" } : null);
+  for (let m = 0; m <= 180; m += 10) { w.io.at = new Date(Date.parse("2026-10-27T12:00:00.000Z") + m * 60_000).toISOString(); beatLoop(c, w.io); }
+  assert.equal(w.pings.filter((p) => p.kind === "stuck").length, 1, "one ping, the dialog's, ten minutes in");
+  assert.equal(item.quiet!.stuck !== undefined, true, "the quiet rule marks its stretch told");
+});

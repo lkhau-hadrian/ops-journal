@@ -30,3 +30,35 @@ test("a login screen is a prompt the app can only point at", () => {
   assert.equal(p?.prompt, "Needs a login");
   assert.equal(p?.answer, "");
 });
+
+const PERMISSION = (cmd: string) => `⏺ Pushing the branch.
+╭──────────────────────────────────────────────────────────────╮
+│ Bash command                                                 │
+│                                                              │
+│   ${cmd}
+│   Push the branch to origin                                  │
+│                                                              │
+│ Do you want to proceed?                                      │
+│ ❯ 1. Yes                                                     │
+│   2. Yes, and don't ask again for git push commands          │
+│   3. No, and tell Claude what to do differently (esc)        │
+╰──────────────────────────────────────────────────────────────╯`;
+
+test("a permission dialog is read with its words, so the same one reads the same and another doesn't", () => {
+  const p = promptOn(PERMISSION("git push origin agent/entapps-221"));
+  assert.equal(p?.kind, "permission");
+  assert.equal(p?.prompt, "Waiting for a permission answer");
+  assert.equal(p?.text, "Bash command · git push origin agent/entapps-221 Push the branch to origin · Do you want to proceed?");
+  assert.equal(promptOn(PERMISSION("git push origin agent/entapps-221"))?.text, p?.text);
+  assert.notEqual(promptOn(PERMISSION("rm -rf node_modules"))?.text, p?.text);
+});
+
+test("an edit's \"Do you want to make this edit?\" is a permission dialog too", () => {
+  const p = promptOn("╭───────╮\n│ Edit file src/lib/quiet.ts │\n│ │\n│ Do you want to make this edit to quiet.ts? │\n│ ❯ 1. Yes │\n│   2. No │\n╰───────╯");
+  assert.equal(p?.kind, "permission");
+  assert.match(p!.text, /^Edit file src\/lib\/quiet\.ts · Do you want to make this edit to quiet\.ts\?$/);
+});
+
+test("a dialog answered and left in the scrollback, with the input box below it, is not one", () => {
+  assert.equal(promptOn(`${PERMISSION("git push")}\n⏺ Pushed.\n${"─".repeat(40)}\n❯ \n${"─".repeat(40)}\n  ⏵⏵ auto mode on`), null);
+});

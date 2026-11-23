@@ -33,6 +33,31 @@ export function quietStep(q: Quiet, state: string, waitingOnLannon: boolean, at:
   return { act: "nudge" };
 }
 
+// At a dialog (Trailboss cowboy-scripts #390): a seat stopped at a permission prompt waits on
+// Lannon, and before this he only heard when a nudge failed to type into it, two hours in. Every
+// beat reads each live seat's window (surface.ts windowDialog); 10 minutes at the same dialog is
+// one stuck ping that names it.
+export const DIALOG_MIN = 10;
+
+export type DialogKind = "permission" | "trust" | "login";
+/** The dialog a seat's window is stopped at, since when, and whether Lannon was told. */
+export type Dialog = { kind: DialogKind; text: string; since: string; pinged?: string };
+
+/** The dialog to keep after a read: the same one keeps its `since`, a different one starts its own,
+ *  none clears it, and an unread window (undefined) keeps what was last known. */
+export function dialogStep(prev: Dialog | undefined, seen: { kind: DialogKind; text: string } | null | undefined, at: string): { dialog: Dialog | undefined; ping: boolean } {
+  if (seen === undefined) return { dialog: prev, ping: false };
+  if (seen === null) return { dialog: undefined, ping: false };
+  const d = prev && prev.kind === seen.kind && prev.text === seen.text ? prev : { ...seen, since: at };
+  const ping = !d.pinged && (Date.parse(at) - Date.parse(d.since)) / 60_000 >= DIALOG_MIN;
+  return { dialog: ping ? { ...d, pinged: at } : d, ping };
+}
+
+/** How the workspace names a dialog's kind. */
+export const DIALOG_WORD: Record<DialogKind, string> = { permission: "At a permission prompt", trust: "At the trust-this-folder question", login: "Waiting for a login" };
+/** The workspace's line for a seat at a dialog: "At a permission prompt for 12 min". */
+export const dialogLine = (d: Pick<Dialog, "kind" | "since">, now: number) => `${DIALOG_WORD[d.kind]} for ${Math.max(0, Math.round((now - Date.parse(d.since)) / 60_000))} min`;
+
 /** The nudge typed into a quiet seat: what Mission Control saw, and what to do. */
 export const nudgeText = (key: string, item: string, minutes: number) =>
   `[From Mission Control's heartbeat · not Lannon] Nothing new on ${item} for ${minutes} minutes: no commit, no message. If you're stuck, say what on, in one line: the task lead and Lannon will see it. If you're working, carry on and commit what you have. (${key} build loop)`;
