@@ -9,11 +9,12 @@
 // The chat and the side panel are one drawer (drawer.tsx) you size by its left edge, whose
 // side panel folds to a strip of icons, by itself on a laptop while a chat is open.
 // Draw turns the map into a workshop (sketch-layer.tsx): stickies, shapes, text, a pen and
-// arrows on the same grid, pinned to cards when an arrow is dropped on one.
+// arrows on the same grid, pinned to cards when an arrow is dropped on one. A sticky connected
+// to a card is tied to it, and sends to that card's running doc (#128).
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
-import { deptColor } from "@v2/lib/depts";
+import { deptColor, deptName } from "@v2/lib/depts";
 import { colorsFor, initials, peopleOf, personColor } from "@v2/lib/people";
 
 /** Everyone's colour on this map (colorsFor), so no two owners share one. */
@@ -24,7 +25,8 @@ import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
 import { BranchFilter, useHiddenBranches } from "./branch-filter";
-import { SketchLayer, useSketch, type Tool } from "./sketch-layer";
+import { SketchLayer, useSketch, type Ties, type Tool } from "./sketch-layer";
+import type { Tag, TieCard } from "@v2/lib/sketch";
 import { GanttTab, timing } from "./gantt-tab";
 import { Drawer } from "./drawer";
 import { DocPanel, type DocDraft } from "./doc-panel";
@@ -160,6 +162,31 @@ export function FlowMap() {
   const messages = useMemo(() => (flow?.messages ?? []).filter((m) => byId.has(m.from) && byId.has(m.to)), [flow, byId]);
   // A card's box, for the workshop's arrows pinned to it; and the card under a map point.
   const seatBox = useCallback((id: string) => { const s = byId.get(id); if (!s) return null; const p = pos(id), c = sizeOf(id, s.kind); return { x: p.x - c.w / 2, y: p.y - c.h / 2, w: c.w, h: c.h }; }, [byId, pos, sizeOf]);
+  // What a sticky connected to a card is tied to (#128), for every card, hidden ones too, so a
+  // sticky keeps its tie and its label while its branch is off the map: a director → its
+  // department's doc; a project manager (or No project) → its project's doc; a task lead, builder,
+  // reviewer, session or issue leaf → its ticket's project doc, else its department's.
+  const ties = useMemo((): Ties => {
+    const all = flow?.seats ?? [], seatOf = new Map(all.map((s) => [s.id, s]));
+    const epicUp = (s: Seat) => { for (let x: Seat | undefined = s, i = 0; x && i < 8; x = x.parent ? seatOf.get(x.parent) : undefined, i++) if (x.kind === "project") return x.project?.epic ?? null; return null; };
+    const tagOf = (id: string): Tag | null => { const s = seatOf.get(id); if (!s?.dept || s.kind === "you" || s.kind === "vp") return null; return { dept: s.dept, project: s.kind === "director" ? null : epicUp(s), seat: id }; };
+    const projName = new Map(all.flatMap((s) => (s.kind === "project" && s.project?.epic ? [[s.project.epic, s.title.split(":")[0].trim()] as const] : [])));
+    const nameOf = (t: Tag) => [deptName(t.dept) || t.dept, t.project ? projName.get(t.project) ?? t.project : ""].filter(Boolean).join(" · ");
+    const sendName = (t: Tag) => {
+      const s = t.seat ? seatOf.get(t.seat) : undefined;
+      if (!s) return t.project ? projName.get(t.project) ?? t.project : `the ${deptName(t.dept) || t.dept} director`;
+      if (s.kind === "director") return s.dept === "mc" ? "Mission Control" : `the ${s.title}`;
+      if (s.kind === "project") return s.project?.epic ? s.title.split(":")[0].trim() : `${deptName(s.dept) || s.dept} (no project)`;
+      if (s.kind === "manager") return `${s.title} task lead`;
+      if (s.kind === "issue") return `issue ${s.title}`;
+      const lead = s.parent ? seatOf.get(s.parent) : undefined;
+      return lead?.kind === "manager" ? `${lead.title} ${s.title.toLowerCase()}` : s.title;
+    };
+    // "Add note" is offered on a selected director or project manager card.
+    const picked = sel ? seatOf.get(sel) : undefined, box = picked ? seatBox(picked.id) : null, tag = picked && (picked.kind === "director" || picked.kind === "project") ? tagOf(picked.id) : null;
+    return { tagOf, nameOf, sendName, selCard: box && tag ? { id: picked!.id, box, tag } : null };
+  }, [flow, sel, seatBox]);
+  const addNote = useCallback((card: TieCard) => { setDrawOn(true); setTool("select"); sketch.addBeside(card); }, [sketch]);
   const seatAt = useCallback((q: { x: number; y: number }) => {
     for (const s of seats) { const p = pos(s.id), c = sizeOf(s.id, s.kind); if (Math.abs(q.x - p.x) <= c.w / 2 && Math.abs(q.y - p.y) <= c.h / 2) return s.id; }
     return null;
@@ -364,7 +391,7 @@ export function FlowMap() {
           </g>
         </svg>
 
-        <SketchLayer part="under" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} />
+        <SketchLayer part="under" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} ties={ties} controls={!drawOn} />
         <div className="fm-cards" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
           {seats.map((s) => {
             const p = pos(s.id), c = sizeOf(s.id, s.kind);
@@ -385,7 +412,7 @@ export function FlowMap() {
           })}
         </div>
 
-        {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} />}
+        {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} ties={ties} />}
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
             <b>{counts.live} running</b>
@@ -462,10 +489,10 @@ export function FlowMap() {
           ) : picked?.kind === "issue" ? (
             <IssuePanel key={picked.id} s={picked} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked?.kind === "project" ? (
-            <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+            <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked ? (
-            <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+            <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
           ) : side === "inbox" ? (
             <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId, dept) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId }, dept })} onToast={setToast} />
           ) : (
@@ -670,7 +697,7 @@ const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("e
 // The side panel for a project: what it is, its task leads (worst first), and the way to its group on the Gantt.
 // A project with a live project manager is that agent too: the panel shows its state and
 // report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
-function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast }: { s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast, onNote }: { onNote?: () => void; s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
   const p = s.project!;
   const r = s.report;
   const [busy, setBusy] = useState("");
@@ -700,6 +727,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
         {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
         <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
+        {onNote && <button type="button" onClick={onNote} title="A sticky beside this card, connected to it: its send icon files it in this project's running doc">Add note</button>}
         <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>
         {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
       </div>
@@ -801,7 +829,7 @@ function IssuePanel({ s, onClose, talking, onTalk, toast }: { s: Seat; onClose: 
 
 // Everything about one seat, and every control for it, in one place. Each button runs the
 // same `ops` command a terminal would, so the crew log reads the same whoever pressed it.
-function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts }: { s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
+function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts, onNote }: { onNote?: () => void; s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
   const r = s.report;
   const parent = s.parent ? byId.get(s.parent) : null;
   const [busy, setBusy] = useState("");
@@ -850,6 +878,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
         {workerId && key && s.workerState === "needs-you" && <button type="button" className="fm-pri" onClick={() => setAnswer(answer === null ? "" : null)}>Answer</button>}
         {workerId && key && s.workerState === "approved" && s.kind === "worker" && <><button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Pull request opened", () => post(`/api/crew/${key}`, { action: "merge", agent: workerId }))}>Open a pull request</button><button type="button" disabled={!!busy} onClick={() => void act("Merged locally", () => post(`/api/crew/${key}`, { action: "merge-local", agent: workerId }))}>Merge locally</button></>}
         {workerId && key && s.live && s.workerState && ["working", "needs-you", "review", "changes", "approved"].includes(s.workerState) && <button type="button" disabled={!!busy} onClick={() => void act(`Stopped ${s.title}`, () => post(`/api/crew/${key}`, { action: "stop", agent: workerId }))} title="Closes its window; its branch keeps whatever it committed">Stop</button>}
+        {onNote && <button type="button" onClick={onNote} title="A sticky beside this card, connected to it: its send icon files it in this department's running doc">Add note</button>}
         {s.ticket && <a href={s.ticket.url} target="_blank" rel="noreferrer">Jira ↗</a>}
         {s.kind === "manager" && s.dept && <a href={`/t/${s.dept}/${s.title}${s.loop ? "?tab=loop" : ""}`}>{s.loop ? "Its workspace →" : "Its map →"}</a>}
         {(s.kind === "builder" || s.kind === "reviewer") && parent?.dept && <a href={`/t/${parent.dept}/${parent.title}?tab=loop`}>The ticket’s workspace →</a>}

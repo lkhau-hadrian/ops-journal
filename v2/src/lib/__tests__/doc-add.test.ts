@@ -47,3 +47,16 @@ test("Add to doc pre-picks the chapter from what's being added; he can change it
   assert.equal(pickChapter("PR #154 merged: the people boxes are on staging.", "ENTAPPS-292's reply"), "changes");
   assert.equal(pickChapter("I've read the thread and here is what Christen said.", "ENTAPPS-292's reply"), "notes");
 });
+
+// Stickies into a doc as he wrote them (#128).
+import { notesSection } from "../doc-add.ts";
+test("stickies become one Meetings-and-notes page: titled from the first line, a plain-words card each", () => {
+  const p = notesSection(["Ask Christen about the undated NDAs\n- Maybourne\n- Viper", "Box events need Infra"], "Sticky notes on the flow map", new Date(2026, 10, 19, 15, 5));
+  assert.equal(p.title, "Ask Christen about the undated NDAs");
+  assert.equal((p.html.match(/class="panel plain"/g) ?? []).length, 2);
+  assert.match(p.html, /Meetings and notes · Thu 19 Nov/);
+  assert.match(p.html, /<li>Maybourne<\/li>/);
+  assert.match(p.line, /^2 notes:/);
+  assert.throws(() => notesSection(["  "], "x"));
+  assert.doesNotMatch(notesSection(["<script>x</script>"], "x").html, /<script>x/);
+});
