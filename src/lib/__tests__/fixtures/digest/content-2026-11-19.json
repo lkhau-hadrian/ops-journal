@@ -1,0 +1,271 @@
+{
+ "week": {
+  "fri": "2026-11-13",
+  "thu": "2026-11-19",
+  "key": "2026-11-19",
+  "label": "Fri 13 – Thu 19 Nov 2026"
+ },
+ "rows": [
+  {
+   "name": "Legal",
+   "status": "Demo Mon 23 Nov",
+   "tone": "Warning",
+   "owners": "Lannon Khau",
+   "done": [
+    "Most Legal requests are over the finish line and on staging: one front door for all 12 request types",
+    "Each request now routes to the right Legal reviewer (ENTAPPS-528)",
+    "NDA Portal updated from Legal's review and opened to Sales and Supply Chain"
+   ],
+   "flight": [
+    {
+     "when": "Mon 23 Nov",
+     "text": "demo to Ashley Boizelle, General Counsel, for sign-off"
+    },
+    {
+     "when": "Tue 1 Dec",
+     "text": "production rollout once Ashley signs off (ENTAPPS-320)"
+    }
+   ],
+   "decided": [
+    "The NDA Portal folds into the Legal platform as one of its 12 request types",
+    "RFPO moves out of Legal into its own project"
+   ]
+  },
+  {
+   "name": "Procurement & Supply Chain (RFPO)",
+   "status": "New project",
+   "tone": "Accent",
+   "owners": "Christoph Bathon",
+   "done": [
+    "Split out of Legal into its own project: it's a Finance process first, with Legal joining later",
+    "FSpec in a good spot, covering everything changed since the original analysis"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Folding Finance's latest V1 changes into the FSpec, and agreeing timing with Finance"
+    },
+    {
+     "when": "Wed 25 Nov",
+     "text": "FSpec reviewed and bought in (ENTAPPS-508)"
+    },
+    {
+     "when": "Fri 18 Dec",
+     "text": "RFPO V2 fully implemented and live"
+    }
+   ],
+   "decided": [
+    "V2 starts on V1's Snowflake reads for speed, then moves to the data service once it ships"
+   ],
+   "decidedLabel": "DECIDED (TENTATIVELY)"
+  },
+  {
+   "name": "People Ops",
+   "status": "Rolling out",
+   "tone": "Accent",
+   "owners": "Lannon Khau",
+   "done": [
+    "Training dashboard live with factory leads: each technician's compliance, plus reminder emails at 7 days left",
+    "Factory leads have been announced to and are using it"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Next week: Kylie Javier Ashton announces the dashboard to all managers"
+    },
+    {
+     "when": "Now",
+     "text": "Fixing the report discrepancies Sonya Pfitzenmaier raised"
+    }
+   ],
+   "decided": [
+    "Manager PTO visibility (managers ask who on their team is off) waits until the Legal work is through"
+   ]
+  },
+  {
+   "name": "Finance: AP Gatekeeper",
+   "status": "Building",
+   "tone": "Accent",
+   "owners": "Lannon Khau",
+   "done": [
+    "Repo created, and first passes on test emails check whether it flags phishing"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Connecting it to the AP inbox in Outlook, so nobody downloads and re-uploads emails"
+    },
+    {
+     "when": "Mon 30 Nov",
+     "text": "first demo on the real AP mailbox (ENTAPPS-366)"
+    }
+   ],
+   "decided": [
+    "The whole pass runs on its own: the service reads the AP inbox directly"
+   ]
+  },
+  {
+   "name": "Nexus",
+   "status": "On track",
+   "tone": "Good",
+   "owners": "Greg Harezlak · Joseph Baier",
+   "done": [
+    "About 25 issues closed this week",
+    "Background jobs pulled off the web servers: bursts from a job were crashing them, most recently this morning",
+    "Jira backfill into Nexus completed"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Linking the records the backfill left unbound, so Nexus edits reach Jira"
+    },
+    {
+     "when": "Fri 11 Dec",
+     "text": "FIPS base image in Nexus, ahead of InfoSec's 15 Dec cutover"
+    },
+    {
+     "when": "Now",
+     "text": "Templating waits on Matthew's product direction"
+    }
+   ],
+   "decided": [
+    "The FIPS base image is the top priority until the cutover"
+   ]
+  },
+  {
+   "name": "Recruiting",
+   "status": "Shipped",
+   "tone": "Good",
+   "owners": "Evan Wall",
+   "done": [
+    "Every feature planned is in, and Jira is up to date",
+    "Jobs onboard through an agent, and outreach templates shipped (ENTAPPS-573, ENTAPPS-657)"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Demo video"
+    },
+    {
+     "when": "Now",
+     "text": "Next: adoption, getting recruiters onto it"
+    }
+   ],
+   "decided": []
+  },
+  {
+   "name": "Data Service",
+   "status": "Live",
+   "tone": "Good",
+   "owners": "Greg Harezlak",
+   "done": [
+    "Live, and being checked against the directory before the hard cutover",
+    "Met Sean Duggan: more data sets, including sensitive ones, are coming"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Directory cutover to the data service"
+    },
+    {
+     "when": "Now",
+     "text": "Next: Nexus cutover, then the new headcount planning tool"
+    },
+    {
+     "when": "Now",
+     "text": "Later: NetSuite integration, so Finance gets Rippling data in NetSuite"
+    }
+   ],
+   "decided": [
+    "Apps get people data from the data service, never straight from Snowflake: one endpoint, each app its own curated set",
+    "Anyone building on Rippling, Okta or Ashby data starts with Greg"
+   ]
+  },
+  {
+   "name": "Employee Directory",
+   "status": "Live",
+   "tone": "Good",
+   "owners": "Greg Harezlak",
+   "done": [
+    "Thanks is live: thank a colleague, and they and their manager get an email",
+    "Work location and remote status now come from Rippling"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Moving onto the data service"
+    },
+    {
+     "when": "Now",
+     "text": "Badge photos for GovSlack and others: still open, no way yet to write back to Rippling"
+    }
+   ],
+   "decided": [
+    "The directory is its own product, and reads from the data service rather than feeding it"
+   ]
+  },
+  {
+   "name": "GovSlack",
+   "status": "Paced by adoption",
+   "tone": "Warning",
+   "owners": "Joseph Baier · Lannon Khau",
+   "done": [
+    "The MCP reads public and private channels; DM access was backed out",
+    "Punch list of what commercial Slack has and GovSlack doesn't (ENTAPPS-667)"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Desktop install how-to on Confluence (ENTAPPS-654)"
+    },
+    {
+     "when": "Now",
+     "text": "MCP rollout follows GovSlack adoption, as it gains seats and funding"
+    }
+   ],
+   "decided": [
+    "DMs wait: public and private channels only for now",
+    "The team stays on Slack until GovSlack has wider adoption",
+    "GovSlack MCP work now tracks under GovSlack"
+   ]
+  },
+  {
+   "name": "Hex",
+   "status": "Ready to release",
+   "tone": "Warning",
+   "owners": "Greg Harezlak",
+   "done": [
+    "Through security review, with a release pipeline that matches Alec's app packaging"
+   ],
+   "flight": [
+    {
+     "when": "Now",
+     "text": "Release through Self Service on Alec's go, keeping everyone on the latest version (ENTAPPS-597)"
+    }
+   ],
+   "decided": [
+    "Hex is the supported app; Murmur comes off the board"
+   ]
+  }
+ ],
+ "incidents": [
+  {
+   "day": "Thu 19 Nov",
+   "what": "Nexus web servers crashed when background jobs ran in bursts",
+   "how": "Fixed: jobs moved off the web servers",
+   "closed": true
+  },
+  {
+   "day": "Wed 18 Nov",
+   "what": "Production sites hung for about 8 minutes from FX (ENTAPPS-659)",
+   "how": "Investigated and closed",
+   "closed": true
+  },
+  {
+   "day": "Fri 13 Nov",
+   "what": "Higher Nexus query error rate after recent deploys (ENTAPPS-575)",
+   "how": "Investigated and closed",
+   "closed": true
+  }
+ ]
+}

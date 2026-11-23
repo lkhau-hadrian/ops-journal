@@ -1,0 +1,1746 @@
+{
+ "type": "AdaptiveCard",
+ "version": "1.4",
+ "msteams": {
+  "width": "Full"
+ },
+ "body": [
+  {
+   "type": "TextBlock",
+   "text": "ENTAPPS Weekly Cadence Update",
+   "size": "Large",
+   "weight": "Bolder",
+   "wrap": true
+  },
+  {
+   "type": "TextBlock",
+   "text": "Fri 13 \u2013 Thu 19 Nov 2026",
+   "isSubtle": true,
+   "wrap": true,
+   "spacing": "None"
+  },
+  {
+   "type": "TextBlock",
+   "text": "Open a project for what's done, what's in flight and what was decided.",
+   "isSubtle": true,
+   "size": "Small",
+   "wrap": true,
+   "spacing": "Small"
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r0",
+       "d0",
+       "x0"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r0",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d0",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Legal",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Demo Mon 23 Nov",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Warning"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x0",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Lannon Khau",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Most Legal requests are over the finish line and on staging: one front door for all 12 request types\n- Each request now routes to the right Legal reviewer ([ENTAPPS-528](https://jira.atlassian.hadrian.co/browse/ENTAPPS-528))\n- NDA Portal updated from Legal's review and opened to Sales and Supply Chain",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- **Mon 23 Nov:** demo to Ashley Boizelle, General Counsel, for sign-off\n- **Tue 1 Dec:** production rollout once Ashley signs off ([ENTAPPS-320](https://jira.atlassian.hadrian.co/browse/ENTAPPS-320))",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- The NDA Portal folds into the Legal platform as one of its 12 request types\n- RFPO moves out of Legal into its own project",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r1",
+       "d1",
+       "x1"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r1",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d1",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Procurement & Supply Chain (RFPO)",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "New project",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Accent"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x1",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Christoph Bathon",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Split out of Legal into its own project: it's a Finance process first, with Legal joining later\n- FSpec in a good spot, covering everything changed since the original analysis",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Folding Finance's latest V1 changes into the FSpec, and agreeing timing with Finance\n- **Wed 25 Nov:** FSpec reviewed and bought in ([ENTAPPS-508](https://jira.atlassian.hadrian.co/browse/ENTAPPS-508))\n- **Fri 18 Dec:** RFPO V2 fully implemented and live",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED (TENTATIVELY)",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- V2 starts on V1's Snowflake reads for speed, then moves to the data service once it ships",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r2",
+       "d2",
+       "x2"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r2",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d2",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "People Ops",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Rolling out",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Accent"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x2",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Lannon Khau",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Training dashboard live with factory leads: each technician's compliance, plus reminder emails at 7 days left\n- Factory leads have been announced to and are using it",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Next week: Kylie Javier Ashton announces the dashboard to all managers\n- Fixing the report discrepancies Sonya Pfitzenmaier raised",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Manager PTO visibility (managers ask who on their team is off) waits until the Legal work is through",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r3",
+       "d3",
+       "x3"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r3",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d3",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Finance: AP Gatekeeper",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Building",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Accent"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x3",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Lannon Khau",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Repo created, and first passes on test emails check whether it flags phishing",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Connecting it to the AP inbox in Outlook, so nobody downloads and re-uploads emails\n- **Mon 30 Nov:** first demo on the real AP mailbox ([ENTAPPS-366](https://jira.atlassian.hadrian.co/browse/ENTAPPS-366))",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- The whole pass runs on its own: the service reads the AP inbox directly",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r4",
+       "d4",
+       "x4"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r4",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d4",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Nexus",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "On track",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Good"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x4",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Greg Harezlak \u00b7 Joseph Baier",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- About 25 issues closed this week\n- Background jobs pulled off the web servers: bursts from a job were crashing them, most recently this morning\n- Jira backfill into Nexus completed",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Linking the records the backfill left unbound, so Nexus edits reach Jira\n- **Fri 11 Dec:** FIPS base image in Nexus, ahead of InfoSec's 15 Dec cutover\n- Templating waits on Matthew's product direction",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- The FIPS base image is the top priority until the cutover",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r5",
+       "d5",
+       "x5"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r5",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d5",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Recruiting",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Shipped",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Good"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x5",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Evan Wall",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Every feature planned is in, and Jira is up to date\n- Jobs onboard through an agent, and outreach templates shipped ([ENTAPPS-573](https://jira.atlassian.hadrian.co/browse/ENTAPPS-573), [ENTAPPS-657](https://jira.atlassian.hadrian.co/browse/ENTAPPS-657))",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Demo video\n- Next: adoption, getting recruiters onto it",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r6",
+       "d6",
+       "x6"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r6",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d6",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Data Service",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Live",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Good"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x6",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Greg Harezlak",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Live, and being checked against the directory before the hard cutover\n- Met Sean Duggan: more data sets, including sensitive ones, are coming",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Directory cutover to the data service\n- Next: Nexus cutover, then the new headcount planning tool\n- Later: NetSuite integration, so Finance gets Rippling data in NetSuite",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Apps get people data from the data service, never straight from Snowflake: one endpoint, each app its own curated set\n- Anyone building on Rippling, Okta or Ashby data starts with Greg",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r7",
+       "d7",
+       "x7"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r7",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d7",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Employee Directory",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Live",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Good"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x7",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Greg Harezlak",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Thanks is live: thank a colleague, and they and their manager get an email\n- Work location and remote status now come from Rippling",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Moving onto the data service\n- Badge photos for GovSlack and others: still open, no way yet to write back to Rippling",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- The directory is its own product, and reads from the data service rather than feeding it",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r8",
+       "d8",
+       "x8"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r8",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d8",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "GovSlack",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Paced by adoption",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Warning"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x8",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Joseph Baier \u00b7 Lannon Khau",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- The MCP reads public and private channels; DM access was backed out\n- Punch list of what commercial Slack has and GovSlack doesn't ([ENTAPPS-667](https://jira.atlassian.hadrian.co/browse/ENTAPPS-667))",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Desktop install how-to on Confluence ([ENTAPPS-654](https://jira.atlassian.hadrian.co/browse/ENTAPPS-654))\n- MCP rollout follows GovSlack adoption, as it gains seats and funding",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- DMs wait: public and private channels only for now\n- The team stays on Slack until GovSlack has wider adoption\n- GovSlack MCP work now tracks under GovSlack",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r9",
+       "d9",
+       "x9"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r9",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d9",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Hex",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Ready to release",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Warning"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x9",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "TextBlock",
+       "text": "Greg Harezlak",
+       "size": "Small",
+       "isSubtle": true,
+       "wrap": true
+      },
+      {
+       "type": "TextBlock",
+       "text": "DONE",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Through security review, with a release pipeline that matches Alec's app packaging",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "IN FLIGHT",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Release through Self Service on Alec's go, keeping everyone on the latest version ([ENTAPPS-597](https://jira.atlassian.hadrian.co/browse/ENTAPPS-597))",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "TextBlock",
+       "text": "DECIDED",
+       "size": "Small",
+       "weight": "Bolder",
+       "isSubtle": true,
+       "spacing": "Medium"
+      },
+      {
+       "type": "TextBlock",
+       "text": "- Hex is the supported app; Murmur comes off the board",
+       "wrap": true,
+       "spacing": "Small"
+      },
+      {
+       "type": "ActionSet",
+       "spacing": "Medium",
+       "actions": [
+        {
+         "type": "Action.ShowCard",
+         "title": "Full report",
+         "card": {
+          "type": "AdaptiveCard",
+          "body": [
+           {
+            "type": "Container",
+            "style": "accent",
+            "items": [
+             {
+              "type": "TextBlock",
+              "text": "Coming soon to a GovSlack near you!",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true,
+              "horizontalAlignment": "Center"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Container",
+   "style": "emphasis",
+   "spacing": "Small",
+   "items": [
+    {
+     "type": "ColumnSet",
+     "selectAction": {
+      "type": "Action.ToggleVisibility",
+      "targetElements": [
+       "r10",
+       "d10",
+       "x10"
+      ]
+     },
+     "columns": [
+      {
+       "type": "Column",
+       "width": "20px",
+       "items": [
+        {
+         "type": "TextBlock",
+         "id": "r10",
+         "text": "\u25b8",
+         "size": "Medium",
+         "isSubtle": true
+        },
+        {
+         "type": "TextBlock",
+         "id": "d10",
+         "text": "\u25be",
+         "size": "Medium",
+         "isSubtle": true,
+         "isVisible": false,
+         "spacing": "None"
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "stretch",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "Incidents this week",
+         "weight": "Bolder",
+         "wrap": true
+        }
+       ]
+      },
+      {
+       "type": "Column",
+       "width": "auto",
+       "verticalContentAlignment": "Center",
+       "items": [
+        {
+         "type": "TextBlock",
+         "text": "3 \u00b7 all closed",
+         "size": "Small",
+         "weight": "Bolder",
+         "color": "Good"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "Container",
+     "id": "x10",
+     "isVisible": false,
+     "spacing": "Small",
+     "items": [
+      {
+       "type": "ColumnSet",
+       "spacing": "Small",
+       "columns": [
+        {
+         "type": "Column",
+         "width": "104px",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Thu 19 Nov",
+           "weight": "Bolder"
+          }
+         ]
+        },
+        {
+         "type": "Column",
+         "width": "stretch",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Nexus web servers crashed when background jobs ran in bursts",
+           "wrap": true
+          },
+          {
+           "type": "TextBlock",
+           "text": "Fixed: jobs moved off the web servers",
+           "isSubtle": true,
+           "spacing": "None",
+           "wrap": true
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "ColumnSet",
+       "spacing": "Small",
+       "columns": [
+        {
+         "type": "Column",
+         "width": "104px",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Wed 18 Nov",
+           "weight": "Bolder"
+          }
+         ]
+        },
+        {
+         "type": "Column",
+         "width": "stretch",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Production sites hung for about 8 minutes from FX ([ENTAPPS-659](https://jira.atlassian.hadrian.co/browse/ENTAPPS-659))",
+           "wrap": true
+          },
+          {
+           "type": "TextBlock",
+           "text": "Investigated and closed",
+           "isSubtle": true,
+           "spacing": "None",
+           "wrap": true
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "ColumnSet",
+       "spacing": "Small",
+       "columns": [
+        {
+         "type": "Column",
+         "width": "104px",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Fri 13 Nov",
+           "weight": "Bolder"
+          }
+         ]
+        },
+        {
+         "type": "Column",
+         "width": "stretch",
+         "items": [
+          {
+           "type": "TextBlock",
+           "text": "Higher Nexus query error rate after recent deploys ([ENTAPPS-575](https://jira.atlassian.hadrian.co/browse/ENTAPPS-575))",
+           "wrap": true
+          },
+          {
+           "type": "TextBlock",
+           "text": "Investigated and closed",
+           "isSubtle": true,
+           "spacing": "None",
+           "wrap": true
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "TextBlock",
+   "text": "Gathered at the weekly EntApps intake triage. Owners: reply here if anything in your section is off.",
+   "isSubtle": true,
+   "size": "Small",
+   "wrap": true,
+   "spacing": "Large"
+  }
+ ]
+}
