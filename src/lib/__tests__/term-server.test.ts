@@ -105,8 +105,14 @@ test("an ended session says when; an older WezTerm seat says so; a resumed conve
 test("listens on 127.0.0.1 only", { skip: !have }, async () => {
   const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
   if (!lan) return;
-  const r = await new Promise<string>((ok) => { const w = new WebSocket(`ws://${lan}:${server.port}/`); w.once("error", (e) => ok((e as NodeJS.ErrnoException).code ?? "error")); w.once("open", () => ok("open")); });
-  assert.equal(r, "ECONNREFUSED", "nothing answers on the LAN address");
+  // Refused, or silently dropped by a firewall or VPN (no answer in 3 s): either way nothing answers.
+  const r = await new Promise<string>((ok) => {
+    const w = new WebSocket(`ws://${lan}:${server.port}/`);
+    const t = setTimeout(() => { w.terminate(); ok("no answer"); }, 3000);
+    w.once("error", (e) => { clearTimeout(t); ok((e as NodeJS.ErrnoException).code ?? "error"); });
+    w.once("open", () => { clearTimeout(t); w.close(); ok("open"); });
+  });
+  assert.ok(r === "ECONNREFUSED" || r === "no answer" || r === "ETIMEDOUT", `nothing answers on the LAN address (got ${r})`);
 });
 
 test("without the token, with another's, or from another site: refused, and nothing attaches", { skip: !have }, async () => {
