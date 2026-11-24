@@ -2,7 +2,7 @@
 // decisions around it: same seat, parsing Ghostty's listing, and spotting closed windows.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSurfaces, sameSurface, vanishedSegments } from "../surface.ts";
+import { parseSurfaces, sameSurface, supersededSegments, vanishedSegments } from "../surface.ts";
 
 test("same surface is the same seat, whatever the session ids say", () => {
   // The ticket 060 mistake in reverse: two windows with the same inherited session id
@@ -35,4 +35,19 @@ test("vanishedSegments names the segments whose window is gone, and leaves unkno
   ];
   const gone = vanishedSegments(segs, new Set(["S-1", "S-3"]));
   assert.deepEqual(gone.map((s) => s.id), ["b"]);
+});
+
+test("supersededSegments: a resumed conversation retires its old segment in a window that's gone", () => {
+  // Ticket 211, 2026-11-23: WezTerm crashed and took wezterm:6, but its segment was still open
+  // when Resume opened mc-211-s_pnqehhbz. Bind saw the conversation "already running" and
+  // recorded nothing, so the app had no terminal to show for the new session.
+  const old = { id: "s_old", surface_id: "wezterm:6", session_id: "e890" };
+  const open = new Set(["tmux:mc-211-s_new"]);
+  assert.deepEqual(supersededSegments([old], "e890", "tmux:mc-211-s_new", open), [old]);
+  // a window that's still open, this window, another conversation, or a surface we can't check: kept
+  assert.deepEqual(supersededSegments([{ ...old, surface_id: "wezterm:7" }], "e890", "tmux:mc-211-s_new", new Set(["wezterm:7"])), []);
+  assert.deepEqual(supersededSegments([{ ...old, surface_id: "tmux:mc-211-s_new" }], "e890", "tmux:mc-211-s_new", new Set()), []);
+  assert.deepEqual(supersededSegments([{ ...old, session_id: "other" }], "e890", "tmux:mc-211-s_new", open), []);
+  assert.deepEqual(supersededSegments([{ ...old, surface_id: "GHOSTTY-UUID" }], "e890", "tmux:mc-211-s_new", open), []);
+  assert.deepEqual(supersededSegments([{ ...old, surface_id: null }], "e890", "tmux:mc-211-s_new", open), []);
 });

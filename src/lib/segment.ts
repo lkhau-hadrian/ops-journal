@@ -14,7 +14,9 @@ import type { Segment, Ticket } from "./types.ts";
 
 // `at` lets a caller close a segment in the past — idle expiry ends it at the last
 // real activity, so a forgotten stop does not bill a weekend to the ticket.
-export function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_reason"], at?: string) {
+// `previews: false` skips the bubble previews (a `claude -p` call per batch), for callers that
+// can't wait on them, like the SessionStart hook.
+export function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_reason"], at?: string, opts: { previews?: boolean } = {}) {
   seg.ended_at = at ?? now();
   seg.stop_reason = reason;
   if (seg.cwd) {
@@ -25,7 +27,7 @@ export function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_r
   if (seg.session_ref && fs.existsSync(seg.session_ref)) seg.usage = usageBetween(seg.session_ref, seg.started_at, seg.ended_at);
   harvestRepo(t, seg);
   try { savePastedImages(t, seg); } catch { /* best-effort */ }
-  try { summarizeSegment(seg, { max: 48 }); } catch { /* previews are best-effort */ }
+  if (opts.previews !== false) try { summarizeSegment(seg, { max: 48 }); } catch { /* previews are best-effort */ }
   const label = reason === "close" ? "closed" : reason === "idle" ? "went quiet" : "stopped";
   addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${label} · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
 }

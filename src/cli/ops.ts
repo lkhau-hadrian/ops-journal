@@ -9,7 +9,7 @@ import {
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor, transcriptTurns } from "../lib/harvest.ts";
-import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, sameSurface, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
+import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, sameSurface, supersededSegments, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
 import { hasSession, labelSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
@@ -40,7 +40,7 @@ import * as loop from "../lib/loop-cli.ts";
 import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } from "../lib/criteria.ts";
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
-import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../lib/bind.ts";
+import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
 import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
@@ -1990,6 +1990,17 @@ const cmds: Record<string, (a: Args) => void> = {
         const seat = c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId);
         if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
       }
+      // Reopened after its window died (a WezTerm crash): the old segment still says this
+      // conversation runs there, which would read as "already bound" and leave this window
+      // with no segment, so the app finds no terminal for it. Close those first.
+      const here = currentSurface();
+      const gone = supersededSegments(runningSegments(launched), sid, here, openSurfaces());
+      for (const g of gone) {
+        const at = lastActivityAt(g);
+        finalizeSegment(launched, g, "idle", at, { previews: false });
+        logEvent({ ts: at, type: "ticket.stop", ticket_id: launched.id, data: { segment_id: g.id, reason: "window-closed", surface_id: g.surface_id, superseded_by: here } });
+      }
+      if (gone.length) saveTicket(launched);
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
         // In a tmux seat the segment takes the id its session was named for, unless that id is
         // already a segment (a second claude started in the same shell): then a new one.
