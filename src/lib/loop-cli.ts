@@ -228,7 +228,7 @@ export function close(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
 export function ask(c: Crew & { loop: Loop }, subtask: string, question: string, io: Io): Item {
   const i = find(c.loop, subtask) ?? refuse(`${subtask} isn't in the loop`);
   if (i.state !== "building" && i.state !== "changes") refuse(`${subtask} is ${i.state}; only the item being built asks`);
-  i.question = question.slice(0, 400);
+  i.question = question.slice(0, 400); i.asked = io.now?.() ?? new Date().toISOString();
   log(c, `The builder needs Lannon on ${subtask}: "${question.slice(0, 200)}"`, null, subtask);
   io.ping({ kind: "question", subtask, title: `The builder needs you on ${subtask}`, body: question.slice(0, 600) });
   return i;

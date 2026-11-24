@@ -57,6 +57,8 @@ export type Item = {
   summary?: string; // what the builder says it did
   tests?: string; // what the builder says it ran, and the result
   question?: string; // what the builder is asking Lannon
+  asked?: string; // when it asked
+  waiting?: { on: "question" | "approval"; since: string; day?: number; asked?: string }; // what waits on Lannon and the last day it was raised again (quiet.ts waitStep)
   quiet?: { lastMove: string; nudged?: string; stuck?: string; untyped?: { since: string; why: string } }; // stuck detection (quiet.ts): when it last moved, and what was done about the quiet
   dialog?: Partial<Record<"builder" | "reviewer" | "lead", { kind: "permission" | "trust" | "login"; text: string; since: string; pinged?: string }>>; // the dialog each seat's window is stopped at (quiet.ts dialogStep)
   verdict?: { ready: boolean; why: string; evidence: string[] }; // the task lead's, on approval

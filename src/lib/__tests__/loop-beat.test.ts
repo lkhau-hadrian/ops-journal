@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { beatLoop, branchFree, type LoopIo } from "../loop-beat.ts";
-import { done, hand, merge, review } from "../loop-cli.ts";
+import { ask, done, hand, merge, review, tell } from "../loop-cli.ts";
 import { newLoop, type Loop } from "../build-loop.ts";
 import type { Crew } from "../crew.ts";
 import { parsePrs } from "../prs.ts";
@@ -375,4 +375,140 @@ test("a Builder held at a dialog past 90 quiet minutes: Lannon already heard of 
   for (let m = 0; m <= 180; m += 10) { w.io.at = new Date(Date.parse("2026-10-27T12:00:00.000Z") + m * 60_000).toISOString(); beatLoop(c, w.io); }
   assert.equal(w.pings.filter((p) => p.kind === "stuck").length, 1, "one ping, the dialog's, ten minutes in");
   assert.equal(item.quiet!.stuck !== undefined, true, "the quiet rule marks its stretch told");
+});
+
+// ── Trailboss #374 and TP-3 (gh#115): in review, closed seats, and what waits on Lannon ──────
+
+test("a Reviewer quiet in review for 90 minutes is nudged in its own window; 30 more and Lannon hears it's stuck in review", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  done(c, "A-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, w.io);
+  const item = c.loop.items[0], reviewer = c.loop.seats.reviewer.surface!;
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  const asked: string[] = [];
+  w.io.lastActive = (seat) => { asked.push(seat); return "2026-10-27T12:00:00.000Z"; };
+  const inReviewer: string[] = [], tell = w.io.tell;
+  w.io.tell = (s, text, m) => { const ok = tell(s, text, m); if (ok && s === reviewer) inReviewer.push(text); return ok; };
+  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  at("2026-10-27T13:29:00.000Z");
+  assert.equal(inReviewer.filter((t) => t.includes("your review of A-1")).length, 0, "89 minutes: nothing yet");
+  assert.deepEqual([...new Set(asked)], ["reviewer"], "the Reviewer's activity is what counts in review");
+  at("2026-10-27T13:31:00.000Z");
+  assert.equal(inReviewer.filter((t) => t.includes("Nothing new on your review of A-1 for 91 minutes")).length, 1);
+  assert.ok(c.log.some((e) => e.text === "Nothing new on A-1 for 90 minutes: Mission Control nudged the Reviewer."));
+  at("2026-10-27T14:01:00.000Z");
+  const stuck = w.pings.filter((p) => p.kind === "stuck" && p.subtask === "A-1");
+  assert.equal(stuck.length, 1);
+  assert.match(stuck[0].title, /A-1 has been quiet in review for 2 hours/);
+  assert.match(stuck[0].body ?? "", /No verdict or message from the Reviewer/);
+  at("2026-10-27T15:00:00.000Z");
+  assert.equal(w.pings.filter((p) => p.kind === "stuck").length, 1, "told once");
+});
+
+test("a Reviewer whose window closed mid-review: one ping now, and stuck at 2 hours with no window to nudge", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  done(c, "A-1", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, w.io);
+  const item = c.loop.items[0];
+  item.started = item.updated = "2026-10-27T12:00:00.000Z";
+  w.io.lastActive = () => null;
+  w.open.delete(c.loop.seats.reviewer.surface!);
+  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  const b = at("2026-10-27T12:10:00.000Z");
+  assert.match(b.lines.join("\n"), /The reviewer's window closed while A-1 was in review\. Its work is on the branch/);
+  assert.deepEqual(w.pings.map((p) => [p.kind, p.title]), [["stuck", "The Reviewer's window closed on A-1 (in review)"]], "a ping, not just a log line");
+  at("2026-10-27T12:20:00.000Z");
+  assert.equal(w.pings.length, 1, "once: the seat is marked closed");
+  at("2026-10-27T13:30:00.000Z");
+  assert.equal(item.quiet!.nudged, "2026-10-27T13:30:00.000Z", "no window to nudge: the clock runs on");
+  at("2026-10-27T14:00:00.000Z");
+  assert.match(w.pings.at(-1)!.body ?? "", /from the Reviewer since [^]*and its window is closed/);
+  assert.equal(w.pings.filter((p) => p.kind === "stuck").length, 2);
+});
+
+test("a Builder's window closing mid-build pings too; building's quiet rule is unchanged (the Builder's activity, the Builder's window)", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const asked: string[] = [];
+  w.io.lastActive = (seat) => { asked.push(seat); return null; };
+  w.open.delete(c.loop.seats.builder.surface!);
+  beatLoop(c, w.io);
+  assert.deepEqual(w.pings.map((p) => p.title), ["The Builder's window closed on A-1 (building)"]);
+  assert.deepEqual([...new Set(asked)], ["builder"]);
+});
+
+test("approved and waiting on Lannon to open the PR: never quiet or stuck; at 24 hours one reminder to the task lead, a ping and the director's chat; at 48 one more; opened, it clears", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-27T12:00:00.000Z") }); // log lines are stamped by now(): the beat's clock
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  done(c, "A-1", { summary: "Tiles even per row", tests: "t", report: "/r", outcome: "shipped" }, w.io);
+  review(c, "A-1", "approve", "ok", w.io);
+  const item = c.loop.items[0];
+  item.rounds.at(-1)!.at = item.updated = "2026-10-27T12:00:00.000Z";
+  w.open.delete(c.loop.seats.reviewer.surface!); // the Reviewer is done: its window closing is no news
+  const dir: { text: string; key: string }[] = [];
+  w.io.director = (text, key) => (dir.push({ text, key }), true);
+  w.io.link = (sub) => `http://localhost:3010/t/legal/ENTAPPS-221?sub=${sub}`;
+  const at = (iso: string) => { t.mock.timers.setTime(Date.parse(iso)); w.io.at = iso; return beatLoop(c, w.io); };
+  const before = w.pings.length;
+  for (const h of ["2026-10-27T14:00", "2026-10-27T18:00", "2026-10-28T11:59"]) at(`${h}:00.000Z`);
+  assert.deepEqual([w.pings.length - before, dir.length], [0, 0], "under a day: his turn, nothing raised, nothing stuck");
+  at("2026-10-28T12:00:00.000Z");
+  assert.deepEqual(w.pings.slice(before).map((p) => [p.kind, p.title]), [["question", "A-1, approved by the Reviewer, has waited on you a day"]]);
+  assert.equal(dir.length, 1);
+  assert.match(dir[0].text, /waited on Lannon a day[^]*Its PR opens on his word: Tiles even per row[^]*with its link: http:\/\/localhost:3010\/t\/legal\/ENTAPPS-221\?sub=A-1/);
+  const reminders = () => w.told.filter((x) => x.includes("A-1 was approved a day ago and its PR still waits on Lannon's word")).length;
+  assert.equal(reminders(), 1, "the task lead heard once");
+  for (const h of ["2026-10-28T12:10", "2026-10-28T20:00", "2026-10-29T11:59"]) at(`${h}:00.000Z`);
+  assert.deepEqual([w.pings.length - before, dir.length], [1, 1], "never twice a day");
+  at("2026-10-29T12:00:00.000Z");
+  assert.deepEqual([w.pings.length - before, dir.length, w.pings.at(-1)!.title], [2, 2, "A-1, approved by the Reviewer, has waited on you 2 days"]);
+  assert.equal(reminders(), 1, "the task lead's reminder is one, not one a day");
+  assert.notEqual(dir[0].key, dir[1].key, "each day's raise is its own inbox message");
+  merge(c, "A-1", { lead: false }, { title: "t", body: "b" }, w.io);
+  at("2026-10-30T12:00:00.000Z");
+  assert.deepEqual([item.waiting, dir.length], [undefined, 2], "the PR opened: cleared");
+});
+
+test("a question waiting on Lannon: raised at 24 and 48 hours, never twice a day; answered, it clears and its open pings are marked seen", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const ioAt = { ...w.io, now: () => "2026-10-27T12:00:00.000Z" };
+  ask(c, "A-1", "Clamp or equal height?", ioAt);
+  const item = c.loop.items[0];
+  assert.equal(item.asked, "2026-10-27T12:00:00.000Z");
+  const dir: string[] = [], seen: string[] = [];
+  w.io.director = (text) => (dir.push(text), true);
+  w.io.answered = (sub) => seen.push(sub);
+  w.io.lastActive = () => "2026-10-27T12:00:00.000Z";
+  const at = (t: string) => { w.io.at = t; return beatLoop(c, w.io); };
+  for (const t of ["2026-10-27T15:00", "2026-10-28T11:00", "2026-10-28T12:00", "2026-10-28T13:00", "2026-10-29T11:00", "2026-10-29T12:05", "2026-10-29T18:00"]) at(`${t}:00.000Z`);
+  assert.equal(dir.length, 2, "at 24 and 48 hours only");
+  assert.match(dir[0], /The builder's question on A-1 has waited on Lannon a day[^]*"Clamp or equal height\?"/);
+  assert.match(dir[1], /2 days/);
+  assert.equal(w.pings.filter((p) => p.kind === "stuck").length, 0, "waiting on him is never stuck");
+  c.loop.seats.builder.surface && tell(c, "builder", "Equal height", w.io);
+  at("2026-10-30T12:00:00.000Z");
+  assert.deepEqual([item.waiting, seen, dir.length], [undefined, ["A-1"], 2], "answered: cleared, pings seen, never raised again");
+});
+
+test("ENTAPPS-507's real shape (6 Nov question, pinged once, no asked stamp): it shows up today, once, in the director's chat", () => {
+  const c = fresh(); const w = world();
+  hand(c, "ENTAPPS-507", { lead: false }, w.io);
+  done(c, "ENTAPPS-507", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, w.io);
+  review(c, "ENTAPPS-507", "changes", "6) ask Lannon clamp vs equal height", w.io);
+  const item = c.loop.items[0];
+  // As it sits in ~/.ops/crew/ENTAPPS-497.json: changes, the question set before `asked` existed, both windows gone.
+  Object.assign(item, { updated: "2026-11-06T17:58:36.212Z", question: "Tiles at 1280px: (a)… (b)… (c)… Recommend (b). Which?", quiet: { lastMove: "2026-11-15T15:53:28.477Z" } });
+  c.log.push({ ts: "2026-11-06T18:04:21.856Z", text: `The builder needs Lannon on ENTAPPS-507: "Tiles at 1280px…"`, subtask: "ENTAPPS-507" } as C["log"][number]);
+  for (const s of [c.loop.seats.builder, c.loop.seats.reviewer]) { if (s.surface) w.open.delete(s.surface); s.surface = null; }
+  const dir: string[] = [];
+  w.io.director = (text) => (dir.push(text), true);
+  w.io.link = (sub) => `http://localhost:3010/t/legal/ENTAPPS-497?sub=${sub}`;
+  w.io.at = "2026-11-23T09:00:00.000Z"; beatLoop(c, w.io);
+  assert.equal(dir.length, 1);
+  assert.match(dir[0], /The builder's question on ENTAPPS-507 has waited on Lannon 16 days \(since Fri 6 Nov[^]*Which\?[^]*t\/legal\/ENTAPPS-497\?sub=ENTAPPS-507/);
+  assert.equal(w.pings.at(-1)!.title, "The builder's question on ENTAPPS-507 has waited on you 16 days");
+  w.io.at = "2026-11-23T19:00:00.000Z"; beatLoop(c, w.io);
+  assert.equal(dir.length, 1, "not twice today");
 });

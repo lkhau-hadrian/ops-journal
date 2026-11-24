@@ -1,9 +1,10 @@
 // Quiet too long: the build loop's stuck rule, from Trailboss (§5.4 "Stuck detection"). A seat
 // with an item on it that has shown nothing new (no commit, no word, no change of state) for
 // 90 minutes gets one nudge in its window; 30 minutes after that, still nothing, it's stuck:
-// Lannon hears in Needs you, with what it last did. Waiting on Lannon (a question open, a PR
-// waiting on his review) is never stuck: that's his turn, not the seat's. docs/trailboss.md
-// take 3. Pure: the beat hands in the times and keeps the result on the item.
+// Lannon hears in Needs you, with what it last did. The seat is the Builder building or fixing
+// changes, or the Reviewer in review (Trailboss #374). Waiting on Lannon (a question open, an
+// approval or a PR waiting on his word) is never stuck: that's his turn, not the seat's.
+// docs/trailboss.md take 3. Pure: the beat hands in the times and keeps the result on the item.
 
 export const NUDGE_MIN = 90, STUCK_MIN = 30;
 
@@ -20,9 +21,9 @@ export type Quiet = {
 
 export type QuietStep = { act: "none" } | { act: "nudge" } | { act: "stuck"; minutes: number };
 
-/** What to do now about an item's quiet. Its turn only: building or fixing changes, no open question. */
+/** What to do now about an item's quiet. A seat's turn only: building, fixing changes or in review, nothing waiting on Lannon. */
 export function quietStep(q: Quiet, state: string, waitingOnLannon: boolean, at: string): QuietStep {
-  if (waitingOnLannon || !["building", "changes"].includes(state)) return { act: "none" };
+  if (waitingOnLannon || !["building", "changes", "in review"].includes(state)) return { act: "none" };
   const min = (iso: string) => (Date.parse(at) - Date.parse(iso)) / 60_000;
   if (q.stuck && q.stuck >= q.lastMove) return { act: "none" }; // told already, for this stretch
   if (q.nudged && q.nudged >= q.lastMove) return min(q.nudged) >= STUCK_MIN ? { act: "stuck", minutes: Math.round(min(q.lastMove)) } : { act: "none" };
@@ -59,5 +60,23 @@ export const DIALOG_WORD: Record<DialogKind, string> = { permission: "At a permi
 export const dialogLine = (d: Pick<Dialog, "kind" | "since">, now: number) => `${DIALOG_WORD[d.kind]} for ${Math.max(0, Math.round((now - Date.parse(d.since)) / 60_000))} min`;
 
 /** The nudge typed into a quiet seat: what Mission Control saw, and what to do. */
-export const nudgeText = (key: string, item: string, minutes: number) =>
-  `[From Mission Control's heartbeat · not Lannon] Nothing new on ${item} for ${minutes} minutes: no commit, no message. If you're stuck, say what on, in one line: the task lead and Lannon will see it. If you're working, carry on and commit what you have. (${key} build loop)`;
+export const nudgeText = (key: string, item: string, minutes: number, seat: "builder" | "reviewer" = "builder") => seat === "builder"
+  ? `[From Mission Control's heartbeat · not Lannon] Nothing new on ${item} for ${minutes} minutes: no commit, no message. If you're stuck, say what on, in one line: the task lead and Lannon will see it. If you're working, carry on and commit what you have. (${key} build loop)`
+  : `[From Mission Control's heartbeat · not Lannon] Nothing new on your review of ${item} for ${minutes} minutes: no verdict, no message. If you're stuck, say what on, in one line: the task lead and Lannon will see it. If you're reviewing, carry on and give your verdict. (${key} build loop)`;
+
+// Waiting on Lannon (Trailboss TP-3): a question the Builder asked him, or an approved item
+// whose PR opens on his word. From 24 hours it's raised again once a day (at 24, 48, 72…),
+// never twice within 24 hours even when beats were missed; answered, it clears.
+export const DAY_MS = 24 * 3600_000;
+
+/** What waits on Lannon, since when, and the last day it was raised again (1 = at 24 hours). */
+export type Waiting = { on: "question" | "approval"; since: string; day?: number; asked?: string };
+
+/** The waiting to keep after a beat, and the day to raise it again now (null: not today). */
+export function waitStep(prev: Waiting | undefined, now: Pick<Waiting, "on" | "since"> | null, at: string): { waiting: Waiting | undefined; raise: number | null } {
+  if (!now) return { waiting: undefined, raise: null }; // answered
+  const w = prev && prev.on === now.on && prev.since === now.since ? prev : { ...now };
+  const day = Math.floor((Date.parse(at) - Date.parse(w.since)) / DAY_MS);
+  const due = day >= 1 && day > (w.day ?? 0) && (!w.asked || Date.parse(at) - Date.parse(w.asked) >= DAY_MS);
+  return due ? { waiting: { ...w, day, asked: at }, raise: day } : { waiting: w, raise: null };
+}

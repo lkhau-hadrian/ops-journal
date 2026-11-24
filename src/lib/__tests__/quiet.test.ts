@@ -2,7 +2,7 @@
 // each per stretch of quiet; anything new starts the clock again; waiting on Lannon never counts.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dialogLine, dialogStep, quietStep } from "../quiet.ts";
+import { dialogLine, dialogStep, quietStep, waitStep } from "../quiet.ts";
 
 const T = (min: number) => new Date(Date.parse("2026-11-08T10:00:00Z") + min * 60_000).toISOString();
 
@@ -22,11 +22,47 @@ test("anything new starts the clock again", () => {
   assert.deepEqual(quietStep(moved, "building", false, T(190)), { act: "nudge" });
 });
 
-test("its turn only: never while it waits on Lannon, in review, or with its PR open", () => {
+test("a seat's turn only: never while it waits on Lannon or with its PR open", () => {
   const q = { lastMove: T(0) };
   assert.deepEqual(quietStep(q, "building", true, T(500)), { act: "none" });
-  for (const s of ["in review", "pr-open", "queued", "merged"]) assert.deepEqual(quietStep(q, s, false, T(500)), { act: "none" }, s);
+  for (const s of ["pr-open", "queued", "merged"]) assert.deepEqual(quietStep(q, s, false, T(500)), { act: "none" }, s);
   assert.deepEqual(quietStep(q, "changes", false, T(90)), { act: "nudge" }, "fixing review notes counts");
+});
+
+test("in review counts too (Trailboss #374): 90 quiet minutes is a nudge, 30 more is stuck; approved waits on Lannon, never stuck", () => {
+  const q = { lastMove: T(0) };
+  assert.deepEqual(quietStep(q, "in review", false, T(89)), { act: "none" });
+  assert.deepEqual(quietStep(q, "in review", false, T(90)), { act: "nudge" });
+  assert.deepEqual(quietStep({ ...q, nudged: T(90) }, "in review", false, T(120)), { act: "stuck", minutes: 120 });
+  assert.deepEqual(quietStep(q, "in review", true, T(500)), { act: "none" }, "approved: its PR waits on his word");
+});
+
+test("waiting on Lannon: raised at 24 and 48 hours, never twice in a day, cleared when answered", () => {
+  const H = (h: number) => T(h * 60);
+  const q = { on: "question" as const, since: H(0) };
+  let w = waitStep(undefined, q, H(1)).waiting;
+  const raised: number[] = [];
+  for (const h of [12, 23.9, 24, 24.2, 30, 47.9, 48, 48.1, 60, 72]) { const r = waitStep(w, q, H(h)); w = r.waiting; if (r.raise) raised.push(h); }
+  assert.deepEqual(raised, [24, 48, 72], "once a day, from 24 hours");
+  assert.equal(waitStep(w, null, H(73)).waiting, undefined, "answered: cleared");
+  const again = waitStep(w, { ...q, since: H(70) }, H(73));
+  assert.deepEqual([again.raise, again.waiting!.day], [null, undefined], "a new question starts its own day count");
+});
+
+test("a beat missed: a late raise counts its day, and the next waits a full day after it", () => {
+  const H = (h: number) => T(h * 60);
+  const q = { on: "approval" as const, since: H(0) };
+  const a = waitStep({ ...q }, q, H(47));
+  assert.equal(a.raise, 1, "first raise, late");
+  assert.equal(waitStep(a.waiting, q, H(48)).raise, null, "not twice in a day, though 48 hours have passed");
+  assert.equal(waitStep(a.waiting, q, H(71)).raise, 2);
+});
+
+test("ENTAPPS-507's question (6 Nov 18:04, pinged once) shows up today", () => {
+  const q = { on: "question" as const, since: "2026-11-06T18:04:21.856Z" };
+  const r = waitStep(undefined, q, "2026-11-23T09:00:00.000Z");
+  assert.equal(r.raise, 16);
+  assert.equal(waitStep(r.waiting, q, "2026-11-23T19:00:00.000Z").raise, null, "and not again today");
 });
 
 test("a nudge that couldn't be typed for 30 minutes is stuck; one that went through starts its own 30", () => {

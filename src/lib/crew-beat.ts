@@ -20,7 +20,7 @@ import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
-import { addPing } from "./pings.ts";
+import { addPing, markSeenWhere } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
@@ -211,12 +211,12 @@ function loopProgress(c: Crew & { loop: Loop }, item: Item, since: string): stri
   return `Builder on ${item.key}: ${parts.join("; ")}`;
 }
 
-/** When the Builder last did anything: its newest commit on the ticket's branch, or its last word in its chat. */
-function builderLastActive(c: Crew & { loop: Loop }): string | null {
+/** When a seat last did anything: the Builder's newest commit on the ticket's branch, or the seat's last word in its chat. */
+function seatLastActive(c: Crew & { loop: Loop }, role: "builder" | "reviewer"): string | null {
   const l = c.loop;
   let commit: string | null = null;
-  try { commit = execFileSync("git", ["-C", l.worktree, "log", "-1", "--format=%cI", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch {}
-  const seg = listTickets().flatMap((t) => t.segments).filter((g) => g.seat_id === l.seats.builder.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  if (role === "builder") try { commit = execFileSync("git", ["-C", l.worktree, "log", "-1", "--format=%cI", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch {}
+  const seg = listTickets().flatMap((t) => t.segments).filter((g) => g.seat_id === l.seats[role].id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   const ref = seg?.session_ref ?? (seg?.session_id ? findTranscript(seg.session_id) : null);
   const said = ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
   return [commit && new Date(commit).toISOString(), said].filter((x): x is string => !!x).sort().at(-1) ?? null;
@@ -260,7 +260,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
       return r;
     },
     progress: (item, since) => loopProgress(c, item, since),
-    lastActive: () => builderLastActive(c),
+    lastActive: (role) => seatLastActive(c, role),
     showing: (s) => {
       const w = readWindow(s), screen = w && "screen" in w ? w.screen : null;
       const at = promptOn(screen);
@@ -270,6 +270,10 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     },
     dialog: windowDialog,
     lead: () => managerWindow(c.key),
+    link: (sub) => { const d = deptOfKey(c.key); return d ? `${process.env.OPS_BOARD_URL || "http://localhost:3010"}/t/${d}/${c.key}?sub=${sub}` : null; },
+    // To the director's inbox: Lannon works in the director's chat, and its doorbell rings on the beat's last step.
+    director: (text, key) => { const d = deptOfKey(c.key); return !!d && (post(`director.${d}`, { kind: "waiting-on-lannon", key, text }), true); },
+    answered: (sub) => { markSeenWhere({ key: c.key, subtask: sub, kind: "question" }); },
   });
 }
 
