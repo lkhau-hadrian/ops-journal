@@ -22,7 +22,7 @@ import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { ringAll } from "../lib/inbox.ts";
-import { typeIntoWezPane, wezPanes } from "../lib/surface.ts";
+import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { hiddenBranches } from "../lib/branches.ts";
@@ -253,7 +253,7 @@ function tick() {
   // Last: every seat with unread inbox files hears its one-line doorbell (inbox.ts), once when
   // they arrive and again while they sit unread.
   try {
-    for (const r of ringAll(typeIntoWezPane, new Set((wezPanes() ?? []).map((p) => p.surface)))) if (r.result !== "waiting") console.log(`[inbox] ${r.seat}: ${r.result}`);
+    for (const r of ringAll(typeIntoPane, openSurfaces())) if (r.result !== "waiting") console.log(`[inbox] ${r.seat}: ${r.result}`);
   } catch (e) { console.error("inbox doorbells failed:", e); }
   const list = runningTickets().filter((t) => !only || t.id === only);
   if (list.length === 0) console.log("heartbeat: nothing running");

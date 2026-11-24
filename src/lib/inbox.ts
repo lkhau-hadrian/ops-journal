@@ -13,14 +13,13 @@
 // one step; a key in each file's front matter (the fact it reports) makes the same fact one
 // file however often it's posted; an unread file rings the doorbell again on a later beat.
 // Post and read hold the seat's lock (lock.ts) only around the file moves. Server only.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, listTickets, now } from "./store.ts";
-import { SUBMIT, paneScreen, promptLine, wezPanes } from "./surface.ts";
+import { SUBMIT, pressKeys, promptLine, screenOf } from "./surface.ts";
 import { closeUndelivered, deliver, readUndelivered, went } from "./undelivered.ts";
 import type { Segment } from "./types.ts";
 
@@ -132,13 +131,9 @@ export function windowOf(seat: string, open: Set<string>): string | null {
 
 /** Reading a window's input box and pressing a key in it, injected so ring is testable. */
 export type Box = { screen: (surface: string) => string | null; key: (surface: string, k: string) => void; wait: (ms: number) => void };
-const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm"; // surface.ts's
 const wezBox: Box = {
-  screen: (surface) => paneScreen(surface),
-  key: (surface, k) => {
-    const p = wezPanes()?.find((x) => x.surface === surface);
-    try { if (p) execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", k], { timeout: 4000, stdio: "ignore" }); } catch { /* read back as unsent */ }
-  },
+  screen: (surface) => screenOf(surface),
+  key: (surface, k) => { pressKeys(surface, k); }, // a key that didn't go reads back as unsent
   wait: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 };
 /** Exactly a doorbell of ours, whitespace aside (the box wraps a long ops path anywhere). */

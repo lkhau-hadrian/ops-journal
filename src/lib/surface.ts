@@ -13,6 +13,7 @@
 import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import type { DialogKind } from "./quiet.ts";
+import { attachArgv, capture, clients, hasSession, insideOurServer, isMcName, killSession, listSessions, pasteText, probe, sendBytes, sessionOfPane } from "./tmux.ts";
 
 // ---------- pure helpers (unit-tested) ----------
 
@@ -324,17 +325,18 @@ function permissionText(screen: string): string | null {
 
 // ---------- any seat's window: WezTerm or tmux ----------
 // A seat's surface is "wezterm:<pane>" or, for the sessions run inside tmux (gh#152),
-// "tmux:<session name>". Reading the window goes through here so the beat needs neither.
-
-const TMUX_ENV = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
-const tmux = (args: string[]) => execFileSync("tmux", args, { encoding: "utf8", timeout: 4000, env: TMUX_ENV, stdio: ["ignore", "pipe", "ignore"] });
+// "tmux:<session name>". Reading the window goes through here so the beat needs neither. A tmux
+// session is read on Mission Control's own server (tmux.ts), never the default one.
 
 /** A window's last lines: its screen, gone when the window is closed, null when it couldn't be read. */
 export function readWindow(surface: string, lines = 40): { screen: string } | { gone: true } | null {
   if (surface.startsWith("tmux:")) {
     const name = surface.slice(5);
-    try { tmux(["has-session", "-t", `=${name}`]); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : { gone: true }; } // no tmux at all: can't say
-    try { return { screen: withoutSuggestion(tmux(["capture-pane", "-p", "-e", "-t", `=${name}:`, "-S", String(-lines)])) }; } catch { return null; }
+    const up = probe(name);
+    if (up === null) return null; // no tmux, or it wouldn't answer: can't say
+    if (!up) return { gone: true };
+    const raw = capture(name, lines);
+    return raw === null ? null : { screen: withoutSuggestion(raw) };
   }
   const panes = wezPanes();
   if (!panes) return null; // WezTerm unreachable: can't say
@@ -364,11 +366,122 @@ export function interruptWezPane(surface: string): "sent" | "closed" | "no-wezte
   return "sent";
 }
 
+// ---------- tmux (gh#152) ----------
+// A seat started in Mission Control's tmux server is "tmux:<session name>": the session is the
+// seat's terminal, and any WezTerm window or app pane showing it is only a view of it. Everything
+// below takes either kind of surface, so a caller never needs to know which a seat runs in.
+
+export const isTmuxSurface = (id: string | null | undefined): id is string => !!id && id.startsWith("tmux:") && isMcName(id.slice(5));
+export const tmuxNameOf = (id: string | null | undefined) => (isTmuxSurface(id) ? id.slice(5) : null);
+export const tmuxSurface = (name: string) => `tmux:${name}`;
+/** A surface Mission Control can type into and read: a WezTerm pane or a tmux session. */
+export const isPaneSurface = (id: string | null | undefined): id is string => isWezSurface(id ?? null) || isTmuxSurface(id);
+
+/** Every surface open now: WezTerm's panes and Mission Control's tmux sessions. */
+export function openSurfaces(): Set<string> {
+  return new Set([...(wezPanes() ?? []).map((p) => p.surface), ...(listSessions() ?? []).map((s) => tmuxSurface(s.name))]);
+}
+
+/** Type a message into a seat's terminal and submit it, with the same read-back as WezTerm's (typeAndSubmit). */
+export function typeIntoPane(surface: string, text: string): "sent" | "queued" | "undelivered" | "closed" | "no-wezterm" {
+  const name = tmuxNameOf(surface);
+  if (!name) return typeIntoWezPane(surface, text);
+  if (!hasSession(name)) return "closed";
+  return typeAndSubmit({
+    paste: (t) => { if (!pasteText(name, t)) throw new Error(`tmux wouldn't paste into ${name}`); },
+    key: (k) => { sendBytes(name, k); },
+    screen: () => screenOf(surface, 30),
+    wait: sleep,
+  }, text);
+}
+
+/** The last lines on a seat's screen (WezTerm pane or tmux session), Claude's faint suggestion dropped; null when gone or unread. */
+export function screenOf(surface: string, lines = 40): string | null {
+  const w = readWindow(surface, lines);
+  return w && "screen" in w ? w.screen : null;
+}
+
+/** Press keys in a seat's terminal, as bytes (Enter "\r", Esc "\x1b"). False when it's gone. */
+export function pressKeys(surface: string, keys: string): boolean {
+  const name = tmuxNameOf(surface);
+  if (name) return sendBytes(name, keys);
+  const p = wezPanes()?.find((x) => x.surface === surface);
+  if (!p) return false;
+  try { execFileSync(WEZ, ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", keys], { timeout: 4000, stdio: "ignore" }); return true; } catch { return false; }
+}
+
+/** Esc in a seat's terminal: Claude stops what it's doing and keeps the conversation. */
+export function interruptPane(surface: string): "sent" | "closed" | "no-wezterm" {
+  const name = tmuxNameOf(surface);
+  if (!name) return interruptWezPane(surface);
+  return sendBytes(name, "\x1b") ? "sent" : "closed";
+}
+
+/**
+ * End a seat's terminal on purpose (a finished agent, a Close button): a WezTerm pane closes, a
+ * tmux session ends (its WezTerm windows close with it). True if it was open. Never called for
+ * a view being closed: closing a window or the app's pane only detaches.
+ */
+export function closeSurface(surface: string): boolean {
+  const name = tmuxNameOf(surface);
+  if (name) return killSession(name);
+  const pane = isWezSurface(surface) ? surface.split(":")[1] : null;
+  if (!pane || !/^\d+$/.test(pane)) return false;
+  try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", pane], { stdio: "ignore", timeout: 4000 }); return true; } catch { return false; }
+}
+
+/** The WezTerm windows showing a tmux session now: their panes, matched by the tty tmux says each view is on. */
+export function viewersOf(surface: string): { surface: string; pane: number; tty: string }[] {
+  const name = tmuxNameOf(surface);
+  if (!name) return [];
+  const ttys = new Set(clients().filter((c) => c.session === name).map((c) => c.tty));
+  return (wezPanes() ?? []).filter((p) => ttys.has(p.tty));
+}
+
+/**
+ * Bring a seat's terminal forward. A tmux session's own WezTerm window when one shows it; with
+ * none (closed, so only detached), a new WezTerm window attached to the same session.
+ */
+export function focusPane(surface: string): "focused" | "closed" | "no-wezterm" {
+  const name = tmuxNameOf(surface);
+  if (!name) return focusWezPane(surface);
+  if (!hasSession(name)) return "closed";
+  const v = viewersOf(surface)[0];
+  if (v) return focusWezPane(v.surface);
+  return openViewer(name) ? "focused" : "no-wezterm";
+}
+
+/** A new WezTerm window showing a tmux session (a view: closing it detaches). The pane id, or null. */
+export function openViewer(name: string, cwd?: string): string | null {
+  // A test never opens a window on Lannon's screen: its throwaway sessions have no viewer.
+  if (process.env.NODE_TEST_CONTEXT && !process.env.OPS_TEST_WEZTERM) return null; // a test opens a window only through its own fake
+  try {
+    // `wezterm` from PATH, as ops has always spawned its windows; the app's own copy when PATH has none.
+    const bin = (process.env.PATH ?? "").split(":").map((d) => `${d}/wezterm`).find((f) => fs.existsSync(f)) ?? WEZ;
+    const pane = execFileSync(bin, ["cli", "spawn", "--new-window", ...(cwd ? ["--cwd", cwd] : []), "--", ...attachArgv(name)], { encoding: "utf8", timeout: 15_000 }).trim();
+    osa(`tell application "WezTerm" to activate`);
+    return pane || null;
+  } catch { return null; }
+}
+
+/** The tmux session this process runs in, when it's one of Mission Control's: asked of tmux, else its launch env. */
+export function currentTmuxSurface(env: Partial<Record<string, string>> = process.env): string | null {
+  if (!insideOurServer(env)) return null;
+  const asked = env.TMUX_PANE ? sessionOfPane(env.TMUX_PANE) : null;
+  if (asked) return tmuxSurface(asked);
+  // tmux unreachable from here (a sandboxed tool call): the name it was started with, set by ops.
+  const named = env.OPS_TMUX_SESSION;
+  return named && isMcName(named) ? tmuxSurface(named) : null;
+}
+
 // The surface this command was typed in, by self-marking. Claude Code repaints the title
 // every ~500ms while it works, so the marker is short-lived: read immediately, keep
 // re-marking between reads, and give up only after several tries. The title is put back
 // afterwards (Claude Code rewrites it within a second anyway; the restore avoids a flash).
 export function currentSurface(): string | null {
+  // Inside one of Mission Control's tmux sessions, the session is the seat, whichever window shows it.
+  const tmux = currentTmuxSurface();
+  if (tmux) return tmux;
   if (process.env.TERM_PROGRAM === "WezTerm") {
     // WezTerm puts the pane id in every process it starts. That needs nothing else, so
     // it works where `wezterm cli` cannot reach WezTerm (a sandboxed Claude tool call),

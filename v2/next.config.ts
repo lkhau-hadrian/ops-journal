@@ -7,6 +7,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   devIndicators: false,
   turbopack: { root: path.join(__dirname, "..") },
+  // The live terminal's server (gh#152) runs node-pty and ws in the app's own process: loaded as-is from node_modules.
+  serverExternalPackages: ["node-pty", "ws"],
 };
 
 export default nextConfig;

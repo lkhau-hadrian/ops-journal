@@ -192,7 +192,8 @@ const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; m
 // lights up its bar on the map, with its name on hover.
 // onReport: open a delivery report over the map when a reply links one.
 // toDoc: a running doc is open beside the chat (#108): "Add to doc" on the box and on each reply.
-export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void }) {
+// onTerminal: the seat's live terminal can show in this slot instead (gh#152): Chat / Terminal.
+export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc, onTerminal }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void; onTerminal?: () => void }) {
   const [s, setS] = useState<Session | null>(null);
   // One page or more of the conversation, oldest first; more = there's older still to load.
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -350,7 +351,8 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
           {info && s && <div className="cvs-m">{time(s.started)}{s.ended ? ` – ${time(s.ended)}` : ""} · {s.cwd?.split("/").pop() ?? "?"}{s.branch ? ` · ${s.branch}` : ""} · {s.count} message{s.count === 1 ? "" : "s"}</div>}
         </div>
         <div className="cvs-h-r">
-          {talk && <button type="button" className="cvs-term" onClick={focus} title="Bring its terminal window to the front">↗ Go to its terminal</button>}
+          {onTerminal && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Chat</button><button type="button" onClick={onTerminal}>Terminal</button></div>}
+          {talk && !onTerminal && <button type="button" className="cvs-term" onClick={focus} title="Bring its terminal window to the front">↗ Go to its terminal</button>}
           <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
         </div>
       </header>

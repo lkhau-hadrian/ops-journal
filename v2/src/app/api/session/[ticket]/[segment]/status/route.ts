@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { getTicket } from "@/lib/store";
-import { isWezSurface, paneScreen, promptOn } from "@/lib/surface";
+import { isPaneSurface, promptOn, screenOf } from "@/lib/surface";
 import { unsentText } from "@/lib/unsent";
 import { openUndelivered, settleUndelivered } from "@/lib/undelivered";
 import { chatStatus, readScreen, readTurn } from "@/lib/chat-status";
@@ -19,11 +19,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ ticket:
   if (!t || !s) return NextResponse.json({ error: "no such session" }, { status: 404 });
   const same = s.session_id ? t.segments.filter((x) => x.session_id === s.session_id) : [s];
   const from = same.map((x) => x.started_at).sort()[0];
-  const win = same.filter((x) => x.ended_at === null && isWezSurface(x.surface_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.surface_id ?? null;
+  const win = same.filter((x) => x.ended_at === null && isPaneSurface(x.surface_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.surface_id ?? null;
   const file = s.session_ref && fs.existsSync(s.session_ref) ? s.session_ref : null;
   const turn = readTurn(file ? tail(file).split("\n") : [], from);
   // One screen read per window every 1.5 s, however many chats and tabs ask (gh#89).
-  const screen = win ? await shared(`screen:${win}`, 1500, () => paneScreen(win, 150)) : null;
+  const screen = win ? await shared(`screen:${win}`, 1500, () => screenOf(win, 150)) : null;
   const status = chatStatus(turn, win ? readScreen(screen, promptOn(screen)) : null);
   // Receipts settle against the transcripts at most every 10 s: a queued one that arrived leaves.
   await shared("settle-undelivered", 10_000, () => settleUndelivered());

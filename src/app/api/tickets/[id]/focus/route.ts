@@ -3,7 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { getTicket, listTickets, runningSegment, runningSegments } from "@/lib/store";
-import { focusWezPane, isWezSurface } from "@/lib/surface";
+import { focusPane, isPaneSurface } from "@/lib/surface";
 
 export const dynamic = "force-dynamic";
 
@@ -38,8 +38,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   // we focus it and nothing else: a directory match is a guess, and every shell here
   // reports its directory as home, so the guess was always wrong or empty. Directory
   // matching remains only for segments recorded before surfaces existed.
-  if (isWezSurface(seg.surface_id)) {
-    const r = focusWezPane(seg.surface_id!);
+  if (isPaneSurface(seg.surface_id)) {
+    const r = focusPane(seg.surface_id!);
     if (r !== "focused") return NextResponse.json({ ok: false, reason: r === "closed" ? "the window this ticket was started in is closed" : "WezTerm is not running", surface_id: seg.surface_id });
     return NextResponse.json({ ok: true, window: seg.surface_id, cwd: seg.cwd, running: !!live, exact: true });
   }

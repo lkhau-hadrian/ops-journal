@@ -1685,3 +1685,50 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .mt-end footer .dx-primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
 .mt-end footer button:disabled { opacity: .4; cursor: default; }
 .mt-end .dx-add-err { margin: 0 14px 8px; }
+
+/* ── The live terminal (gh#152): a seat's real session in the chat's slot, same box, same size.
+   The frame and header wear the seat's colour (--trm); the screen follows light and dark. ── */
+.trm { --trm-c: var(--trm, var(--sess)); --trm-on: color-mix(in srgb, var(--trm-c) 14%, var(--sheet)); --trm-ink: color-mix(in srgb, var(--trm-c) 45%, var(--ink));
+  --term-bg: var(--sheet); --term-fg: var(--ink);
+  position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--sheet); border-left: 1px solid var(--rule); box-shadow: inset 3px 0 0 var(--trm-c); }
+.trm-h { flex: none; display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px 9px 18px; border-bottom: 1px solid var(--rule); background: var(--trm-on); border-top: 3px solid var(--trm-c); }
+.trm-h-l { flex: 1; min-width: 0; }
+.trm-h-r { display: flex; align-items: center; gap: 8px; flex: none; }
+.trm-k { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.trm-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--trm-c); flex: none; }
+.trm.off .trm-dot { background: var(--ink-3); }
+.trm-name { font: 700 14.5px/1.3 var(--f-display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.trm-st { flex: none; font: 700 10.5px var(--f-body); letter-spacing: .04em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); background: var(--sheet); white-space: nowrap; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+.trm-st.working { color: var(--trm-ink); border-color: color-mix(in srgb, var(--trm-c) 55%, var(--sheet)); }
+.trm-st.waiting { color: #fff; background: var(--now); border-color: var(--now); }
+.trm-st.stuck { color: #fff; background: var(--late); border-color: var(--late); }
+.trm-st.retry { color: var(--ink-2); animation: sm-breathe 1.8s ease-in-out infinite; }
+.trm-m { margin-top: 3px; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trm-sess { color: var(--trm-ink); }
+.trm-seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--sheet); }
+.trm-seg button { border: 0; background: none; padding: 5px 11px; font: 600 12.5px var(--f-body); color: var(--ink-2); cursor: pointer; }
+.trm-seg button + button { border-left: 1px solid var(--rule); }
+.trm-seg button.on { background: var(--trm-c); color: #fff; cursor: default; }
+.trm-seg button:not(.on):hover { color: var(--ink); background: var(--sheet-2); }
+.trm-body { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
+/* xterm sizes itself to this box (fit add-on): a little room on each side, never a scrollbar of the page's. */
+.trm-xterm { position: absolute; inset: 8px 6px 6px 14px; }
+.trm-xterm .xterm { height: 100%; }
+.trm-xterm .xterm-viewport { background: transparent !important; scrollbar-width: thin; }
+.trm.off .trm-xterm { opacity: .18; pointer-events: none; }
+.trm-say { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; padding: 24px 28px; background: color-mix(in srgb, var(--sheet) 82%, transparent); font-size: 14px; color: var(--ink-2); }
+.trm-say p { max-width: 46ch; line-height: 1.5; }
+.trm-say b { color: var(--ink); }
+.trm-b { height: 36px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 700 13.5px var(--f-body); cursor: pointer; }
+.trm-b.pri { border-color: color-mix(in srgb, var(--trm-c) 60%, var(--sheet)); background: var(--trm-on); color: var(--trm-ink); }
+.trm-b.pri:not(:disabled):hover { background: color-mix(in srgb, var(--trm-c) 24%, var(--sheet)); }
+.trm-b.ghost { border: 0; background: none; height: auto; padding: 0; color: var(--now); font-weight: 600; font-size: 12.5px; }
+.trm-b:disabled { opacity: .6; cursor: wait; }
+.trm-note { font-size: 12.5px; color: var(--ink-3); }
+.dr-chat .trm { z-index: 1; }
+/* The chat's own Terminal button: the way back to its live session. */
+.cvs-seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; flex: none; }
+.cvs-seg button { border: 0; background: none; padding: 5px 11px; font: 600 12.5px var(--f-body); color: var(--ink-2); cursor: pointer; }
+.cvs-seg button + button { border-left: 1px solid var(--rule); }
+.cvs-seg button.on { background: var(--cvs-c); color: #fff; cursor: default; }
+.cvs-seg button:not(.on):hover { color: var(--ink); background: var(--sheet-2); }

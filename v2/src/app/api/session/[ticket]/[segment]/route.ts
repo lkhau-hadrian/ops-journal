@@ -3,9 +3,8 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { artifactDir, getTicket, logEvent, newId, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
 import { expireVanished } from "@/lib/segment";
-import { SUBMIT, focusWezPane, interruptWezPane, isWezSurface, paneScreen, promptOn, typeIntoWezPane } from "@/lib/surface";
+import { SUBMIT, focusPane, interruptPane, isPaneSurface, pressKeys, promptOn, screenOf, typeIntoPane } from "@/lib/surface";
 import { deliver } from "@/lib/undelivered";
-import { execFileSync } from "node:child_process";
 import { findTranscript, tailTurns, turnCount, type Turn } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
 import { exchangesBefore, lastExchanges, turnsFrom } from "@v2/lib/chat-slice";
@@ -74,7 +73,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ ticket: 
 // The open window this conversation runs in, if any: the newest live segment on it.
 function liveWindow(segs: NonNullable<ReturnType<typeof getTicket>>["segments"], s: NonNullable<ReturnType<typeof getTicket>>["segments"][number]) {
   const same = s.session_id ? segs.filter((x) => x.session_id === s.session_id) : [s];
-  return same.filter((x) => x.ended_at === null && isWezSurface(x.surface_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.surface_id ?? null;
+  return same.filter((x) => x.ended_at === null && isPaneSurface(x.surface_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.surface_id ?? null;
 }
 
 // POST { text } → type it into the session's window and press Enter, as if you'd typed it
@@ -120,24 +119,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   // { answerPrompt: true } → the window is stopped at a startup prompt (the trust question):
   // press the keys that answer it, as you would in the terminal. Refused if no prompt is up.
   if (b?.answerPrompt) {
-    const p = promptOn(paneScreen(win));
+    const p = promptOn(screenOf(win));
     if (!p) return NextResponse.json({ error: "it isn't at a prompt right now" }, { status: 409 });
     if (!p.answer) return NextResponse.json({ error: `${p.prompt}: this one needs you in the terminal` }, { status: 409 });
     // Each key, then Enter (SUBMIT) on its own a moment later, as a person would press them.
-    const pane = win.split(":")[1];
     const keys = p.answer.endsWith(SUBMIT) ? p.answer.slice(0, -SUBMIT.length) : p.answer;
-    if (keys) execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", keys], { timeout: 4000, stdio: "ignore" });
-    if (p.answer.endsWith(SUBMIT)) { await new Promise((f) => setTimeout(f, 300)); execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", pane, "--no-paste", SUBMIT], { timeout: 4000, stdio: "ignore" }); }
+    if (keys) pressKeys(win, keys);
+    if (p.answer.endsWith(SUBMIT)) { await new Promise((f) => setTimeout(f, 300)); pressKeys(win, SUBMIT); }
     logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, prompt: p.prompt, answered: true } });
     return NextResponse.json({ ok: true, answered: p.prompt });
   }
   if (b?.interrupt) {
-    const r = interruptWezPane(win);
+    const r = interruptPane(win);
     logEvent({ ts: now(), type: "session.interrupt", ticket_id: t.id, data: { segment_id: segment, window: win } });
     return r === "sent" ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
   }
   if (b?.focus) {
-    const r = focusWezPane(win);
+    const r = focusPane(win);
     return r === "focused" ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
   }
   let text = (b?.text ?? "").trim().slice(0, 4000);
@@ -149,7 +147,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
     if (typeof saved === "string") return NextResponse.json({ error: saved }, { status: 400 });
     text = [text || (saved.length === 1 ? "Here's a screenshot:" : `Here are ${saved.length} screenshots:`), ...saved.map((x) => x.full)].join("\n");
   }
-  const r = deliver(typeIntoWezPane, win, text, { seat: t.title.slice(0, 60), via: "the app", chat: { ticketId: t.id, segmentId: segment } });
+  const r = deliver(typeIntoPane, win, text, { seat: t.title.slice(0, 60), via: "the app", chat: { ticketId: t.id, segmentId: segment } });
   if (r === "undelivered") return NextResponse.json({ error: "Not sent: its input box wasn't empty or it held the message after Enter. It's in Needs you with a Send button." }, { status: 409 });
   if (r === "queued") { logEvent({ ts: now(), type: "session.message", ticket_id: t.id, data: { segment_id: segment, window: win, chars: text.length, queued: true } }); return NextResponse.json({ ok: true, queued: true }); }
   if (r !== "sent") return NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });

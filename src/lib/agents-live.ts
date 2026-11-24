@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
-import { wezPanes, isWezSurface, paneScreen, promptOn } from "./surface.ts";
+import { isPaneSurface, openSurfaces, promptOn, screenOf } from "./surface.ts";
 import { deptOf } from "./departments.ts";
 import { hint } from "./chat-status.ts";
 import type { Segment, Ticket } from "./types.ts";
@@ -127,7 +127,7 @@ function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
 
 /** Every agent session: open ones, plus each agent's last session if it closed today. */
 export function liveAgents(at = Date.now()): LiveAgent[] {
-  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = openSurfaces();
   const workers = new Map<string, { w: Worker; key: string }>();
   const crews = new Map<string, Worker[]>();
   const out: LiveAgent[] = [];
@@ -153,7 +153,7 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
   for (const { t, g } of newest.values()) {
     const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
     const kind = kindOf(g, ag?.w)!;
-    const live = g.ended_at === null && isWezSurface(g.surface_id) && open.has(g.surface_id!);
+    const live = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id);
     if (!live && (g.ended_at ?? g.started_at) < today) continue;
     if (!g.session_ref && g.session_id) { const ref = findTranscript(g.session_id); if (ref) { g.session_ref = ref; saveTicket(t); } }
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
@@ -166,7 +166,7 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     // A live window with no transcript yet, or none for minutes, may be stopped at a prompt
     // (the trust question, a login): read its screen rather than call it "starting up".
     const quiet = live && (!tail?.lastAt || at - Date.parse(tail.lastAt) > 3 * 60_000);
-    const prompt = quiet && !tail?.waiting ? promptOn(paneScreen(g.surface_id!)) : null;
+    const prompt = quiet && !tail?.waiting ? promptOn(screenOf(g.surface_id!)) : null;
     const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
     const name = kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;

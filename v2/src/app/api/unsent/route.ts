@@ -1,6 +1,5 @@
-import { execFileSync } from "node:child_process";
 import { NextResponse } from "next/server";
-import { SUBMIT, SUBMIT_ALT, paneScreen, promptLine, wezPanes } from "@/lib/surface";
+import { SUBMIT, SUBMIT_ALT, openSurfaces, pressKeys, promptLine, screenOf } from "@/lib/surface";
 import { dismissUnsent, readUnsent } from "@/lib/unsent";
 import { logEvent, now } from "@/lib/store";
 export const dynamic = "force-dynamic";
@@ -16,14 +15,13 @@ export async function POST(req: Request) {
   if (!u) return NextResponse.json({ error: "it's no longer sitting there" }, { status: 404 });
   if (b?.action === "dismiss") { dismissUnsent(u.id); return NextResponse.json({ ok: true }); }
   if (b?.action !== "send") return NextResponse.json({ error: "send or dismiss" }, { status: 400 });
-  const p = (wezPanes() ?? []).find((x) => x.surface === u.surface);
-  if (!p) return NextResponse.json({ error: "its window is closed" }, { status: 409 });
-  if (promptLine(paneScreen(u.surface, 30)) !== u.text) return NextResponse.json({ error: "its input box holds something else now; open the window and look" }, { status: 409 });
+  if (!openSurfaces().has(u.surface)) return NextResponse.json({ error: "its window is closed" }, { status: 409 });
+  if (promptLine(screenOf(u.surface, 30)) !== u.text) return NextResponse.json({ error: "its input box holds something else now; open the window and look" }, { status: 409 });
   let left: string | null = u.text;
   for (const key of [SUBMIT, SUBMIT_ALT]) {
-    execFileSync("/Applications/WezTerm.app/Contents/MacOS/wezterm", ["cli", "--no-auto-start", "send-text", "--pane-id", String(p.pane), "--no-paste", key], { timeout: 4000, stdio: "ignore" });
+    pressKeys(u.surface, key);
     await new Promise((f) => setTimeout(f, 600));
-    left = promptLine(paneScreen(u.surface, 30));
+    left = promptLine(screenOf(u.surface, 30));
     if (left !== u.text) break;
   }
   logEvent({ ts: now(), type: "session.message", data: { unsent: u.id, surface: u.surface, sent: left !== u.text } });

@@ -9,7 +9,8 @@ import {
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor, transcriptTurns } from "../lib/harvest.ts";
-import { currentSurface, focusWezPane, isWezSurface, sameSurface, typeIntoWezPane, wezPanes } from "../lib/surface.ts";
+import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, sameSurface, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
+import { hasSession, labelSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
@@ -162,7 +163,7 @@ function sessionBrief(t: Ticket, key: string | null, sub: string | null, general
   return L.join("\n");
 }
 
-function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string; resumed_from?: string } = {}) {
+function openSegment(t: Ticket, cwd: string, opts: { id?: string; inferred?: string; jira_key?: string; jira_subtask?: string; worker_id?: string; seat_id?: string; role?: Segment["role"]; chain_scope?: string; resumed_from?: string } = {}) {
   if (t.status === "closed") die(`ticket ${t.id} is closed — use "ops reopen ${t.id}" first`);
   // Many sessions per ticket, one per window. Starting a ticket again in a window that's
   // already on it (or in the same conversation) just puts the badge back; starting it in a
@@ -186,7 +187,7 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key
   }
   const g = gitInfo(cwd);
   const seg: Segment = {
-    id: newId("s_"), started_at: now(), ended_at: null,
+    id: opts.id ?? newId("s_"), started_at: now(), ended_at: null,
     session_id: sid, term_id: term, surface_id: surface, session_ref: sid ? findTranscript(sid) ?? newestTranscriptFor(cwd) : newestTranscriptFor(cwd),
     cwd, git_branch: g.branch, git_start_sha: g.sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
     no_transcript: isChildSession() || undefined,
@@ -205,6 +206,17 @@ function openSegment(t: Ticket, cwd: string, opts: { inferred?: string; jira_key
   saveTicket(t);
   logEvent({ ts: seg.started_at, type: "ticket.start", ticket_id: t.id, data: { segment_id: seg.id, cwd, session_id: sid, inferred: opts.inferred ?? null, resumed_from: opts.resumed_from ?? null } });
   badge(t.id);
+}
+
+/**
+ * gh#152: a seat running in one of Mission Control's tmux sessions has its record and its
+ * session agree. The segment holds the session (surface_id tmux:<name>, asked of tmux itself by
+ * currentSurface), and the session holds the segment (@mc_ticket, @mc_segment), which the app
+ * checks before it attaches. Written here, the one place a segment is opened in a session.
+ */
+function labelTmux(t: Ticket, sid: string) {
+  const g = runningSegments(t).find((x) => x.session_id === sid && isTmuxSurface(x.surface_id));
+  if (g) labelSession(tmuxNameOf(g.surface_id)!, t.id, g.id);
 }
 
 // Everything a terminal needs to pick a ticket back up, in one shape, so `bind` reads the
@@ -246,7 +258,7 @@ function ticketPicture(key: string): string {
   // Every session on this ticket, in time order, with where it belongs.
   const segs = listTickets().flatMap((x) => x.segments.filter((g) => (g.jira_key ?? x.aliases.find((al) => al.toUpperCase() === key)) === key).map((g) => ({ x, g })))
     .sort((p, q) => p.g.started_at.localeCompare(q.g.started_at));
-  const live = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const live = openSurfaces();
   const where = (g: Segment) => g.role === "manager" ? "manager" : subtaskOf(g, key) ?? (m.placements.find((p) => p.segmentId === g.id)?.home === "general" ? "general" : "not placed yet");
   // Each session by the name the map shows (ENTAPPS-99-B), with its id for `ops tell`.
   const names = new Map((sessionsByJiraKey(listTickets()).get(key) ?? []).flatMap((x) => {
@@ -353,9 +365,9 @@ function managerReturn(key: string, since: string): string {
  */
 function nudgeManager(key: string, what: string, subtask?: string, from?: string) {
   const ask = `[From ${from ?? "Mission Control"}${subtask ? ` · ${subtask}` : ""} · not Lannon] ${what} Read the report, refresh with \`${opsBinPath()} brief ${key}\`, then tell Lannon what finished and what you'd do next, as a conversation with numbered options (your instructions, section 4b, step 3). Name sub-tasks by what they are, not by number. If he says to start one, hand it out yourself (section 6).${subtask ? ` Also put a one-line version on his ping, for the bell: \`${opsBinPath()} ping ${key} ${subtask} --summary "<one line>" --next <SUB-TASK or none>\`.` : ""}`;
-  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = openSurfaces();
   const mgr = listTickets().flatMap((t) => t.segments).find((s) => s.role === "manager" && s.ended_at === null && s.jira_key === key && s.surface_id && open.has(s.surface_id));
-  if (mgr?.surface_id && tellSeat(typeIntoWezPane, mgr.surface_id, ask, { kind: "ask", key: `ask:${keyOf(ask)}`, seat: seatOf({ role: "manager", key }) }, { seat: seatName(mgr.surface_id), via: "ops" }, { ring: "try" })) return;
+  if (mgr?.surface_id && tellSeat(typeIntoPane, mgr.surface_id, ask, { kind: "ask", key: `ask:${keyOf(ask)}`, seat: seatOf({ role: "manager", key }) }, { seat: seatName(mgr.surface_id), via: "ops" }, { ring: "try" })) return;
   // Couldn't reach it from here (no manager open, or this process can't see WezTerm, as
   // inside an agent's sandboxed command): leave it for the heartbeat, which delivers it.
   const c = readCrew(key);
@@ -385,9 +397,19 @@ const reportUrl = (dir: string) => `/api/report/${path.basename(path.dirname(dir
  * (lib/crew-beat.ts) closes anything this misses.
  */
 function closeAgentWindow(surface: string | null | undefined, delaySec = 6) {
+  if (surface && isTmuxSurface(surface)) {
+    // A tmux seat: its session ends (its WezTerm window closes with it). From inside it, later.
+    if (!hasSession(tmuxNameOf(surface)!)) return;
+    if (currentTmuxSurface() !== surface) { closeSurface(surface); return; }
+    try {
+      const child = spawn("/bin/sh", ["-c", `sleep ${delaySec}; exec "$0" -L "$1" -f /dev/null kill-session -t "=$2"`, tmuxBin()!, process.env.OPS_TMUX_LABEL || "mc", tmuxNameOf(surface)!], { detached: true, stdio: "ignore" });
+      child.unref();
+    } catch {}
+    return;
+  }
   if (!surface || !isWezSurface(surface)) return;
   const pane = surface.split(":")[1];
-  if (!(wezPanes() ?? []).some((p) => p.surface === surface)) return;
+  if (!openSurfaces().has(surface)) return;
   const here = process.env.WEZTERM_PANE === pane;
   if (!here) { try { execFileSync("wezterm", ["cli", "kill-pane", "--pane-id", pane], { stdio: "ignore", timeout: 4000 }); } catch {} return; }
   try {
@@ -502,18 +524,18 @@ function launchIssue(n: number, dry: boolean) {
     const has = (() => { try { execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: repo }); return true; } catch { return false; } })();
     execFileSync("git", has ? ["worktree", "add", worktree, branch] : ["worktree", "add", "-b", branch, worktree, base], { cwd: repo, stdio: "ignore" });
   }
-  const panes = wezPanes() ?? [];
-  const run = runningSegments(t!).find((x) => isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
-  if (run) { focusWezPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
+  const panes = openSurfaces();
+  const run = runningSegments(t!).find((x) => isPaneSurface(x.surface_id) && panes.has(x.surface_id));
+  if (run) { focusPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
   // The worktree exists now: a link where its node_modules should be goes (the link only, by ops,
   // so no session is ever asked), and the window installs a folder of its own.
   if (install && fs.lstatSync(path.join(worktree, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(path.join(worktree, "node_modules"));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, brief);
   const front = frontApp();
-  const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", worktree, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  const r = openTerminal(t!.id, worktree, script, title);
   if (front) refocus(front);
-  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, pane_id: r, brief_file: file, background: !!front, npm_ci: install });
+  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front, npm_ci: install });
 }
 
 /** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
@@ -575,8 +597,8 @@ function epicDept(epic: string): string { return epicRow(epic)?.dept ?? epicTick
 function knownEpic(epic: string): boolean { return !allRows().length || !!epicRow(epic) || epicTickets(epic).length > 0; }
 /** The scopes (departments, epics) whose project manager or director has a live window right now. */
 function liveChainScopes(role: "pm" | "director"): Set<string> {
-  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
-  return new Set(listTickets().flatMap((t) => t.segments.filter((g) => g.role === role && g.chain_scope && g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!)).map((g) => g.chain_scope!)));
+  const panes = openSurfaces();
+  return new Set(listTickets().flatMap((t) => t.segments.filter((g) => g.role === role && g.chain_scope && g.ended_at === null && isPaneSurface(g.surface_id) && panes.has(g.surface_id)).map((g) => g.chain_scope!)));
 }
 
 /** What a project manager, a director or the VP reads: every report below it, then its own last one. */
@@ -642,13 +664,13 @@ function mcPicture(): string[] {
   const raw = (() => { try { return execFileSync("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,assignees,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return null; } })();
   if (!raw) return ["(gh couldn't list this repo's issues: offline, or run gh auth login.)"];
   const issues = (JSON.parse(raw) as { number: number; title: string; labels: { name: string }[]; assignees: { login: string }[]; url: string }[]).sort((a, b) => a.number - b.number);
-  const panes = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const panes = openSurfaces();
   const prs = (() => { try { return JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 })) as { number: number; title: string; headRefName: string }[]; } catch { return []; } })();
   const L = [`## Mission Control: ${issues.length} open issue${issues.length === 1 ? "" : "s"} on ${repoSlug(repo)}`, ""];
   for (const i of issues) {
     const t = listTickets().find((x) => x.status === "open" && x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && (x.context.resources.includes(i.url) || x.context.resources.length === 0));
     const segs = (t?.segments ?? []).slice().sort((a, b) => b.started_at.localeCompare(a.started_at));
-    const live = segs.find((g) => g.ended_at === null && isWezSurface(g.surface_id) && panes.has(g.surface_id!));
+    const live = segs.find((g) => g.ended_at === null && isPaneSurface(g.surface_id) && panes.has(g.surface_id));
     const pr = prs.find((p) => new RegExp(`(^|[^0-9])${i.number}([^0-9]|$)`).test(p.headRefName));
     const labels = i.labels.map((l) => l.name).join(", ");
     L.push(`- #${i.number} ${i.title}${labels ? ` [${labels}]` : ""}${i.assignees[0] ? ` · ${i.assignees[0].login}` : ""}`);
@@ -690,8 +712,8 @@ function chainBrief(level: Lead, scope: string): string {
 function openLead(level: Lead, scope: string, dry: boolean) {
   if (level === "pm" && !knownEpic(scope)) die(`${scope} isn't a project any department's board knows (a project is a Jira epic the Gantt shows)`);
   const t = officeTicket(level, scope);
-  const panes = wezPanes() ?? [];
-  const run = runningSegments(t).find((x) => x.role === level && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id));
+  const panes = openSurfaces();
+  const run = runningSegments(t).find((x) => x.role === level && isPaneSurface(x.surface_id) && panes.has(x.surface_id));
   if (run) return out({ ok: true, ticket_id: t.id, segment: run.id, already_open: true });
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -702,9 +724,9 @@ function openLead(level: Lead, scope: string, dry: boolean) {
   const title = leadTitle(level, scope);
   const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
   const front = frontApp();
-  const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  const r = openTerminal(t.id, home, script, title);
   if (front) refocus(front);
-  return out({ ok: true, ticket_id: t.id, pane_id: pane, level, scope });
+  return out({ ok: true, ticket_id: t.id, surface: r.surface, pane_id: r.pane, level, scope });
 }
 
 // ── the crew: worker and reviewer agents ────────────────────────────────────
@@ -736,14 +758,32 @@ function needsInstall(dir: string): boolean {
   return !nm || !nm.isDirectory();
 }
 
-/** Open a badged window running Claude with a first message; returns the WezTerm pane. */
+/**
+ * Start a seat's terminal running `script` (gh#152). With tmux on, the seat's own tmux session,
+ * named mc-<ticket>-<segment> for the segment `ops bind` will open in it (OPS_SEGMENT_ID), and
+ * a WezTerm window attached to it unless `window` is false: closing that window only detaches.
+ * With tmux off (OPS_TMUX=0, or not installed), a WezTerm window, as before. Returns the surface
+ * Mission Control talks to and the WezTerm pane, when one opened.
+ */
+function openTerminal(ticketId: string, cwd: string, script: string, title: string, o: { window?: boolean } = {}): { surface: string; pane: string | null } {
+  if (!tmuxOn()) {
+    const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+    return { surface: `wezterm:${pane}`, pane };
+  }
+  const segment = newId("s_");
+  const name = sessionName(ticketId, segment);
+  startSession({ name, cwd, ticket: ticketId, segment, title: title.replace(/ · (starting|resuming)…$/, ""), command: ["zsh", "-lic", script], env: { OPS_SEGMENT_ID: segment, OPS_TMUX_SESSION: name } });
+  return { surface: tmuxSurface(name), pane: o.window === false ? null : openViewer(name, cwd) };
+}
+
+/** Open a badged window running Claude with a first message; returns its surface. */
 function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string, env: Record<string, string>): string {
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, firstMessage);
   const vars = envVars(launchEnv(t.id, env));
   const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude "$(cat ${sh(file)})"; exec $SHELL -l`;
-  return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  return openTerminal(t.id, cwd, script, title).surface;
 }
 
 /**
@@ -755,7 +795,7 @@ function resumeClaude(t: Ticket, cwd: string, session: string, title: string, en
   if (!findTranscript(session)) return null;
   const vars = envVars(launchEnv(t.id, env));
   const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
-  return execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+  return openTerminal(t.id, cwd, script, title).surface;
 }
 
 /** The window a surface is, in words, for a receipt: its seat's name, else its pane. */
@@ -772,7 +812,7 @@ function seatName(surface: string): string {
   return surface;
 }
 /** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
-const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoWezPane, surface, text, { seat: seatName(surface), via }));
+const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoPane, surface, text, { seat: seatName(surface), via }));
 /** What a failed typeInto means, for the one who ran the command. */
 /** One line every seat's brief carries: what the doorbell means and how to read the inbox. */
 const INBOX_LINE = () => `Mission Control's heartbeat writes what it has for you (updates, review notes, nudges, report asks) to your inbox, and rings with one line in this window: "[Mission Control · not Lannon] N new in your inbox". When it rings, run ${opsBinPath()} inbox and act on what the files say, never on the doorbell's line alone. Reading marks them read; an unread inbox rings again.`;
@@ -995,19 +1035,19 @@ function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): str
   ].join("\n");
 }
 
-/** The real world for loop-cli on one ticket: WezTerm windows, GitHub, the inbox, the task lead. */
+/** The real world for loop-cli on one ticket: the seats' terminals, GitHub, the inbox, the task lead. */
 function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
   const cwd = (() => { const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null; const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : ""; return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree; })();
   return {
-    spawn: (role, brief, title) => `wezterm:${spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id })}`,
+    spawn: (role, brief, title) => spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }),
     // The Builder comes back to its own conversation (it knows the branch and the earlier items);
     // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
-    resume: (role, session, title) => { const p = resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }); return p ? `wezterm:${p}` : null; },
+    resume: (role, session, title) => resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }),
     // Review notes and resubmits go to the seat's inbox and ring at once (inbox.ts); the file is
     // there even if the doorbell couldn't be typed, and the heartbeat rings again. Lannon's own
     // words (ops agent tell, no Msg) are typed.
-    tell: (surface, text, msg) => (msg ? tellSeat(typeIntoWezPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
-    alive: (surface) => !!surface && (wezPanes() ?? []).some((p) => p.surface === surface),
+    tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
+    alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
     brief: (role, item, note) => (role === "builder" ? builderBrief(t, key, l, item, note) : reviewerBriefLoop(key, l, item, note)),
     openPr: (title, body) => {
@@ -1156,20 +1196,20 @@ const cmds: Record<string, (a: Args) => void> = {
     const title = `${t.id} · ${asManager ? `${key} task lead` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
     const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} task lead` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, jira: key, subtask: sub, cwd: home, brief_file: file, brief, command: script });
-    const panes = wezPanes() ?? [];
+    const panes = openSurfaces();
     // One window per sub-task, and one task lead per ticket: a second click brings it forward.
-    const run = sub || asManager ? runningSegments(t).find((x) => (asManager ? x.role === "manager" && x.jira_key === key : x.jira_subtask === sub && x.role !== "manager") && isWezSurface(x.surface_id) && panes.some((p) => p.surface === x.surface_id)) : undefined;
+    const run = sub || asManager ? runningSegments(t).find((x) => (asManager ? x.role === "manager" && x.jira_key === key : x.jira_subtask === sub && x.role !== "manager") && isPaneSurface(x.surface_id) && panes.has(x.surface_id)) : undefined;
     if (run) {
-      focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
+      focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       fs.rmSync(file, { force: true });
       return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, cwd: run.cwd, focused: run.surface_id, already_open: true });
     }
     // A task lead is talked to in the app, not its terminal: start its window behind whatever
     // is in front (WezTerm brings new windows forward; put the app back on top right after).
     const front = asManager ? frontApp() : null;
-    const r = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
+    const r = openTerminal(t.id, home, script, title);
     if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, pane_id: r, brief_file: file, background: !!front });
+    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front });
   },
   // ops score <JIRA-KEY> [--html] — the ticket's retro scoreboard (lib/scoreboard.ts): every
   // item's review rounds, CI cycles, lines against budget and hours, from the loop and gh.
@@ -1253,7 +1293,7 @@ const cmds: Record<string, (a: Args) => void> = {
     if (g.role === "vp") die("that's the VP; talk to it in its own chat");
     if (g.worker_id) die("that's an agent; use `ops agent tell`");
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
-    const win = same.filter((x) => x.ended_at === null && isWezSurface(x.surface_id)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0]?.surface_id;
+    const win = same.filter((x) => x.ended_at === null && isPaneSurface(x.surface_id)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0]?.surface_id;
     if (!win) die(`session ${id} isn't open in a window; Lannon can reopen it with "Continue this conversation"`);
     if (!typeInto(win!, text, "ops tell")) die(`not delivered to session ${id}: ${notDelivered(win!)}`);
     const key = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x));
@@ -1568,7 +1608,7 @@ const cmds: Record<string, (a: Args) => void> = {
         // worktree. A new worker takes it, starting the review diff at the branch's HEAD;
         // the old worker keeps its state, and its merge waits for this one (onTopOf).
         const on = crewWorker(str(a.on)!, key);
-        const alive = !!on.w.surface && (wezPanes() ?? []).some((p) => p.surface === on.w.surface);
+        const alive = !!on.w.surface && openSurfaces().has(on.w.surface);
         const why = handOnRefusal(crew, on.w, on.key, key, alive);
         if (why) die(why);
         const head = worktreeHead(on.w);
@@ -1578,9 +1618,9 @@ const cmds: Record<string, (a: Args) => void> = {
         const w = addWorker(crew, { role: "worker", subtask, ticketId: t.id, state: "working", branch: on.w.branch, worktree: on.w.worktree, repo: on.w.repo, base: head, surface: null, onTopOf: on.w.id });
         log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`} on ${on.w.name}'s branch ${on.w.branch}, building on its ${on.w.subtask} work. ${on.w.name}'s merge waits for ${w.name}.`, w);
         saveCrew(crew);
-        const pane = spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + `\n\nYou build on ${on.w.name}'s ${on.w.subtask} work, already on this branch and not merged yet. Leave it as it is unless your sub-task needs it changed.`, `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
+        const surface = spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + `\n\nYou build on ${on.w.name}'s ${on.w.subtask} work, already on this branch and not merged yet. Leave it as it is unless your sub-task needs it changed.`, `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
         const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
-        set(w2, { surface: `wezterm:${pane}` }); saveCrew(c2);
+        set(w2, { surface }); saveCrew(c2);
         return out({ ok: true, key, worker: w2 });
       }
       const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null;
@@ -1603,9 +1643,9 @@ const cmds: Record<string, (a: Args) => void> = {
       log(crew, `${byManager ? `The task lead handed ${subtask} to ${w.name}, on Lannon's word ("${because!.slice(0, 120)}")` : `Lannon handed ${subtask} to ${w.name}`}. It works on its own copy of the code, branch ${branch}, from ${baseBranch}.`, w);
       saveCrew(crew);
       const cwd = sub_ ? path.join(worktree, sub_) : worktree;
-      const pane = spawnClaude(t, cwd, workerBrief(t, key, w), `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
+      const surface = spawnClaude(t, cwd, workerBrief(t, key, w), `${t.id} · ${w.name} · ${subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: subtask, OPS_WORKER: w.id });
       const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
-      set(w2, { surface: `wezterm:${pane}` }); saveCrew(c2);
+      set(w2, { surface }); saveCrew(c2);
       return out({ ok: true, key, worker: w2 });
     }
     if (sub === "resume") {
@@ -1621,7 +1661,7 @@ const cmds: Record<string, (a: Args) => void> = {
       const why = resumeRefusal(crew, w);
       if (why) die(why);
       const head = worktreeHead(w);
-      const alive = !!w.surface && (wezPanes() ?? []).some((p) => p.surface === w.surface);
+      const alive = !!w.surface && openSurfaces().has(w.surface);
       const t = getTicket(w.ticketId) ?? die(`ticket ${w.ticketId} is gone`);
       if (a.dry === true) return out({ ok: true, dry: true, key, agent: w.name, subtask: w.subtask, state: w.state, branch: w.branch, worktree: w.worktree, base: w.base, head, window: alive ? `open (${w.surface}): the instructions are typed into it` : "closed: a new one opens" });
       const who = byManager ? `the task lead, on Lannon's word ("${because!.slice(0, 120)}")` : "Lannon";
@@ -1630,7 +1670,7 @@ const cmds: Record<string, (a: Args) => void> = {
       // Otherwise a new window with its brief and what it did. State changes only once it's in.
       let surface = w.surface;
       if (alive) { if (!typeInto(w.surface!, note.trim(), "ops agent resume")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`); }
-      else surface = `wezterm:${spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + "\n" + note, `${t.id} · ${w.name} · ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: w.id })}`;
+      else surface = spawnClaude(t, workerCwd(t, w), workerBrief(t, key, w) + "\n" + note, `${t.id} · ${w.name} · ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: w.id });
       const c2 = readCrew(key); const w2 = c2.workers.find((x) => x.id === w.id)!;
       // New work means a new review: the old verdict and any open reviewer go.
       for (const x of c2.workers.filter((x) => x.role === "reviewer" && x.for === w2.id && !isDone(x))) { set(x, { state: "finished" }); closeAgentWindow(x.surface); }
@@ -1659,7 +1699,7 @@ const cmds: Record<string, (a: Args) => void> = {
     switch (sub) {
       case "tell": {
         if (!text) die("usage: ops agent tell <agent> \"<message>\"");
-        if (!w.surface || !(wezPanes() ?? []).some((p) => p.surface === w.surface)) die(`${w.name}'s window is closed`);
+        if (!w.surface || !openSurfaces().has(w.surface)) die(`${w.name}'s window is closed`);
         if (!typeInto(w.surface!, text, "ops agent tell")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`);
         if (w.state === "needs-you") {
           set(w, { state: "working", question: undefined });
@@ -1726,7 +1766,7 @@ const cmds: Record<string, (a: Args) => void> = {
         // window is still open (it knows what it asked for); otherwise a fresh one starts. Either
         // way there's one reviewer per sub-task at a time.
         const t = getTicket(w.ticketId) ?? die(`ticket ${w.ticketId} is gone`);
-        const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+        const open = openSurfaces();
         const prior = [...crew.workers].reverse().find((x) => x.role === "reviewer" && x.for === w.id && x.surface && open.has(x.surface));
         if (prior) {
           set(prior, { state: "working", notes: undefined });
@@ -1741,8 +1781,8 @@ const cmds: Record<string, (a: Args) => void> = {
         saveCrew(crew);
         // The reviewer opens where the worker works (the project folder inside its worktree).
         const cwd = process.cwd().startsWith(w.worktree) ? process.cwd() : w.worktree;
-        const pane = spawnClaude(t, cwd, reviewerBrief(key, w, r), `${t.id} · ${r.name} · reviews ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: r.id });
-        const c2 = readCrew(key); set(c2.workers.find((x) => x.id === r.id)!, { surface: `wezterm:${pane}` }); saveCrew(c2);
+        const surface = spawnClaude(t, cwd, reviewerBrief(key, w, r), `${t.id} · ${r.name} · reviews ${w.subtask}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: w.subtask, OPS_WORKER: r.id });
+        const c2 = readCrew(key); set(c2.workers.find((x) => x.id === r.id)!, { surface }); saveCrew(c2);
         return out({ ok: true, review_by: r.name, report: `${dir}/index.html`, note: "A reviewer agent is looking. Wait here: if it sends notes, they arrive in this window." });
       }
       case "review": {
@@ -1876,9 +1916,13 @@ const cmds: Record<string, (a: Args) => void> = {
     const t = must(a._[0]);
     const g = t.segments.find((x) => x.id === a._[1]) ?? die(`no session ${a._[1]} on ticket ${t.id}`);
     if (!g.session_id) die("that session has no saved conversation to continue");
-    const run = runningSegments(t).find((x) => x.session_id === g.session_id && isWezSurface(x.surface_id) && (wezPanes() ?? []).some((p) => p.surface === x.surface_id));
+    // Its terminal may outlive its segment (idle expiry ends a segment, not a tmux session): a
+    // conversation still running in its session is brought forward, never started a second time.
+    const open = openSurfaces();
+    const run = runningSegments(t).find((x) => x.session_id === g.session_id && isPaneSurface(x.surface_id) && open.has(x.surface_id))
+      ?? t.segments.filter((x) => x.session_id === g.session_id && isTmuxSurface(x.surface_id) && open.has(x.surface_id!)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0];
     if (run) {
-      focusWezPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
+      focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       return out({ ok: true, ticket_id: t.id, focused: run.surface_id, already_open: true });
     }
     // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
@@ -1920,11 +1964,11 @@ const cmds: Record<string, (a: Args) => void> = {
     const sid = g.session_id!; // checked at the top: a session with no saved conversation is refused
     if (!claimResume(sid, at)) return out({ ok: true, ticket_id: t.id, session: g.id, already_open: true, opening: true });
     const front = asManager || asLead ? frontApp() : null;
-    let pane: string;
-    try { pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", home, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim(); }
+    let term: { surface: string; pane: string | null };
+    try { term = openTerminal(t.id, home, script, `${t.id} · ${label}`); }
     catch (e) { releaseResume(sid, at); throw e; }
     if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, session: g.id, cwd: home, pane_id: pane, branch: moved });
+    out({ ok: true, ticket_id: t.id, session: g.id, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
   // Called by the SessionStart hook, so it must never fail loudly and never guess
@@ -1947,10 +1991,15 @@ const cmds: Record<string, (a: Args) => void> = {
         if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
       }
       if (!runningSegments(launched).some((x) => x.session_id === sid)) {
-        openSegment(launched, cwd, { jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
+        // In a tmux seat the segment takes the id its session was named for, unless that id is
+        // already a segment (a second claude started in the same shell): then a new one.
+        const want = process.env.OPS_SEGMENT_ID;
+        const id = want && /^s_[a-z0-9]+$/.test(want) && !listTickets().some((x) => x.segments.some((g) => g.id === want)) ? want : undefined;
+        openSegment(launched, cwd, { id, jira_key: process.env.OPS_LAUNCH_JIRA || undefined, jira_subtask: process.env.OPS_LAUNCH_SUB || undefined, worker_id: process.env.OPS_WORKER || undefined, seat_id: process.env.OPS_SEAT || undefined,
           role: !process.env.OPS_WORKER && ["manager", "pm", "director", "vp"].includes(process.env.OPS_ROLE ?? "") ? process.env.OPS_ROLE as Segment["role"] : undefined,
           chain_scope: process.env.OPS_CHAIN_SCOPE || undefined, resumed_from: process.env.OPS_RESUMED_FROM || undefined });
       }
+      labelTmux(getTicket(launched.id)!, sid);
       brief(getTicket(launched.id)!, "started from Mission Control", "exact");
       return;
     }
