@@ -9,12 +9,17 @@
 // checks its labels; the pane never names a session itself. A dropped connection comes back by
 // itself, with its screen; after ~30 s of trying it stops and offers Reconnect. A seat whose
 // terminal ended offers Resume; one from before tmux offers its WezTerm window.
+//
+// A screenshot pasted (⌘V) into it or dropped on it is saved as the chat saves one (gh#162:
+// the ticket's folder, a screenshot artifact) and its path typed at the prompt, as a Mac terminal
+// types a dropped file, so Claude reads it as an image. Nothing is sent until Enter.
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { GIVE_UP, afterClose, backoff, osc52Text, shortPath, stateWord, viewId } from "@v2/lib/term-pane";
+import { refuseShots, typedPaths } from "@/lib/shot-rules";
 
 type Target =
   | { kind: "tmux"; name: string; ticketId: string; segmentId: string; cwd: string; title: string; port: number; token: string }
@@ -46,6 +51,8 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   const [target, setTarget] = useState<Target | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const [dropping, setDropping] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null); // the header's word after a paste or drop
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLElement>(null);
   const term = useRef<{ x: XTerm; fit: FitAddon } | null>(null);
@@ -54,6 +61,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   // The terminal and its connection, made once per pane (a new seat is a new pane: its key).
   // `kick` is how the buttons ask it to look again: Reconnect, Take it here, after Resume.
   const kick = useRef<(o?: { take?: boolean }) => void>(() => {});
+  const attach = useRef<(files: File[], how: "paste" | "drop") => void>(() => {});
   useEffect(() => {
     let alive = true, x: XTerm | null = null, fit: FitAddon | null = null, sock: WebSocket | null = null, timer = 0, tries = 0, take = false;
     let cleanup = () => {};
@@ -107,6 +115,32 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       };
     };
     kick.current = (o = {}) => { tries = 0; take = !!o.take; void look(); };
+    // Screenshots: refused here first (nothing is sent), saved by the app, then their paths typed
+    // in as a paste, through the same input as a key, at the cursor. Enter is his to press.
+    let sayTimer = 0;
+    const say = (ok: boolean, text: string) => { window.clearTimeout(sayTimer); setSaid({ ok, text }); sayTimer = window.setTimeout(() => setSaid(null), ok ? 4000 : 7000); };
+    attach.current = (files, how) => {
+      if (!files.length) return;
+      const no = refuseShots(files);
+      if (no) return say(false, `Not attached: ${no}`);
+      if (sock?.readyState !== WebSocket.OPEN) return say(false, "Not attached: its terminal isn't connected");
+      const me = sock, one = files.length === 1;
+      setSaid({ ok: true, text: one ? "Attaching screenshot…" : `Attaching ${files.length} screenshots…` });
+      const f = new FormData();
+      f.set("how", how);
+      for (const x of files) f.append("image", x, x.name || "screenshot.png");
+      void fetch(`/api/term/${ticketId}/${segmentId}/shots`, { method: "POST", body: f })
+        .then(async (r) => ({ ok: r.ok, b: await r.json().catch(() => ({})) as { paths?: string[]; error?: string } }))
+        .catch((e) => ({ ok: false, b: { error: String(e) } as { paths?: string[]; error?: string } }))
+        .then(({ ok, b }) => {
+          if (!alive) return;
+          if (!ok || !b.paths?.length) return say(false, `Not attached: ${b.error ?? "the app didn't save it"}`);
+          if (sock !== me || me.readyState !== WebSocket.OPEN || !x) return say(false, "Saved to the ticket, but its terminal disconnected before it was typed in");
+          x.paste(typedPaths(b.paths));
+          x.focus();
+          say(true, one ? "Screenshot attached" : `${b.paths.length} screenshots attached`);
+        });
+    };
 
     void (async () => {
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
@@ -124,6 +158,18 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       const osc = t.parser.registerOscHandler(52, (d) => { const c = osc52Text(d); if (c) void navigator.clipboard?.writeText(c).catch(() => {}); return true; });
       const input = t.onData((d) => { if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ t: "in", d })); });
       const sized = t.onResize(({ cols, rows }) => { if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ t: "size", c: cols, r: rows })); });
+      // An image on the clipboard (⌘⇧⌃4, Copy Image) is a screenshot to attach; text, or text with
+      // an image beside it, pastes as it always has.
+      const host = box.current;
+      const onPaste = (e: ClipboardEvent) => {
+        const c = e.clipboardData;
+        if (!c || c.getData("text/plain")) return;
+        const files = [...c.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+        if (!files.length) return;
+        e.preventDefault(); e.stopPropagation();
+        attach.current(files, "paste");
+      };
+      host.addEventListener("paste", onPaste, true);
       // ⌘C copies a selection, ⌘V pastes: the browser's, not keys for Claude.
       t.attachCustomKeyEventHandler((e) => !(e.metaKey && ["c", "v", "k"].includes(e.key.toLowerCase())));
       // The drawer is sized by dragging and the window by the Mac: refit to whatever the pane is now.
@@ -133,7 +179,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       const mq = matchMedia("(prefers-color-scheme: dark)");
       const retheme = () => { t.options.theme = themeFor(frame.current ?? box.current!, seatColor); };
       mq.addEventListener("change", retheme);
-      cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); mq.removeEventListener("change", retheme); osc.dispose(); input.dispose(); sized.dispose(); t.dispose(); term.current = null; };
+      cleanup = () => { host.removeEventListener("paste", onPaste, true); window.clearTimeout(sayTimer); cancelAnimationFrame(raf); ro.disconnect(); mq.removeEventListener("change", retheme); osc.dispose(); input.dispose(); sized.dispose(); t.dispose(); term.current = null; };
       void look();
     })();
     return () => {
@@ -141,6 +187,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       window.clearTimeout(timer);
       const s = sock; sock = null; s?.close(1000, "pane closed"); // detaches: the session runs on
       kick.current = () => {};
+      attach.current = () => {};
       cleanup();
     };
   }, [ticketId, segmentId, seatColor]);
@@ -163,7 +210,10 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   const st = phase === "live" ? stateWord(seat) : null;
   const shown = phase === "live" || phase === "connecting" || phase === "retrying";
   return (
-    <section ref={frame} className={`trm${shown ? "" : " off"}`} style={{ "--trm": seatColor } as React.CSSProperties} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} aria-label={`${label}'s terminal`}>
+    <section ref={frame} className={`trm${shown ? "" : " off"}`} style={{ "--trm": seatColor } as React.CSSProperties} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} aria-label={`${label}'s terminal`}
+      onDragOver={(e) => { if (![...e.dataTransfer.types].includes("Files")) return; e.preventDefault(); e.dataTransfer.dropEffect = phase === "live" ? "copy" : "none"; if (phase === "live" && !dropping) setDropping(true); }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
+      onDrop={(e) => { if (![...e.dataTransfer.types].includes("Files")) return; e.preventDefault(); setDropping(false); if (phase === "live") attach.current([...e.dataTransfer.files], "drop"); }}>
       <header className="trm-h">
         <div className="trm-h-l">
           <div className="trm-k">
@@ -171,6 +221,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
             <b className="trm-name">{label}</b>
             {st && <span className={`trm-st ${st.cls}`}>{st.word}</span>}
             {phase === "retrying" && <span className="trm-st retry">Reconnecting…</span>}
+            {said && <span className={`trm-said${said.ok ? "" : " no"}`} role="status">{said.ok ? said.text : "Not attached"}</span>}
           </div>
           <div className="trm-m mono" title={live ? `${live.name} · ${live.cwd}` : undefined}>
             ticket {ticketId}{live ? <> · {shortPath(live.cwd)} · <span className="trm-sess">{live.name}</span></> : null}
@@ -186,6 +237,8 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       </header>
       <div className="trm-body">
         <div ref={box} className="trm-xterm" onClick={() => term.current?.x.focus()} />
+        {dropping && <div className="trm-drop" aria-hidden><span>Drop to attach to this session</span></div>}
+        {said && !said.ok && <p className="trm-refused" role="alert">{said.text}</p>}
         {!shown && (
           <div className="trm-say" role="status">
             {phase === "reading" && <p>Finding its terminal…</p>}

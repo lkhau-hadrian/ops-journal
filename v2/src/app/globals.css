@@ -1726,6 +1726,12 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .trm-b:disabled { opacity: .6; cursor: wait; }
 .trm-note { font-size: 12.5px; color: var(--ink-3); }
 .dr-chat .trm { z-index: 1; }
+/* A screenshot pasted or dropped into the terminal (gh#162): the drop target, and the header's word after. */
+.trm-drop { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: color-mix(in srgb, var(--trm-c) 14%, color-mix(in srgb, var(--sheet) 70%, transparent)); border: 2px dashed var(--trm-c); pointer-events: none; }
+.trm-drop span { padding: 10px 16px; border-radius: 10px; background: var(--sheet); color: var(--trm-ink); font: 700 14px var(--f-body); box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.trm-said { flex: 0 1 auto; min-width: 0; font: 600 12px var(--f-body); color: var(--trm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trm-said.no { color: var(--late); }
+.trm-refused { position: absolute; top: 0; left: 0; right: 0; z-index: 2; margin: 0; padding: 7px 14px 7px 18px; border-bottom: 1px solid color-mix(in srgb, var(--late) 40%, var(--sheet)); background: color-mix(in srgb, var(--late) 10%, var(--sheet)); color: var(--ink); font: 600 12.5px/1.4 var(--f-body); }
 /* The chat's own Terminal button: the way back to its live session. */
 .cvs-seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; flex: none; }
 .cvs-seg button { border: 0; background: none; padding: 5px 11px; font: 600 12.5px var(--f-body); color: var(--ink-2); cursor: pointer; }

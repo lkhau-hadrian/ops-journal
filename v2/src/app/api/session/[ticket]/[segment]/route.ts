@@ -1,12 +1,12 @@
 import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
-import { artifactDir, getTicket, logEvent, newId, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
+import { getTicket, logEvent, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
 import { expireVanished } from "@/lib/segment";
 import { SUBMIT, focusPane, interruptPane, isPaneSurface, pressKeys, promptOn, screenOf, typeIntoPane } from "@/lib/surface";
 import { deliver } from "@/lib/undelivered";
 import { findTranscript, tailTurns, turnCount, type Turn } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
+import { saveShots } from "@/lib/shots";
 import { exchangesBefore, lastExchanges, turnsFrom } from "@v2/lib/chat-slice";
 import { shared } from "@v2/lib/shared";
 export const dynamic = "force-dynamic";
@@ -81,27 +81,8 @@ function liveWindow(segs: NonNullable<ReturnType<typeof getTicket>>["segments"],
 // manager, and agents: one way to talk to any terminal from the app. Local-only app.
 // multipart { text, image… } → the same, with screenshots dropped or pasted into the chat:
 // each is saved in the ticket's folder (~/.ops/artifacts/<ticket>, as a screenshot
-// artifact) and its path goes into the message, which Claude Code reads as an image.
-const IMG: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
-const MAX_IMG = 15 << 20, MAX_IMGS = 8;
-async function saveImages(t: NonNullable<ReturnType<typeof getTicket>>, files: File[]): Promise<{ file: string; full: string }[] | string> {
-  if (files.length > MAX_IMGS) return `at most ${MAX_IMGS} images in one message`;
-  const dir = artifactDir(t.id), at = now(), out: { file: string; full: string }[] = [];
-  for (const [i, f] of files.entries()) {
-    const ext = IMG[f.type];
-    if (!ext) return `${f.name || "that file"} isn't an image (png, jpg, gif or webp)`;
-    if (f.size > MAX_IMG) return `${f.name || "an image"} is over 15 MB`;
-    const file = `drop-${at.replace(/[-:.]/g, "").slice(0, 15)}-${i + 1}.${ext}`;
-    const full = path.join(dir, file);
-    fs.writeFileSync(full, Buffer.from(await f.arrayBuffer()));
-    t.artifacts.push({ id: newId("a_"), kind: "screenshot", path: file, label: `Sent in the chat ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}${f.name ? ` · ${f.name}` : ""}`, added_at: at });
-    out.push({ file, full });
-  }
-  saveTicket(t);
-  logEvent({ ts: at, type: "artifact.add", ticket_id: t.id, data: { kind: "screenshot", count: out.length, from: "chat" } });
-  return out;
-}
-
+// artifact) and its path goes into the message, which Claude Code reads as an image (shots.ts,
+// shared with the live terminal's /api/term/<ticket>/<segment>/shots).
 export async function POST(req: Request, { params }: { params: Promise<{ ticket: string; segment: string }> }) {
   const type = req.headers.get("content-type") ?? "";
   const multipart = type.startsWith("multipart/form-data");
@@ -143,7 +124,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   // Screenshots: saved first, then named in the message by their full path, each on its own
   // line after what you wrote, so Claude Code attaches them as images when it reads the prompt.
   if (images.length) {
-    const saved = await saveImages(t, images);
+    const saved = await saveShots(t, images, { prefix: "drop", label: "Sent in the chat", from: "chat" });
     if (typeof saved === "string") return NextResponse.json({ error: saved }, { status: 400 });
     text = [text || (saved.length === 1 ? "Here's a screenshot:" : `Here are ${saved.length} screenshots:`), ...saved.map((x) => x.full)].join("\n");
   }
