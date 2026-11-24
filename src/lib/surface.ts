@@ -39,6 +39,14 @@ export function vanishedSegments<T extends { surface_id: string | null }>(segs: 
   return segs.filter((s) => s.surface_id !== null && !live.has(s.surface_id));
 }
 
+// A conversation reopened in `here` leaves behind the segments that still say it runs in a
+// window that's gone. Left running, they make the new window look like it's already bound,
+// so it never gets a segment and the app can't find its terminal (211, 2026-11-23). Only a
+// WezTerm pane or tmux session can be checked; a window that's still open is left alone.
+export function supersededSegments<T extends { surface_id: string | null; session_id: string | null }>(segs: T[], sid: string, here: string | null, open: Set<string>): T[] {
+  return segs.filter((s) => s.session_id === sid && isPaneSurface(s.surface_id) && s.surface_id !== here && !open.has(s.surface_id));
+}
+
 // ---------- Ghostty + tty plumbing ----------
 
 const isGhostty = () => process.platform === "darwin" && process.env.TERM_PROGRAM === "ghostty";

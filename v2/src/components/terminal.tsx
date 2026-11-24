@@ -60,10 +60,10 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
 
   // The terminal and its connection, made once per pane (a new seat is a new pane: its key).
   // `kick` is how the buttons ask it to look again: Reconnect, Take it here, after Resume.
-  const kick = useRef<(o?: { take?: boolean }) => void>(() => {});
+  const kick = useRef<(o?: { take?: boolean; reopening?: boolean }) => void>(() => {});
   const attach = useRef<(files: File[], how: "paste" | "drop") => void>(() => {});
   useEffect(() => {
-    let alive = true, x: XTerm | null = null, fit: FitAddon | null = null, sock: WebSocket | null = null, timer = 0, tries = 0, take = false;
+    let alive = true, x: XTerm | null = null, fit: FitAddon | null = null, sock: WebSocket | null = null, timer = 0, tries = 0, take = false, reopening = 0;
     let cleanup = () => {};
 
     // Ask the app what this seat's terminal is, then open it if it's a live session.
@@ -76,7 +76,10 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       } catch { t = { kind: "none", why: "Mission Control isn't answering" }; }
       if (!alive) return;
       setTarget(t);
-      if (t.kind === "tmux") return connect(t);
+      if (t.kind === "tmux") { reopening = 0; return connect(t); }
+      // Just resumed: the new session isn't on record until Claude has started and bound, which
+      // can take longer than one look. Keep looking for a while instead of saying it ended.
+      if (t.kind === "ended" && Date.now() < reopening) { timer = window.setTimeout(look, 2000); return; }
       // The app not answering (a restart) is worth trying again; a seat with no terminal isn't.
       if (t.kind === "none" && /isn't answering|didn't start/.test(t.why)) return later();
       setPhase(t.kind);
@@ -114,7 +117,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         later(); // ended, detached, a restart, a dropped line: ask again (a new token, or the end, comes back)
       };
     };
-    kick.current = (o = {}) => { tries = 0; take = !!o.take; void look(); };
+    kick.current = (o = {}) => { tries = 0; take = !!o.take; if (o.reopening) reopening = Date.now() + 45_000; void look(); };
     // Screenshots: refused here first (nothing is sent), saved by the app, then their paths typed
     // in as a paste, through the same input as a key, at the cursor. Enter is his to press.
     let sayTimer = 0;
@@ -202,7 +205,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         : await fetch(`/api/session/${ticketId}/${segmentId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: true }) });
       const b = await r.json().catch(() => ({}));
       setNote(r.ok ? (what === "resume" ? "Reopening it: the terminal appears here in a few seconds" : "Its window is in front now") : `Couldn't: ${b.error ?? r.status}`);
-      if (r.ok && what === "resume") window.setTimeout(retry, 2500);
+      if (r.ok && what === "resume") kick.current({ reopening: true });
     } finally { setBusy(""); }
   };
 
