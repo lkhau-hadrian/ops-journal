@@ -87,18 +87,18 @@ const blocksOf = (lines: string[]) => {
 
 /**
  * Sticky notes as one Meetings-and-notes page, his words as they are (#128): titled from the
- * first note's first line, dated, one "In plain words" card per note (its first line in bold,
- * the rest below). No model in between.
+ * first note's first line (or a meeting's title, #126), dated, one "In plain words" card per note
+ * (its first line in bold, the rest below). No model in between. `facts` replaces Added and From.
  */
-export function notesSection(texts: string[], from: string, now = new Date()): { title: string; html: string; line: string } {
+export function notesSection(texts: string[], from: string, now = new Date(), opts: { title?: string; facts?: [string, string][] } = {}): { title: string; html: string; line: string } {
   const notes = texts.map((t) => t.trim()).filter(Boolean);
   if (!notes.length) throw new Error("the note is empty");
-  const title = titleFrom(notes[0]);
+  const title = opts.title?.trim() || titleFrom(notes[0]);
   const h = now.getHours(), day = `${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`;
   const clock = `${day}, ${h % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
   const cards = notes.map((t) => { const [first, ...rest] = t.split("\n"); return `<div class="panel plain"><p class="eyebrow">In plain words</p><p><b>${inlineOf(first.replace(/^#+\s*/, "").trim())}</b></p>${blocksOf(rest)}</div>`; });
   const rest = notes[0].split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
-  const line = notes.length > 1 ? `${notes.length} notes: ${notes.map((t) => titleFrom(t)).join(" · ")}` : rest || title;
-  const html = kitPage({ title, eyebrow: `Meetings and notes · ${day}`, facts: [["Added", clock], ["From", from], ...(notes.length > 1 ? [["Notes", String(notes.length)] as [string, string]] : [])], body: `<section><h2>${notes.length > 1 ? "The notes" : "The note"}</h2><div class="changes">${cards.join("")}</div></section>` });
+  const line = notes.length > 1 ? `${notes.length} notes: ${notes.map((t) => titleFrom(t)).join(" · ")}` : opts.title ? titleFrom(notes[0]) : rest || title;
+  const html = kitPage({ title, eyebrow: `Meetings and notes · ${day}`, facts: [...(opts.facts ?? [["Added", clock], ["From", from]]), ...(notes.length > 1 ? [["Notes", String(notes.length)] as [string, string]] : [])], body: `<section><h2>${notes.length > 1 ? "The notes" : "The note"}</h2><div class="changes">${cards.join("")}</div></section>` });
   return { title, html, line: line.length > 180 ? `${line.slice(0, 177).replace(/\s+\S*$/, "")}…` : line };
 }
