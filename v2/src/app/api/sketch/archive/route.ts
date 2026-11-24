@@ -15,10 +15,10 @@ export async function GET(req: Request) {
   return shapes ? NextResponse.json({ name, shapes }) : NextResponse.json({ error: "no such board" }, { status: 404 });
 }
 
-// POST { shapes } → saves them as a new board; the map then clears itself (or loads another).
+// POST { shapes, title? } → saves them as a new board (a meeting's under its title); the map then clears itself (or loads another).
 export async function POST(req: Request) {
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
-  const b = (await req.json().catch(() => null)) as { shapes?: unknown } | null;
+  const b = (await req.json().catch(() => null)) as { shapes?: unknown; title?: unknown } | null;
   if (!b || !Array.isArray(b.shapes) || !b.shapes.length) return NextResponse.json({ error: "send { shapes: [...] } with at least one note" }, { status: 400 });
-  return NextResponse.json({ ok: true, ...archiveBoard(DIR, b.shapes) });
+  return NextResponse.json({ ok: true, ...archiveBoard(DIR, b.shapes, new Date(), typeof b.title === "string" ? b.title : undefined) });
 }

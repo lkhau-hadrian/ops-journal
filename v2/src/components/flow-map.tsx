@@ -10,7 +10,8 @@
 // side panel folds to a strip of icons, by itself on a laptop while a chat is open.
 // Draw turns the map into a workshop (sketch-layer.tsx): stickies, shapes, text, a pen and
 // arrows on the same grid, pinned to cards when an arrow is dropped on one. A sticky connected
-// to a card is tied to it, and sends to that card's running doc (#128).
+// to a card is tied to it, and sends to that card's running doc (#128). Meeting (meeting-end.tsx,
+// #126) gathers the stickies written while it's on and files them in their docs when it ends.
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
@@ -26,6 +27,7 @@ import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
 import { BranchFilter, useHiddenBranches } from "./branch-filter";
 import { SketchLayer, useSketch, type Ties, type Tool } from "./sketch-layer";
+import { MeetingBanner, MeetingStart } from "./meeting-end";
 import type { Tag, TieCard } from "@v2/lib/sketch";
 import { GanttTab, timing } from "./gantt-tab";
 import { Drawer } from "./drawer";
@@ -442,6 +444,7 @@ export function FlowMap() {
             <button type="button" className={`fm-draw-b${drawOn ? " on" : ""}`} onClick={() => { setDrawOn((v) => !v); setTool("select"); }} title="Your own notes on the map: stickies, shapes, text, a pen and arrows (pin one to a card)" aria-pressed={drawOn} aria-label="Draw">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3" /></svg><span className="@max-4xl:hidden">Draw</span>{sketch.shapes.length > 0 && <em>{sketch.shapes.length}</em>}
             </button>
+            <MeetingStart sketch={sketch} onStart={() => { setDrawOn(true); setTool("select"); }} />
             <label className="fm-check" title="Hide seats that are off and haven't spoken in this window"><input type="checkbox" checked={hideIdle} onChange={(e) => { setHideIdle(e.target.checked); setTimeout(fit, 0); }} />Active only</label>
             <button type="button" className="fm-ask-b" onClick={() => setAsk((v) => !v)}>Ask<kbd className="@max-5xl:hidden">⌘K</kbd></button>
 
@@ -461,6 +464,7 @@ export function FlowMap() {
           <li className="quiet" title="Pinch or ⌘-scroll to zoom · two fingers to pan · drag a card · ⌥-drag moves a branch · double-click a card to snap its size back">?</li>
         </ul>
         {err && <div className="fm-err">{err}</div>}
+        <MeetingBanner sketch={sketch} nameOf={(s) => (s.tag ? ties.sendName(s.tag) : "")} onEnded={setToast} />
         <AskBar open={ask} onClose={() => setAsk(false)} onToast={setToast} targets={[
           { to: "vp", scope: "all", label: "VP" },
           ...flow.seats.filter((s) => s.kind === "director" && s.dept && !hiddenDepts.includes(s.dept)).map((s) => ({ to: "director" as const, scope: s.dept!, label: s.title })),

@@ -15,7 +15,8 @@
 //
 // The board as a whole: "Put away" saves every note to ~/.ops/sketch-archive and clears the
 // map, "Saved" brings one of those boards back, "Hide" takes the layer off the map for a
-// meeting without changing anything.
+// meeting without changing anything. Meeting mode (#126, meeting-end.tsx) marks each sticky
+// written while it's on; ending it files them in their docs and puts the board away under its name.
 //
 // A sticky is tied to a card by its connector (#128): dragged from a dot on its side (or drawn
 // with the arrow tool) onto any card, or onto a sticky that is tied; "Add note" on a card draws
@@ -24,6 +25,7 @@
 // Its face holds only his words. A hidden card leaves the connector a small labelled home.
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cleanMeeting, type Meeting } from "@v2/lib/meeting";
 import { COLORS, SIZE, arrowEnds, arrowPath, bounds, centre, clean, headPath, hit, inBox, isBoxed, moved, newId, normBox, penPath, removed, tagKey, thin, tiedByArrows, besideCard, type Box, type Color, type Kind, type Pt, type Resolve, type Shape, type Tag, type TieCard } from "@v2/lib/sketch";
 
 export type Tool = "select" | Kind;
@@ -43,7 +45,7 @@ const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] =
 ];
 const KEY_TOOL = Object.fromEntries(TOOLS.map((t) => [t.key, t.id]));
 const STORE_TOOL = "mc-v3-sketch-tool";
-type SavedBoard = { name: string; at: string; count: number; notes: number; first: string };
+type SavedBoard = { name: string; at: string; count: number; notes: number; first: string; title?: string };
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const boardWhen = (at: string) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -52,22 +54,25 @@ export function useSketch() {
   const [loaded, setLoaded] = useState(false);
   // Hidden for now (a meeting): nothing changes on the board, and a reload shows it again.
   const [hidden, setHidden] = useState(false);
+  // The meeting on now (#126): every sticky written while it's on carries its mark. Kept in sketch.json with the board.
+  const [meeting, setMeeting] = useState<Meeting | null>(null);
+  const meetRef = useRef<Meeting | null>(null); meetRef.current = meeting;
   const undo = useRef<Shape[][]>([]), redo = useRef<Shape[][]>([]);
-  useEffect(() => { fetch("/api/sketch", { cache: "no-store" }).then((r) => r.json()).then((b: { shapes: unknown }) => { setShapesRaw(clean(b.shapes)); setLoaded(true); }).catch(() => setLoaded(true)); }, []);
+  useEffect(() => { fetch("/api/sketch", { cache: "no-store" }).then((r) => r.json()).then((b: { shapes: unknown; meeting?: unknown }) => { setShapesRaw(clean(b.shapes)); setMeeting(cleanMeeting(b.meeting)); setLoaded(true); }).catch(() => setLoaded(true)); }, []);
   // Save a moment after the last change, so a drag is one write, not hundreds; and at once
   // when the tab hides or closes, so a note drawn just before leaving is never lost.
-  const timer = useRef(0), pending = useRef<Shape[] | null>(null);
+  const timer = useRef(0), pending = useRef<{ shapes: Shape[]; meeting: Meeting | null } | null>(null);
   const flush = useCallback((keepalive = false) => {
     const body = pending.current; if (!body) return;
     pending.current = null; window.clearTimeout(timer.current);
-    void fetch("/api/sketch", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shapes: body }), keepalive }).catch(() => {});
+    void fetch("/api/sketch", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive }).catch(() => {});
   }, []);
   useEffect(() => {
     if (!loaded) return;
-    pending.current = shapes;
+    pending.current = { shapes, meeting };
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => flush(), 400);
-  }, [shapes, loaded, flush]);
+  }, [shapes, meeting, loaded, flush]);
   useEffect(() => {
     const hide = () => { if (document.visibilityState === "hidden") flush(true); };
     const leave = () => flush(true);
@@ -82,13 +87,14 @@ export function useSketch() {
   const [focusNote, setFocusNote] = useState<string | null>(null);
   const addBeside = useCallback((card: TieCard) => {
     const id = newId();
-    setShapes((cur) => { const z = Math.max(0, ...cur.map((s) => s.z)) + 1; return [...cur, { id, kind: "sticky", box: besideCard(card.box, cur), text: "", color: "yellow", z, tag: { ...card.tag, seat: card.id } }, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: z + 1 }]; });
+    const meet = meetRef.current?.started;
+    setShapes((cur) => { const z = Math.max(0, ...cur.map((s) => s.z)) + 1; return [...cur, { id, kind: "sticky", box: besideCard(card.box, cur), text: "", color: "yellow", z, tag: { ...card.tag, seat: card.id }, ...(meet ? { meet } : {}) }, { id: newId(), kind: "arrow", from: { to: id }, to: { to: card.id }, text: "", color: "grey", z: z + 1 }]; });
     setHidden(false); setFocusNote(id);
   }, [setShapes]);
   const checkpoint = useCallback((before: Shape[]) => { undo.current = [...undo.current.slice(-80), before]; redo.current = []; }, []);
   const doUndo = useCallback(() => setShapesRaw((cur) => { const p = undo.current.pop(); if (!p) return cur; redo.current.push(cur); return p; }), []);
   const doRedo = useCallback(() => setShapesRaw((cur) => { const n = redo.current.pop(); if (!n) return cur; undo.current.push(cur); return n; }), []);
-  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden, addBeside, focusNote, setFocusNote };
+  return { shapes, setShapes, checkpoint, undo: doUndo, redo: doRedo, setShapesRaw, hidden, setHidden, addBeside, focusNote, setFocusNote, meeting, setMeeting };
 }
 
 type Drag =
@@ -239,7 +245,8 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
         e.preventDefault();
         const src = e.key.toLowerCase() === "d" ? shapes.filter((s) => sel.has(s.id)) : clip.current;
         const z = top(), ids = new Map(src.map((s) => [s.id, newId()]));
-        const copies = src.map((s, i) => { const c = moved(s, 24, 24); return { ...c, id: ids.get(s.id)!, z: z + i, ...(c.kind === "arrow" ? { from: "to" in c.from && ids.has(c.from.to) ? { to: ids.get(c.from.to)! } : c.from, to: "to" in c.to && ids.has(c.to.to) ? { to: ids.get(c.to.to)! } : c.to } : {}) } as Shape; });
+        const meet = sketch.meeting ? { meet: sketch.meeting.started } : {};
+        const copies = src.map((s, i) => { const c = moved(s, 24, 24); return { ...c, id: ids.get(s.id)!, z: z + i, ...(c.kind === "sticky" ? meet : {}), ...(c.kind === "arrow" ? { from: "to" in c.from && ids.has(c.from.to) ? { to: ids.get(c.from.to)! } : c.from, to: "to" in c.to && ids.has(c.to.to) ? { to: ids.get(c.to.to)! } : c.to } : {}) } as Shape; });
         setShapes((cur) => [...cur, ...copies]);
         setSel(new Set(copies.map((c) => c.id)));
         return;
@@ -286,7 +293,8 @@ export function SketchLayer({ view, wrap, tool, setTool, seatBox, seatAt, sketch
       drag.current = { kind: "arrow", id }; return;
     }
     const kind = tool as "sticky" | "rect" | "ellipse" | "diamond" | "text";
-    setShapes((cur) => [...cur, { id, kind, box: { x: p.x, y: p.y, w: 1, h: 1 }, text: "", color: kind === "rect" || kind === "ellipse" || kind === "diamond" ? (color === "yellow" ? "blue" : color) : color, z }], false);
+    const meet = kind === "sticky" && sketch.meeting ? { meet: sketch.meeting.started } : {};
+    setShapes((cur) => [...cur, { id, kind, box: { x: p.x, y: p.y, w: 1, h: 1 }, text: "", color: kind === "rect" || kind === "ellipse" || kind === "diamond" ? (color === "yellow" ? "blue" : color) : color, z, ...meet }], false);
     drag.current = { kind: "create", tool: kind, start: p, id };
   };
   const move = (e: React.PointerEvent) => {
@@ -613,7 +621,7 @@ function Toolbar({ tool, setTool, color, onColor, sel, onDelete, onFront, onBack
               {board.boards.map((b) => (
                 <li key={b.name}>
                   <button type="button" onClick={() => board.onBringBack(b)} title={`Bring this board back (${b.name})`}>
-                    <span className="sk-b-when">{boardWhen(b.at)}</span>
+                    <span className="sk-b-when">{b.title ? <>{b.title} <span className="quiet">· {boardWhen(b.at)}</span></> : boardWhen(b.at)}</span>
                     <span className="sk-b-n">{plural(b.count, "note")}{b.notes > 0 && b.notes !== b.count ? ` · ${b.notes} stickies` : ""}</span>
                     {b.first && <span className="sk-b-first">{b.first}</span>}
                   </button>

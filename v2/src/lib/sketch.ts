@@ -18,7 +18,7 @@ export type Tag = { dept: string; project: string | null; /** the card the conne
 /** The running-doc section a sticky became once sent: when, and its text then (an edit since is "Send update"). */
 export type DocLink = { dept: string; doc: string; section: string; at?: string; text?: string };
 export type Shape =
-  | { id: string; kind: "sticky" | "rect" | "ellipse" | "diamond" | "text"; box: Box; text: string; color: Color; z: number; tag?: Tag; doc?: DocLink }
+  | { id: string; kind: "sticky" | "rect" | "ellipse" | "diamond" | "text"; box: Box; text: string; color: Color; z: number; tag?: Tag; doc?: DocLink; /** the meeting it was written in (its start), on a sticky (#126) */ meet?: string }
   | { id: string; kind: "pen"; pts: Pt[]; color: Color; z: number }
   | { id: string; kind: "arrow"; from: End; to: End; text: string; color: Color; z: number };
 
@@ -213,7 +213,8 @@ export function clean(raw: unknown): Shape[] {
       const b = o.box as Box;
       if (!b || !num(b.x) || !num(b.y) || !num(b.w) || !num(b.h)) return [];
       const t = o.kind === "sticky" ? tag(o.tag) : undefined, d = t ? doc(o.doc) : undefined;
-      return [{ id, kind: o.kind as "sticky", box: { x: b.x, y: b.y, w: Math.max(20, b.w), h: Math.max(20, b.h) }, text, color: color(o.color), z, ...(t ? { tag: t } : {}), ...(d ? { doc: d } : {}) }];
+      const meet = o.kind === "sticky" && typeof o.meet === "string" && o.meet.length < 40 && !Number.isNaN(Date.parse(o.meet)) ? o.meet : undefined;
+      return [{ id, kind: o.kind as "sticky", box: { x: b.x, y: b.y, w: Math.max(20, b.w), h: Math.max(20, b.h) }, text, color: color(o.color), z, ...(t ? { tag: t } : {}), ...(d ? { doc: d } : {}), ...(meet ? { meet } : {}) }];
     }
     if (o.kind === "pen" && Array.isArray(o.pts)) { const pts = (o.pts as unknown[]).filter(pt).slice(0, 4000); return pts.length > 1 ? [{ id, kind: "pen", pts, color: color(o.color), z }] : []; }
     if (o.kind === "arrow" && end(o.from) && end(o.to)) return [{ id, kind: "arrow", from: o.from, to: o.to, text, color: color(o.color), z }];
