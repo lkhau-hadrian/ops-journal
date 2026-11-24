@@ -22,6 +22,7 @@ import { colorsFor, initials, peopleOf, personColor } from "@v2/lib/people";
 const Colors = React.createContext<Map<string, string> | undefined>(undefined);
 import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
 import { Conversation } from "./conversation";
+import { TerminalPane } from "./terminal";
 import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
 import { AskBar } from "./ask-bar";
@@ -79,6 +80,21 @@ export function FlowMap() {
   const [sel, setSel] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
   const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null } | null>(null);
+  // The drawer's slot shows a seat's live terminal or its chat (gh#152): a seat running in tmux
+  // opens on its terminal; Chat / Terminal switches, and the choice holds as you move between seats.
+  const [slot, setSlot] = useState<"terminal" | "chat">(() => { try { return localStorage.getItem("mc-v3-slot") === "chat" ? "chat" : "terminal"; } catch { return "terminal"; } });
+  useEffect(() => { try { localStorage.setItem("mc-v3-slot", slot); } catch { /* storage blocked: the choice lasts this visit */ } }, [slot]);
+  // Whether the open seat has a terminal to show, asked of the app (it reads the seat's record and
+  // tmux): any seat, a director, a PM, a builder or an issue's leaf, the same way.
+  const [hasTerm, setHasTerm] = useState<{ seg: string; yes: boolean } | null>(null);
+  const chatSeg = chat ? `${chat.chat.ticketId}/${chat.chat.segmentId}` : null;
+  useEffect(() => {
+    if (!chatSeg) return;
+    let alive = true;
+    fetch(`/api/term/${chatSeg}`, { cache: "no-store" }).then((r) => r.json()).then((t: { kind: string }) => { if (alive) setHasTerm({ seg: chatSeg, yes: t.kind !== "none" }); }).catch(() => { if (alive) setHasTerm({ seg: chatSeg, yes: false }); });
+    return () => { alive = false; };
+  }, [chatSeg]);
+  const termFor = !!chatSeg && hasTerm?.seg === chatSeg && hasTerm.yes;
   const [toast, setToast] = useState("");
   useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
   const [hideIdle, setHideIdle] = useState(false);
@@ -350,6 +366,8 @@ export function FlowMap() {
     return (upto ? list.filter((m) => upto.includes(m)) : list).slice(-120).reverse();
   }, [messages, sel, replay]);
 
+  // The map's seat whose conversation the slot shows: its live window and state, for the terminal.
+  const seatOf = (c: NonNullable<typeof chat>) => flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId) ?? null;
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
   const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
   const picked = sel ? byId.get(sel) ?? null : null;
@@ -477,7 +495,9 @@ export function FlowMap() {
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={chat && <Conversation key={chat.chat.segmentId} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} />}
+        chat={chat && (slot === "terminal" && termFor
+          ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} />
+          : <Conversation key={chat.chat.segmentId} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} />)}
         side={<>
           <nav className="fm-tabs" aria-label="Side panel">
             <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>

@@ -17,7 +17,7 @@
 import { CADENCE_MS, directorChildren, dueFor, listReports, readReport, rollup, writeReport, type Level, type Report } from "./chain.ts";
 import { listTickets, now } from "./store.ts";
 import { DEPARTMENTS } from "./departments.ts";
-import { typeIntoWezPane, wezPanes } from "./surface.ts";
+import { openSurfaces, typeIntoPane } from "./surface.ts";
 import { seatOf, tellSeat, type Msg } from "./inbox.ts";
 import type { Segment } from "./types.ts";
 
@@ -114,7 +114,7 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
 
 /** Live windows for the chain, from Mission Control's segments. */
 export function chainWindows(): (level: Level, scope: string) => string | null {
-  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = openSurfaces();
   const segs: Segment[] = listTickets().flatMap((t) => t.segments).filter((s) => s.ended_at === null && s.surface_id && open.has(s.surface_id));
   return (level, scope) => {
     const s = level === "manager"
@@ -125,7 +125,7 @@ export function chainWindows(): (level: Level, scope: string) => string | null {
 }
 
 /** The heartbeat telling a seat: to its inbox file when it's a seat (the doorbell rings at the beat's end), else typed with a receipt. */
-export const tellWindow = (surface: string, text: string, msg?: Msg) => tellSeat(typeIntoWezPane, surface, text, msg, { seat: windowName(surface), via: "the heartbeat" });
+export const tellWindow = (surface: string, text: string, msg?: Msg) => tellSeat(typeIntoPane, surface, text, msg, { seat: windowName(surface), via: "the heartbeat" });
 
 /** A live window's seat, in words, for a receipt. */
 function windowName(surface: string): string {

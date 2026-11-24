@@ -6,11 +6,10 @@
 // itself (`ops agent ask|done|review`), or you. Server only.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
-import { promptLine, promptOn, readWindow, typeIntoWezPane, wezPanes, windowDialog } from "./surface.ts";
+import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, typeIntoPane, windowDialog } from "./surface.ts";
 import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
@@ -106,7 +105,7 @@ function sessionName(key: string, ticketId: string, segmentId: string): string {
 
 /** The ticket's live manager window, if one is open. */
 function managerWindow(key: string): string | null {
-  const open = new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = openSurfaces();
   for (const t of listTickets()) {
     const s = t.segments.find((x) => x.role === "manager" && x.ended_at === null && x.jira_key === key && x.surface_id && open.has(x.surface_id));
     if (s) return s.surface_id;
@@ -229,7 +228,7 @@ function deptOfKey(key: string): string | null {
   return deptOfProject(name)?.id ?? null;
 }
 
-/** The loop's beat for one ticket, with the real world wired in: GitHub, git, WezTerm, the task lead. */
+/** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. */
 function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
   const l = c.loop;
   const slug = repoSlug(l.worktree);
@@ -239,7 +238,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
     // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
-    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
+    tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
@@ -307,7 +306,7 @@ export function reportFailure(c: Crew | null, file: string, e: unknown, io = { e
 export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat | null; report?: typeof reportFailure; open?: Set<string> } = {}): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
   if (!fs.existsSync(dir)) return [];
-  const open = io.open ?? new Set((wezPanes() ?? []).map((p) => p.surface));
+  const open = io.open ?? openSurfaces();
   const out: Beat[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
     let c: Crew | null = null;
@@ -337,8 +336,8 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     alive: (w) => !!w.surface && open.has(w.surface),
     progress: (w, since) => progressLine(w, since),
     manager: managerWindow,
-    tell: (s, text, msg) => tellSeat(typeIntoWezPane, s, text, msg, { seat: `${c.key} task lead`, via: "the heartbeat" }),
-    close: (s) => { if (!open.has(s)) return false; try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", s.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(s); return true; } catch { return false; } },
+    tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: `${c.key} task lead`, via: "the heartbeat" }),
+    close: (s) => { if (!open.has(s) || !closeSurface(s)) return false; open.delete(s); return true; },
     reply: latestReply,
     sessionName,
     isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },

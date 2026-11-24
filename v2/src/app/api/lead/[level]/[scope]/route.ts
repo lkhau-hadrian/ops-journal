@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { readReport } from "@/lib/chain";
 import { listTickets } from "@/lib/store";
-import { isWezSurface, wezPanes } from "@/lib/surface";
+import { isPaneSurface, openSurfaces } from "@/lib/surface";
 export const dynamic = "force-dynamic";
 
 const run = promisify(execFile);
@@ -28,8 +28,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ level: str
   const alias = p.level === "vp" ? "chain:vp" : `chain:${p.level}:${p.scope}`;
   const t = listTickets().find((x) => x.aliases.includes(alias));
   const seg = t?.segments.filter((s) => s.role === p.level).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-  const open = new Set((wezPanes() ?? []).map((x) => x.surface));
-  const live = !!seg && seg.ended_at === null && isWezSurface(seg.surface_id) && open.has(seg.surface_id!);
+  const open = openSurfaces();
+  const live = !!seg && seg.ended_at === null && isPaneSurface(seg.surface_id) && open.has(seg.surface_id);
   return NextResponse.json({
     report: readReport(p.level, p.scope),
     session: t && seg ? { ticketId: t.id, segmentId: seg.id, live } : null,

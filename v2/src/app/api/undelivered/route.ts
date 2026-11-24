@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { typeIntoWezPane, wezPanes } from "@/lib/surface";
+import { openSurfaces, typeIntoPane } from "@/lib/surface";
 import { closeUndelivered, readUndelivered, retried, settleUndelivered } from "@/lib/undelivered";
 import { logEvent, now } from "@/lib/store";
 export const dynamic = "force-dynamic";
@@ -16,8 +16,8 @@ export async function POST(req: Request) {
   if (!u) return NextResponse.json({ error: "it's no longer waiting" }, { status: 404 });
   if (b?.action === "dismiss") { closeUndelivered(u.id, "dismissed"); return NextResponse.json({ ok: true }); }
   if (b?.action !== "resend") return NextResponse.json({ error: "resend or dismiss" }, { status: 400 });
-  if (!(wezPanes() ?? []).some((p) => p.surface === u.surface)) return NextResponse.json({ error: `${u.seat}'s window is closed; open its chat and send it there` }, { status: 409 });
-  const r = typeIntoWezPane(u.surface, u.text);
+  if (!openSurfaces().has(u.surface)) return NextResponse.json({ error: `${u.seat}'s window is closed; open its chat and send it there` }, { status: 409 });
+  const r = typeIntoPane(u.surface, u.text);
   logEvent({ ts: now(), type: "session.message", data: { resend: u.id, surface: u.surface, result: r } });
   if (r === "sent" || r === "queued") { closeUndelivered(u.id, "sent"); return NextResponse.json({ ok: true, sent: true, queued: r === "queued" }); }
   retried(u.id);

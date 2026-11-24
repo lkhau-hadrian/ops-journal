@@ -8,7 +8,8 @@ import { addChange, harvestRepo } from "./repo.ts";
 import { summarizeSegment } from "./summarize.ts";
 import { savePastedImages } from "./attachments.ts";
 import { lastActivityAt } from "./bind.ts";
-import { isWezSurface, listSurfaces, vanishedSegments, wezPanes } from "./surface.ts";
+import { isTmuxSurface, isWezSurface, listSurfaces, tmuxSurface, vanishedSegments, wezPanes } from "./surface.ts";
+import { listSessions } from "./tmux.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 // `at` lets a caller close a segment in the past — idle expiry ends it at the last
@@ -45,19 +46,21 @@ export function expireIdle(tickets: Ticket[], idleMinutes: number, nowIso = now(
   return closed;
 }
 
-// Close any running segment whose terminal window (Ghostty or WezTerm) no longer exists. A closed window is the
+// Close any running segment whose terminal window (Ghostty or WezTerm) or tmux session no longer exists. A closed window is the
 // clearest "stopped" there is, and it should not wait out the idle timer: the dot on a
 // ticket means a terminal is on it, so when the terminal is gone the dot goes out, dated
 // to the last real activity. Segments without a recorded surface are left to idle expiry.
 // Returns what it closed; an empty list when Ghostty is not running (nothing to compare).
 export function expireVanished(tickets: Ticket[]): { ticket_id: string; segment_id: string; ended_at: string }[] {
   // Each terminal answers for its own windows only: a WezTerm pane is never "missing" from
-  // Ghostty's list, and a terminal that is not running cannot say anything is gone.
-  const ghostty = listSurfaces(), wez = wezPanes();
-  const ghosttyIds = ghostty && new Set(ghostty.map((s) => s.id)), wezIds = wez && new Set(wez.map((p) => p.surface));
+  // Ghostty's list, and a terminal that is not running cannot say anything is gone. A tmux
+  // seat is gone only when its session is: a closed WezTerm window on it was just a view. A
+  // tmux server that isn't running answers [] (every session gone); one that won't answer, null.
+  const ghostty = listSurfaces(), wez = wezPanes(), tmux = listSessions();
+  const ghosttyIds = ghostty && new Set(ghostty.map((s) => s.id)), wezIds = wez && new Set(wez.map((p) => p.surface)), tmuxIds = tmux && new Set(tmux.map((s) => tmuxSurface(s.name)));
   const closed: { ticket_id: string; segment_id: string; ended_at: string }[] = [];
   for (const t of tickets) for (const seg of t.segments.filter((s) => s.ended_at === null)) {
-    const ids = isWezSurface(seg.surface_id) ? wezIds : ghosttyIds;
+    const ids = isTmuxSurface(seg.surface_id) ? tmuxIds : isWezSurface(seg.surface_id) ? wezIds : ghosttyIds;
     if (!ids || vanishedSegments([seg], ids).length === 0) continue;
     const last = lastActivityAt(seg);
     finalizeSegment(t, seg, "idle", last);

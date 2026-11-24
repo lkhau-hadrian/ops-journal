@@ -3,19 +3,23 @@
 // is that director and the rest are managers and agents it spoke to (2026-10-25). Here a
 // window is named by its seat, from the segment Mission Control opened in it, and the
 // name is pinned through the same user var the ticket badge uses, so WezTerm's title and
-// tab formatters show it over anything the shell writes. Server only.
+// tab formatters show it over anything the shell writes. A window that is a view of one of
+// Mission Control's tmux sessions (gh#152) is that session's seat; the session, not the window, is
+// what Mission Control types into and reads, so it's the surface listed. Server only.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { readCrew } from "./crew.ts";
 import { listTickets } from "./store.ts";
-import { paneScreen, wezPanes } from "./surface.ts";
+import { closeSurface, screenOf, tmuxSurface, wezPanes } from "./surface.ts";
+import { clients } from "./tmux.ts";
 import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type WindowSeat =
   | { kind: "vp" | "director" | "pm" | "manager" | "worker" | "reviewer" | "session"; id: string; title: string; ticketId: string; segmentId: string; dept: string | null }
   | { kind: "untracked"; id: null; title: string; ticketId: null; segmentId: null; dept: null };
-export type Win = { surface: string; pane: number; tty: string; title: string; seat: WindowSeat; duplicate: boolean };
+/** surface: what Mission Control talks to (the pane, or the tmux session a pane shows); pane: the WezTerm window. */
+export type Win = { surface: string; pane: number; tty: string; title: string; seat: WindowSeat; duplicate: boolean; tmux?: string };
 
 const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
@@ -40,6 +44,7 @@ export function seatOf(t: Ticket, g: Segment, crewWorker: (workerId: string) => 
 export function listWindows(): Win[] {
   const panes = wezPanes() ?? [];
   if (!panes.length) return [];
+  const viewing = new Map(clients().map((c) => [c.tty, tmuxSurface(c.session)])); // a pane's tty → the tmux session it shows
   const crews = new Map<string, ReturnType<typeof readCrew>>();
   const crewWorker = (id: string) => {
     for (const t of listTickets()) {
@@ -63,16 +68,20 @@ export function listWindows(): Win[] {
     titles = new Map((JSON.parse(raw) as { pane_id: number; title: string }[]).map((p) => [p.pane_id, p.title]));
   } catch { titles = new Map(); }
   const wins: Win[] = panes.map((p) => {
-    const hit = bySurface.get(p.surface);
+    const tmux = viewing.get(p.tty);
+    const surface = tmux ?? p.surface;
+    const hit = bySurface.get(surface);
     const seat: WindowSeat = hit ? seatOf(hit.t, hit.g, crewWorker) : { kind: "untracked", id: null, title: titles.get(p.pane) ?? "", ticketId: null, segmentId: null, dept: null };
-    return { surface: p.surface, pane: p.pane, tty: p.tty, title: titles.get(p.pane) ?? "", seat, duplicate: false };
+    return { surface, pane: p.pane, tty: p.tty, title: titles.get(p.pane) ?? "", seat, duplicate: false, ...(tmux ? { tmux } : {}) };
   });
   // Two windows on one seat: the older one is the duplicate (the newer is the one Mission
   // Control would talk to).
+  // Two views of one tmux session are one seat in two windows, never a duplicate seat.
   const seen = new Map<string, Win>();
   for (const w of [...wins].sort((a, b) => (bySurface.get(b.surface)?.g.started_at ?? "").localeCompare(bySurface.get(a.surface)?.g.started_at ?? ""))) {
     if (!w.seat.id) continue;
-    if (seen.has(w.seat.id)) w.duplicate = true; else seen.set(w.seat.id, w);
+    const first = seen.get(w.seat.id);
+    if (first && first.surface !== w.surface) w.duplicate = true; else if (!first) seen.set(w.seat.id, w);
   }
   return wins;
 }
@@ -80,7 +89,8 @@ export function listWindows(): Win[] {
 /** Every window's input line now, for the unsent scan: its seat's name (or WezTerm's title)
  *  and the bottom of its screen. */
 export function windowScreens(wins = listWindows()): { surface: string; title: string; screen: string | null }[] {
-  return wins.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, screen: paneScreen(w.surface, 30) }));
+  const one = [...new Map(wins.map((w) => [w.surface, w])).values()]; // a tmux session shown twice is read once
+  return one.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, screen: screenOf(w.surface, 30) }));
 }
 
 /** Pin each tracked window's name to its seat, through the ops_seat user var the WezTerm
@@ -90,19 +100,18 @@ export function nameWindows(wins = listWindows(), remembered = new Map<string, s
   for (const w of wins) {
     if (w.seat.kind === "untracked") continue;
     const want = w.seat.title;
-    if (remembered.get(w.surface) === want) continue;
+    if (remembered.get(w.tty) === want) continue; // by window: two views of one tmux session are each named
     try {
       fs.writeFileSync(w.tty, `\x1b]1337;SetUserVar=ops_seat=${Buffer.from(want).toString("base64")}\x07`);
-      remembered.set(w.surface, want);
+      remembered.set(w.tty, want);
       done.push(w.surface);
     } catch { /* the pane closed between listing and naming */ }
   }
   return done;
 }
 
-/** Close a window by surface id. True if it was open. */
-export function closeWindow(surface: string): boolean {
-  const pane = surface.split(":")[1];
-  if (!pane) return false;
-  try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", pane], { stdio: "ignore", timeout: 4000 }); return true; } catch { return false; }
+/** Close a WezTerm window by its pane. On a tmux seat that only detaches the view: the session runs on. */
+export function closeWindow(pane: number): boolean {
+  if (!Number.isInteger(pane) || pane < 0) return false;
+  return closeSurface(`wezterm:${pane}`);
 }

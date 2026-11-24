@@ -1,13 +1,12 @@
-// The beat's hands on the world for the loop: closing a WezTerm pane, and running `ops`
+// The beat's hands on the world for the loop: closing a seat's window, and running `ops`
 // itself for what the CLI owns (waking a seat with its brief, a ping). Server only.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-
-const WEZ = "/Applications/WezTerm.app/Contents/MacOS/wezterm";
+import { closeSurface } from "./surface.ts";
 
 export function closePane(surface: string, open: Set<string>) {
   if (!open.has(surface)) return;
-  try { execFileSync(WEZ, ["cli", "--no-auto-start", "kill-pane", "--pane-id", surface.split(":")[1]], { stdio: "ignore", timeout: 4000 }); open.delete(surface); } catch {}
+  if (closeSurface(surface)) open.delete(surface);
 }
 
 /** Runs this checkout's `ops` and returns its JSON answer ({} on failure). */
