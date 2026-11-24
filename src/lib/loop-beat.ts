@@ -1,14 +1,14 @@
 // The loop's cadence, one beat per ticket on the heartbeat. The one thing nothing else does:
 // marking an item merged. It asks GitHub about every pr-open item; when one has merged, the
 // item leaves the loop, the branch is reset to main (free, so nothing is lost), the next
-// queued item starts and the Builder wakes on it. It also marks a seat whose window closed
-// mid-item, reports a line of progress, and tells the task lead what's new, exactly once,
+// queued item starts and the Builder wakes on it. It also pings when a seat's window closed
+// mid-item, raises what waits on Lannon once a day, reports a line of progress, and tells the task lead what's new, exactly once,
 // the way crew-beat does for the old path. Pure enough to test: GitHub, git and the windows
 // are handed in. Server only.
-import { current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
+import { approved, current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, wake, type Io } from "./loop-cli.ts";
-import { DIALOG_WORD, dialogStep, nudgeText, quietStep, type DialogKind } from "./quiet.ts";
+import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
@@ -22,8 +22,8 @@ export type LoopIo = Io & {
   reset: (sub: string, merged: boolean, held: string | null) => { tag: string | null; leftovers: boolean };
   /** One line of what the Builder did since `since` (commits, last words), or null. */
   progress?: (item: Item, since: string) => string | null;
-  /** When the Builder last did anything on the branch or in its chat (newest commit or word), or null. */
-  lastActive?: () => string | null;
+  /** When the seat last did anything: the Builder's newest commit or word, the Reviewer's newest word; null when unknown. */
+  lastActive?: (seat: "builder" | "reviewer") => string | null;
   /** What a window shows that stops a message being typed (a permission dialog, text in its box), or null. */
   showing?: (surface: string) => string | null;
   /** The dialog a window is stopped at (surface.ts windowDialog): null for none, undefined when it couldn't be read. */
@@ -37,6 +37,12 @@ export type LoopIo = Io & {
   squash?: (number: number, sha: string) => boolean;
   /** The ticket's live task lead window, if any, and typing into it. */
   lead: () => string | null;
+  /** Where Lannon opens a sub-task (the V2 ticket page), for the director's message; null when unknown. */
+  link?: (subtask: string) => string | null;
+  /** Posts to the department director's inbox (the chat Lannon works in); false when there's no director to tell. */
+  director?: (text: string, key: string) => boolean;
+  /** Lannon answered: his open question pings about the sub-task are marked seen. */
+  answered?: (subtask: string) => void;
   at?: string;
 };
 
@@ -85,13 +91,16 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   }
 
   // 2. A seat whose window closed mid-item: the item stays where it is (its work is on the
-  //    branch), the log says so, and the seat wakes again on the next command.
+  //    branch), the log says so, Lannon hears (Trailboss #374), and the seat wakes again on the next command.
   const cur = current(l);
   for (const role of ["builder", "reviewer"] as const) {
     const seat = l.seats[role];
     if (!seat.surface || io.alive(seat.surface)) continue;
     const onIt = role === "builder" ? cur && ["building", "changes"].includes(cur.state) : cur && cur.state === "in review";
     if (onIt) log(c, `The ${role}'s window closed while ${cur!.key} was ${cur!.state}. Its work is on the branch; the seat wakes again on the next command.`, null, cur!.key);
+    if (onIt && !approved(cur!)) {
+      io.ping({ kind: "stuck", subtask: cur!.key, title: `The ${SEAT_NAME[role]}'s window closed on ${cur!.key} (${cur!.state})`, body: `Its work is on the branch; the seat wakes again on the next command. Last on record: ${seat.history.at(-1)?.what ?? "nothing"}` });
+    }
     seat.surface = null;
   }
 
@@ -121,35 +130,63 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   }
 
   // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the
-  //    item → one nudge in the Builder's window; 30 more → stuck, and Lannon hears. Anything
-  //    the Builder does (a commit, a word, the item changing state) starts the clock again.
-  if (cur && ["building", "changes"].includes(cur.state)) {
-    const moved = [cur.updated, cur.started, io.lastActive?.() ?? null].filter((x): x is string => !!x).sort().at(-1)!;
+  //    item → one nudge in the seat's window; 30 more → stuck, and Lannon hears. The seat is the
+  //    Builder building or fixing changes, the Reviewer in review (Trailboss #374). Anything the
+  //    seat does (a commit, a word, the item changing state) starts the clock again.
+  if (cur && ["building", "changes", "in review"].includes(cur.state)) {
+    const role = cur.state === "in review" ? "reviewer" : "builder", who = SEAT_NAME[role];
+    const moved = [cur.updated, cur.started, io.lastActive?.(role) ?? null].filter((x): x is string => !!x).sort().at(-1)!;
     const q = cur.quiet && cur.quiet.lastMove >= moved ? cur.quiet : { ...cur.quiet, lastMove: moved };
-    const step = quietStep(q, cur.state, !!cur.question, at);
-    const seat = l.seats.builder.surface;
+    const step = quietStep(q, cur.state, !!cur.question || approved(cur), at);
+    const seat = l.seats[role].surface;
     if (step.act === "nudge" && seat && io.alive(seat)) {
-      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000)), { kind: "nudge", key: `nudge:${cur.key}:${q.lastMove}`, seat: l.seats.builder.id })) { q.nudged = at; q.untyped = undefined; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the Builder.`, null, cur.key); }
+      if (io.tell(seat, nudgeText(c.key, cur.key, Math.round((Date.parse(at) - Date.parse(q.lastMove)) / 60_000), role), { kind: "nudge", key: `nudge:${cur.key}:${q.lastMove}`, seat: l.seats[role].id })) { q.nudged = at; q.untyped = undefined; log(c, `Nothing new on ${cur.key} for 90 minutes: Mission Control nudged the ${who}.`, null, cur.key); }
       else {
         // Couldn't be typed: kept, so the tries add up to stuck instead of repeating for ever.
         const why = io.showing?.(seat) ?? "its input box wouldn't take the message";
-        if (!q.untyped || q.untyped.since < q.lastMove) { q.untyped = { since: at, why }; log(c, `Nothing new on ${cur.key} for 90 minutes, but the nudge couldn't be typed into the Builder's window (${why}). Trying again each beat.`, null, cur.key); }
+        if (!q.untyped || q.untyped.since < q.lastMove) { q.untyped = { since: at, why }; log(c, `Nothing new on ${cur.key} for 90 minutes, but the nudge couldn't be typed into the ${who}'s window (${why}). Trying again each beat.`, null, cur.key); }
         else q.untyped.why = why;
       }
     } else if (step.act === "nudge") {
       q.nudged = at; // no window to nudge: the next step is the same, stuck in 30 minutes
-    } else if (step.act === "stuck" && cur.dialog?.builder?.pinged) {
+    } else if (step.act === "stuck" && cur.dialog?.[role]?.pinged) {
       q.stuck = at; // Lannon already heard of the dialog that kept the nudge out: one ping for it
     } else if (step.act === "stuck") {
       q.stuck = at;
-      const last = cur.summary ?? l.seats.builder.history.at(-1)?.what ?? "nothing on record";
+      const last = (role === "builder" ? cur.summary : null) ?? l.seats[role].history.at(-1)?.what ?? "nothing on record";
       const untyped = !(q.nudged && q.nudged >= q.lastMove) && q.untyped ? q.untyped : null;
-      const after = untyped ? `and the nudge couldn't be typed into its window for ${Math.round((Date.parse(at) - Date.parse(untyped.since)) / 60_000)} minutes: ${untyped.why}` : "even after a nudge";
-      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No commit or message from the Builder since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${after}. Last on record: ${last}` });
-      log(c, `${cur.key} is stuck: nothing new for ${step.minutes} minutes, ${untyped ? `and the nudge couldn't be typed (${untyped.why})` : "even after a nudge"}. Lannon has been told.`, null, cur.key);
+      const after = untyped ? `and the nudge couldn't be typed into its window for ${Math.round((Date.parse(at) - Date.parse(untyped.since)) / 60_000)} minutes: ${untyped.why}` : seat || role === "builder" ? "even after a nudge" : "and its window is closed";
+      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet ${role === "reviewer" ? "in review " : ""}for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No ${role === "reviewer" ? "verdict" : "commit"} or message from the ${who} since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${after}. Last on record: ${last}` });
+      log(c, `${cur.key} is stuck${role === "reviewer" ? " in review" : ""}: nothing new for ${step.minutes} minutes, ${untyped ? `and the nudge couldn't be typed (${untyped.why})` : seat || role === "builder" ? "even after a nudge" : `and the ${who.toLowerCase()}'s window is closed`}. Lannon has been told.`, null, cur.key);
     }
     cur.quiet = q;
   }
+
+  // 4b. Waiting on Lannon (quiet.ts waitStep, Trailboss TP-3): a question he hasn't answered or an
+  //     approval whose PR waits on his word, from 24 hours raised again once a day: a fresh ping
+  //     and a line in the director's chat with its link. An approval's first raise also reminds
+  //     the task lead, once. Answered, it clears.
+  if (cur) {
+    // A question asked before its time was kept (ENTAPPS-507, 6 Nov) dates from its line in the log.
+    const askedAt = cur.asked ?? c.log.filter((e) => e.subtask === cur.key && e.text.startsWith(`The builder needs Lannon on ${cur.key}`)).at(-1)?.ts ?? cur.updated;
+    const on = cur.question ? { on: "question" as const, since: askedAt } : approved(cur) ? { on: "approval" as const, since: cur.rounds.at(-1)!.at } : null;
+    const had = cur.waiting;
+    const { waiting, raise } = waitStep(had, on, at);
+    if (had && !waiting) io.answered?.(cur.key);
+    if (raise && waiting) {
+      const days = raise === 1 ? "a day" : `${raise} days`;
+      const since = new Date(waiting.since).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      const what = waiting.on === "question" ? `The builder's question on ${cur.key}` : `${cur.key}, approved by the Reviewer,`;
+      const words = waiting.on === "question" ? `"${cur.question!.slice(0, 300)}"` : `Its PR opens on his word: ${cur.summary?.slice(0, 200) ?? "the review approved it"}`;
+      const link = io.link?.(cur.key) ?? null;
+      io.ping({ kind: "question", subtask: cur.key, title: `${what} has waited on you ${days}`, body: `Since ${since}. ${words}` });
+      io.director?.(`[From Mission Control's heartbeat · not Lannon] ${what} has waited on Lannon ${days} (since ${since}). ${words} Raise it with him in this chat${link ? `, with its link: ${link}` : ""}. Asked again once a day until he answers.`, `waiting:${c.key}:${cur.key}:${waiting.since}:${raise}`);
+      const first = !(had?.on === waiting.on && had.since === waiting.since && had.day);
+      if (waiting.on === "approval" && first) log(c, `${cur.key} was approved ${days} ago and its PR still waits on Lannon's word. Remind him in one line; it opens with ops agent merge once he says so.`, null, cur.key);
+    }
+    cur.waiting = waiting;
+  }
+  for (const i of l.items) if (i !== cur && i.waiting) { i.waiting = undefined; io.answered?.(i.key); } // only the item on the branch waits on him
 
   // 5. The task lead hears what's new since it was last told, once.
   const fresh = c.log.slice(before);
