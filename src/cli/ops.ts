@@ -9,7 +9,7 @@ import {
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor, transcriptTurns } from "../lib/harvest.ts";
-import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, openWindow, sameSurface, supersededSegments, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
+import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, openWindow, sameSurface, screenOf, supersededSegments, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
 import { hasSession, labelSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
@@ -26,7 +26,7 @@ import { publishReport, updateReport, validateReport, type ReportInput } from ".
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
 import { deliver, went } from "../lib/undelivered.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
-import { keyOf, render as renderInbox, seatAt, seatFromEnv, seatOf, take as takeInbox, tellSeat } from "../lib/inbox.ts";
+import { keyOf, post, render as renderInbox, seatAt, seatFromEnv, seatOf, take as takeInbox, tellSeat } from "../lib/inbox.ts";
 import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
@@ -1121,6 +1121,13 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     head: () => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return null; } },
     changedFiles: () => { try { return git(l.worktree, "diff", "--name-only", `${l.base}...HEAD`).split("\n").filter(Boolean); } catch { return []; } },
     decide: (d) => { addDecision({ ...d, key }); },
+    // Triage (gh#172): to the task lead's inbox; its doorbell rings on the heartbeat's last step.
+    toLead: (text, k) => { const lead = seatOf({ role: "manager", key }); return !!lead && (post(lead, { kind: "triage", key: k, text, from: "Mission Control, not Lannon" }), true); },
+    screen: (s) => screenOf(s, 30),
+    lastCommit: () => { try { return git(l.worktree, "log", "-1", "--format=%h %s (%cr)", `${l.base}..HEAD`) || null; } catch { return null; } },
+    dirty: () => { try { return git(l.worktree, "status", "--porcelain").split("\n").filter(Boolean).map((x) => x.slice(3)); } catch { return []; } },
+    decided: (q) => decidedBefore(key, q),
+    ops: opsBinPath(),
   };
 }
 
@@ -1545,6 +1552,8 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops agent done <agent> --summary … --tests …    a worker: finished; a reviewer is assigned
   //   ops agent review <agent> approve|changes --notes …   a reviewer: its verdict
   //   ops agent list <JIRA-KEY>                       the crew and its log
+  //   ops agent triage <SUB-TASK> <rewrite|rerun|split|false-alarm|escalate> --cause <cause> --why "…"
+  //                                                   the task lead: its call on a stuck, blocked or twice-sent-back item
   agent(a) {
     const sub = a._.shift();
     // ── the two-seat loop ──────────────────────────────────────────────────────
@@ -1614,6 +1623,7 @@ const cmds: Record<string, (a: Args) => void> = {
             save();
             return out(r.closed
               ? { ok: true, closed: true, report: `${dir}/index.html`, note: "Thanks. Your report is on the sub-task." }
+              : input.outcome === "blocked" ? { ok: true, blocked: true, report: `${dir}/index.html`, note: "The task lead triages it first. Wait here: its call (a rerun, a rewrite, or Lannon's answer) arrives in this window." }
               : { ok: true, in_review: true, report: `${dir}/index.html`, note: "The Reviewer is looking. Wait here: if it sends notes, they arrive in this window." });
           }
           case "review": {
@@ -1664,8 +1674,18 @@ const cmds: Record<string, (a: Args) => void> = {
             const surface = run(() => loop.wake(c, role, i, io, note)); save();
             return out({ ok: true, seat: role, surface });
           }
+          case "triage": {
+            // ops agent triage <SUB-TASK> <rewrite|rerun|split|false-alarm|escalate> --cause <cause> --why "<one line>" (triage.ts, gh#172)
+            const outcome = a._[1] ?? die(`usage: ops agent triage ${subtask} <rewrite|rerun|split|false-alarm|escalate> --cause <budget|environment|sub-task|research|model|outside> --why "<one line>"`);
+            const input = { outcome, cause: str(a.cause), why: str(a.why), note: str(a.note), wording: str(a.wording), criteria: arr(a.criterion), into: arr(a.into), ok: str(a.ok) };
+            const q = outcome === "escalate" && str(a.question) ? askOf(a, str(a.question)!, "the task lead", `ops agent triage ${subtask} escalate --question`) : undefined;
+            const r = run(() => loop.triage(c, subtask, input, io, { ask: q, reset: loopReset(l, x.key) })); save();
+            return out(r.held
+              ? { ok: true, held: true, files: r.held, note: `Held: ${r.held.length} uncommitted file${r.held.length === 1 ? "" : "s"} would go. Lannon has the question on Needs you; once he says yes, run this again with --ok "<his words>".` }
+              : { ok: true, outcome: r.outcome, item: r.item.key, state: r.item.state, ...(r.next !== undefined ? { next: r.next?.key ?? null } : {}), ...(q ? { question: q.id } : {}) });
+          }
           case "list": return out({ key: x.key, loop: l, picture: renderLoop(l) });
-          default: die(`unknown: ops agent ${sub} on the loop. commands: loop, hand, ask, done, review, merge, close, tell, wake, list`);
+          default: die(`unknown: ops agent ${sub} on the loop. commands: loop, hand, ask, done, review, merge, close, tell, wake, triage, list`);
         }
       }
     }

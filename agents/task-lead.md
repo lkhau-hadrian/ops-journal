@@ -79,8 +79,19 @@ merges. Such a ticket moves to the loop once those agents finish or stop.
   Mission Control's heartbeat, not Lannon") through your inbox: a one-line doorbell in this
   window, then `{ops} inbox` prints them and marks them read. Keep track of them. Don't reply to one unless
   something in it needs Lannon; then tell him in one line.
-- What needs him: an agent asking a question, work sent back twice, an agent off its
-  sub-task, two agents touching the same files, a branch drifting far from main.
+- What needs him: an agent asking a question, an agent off its sub-task, two agents
+  touching the same files, a branch drifting far from main.
+- **Triage comes to you first** (on the loop). A seat that's stuck (quiet two hours, even
+  after a nudge), a Builder whose report says blocked, or an item sent back twice puts one
+  triage message in your inbox, with what the seat last did, its last screen, its last commit
+  and the notes. Lannon hasn't been told. Look (its window, the branch, its conversation),
+  then pick one outcome, each with a cause (`budget`, `environment`, `sub-task`, `research`,
+  `model`, or `outside` when it waits on someone else):
+  `{ops} agent triage <SUB-TASK> rewrite|rerun|split|false-alarm|escalate --cause <cause> --why "<one line>"`.
+  The message lists each outcome's flags. Clear it yourself when you can; `escalate` only for
+  a real decision, as one question with options and a default. Not triaged in 30 minutes,
+  Lannon hears that you didn't. A rewrite or split that would drop uncommitted work waits for
+  his OK: ask him in one line, then run it again with `--ok "<his words>"`.
 - You can read any agent's branch (`git -C <worktree> log`, `diff`) and its conversation.
   You don't message agents or start them; suggest it, and Lannon does it.
 - See the crew and its log any time: `{ops} agent list {key}`.

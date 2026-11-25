@@ -78,12 +78,12 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
           actions: [{ do: "merge", label: "Open a pull request", agent: w.id }, { do: "merge-local", label: "Merge locally", agent: w.id }, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : []), ...talk] });
       }
     }
-    // The Builder's question on the item on the branch (the build loop, ask.ts).
+    // The Builder's question on the item on the branch (the build loop, ask.ts), or the task lead's from a triage it escalated (gh#172).
     const cur = c.loop ? current(c.loop) : undefined;
     if (cur?.question) {
-      const dept = deptOf(c.key);
-      items.push({ id: `lq:${c.key}:${cur.key}`, rank: 10, kind: "question", who: "Builder", seat: `seat:${c.key}:builder`, key: c.key, ticket: titleOf(c.key), subtask: cur.key, dept,
-        title: `The Builder has a question on ${sub(cur.key)}`, detail: cur.question, since: cur.asked ?? cur.updated, actions: [], ...(cur.ask ? { ask: cur.ask } : {}) });
+      const dept = deptOf(c.key), lead = cur.ask?.from === "the task lead";
+      items.push({ id: `lq:${c.key}:${cur.key}`, rank: 10, kind: "question", who: lead ? "Task lead" : "Builder", seat: lead ? `mgr:${c.key}` : `seat:${c.key}:builder`, key: c.key, ticket: titleOf(c.key), subtask: cur.key, dept,
+        title: `The ${lead ? "task lead" : "Builder"} has a question on ${sub(cur.key)}`, detail: cur.question, since: cur.asked ?? cur.updated, actions: [], ...(cur.ask ? { ask: cur.ask } : {}) });
     }
   }
 

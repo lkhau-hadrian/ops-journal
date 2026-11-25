@@ -7,7 +7,7 @@
 // are handed in. Server only.
 import { approved, current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
-import { afterClosed, afterMerge, applyDefault, wake, type Io } from "./loop-cli.ts";
+import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
 import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
@@ -143,9 +143,10 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   }
 
   // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the
-  //    item → one nudge in the seat's window; 30 more → stuck, and Lannon hears. The seat is the
+  //    item → one nudge in the seat's window; 30 more → stuck, and the task lead triages it (4c). The seat is the
   //    Builder building or fixing changes, the Reviewer in review (Trailboss #374). Anything the
   //    seat does (a commit, a word, the item changing state) starts the clock again.
+  let stuck: { role: "builder" | "reviewer"; title: string; body: string; last: string } | null = null;
   if (cur && ["building", "changes", "in review"].includes(cur.state)) {
     const role = cur.state === "in review" ? "reviewer" : "builder", who = SEAT_NAME[role];
     const moved = [cur.updated, cur.started, io.lastActive?.(role) ?? null].filter((x): x is string => !!x).sort().at(-1)!;
@@ -169,11 +170,17 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
       const last = (role === "builder" ? cur.summary : null) ?? l.seats[role].history.at(-1)?.what ?? "nothing on record";
       const untyped = !(q.nudged && q.nudged >= q.lastMove) && q.untyped ? q.untyped : null;
       const after = untyped ? `and the nudge couldn't be typed into its window for ${Math.round((Date.parse(at) - Date.parse(untyped.since)) / 60_000)} minutes: ${untyped.why}` : seat || role === "builder" ? "even after a nudge" : "and its window is closed";
-      io.ping({ kind: "stuck", subtask: cur.key, title: `${cur.key} has been quiet ${role === "reviewer" ? "in review " : ""}for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No ${role === "reviewer" ? "verdict" : "commit"} or message from the ${who} since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${after}. Last on record: ${last}` });
-      log(c, `${cur.key} is stuck${role === "reviewer" ? " in review" : ""}: nothing new for ${step.minutes} minutes, ${untyped ? `and the nudge couldn't be typed (${untyped.why})` : seat || role === "builder" ? "even after a nudge" : `and the ${who.toLowerCase()}'s window is closed`}. Lannon has been told.`, null, cur.key);
+      stuck = { role, last, title: `${cur.key} has been quiet ${role === "reviewer" ? "in review " : ""}for ${Math.round(step.minutes / 60 * 10) / 10} hours`, body: `No ${role === "reviewer" ? "verdict" : "commit"} or message from the ${who} since ${new Date(q.lastMove).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${after}.` };
+      log(c, `${cur.key} is stuck${role === "reviewer" ? " in review" : ""}: nothing new for ${step.minutes} minutes, ${untyped ? `and the nudge couldn't be typed (${untyped.why})` : seat || role === "builder" ? "even after a nudge" : `and the ${who.toLowerCase()}'s window is closed`}.`, null, cur.key);
     }
     cur.quiet = q;
   }
+
+  // 4c. Triage (triage.ts, gh#172): stuck goes to the task lead first, one message in its inbox with
+  //     the seat's last screen and commit; Lannon hears nothing yet. Blocked reports and second
+  //     send-backs are raised by the CLI the same way. Not triaged in 30 minutes: one ping saying so.
+  if (cur && stuck) raiseTriage(c, cur, "stuck", stuck.role, stuck, io, at);
+  for (const i of l.items) if (i.triage) lateTriage(c, i, io, at);
 
   // 4b. Waiting on Lannon (quiet.ts waitStep, Trailboss TP-3): a question he hasn't answered or an
   //     approval whose PR waits on his word, from 24 hours raised again once a day: a fresh ping
