@@ -3,7 +3,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { readCrew } from "@/lib/crew";
-import { checkPlan, stepState } from "@/lib/plan";
+import { checkPlan, DEFAULT_CAP, stepState } from "@/lib/plan";
+import { STARTS_ON, startedSteps } from "@/lib/plan-run";
 import { planHistory, readPlanFile } from "@/lib/plan-store";
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,9 @@ export async function GET(_req: Request, ctx: Ctx) {
   const plan = readPlanFile(key);
   if (!plan) return NextResponse.json({ error: `${key} has no plan` }, { status: 404 });
   const c = readCrew(key);
-  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: stepState(plan), findings: plan.revision ? checkPlan(plan) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
+  const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck };
+  const started = c.plan && !c.plan.skipped ? startedSteps(c as Parameters<typeof startedSteps>[0]) : [];
+  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: stepState(plan, run, DEFAULT_CAP, STARTS_ON), findings: plan.revision ? checkPlan(plan, started.length ? { started } : {}) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     planner: c.plan ? { ask: c.plan.ask ?? null, skipped: !!c.plan.skipped, surface: c.plan.planner?.surface ?? null, session: c.plan.planner?.session ?? null } : null }, { headers: { "Cache-Control": "no-store" } });
 }
 

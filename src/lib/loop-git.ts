@@ -4,20 +4,20 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loopBranch } from "./build-loop.ts";
+import { loopBranch, stepBranch } from "./build-loop.ts";
 
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-/** The ticket's worktree, next to the repo's other worktrees: ~/repos/<repo>-<key>. */
-export const loopWorktree = (top: string, key: string) => path.join(process.env.HOME!, "repos", `${path.basename(top)}-${key.toLowerCase()}`);
+/** The ticket's worktree, next to the repo's other worktrees: ~/repos/<repo>-<key>; a planned ticket's step's, ~/repos/<repo>-<key>-s<n>. */
+export const loopWorktree = (top: string, key: string, step?: string) => path.join(process.env.HOME!, "repos", `${path.basename(top)}-${key.toLowerCase()}${step ? `-${step.toLowerCase()}` : ""}`);
 
 /**
  * The ticket's branch and worktree, made once from the latest main on GitHub and kept for
  * the life of the ticket. Falls back to local HEAD when offline. Returns where it is and
  * the commit it started from.
  */
-export function ensureWorktree(top: string, key: string): { branch: string; worktree: string; base: string; made: boolean } {
-  const branch = loopBranch(key), worktree = loopWorktree(top, key);
+export function ensureWorktree(top: string, key: string, step?: string): { branch: string; worktree: string; base: string; made: boolean } {
+  const branch = step ? stepBranch(key, step) : loopBranch(key), worktree = loopWorktree(top, key, step);
   if (fs.existsSync(worktree)) {
     const on = (() => { try { return git(worktree, "rev-parse", "--abbrev-ref", "HEAD"); } catch { return ""; } })();
     if (on !== branch) throw new Error(`${worktree} is on ${on || "no branch"}, not ${branch}. Check it out there first: git -C ${worktree} switch ${branch}`);

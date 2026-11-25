@@ -14,7 +14,7 @@ import { hasSession, labelSession, sessionName, startSession, tmuxBin, tmuxOn } 
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
 import { pullAll } from "../lib/ingest.ts";
-import { jiraConfig, jiraGet, jiraMyself } from "../lib/jira.ts";
+import { jiraConfig, jiraGet, jiraMyself, jiraPost } from "../lib/jira.ts";
 import { summarizeTicket } from "../lib/summarize.ts";
 import { applyMarks, hasMarks, markTexts, planMarks } from "../lib/marks.ts";
 import { expireIdle, expireVanished, finalizeSegment } from "../lib/segment.ts";
@@ -51,6 +51,7 @@ import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readD
 import * as plan from "../lib/plan-cli.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -1002,7 +1003,7 @@ function resumeNote(w: Worker, instructions: string, who: string): string {
 // first hand on a ticket with no old agents in flight). Tickets with old agents still holding
 // work (ENTAPPS-221's Agent 14) stay on the per-agent path above until those finish.
 
-function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): string {
+function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string, step?: string[]): string {
   const base = sessionBrief(t, key, item.key, false).split("\n");
   base.pop();
   const me = `${opsBinPath()} agent`;
@@ -1010,8 +1011,11 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
   return [
     ...base,
     "",
-    `You are the Builder for ${key}: the one seat that writes code on this ticket. Lannon queued sub-task ${item.key} for you${item.because ? ` (his words: "${item.because}")` : ""}. Work on it on your own; he checks in through Mission Control.`,
-    `- Your worktree is ${l.worktree}, on branch ${l.branch}: the ticket's one branch, which you keep from sub-task to sub-task. Work only here. Never touch other checkouts.`,
+    // A planned ticket's step (gh#174) says what it is in its own words; the ticket-wide Builder keeps its own.
+    ...(step ?? [
+      `You are the Builder for ${key}: the one seat that writes code on this ticket. Lannon queued sub-task ${item.key} for you${item.because ? ` (his words: "${item.because}")` : ""}. Work on it on your own; he checks in through Mission Control.`,
+      `- Your worktree is ${l.worktree}, on branch ${l.branch}: the ticket's one branch, which you keep from sub-task to sub-task. Work only here. Never touch other checkouts.`,
+    ]),
     "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
     "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
     "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
@@ -1097,7 +1101,7 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
     alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
-    brief: (role, item, note) => (role === "builder" ? builderBrief(t, key, l, item, note) : reviewerBriefLoop(key, l, item, note)),
+    brief: (role, item, note) => (role === "builder" ? (/-s\d+$/.test(l.branch) ? stepBrief(t, key, l, item, note) : builderBrief(t, key, l, item, note)) : reviewerBriefLoop(key, l, item, note)),
     openPr: (title, body) => {
       const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
       try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
@@ -1241,7 +1245,63 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
     answered: (kind) => { markSeenWhere({ key, subtask: "plan", kind }); },
     lead: (text, k) => { const lead = seatOf({ role: "manager", key }); if (lead) postInbox(lead, { kind: "plan", key: k, text }); },
     decide: (d) => { addDecision({ ...d, key }); },
+    makeSubtask: (title, body) => makeSubtask(key, title, body),
   };
+}
+
+// ── a planned ticket's steps (gh#174 piece 4, plan-run.ts) ───────────────────
+
+/** Makes a Jira sub-task under the ticket, its key or null; the parent's project and the Sub-task type, read from Jira. */
+function makeSubtask(key: string, title: string, body: string): string | null {
+  try {
+    const p = jiraGet<{ fields?: { project?: { key: string } } }>(`/issue/${key}`, { fields: "project" });
+    const project = p.fields?.project?.key ?? key.split("-")[0]; // a Jira key's prefix is its project
+    const types = jiraGet<{ id: string; name: string; subtask: boolean }[]>("/issuetype");
+    const type = types.find((x) => x.subtask && /sub-?task/i.test(x.name)) ?? types.find((x) => x.subtask);
+    if (!type) return null;
+    const r = jiraPost<{ key?: string }>("/issue", { fields: { project: { key: project }, parent: { key }, issuetype: { id: type.id }, summary: title, description: body } });
+    return r?.key ?? null;
+  } catch (e) { console.error(`ops: Jira refused the sub-task: ${(e as Error).message.slice(0, 300)}`); return null; }
+}
+
+/** The Builder's brief on a step: the loop's own, then what the step is, what it waits on and who waits on it. */
+function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): string {
+  const p = readPlanFile(key), s = p ? planStepOf(p, item.key) : null;
+  const after = p && s ? p.steps.filter((x) => x.depends_on.includes(s.id)) : [];
+  const lines = s && p ? [
+    `You are the Builder for step ${s.id} of ${key}'s plan r${p.revision}, which Lannon approved: "${s.title}" (sub-task ${item.key}). Build this step and nothing else; each step has a Builder of its own. Work on it on your own; he checks in through Mission Control.`,
+    `- Your worktree is ${l.worktree}, on branch ${l.branch}: this step's alone. Work only here. Never touch other checkouts.`,
+    ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
+    s.depends_on.length ? `- It builds on ${s.depends_on.join(", ")}, already merged into main, which your branch starts from.` : "- It waits on nothing: your branch starts from main.",
+    ...(after.length ? [`- ${after.map((x) => `${x.id} ("${x.title}")`).join(", ")} wait${after.length === 1 ? "s" : ""} on it: keep its interfaces to what the plan says, so ${after.length === 1 ? "that step builds" : "they build"} on it cleanly.`] : []),
+  ] : undefined;
+  return builderBrief(t, key, l, item, note, lines);
+}
+
+/** Runs the scheduler for a planned ticket and saves what it started (ops plan next, after approve and after a step frees). */
+function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: string[] } {
+  const c = readCrew(key);
+  const p = readPlanFile(key);
+  if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: [], ready: [] };
+  const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
+  const r = startSteps(c, p, {
+    worktree: (id) => {
+      if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo to make a worktree from`);
+      const top = git(projRepo, "rev-parse", "--show-toplevel");
+      const wt = ensureWorktree(top, key, id);
+      // A new step worktree gets its own packages (gh#87), installed in the window before Claude starts.
+      return { repo: top, worktree: wt.worktree, base: wt.base };
+    },
+    wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
+  });
+  saveCrew(c);
+  for (const id of r.started) {
+    const c2 = readCrew(key) as plan.Planned;
+    const v = stepView(c2, id);
+    try { loop.wake(v, "builder", v.loop.items[0], loopIo(t, key, v.loop)); saveCrew(c2); }
+    catch (e) { log(c2, `${id}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 200)}. ops plan next ${key} tries again.`, null, v.loop.items[0].key); saveCrew(c2); }
+  }
+  return r;
 }
 
 /** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
@@ -1407,9 +1467,10 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops plan approve <KEY> --revision <n> --because "…"   Lannon: that revision, exactly; nothing builds yet
   //   ops plan skip <KEY> --because "…"              Lannon: no plan, today's loop
   //   ops plan wake <KEY>                            the Planner's window again (its own conversation)
+  //   ops plan next <KEY>                            the scheduler: start the steps that may start now (the heartbeat runs it too)
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake <JIRA-KEY> …";
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next <JIRA-KEY> …";
     const key = (a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage)).toUpperCase();
     if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
     const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => y.toUpperCase() === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`);
@@ -1467,7 +1528,13 @@ const cmds: Record<string, (a: Args) => void> = {
         const n = Number(str(a.revision) ?? NaN);
         if (!Number.isInteger(n) || n < 1) die(`say which revision you approve: --revision <n> (the one on the map; ops plan show ${key})`);
         const r = run(() => plan.approve(p, n, b, io)); saveCrew(c);
-        return out({ ok: true, key, approved: r.revision, steps: r.steps.length, note: "Approved. Steps start by themselves once the scheduler runs them; nothing is built yet." });
+        const s = scheduleSteps(t, key);
+        return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
+      }
+      case "next": {
+        // The scheduler, by hand or from the heartbeat: start what may start now.
+        const r = scheduleSteps(t, key);
+        return out({ ok: true, key, started: r.started, ready: r.ready });
       }
       case "skip": {
         lannons();
@@ -1801,13 +1868,21 @@ const cmds: Record<string, (a: Args) => void> = {
         const why = plan.handGate(x.crew, x.subtask, readPlanFile(x.key), x.crew.loop || x.crew.plan ? null : subtasksOfKey(x.key));
         if (why) die(why);
       }
-      if (x && (x.crew.loop || (sub === "hand" && !str(a.on) && !oldPathHolds(x.crew)))) {
+      // A planned ticket's sub-task (gh#174): the same commands, on that step's own loop (plan-run.ts stepView).
+      const planStep = x && x.subtask && plan.onPlan(x.crew) && !x.crew.loop ? (() => {
+        const st = planStepOf(readPlanFile(x.key), x.subtask!);
+        return st && x.crew.plan?.steps?.[st.id] ? st.id : null;
+      })() : null;
+      if (x && x.subtask && plan.onPlan(x.crew) && !x.crew.loop && !planStep && sub !== "hand") die(`${x.subtask} isn't a step that has started on ${x.key}'s plan: ops plan show ${x.key}`);
+      if (x && (x.crew.loop || planStep || (sub === "hand" && !str(a.on) && !oldPathHolds(x.crew)))) {
         const dry = a.dry === true;
-        const l = loopFor(x.t, x.key, x.crew, dry);
-        const c = x.crew as Crew & { loop: Loop };
+        const view = planStep ? stepView(x.crew as plan.Planned, planStep) : null;
+        const l = view ? view.loop : loopFor(x.t, x.key, x.crew, dry);
+        const c = (view ?? x.crew) as Crew & { loop: Loop };
         const io = loopIo(x.t, x.key, l);
         const subtask = x.subtask ?? die(`${x.key} is a ticket, not a sub-task: name the sub-task`);
-        const save = () => { if (!dry) saveCrew(c); };
+        // A step's change of state can free the next one (a close, an already-done): the scheduler looks once it's saved.
+        const save = () => { if (dry) return; saveCrew(x.crew); if (planStep) scheduleSteps(x.t, x.key); };
         switch (sub) {
           case "hand": {
             if (dry) return out({ ok: true, dry: true, key: x.key, subtask, loop: renderLoop(l), would: loopCurrent(l) ? `queue behind ${loopCurrent(l)!.key}` : "start the builder now" });
@@ -2331,7 +2406,9 @@ const cmds: Record<string, (a: Args) => void> = {
       const seatId = process.env.OPS_SEAT;
       if (seatId && process.env.OPS_LAUNCH_JIRA) {
         const c = readCrew(process.env.OPS_LAUNCH_JIRA.toUpperCase());
-        const seat = (c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId)) || (c.plan?.planner?.id === seatId ? c.plan.planner : null);
+        // The loop's seats, the Planner's, or (a planned ticket, gh#174) a step's Builder or Reviewer.
+        const seat = (c.loop && Object.values(c.loop.seats).find((s) => s.id === seatId)) || (c.plan?.planner?.id === seatId ? c.plan.planner : null)
+          || Object.values(c.plan?.steps ?? {}).flatMap((l) => Object.values(l.seats)).find((s) => s.id === seatId) || null;
         if (seat && seat.session !== sid) { seat.session = sid; saveCrew(c); }
       }
       // Reopened after its window died (a WezTerm crash): the old segment still says this

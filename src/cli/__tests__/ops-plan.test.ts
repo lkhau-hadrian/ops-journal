@@ -20,6 +20,8 @@ const sub = (k: string, name: string, done = false) => `{"key":"${k}","fields":{
 // BIG-1 has three open sub-tasks; SMALL-1 two. A sub-task resolves to its parent.
 fake("curl", `for u; do :; done
 case "$u" in
+  */issuetype*) echo '[{"id":"5","name":"Story","subtask":false},{"id":"10003","name":"Sub-task","subtask":true}]' ;;
+  */rest/api/2/issue) for x; do case "$x" in @*) cat "\${x#@}" >> ${JSON.stringify(path.join(HOME, "jira-created.jsonl"))}; echo >> ${JSON.stringify(path.join(HOME, "jira-created.jsonl"))} ;; esac; done; echo '{"key":"BIG-20"}' ;;
   */issue/BIG-1[1-3]*) k=$(echo "$u" | sed -E 's#.*/issue/(BIG-1[1-3]).*#\\1#'); echo '{"key":"'$k'","fields":{"summary":"A step","description":"h2. Acceptance criteria\\\\n* it works","status":{"name":"To Do"},"issuetype":{"subtask":true},"parent":{"key":"BIG-1","fields":{"summary":"The big story"}}}}' ;;
   */issue/BIG-1*) echo '{"key":"BIG-1","fields":{"summary":"The big story","status":{"name":"In Progress"},"issuetype":{"subtask":false},"subtasks":[${sub("BIG-11", "API filter")},${sub("BIG-12", "List filter")},${sub("BIG-13", "Saved views")},${sub("BIG-14", "Old work", true)}]}}' ;;
   */issue/SMALL-1[1-2]*) k=$(echo "$u" | sed -E 's#.*/issue/(SMALL-1[1-2]).*#\\1#'); echo '{"key":"'$k'","fields":{"summary":"A step","status":{"name":"To Do"},"issuetype":{"subtask":true},"parent":{"key":"SMALL-1","fields":{"summary":"The small story"}}}}' ;;
@@ -123,25 +125,66 @@ test("AC-4: Change goes to the Planner's inbox and the redrawn r2 replaces r1 (r
   const msg = fs.readdirSync(inbox).filter((x) => x.endsWith(".md")).map((x) => fs.readFileSync(path.join(inbox, x), "utf8")).find((x) => /kind: plan-change/.test(x))!;
   assert.match(msg, /Lannon sent plan r1 back with a change: "Saved views first, then the list"/);
   assert.ok(pings().filter((x) => /waits on you: r1/.test(x.title)).every((x) => x.seen), "r1's approval line is settled");
-  const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12")] });
+  const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12"), step("S4", ["S1"], null)] });
   const r2 = JSON.parse(raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" }));
   assert.deepEqual([r2.revision, r2.status], [2, "proposed"]);
   assert.equal(planFile().steps[1].subtask, "BIG-13", "the redrawn plan is the one on file");
   assert.equal(JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "BIG-1.r1.json"), "utf8")).revision, 1, "r1 kept as history");
 });
 
-test("approve is Lannon's, pinned to the revision on the map, and builds nothing", skip, () => {
+test("approve is Lannon's, pinned to the revision on the map; it makes the missing Jira sub-task and starts one step from main", skip, () => {
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--by", "task-lead", "--because", "he said yes"]), /the task lead never approves one/);
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--because", "he said yes"], { OPS_ROLE: "manager" }), /the task lead never approves one/, "nor from its window without --by");
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "1", "--because", "Lannon pressed Approve on plan r1"]), /r1 isn't the plan on the map: r2 is/);
   const r = ops("plan", "approve", "BIG-1", "--revision", "2", "--because", "Lannon pressed Approve on plan r2");
-  assert.deepEqual([r.approved, r.steps], [2, 3]);
+  assert.deepEqual([r.approved, r.steps, r.started], [2, 4, ["S1"]]);
+  // S4 had no sub-task: Jira was asked for one under BIG-1, its criteria as the heading criteria.ts reads.
+  const made = fs.readFileSync(path.join(HOME, "jira-created.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x));
+  assert.equal(made.length, 1);
+  assert.deepEqual([made[0].fields.parent.key, made[0].fields.issuetype.id, made[0].fields.summary], ["BIG-1", "10003", "Step S4 (BIG-1 plan S4)"]);
+  assert.match(made[0].fields.description, /h2\. Acceptance criteria\n\* npm test: S4/);
+  assert.equal(planFile().steps[3].subtask, "BIG-20");
   const c = crew("BIG-1");
-  assert.equal(c.loop, undefined, "no loop: no Builder exists yet");
-  assert.equal(c.plan.planner.surface, null);
-  assert.ok(until(() => sessions().length === 0), "the Planner's window closed");
+  assert.equal(c.loop, undefined, "a planned ticket has no ticket-wide loop");
+  assert.ok(until(() => !sessions().some((n) => n.includes(c.plan.planner.session ?? "none"))) && c.plan.planner.surface === null, "the Planner's window closed");
   assert.ok(!fs.existsSync(c.plan.planner.worktree), "its worktree went");
+  // S1 started: its own loop, branch and worktree from main, one Builder.
+  const s1 = c.plan.steps.S1;
+  assert.deepEqual(Object.keys(c.plan.steps), ["S1"], "one at a time");
+  assert.equal(s1.branch, "agent/big-1-s1");
+  assert.ok(s1.worktree.endsWith("/repos/app-big-1-s1") && fs.existsSync(s1.worktree));
+  assert.equal(execFileSync("git", ["-C", s1.worktree, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(), "agent/big-1-s1");
+  assert.equal(execFileSync("git", ["-C", s1.worktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), execFileSync("git", ["-C", REPO, "rev-parse", "main"], { encoding: "utf8" }).trim(), "from main");
+  assert.deepEqual(s1.items.map((i: { key: string; state: string }) => [i.key, i.state]), [["BIG-11", "building"]]);
+  assert.ok(s1.seats.builder.surface, "its Builder's window opened");
+  const briefs = path.join(OPS_HOME, "briefs");
+  const brief = fs.readFileSync(path.join(briefs, fs.readdirSync(briefs).sort().at(-1)!), "utf8");
+  assert.match(brief, /You are the Builder for step S1 of BIG-1's plan r2, which Lannon approved: "Step S1" \(sub-task BIG-11\)/);
+  assert.match(brief, /S2 \("Step S2"\), S4 \("Step S4"\) wait on it/);
+  assert.doesNotMatch(brief, /the ticket's one branch/, "never the ticket-wide Builder's words");
+  // hand stays refused; the loop's own commands run on the step's loop.
   assert.match(refused(["agent", "hand", "BIG-12"]), /BIG-12 is step S3 of BIG-1's plan r2: it starts by itself once everything it waits on is done \(S2\)/);
+  assert.match(refused(["agent", "done", "BIG-13", "--report", "/x"]), /BIG-13 isn't a step that has started on BIG-1's plan/);
+  const lst = ops("agent", "list", "BIG-11");
+  assert.equal(lst.loop.branch, "agent/big-1-s1", "ops agent on a step's sub-task reads that step's loop");
+  // Nothing else starts while S1 is at work.
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, []);
+});
+
+test("Change on the running plan: S1 keeps going, the Planner is told it's started, nothing new starts", skip, () => {
+  const r = ops("plan", "change", "BIG-1", "Drop the saved views step", "--because", "Lannon sent a change");
+  assert.equal(r.status, "changes");
+  // Its window closed on approve, so the Planner opens again with the change in its brief (an open window would get it in its inbox).
+  const briefs = path.join(OPS_HOME, "briefs");
+  const brief = fs.readFileSync(path.join(briefs, fs.readdirSync(briefs).sort().at(-1)!), "utf8");
+  assert.match(brief, /^You're the Planner for Jira ticket BIG-1/);
+  assert.match(brief, /Lannon sent plan r2 back with a change: "Drop the saved views step" — S1 \(BIG-11\) has already started: keep it exactly as it is in your draft/);
+  assert.ok(crew("BIG-1").plan.planner.surface, "its window is open again");
+  assert.ok(fs.existsSync(crew("BIG-1").plan.planner.worktree), "the Planner has its read-only worktree back");
+  const rewrite = draft({ ...GOOD, steps: [{ ...step("S1", [], "BIG-11"), criteria: ["something else"] }, step("S2", ["S1"], "BIG-13")] });
+  assert.match(refused(["plan", "propose", "BIG-1", "--file", rewrite], { OPS_SEAT: "seat:BIG-1:planner" }), /S1 has started: a Change can't rewrite it/);
+  assert.equal(crew("BIG-1").plan.steps.S1.items[0].state, "building", "S1 untouched throughout");
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "not approved again: nothing new starts");
 });
 
 test("AC-5: a small ticket's hand makes today's loop, exactly as before", skip, () => {

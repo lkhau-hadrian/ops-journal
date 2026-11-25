@@ -1,4 +1,4 @@
-// Jira Data Center client. Read-only, synchronous (curl via execSync) so it
+// Jira Data Center client. Reads, plus the one write a plan's Approve needs (jiraPost), synchronous (curl via execSync) so it
 // fits the same call shape as `gh issue list` in ingest.ts. Auth is a Personal
 // Access Token (Jira → profile → Personal Access Tokens) read from
 // JIRA_TOKEN, or from $OPS_HOME/jira.token so the heartbeat finds it without
@@ -59,6 +59,25 @@ export function jiraGet<T>(pathname: string, query: Record<string, string | numb
     return JSON.parse(body) as T;
   } finally {
     try { fs.unlinkSync(hdr); } catch { /* already gone */ }
+  }
+}
+
+/** One write, the same way jiraGet reads (token in a header file, never argv): a JSON POST, its JSON answer. Used for a plan's sub-tasks (gh#174). */
+export function jiraPost<T>(pathname: string, body: unknown, root = "/rest/api/2"): T {
+  const cfg = jiraConfig();
+  if (!cfg) throw new Error("Jira not configured: set JIRA_URL + JIRA_TOKEN, or write ~/.ops/jira.url and ~/.ops/jira.token");
+  const hdr = path.join(OPS_HOME, `.curl-${process.pid}`);
+  const data = path.join(OPS_HOME, `.curl-${process.pid}.json`);
+  fs.writeFileSync(hdr, `header = "Authorization: Bearer ${cfg.token}"\nheader = "Accept: application/json"\nheader = "Content-Type: application/json"\n`, { mode: 0o600 });
+  fs.writeFileSync(data, JSON.stringify(body), { mode: 0o600 });
+  try {
+    const raw = execFileSync("curl", ["-sS", "-m", "30", "-K", hdr, "-X", "POST", "--data-binary", `@${data}`, "-w", "\n%{http_code}", `${cfg.url}${root}${pathname}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const nl = raw.lastIndexOf("\n");
+    const out = raw.slice(0, nl), code = Number(raw.slice(nl + 1));
+    if (code < 200 || code >= 300) throw new Error(`Jira ${code} on POST ${pathname}: ${out.slice(0, 200)}`);
+    return (out ? JSON.parse(out) : {}) as T;
+  } finally {
+    for (const f of [hdr, data]) { try { fs.unlinkSync(f); } catch { /* already gone */ } }
   }
 }
 

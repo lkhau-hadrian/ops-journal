@@ -76,6 +76,9 @@ export type PlanCrew = {
   quiet?: Quiet; // the Planner's stuck clock (quiet.ts)
   waiting?: Waiting; // what waits on Lannon: the plan's approval, or a must-ask question
   skipped?: { at: string; because: string }; // Lannon said this big ticket needs no plan: it goes on the loop
+  steps?: Record<StepId, Loop>; // each started step's own one-item loop (plan-run.ts): branch agent/<key>-s<n>
+  started?: Record<StepId, { at: string; revision: number; step: PlanStep }>; // what each step was when it started: a Change can't rewrite it (P-LAUNCHED)
+  stuck?: Record<StepId, string>; // a step that couldn't start, or can't go on, and why
 };
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */
@@ -275,8 +278,9 @@ const nth = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10
  * all draw from. Before approval nothing is built, so a step is waiting (on its steps) or ready
  * (starts on approval); after, ready means it starts as soon as a Builder is free.
  */
-export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP): Record<StepId, Box> {
+export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): Record<StepId, Box> {
   const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
+  const doneFor = on === "merged" ? landed : doneForDependents;
   const stuck = new Map(plan.steps.map((s) => [s.id, stuckWhy(s.id, items.get(s.id), run)]));
   const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.get(s.id)).length;
   const live = !plan.status || plan.status === "approved";
@@ -286,9 +290,11 @@ export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] 
     const why = stuck.get(s.id);
     if (why) { out[s.id] = { state: "stuck", word: "stuck", why, ...(i?.pr ? { pr: i.pr.number } : {}) }; continue; }
     if (!i || i.state === "queued") {
-      const open = s.depends_on.filter((d) => !doneForDependents(items.get(d)) || !!stuck.get(d));
+      const open = s.depends_on.filter((d) => !doneFor(items.get(d)) || !!stuck.get(d));
       const st = open.filter((d) => stuck.get(d));
-      out[s.id] = open.length ? { state: "waiting", word: `waits on ${list(open)}${st.length ? ` (${list(st)} stuck)` : ""}` }
+      // Waiting only for a merge (approved, its PR not in yet): say so, so the box isn't read as stuck.
+      const merge = on === "merged" && open.length && open.every((d) => doneForDependents(items.get(d)) && !stuck.get(d));
+      out[s.id] = open.length ? { state: "waiting", word: merge ? `waits for ${list(open)} to merge` : `waits on ${list(open)}${st.length ? ` (${list(st)} stuck)` : ""}` }
         : { state: "ready", word: !live ? "starts on approval" : busy < cap ? "ready · starting" : "ready · waits for a free Builder" };
       continue;
     }
@@ -307,7 +313,6 @@ export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] 
     } else if (i.state === "pr-open") out[s.id] = { state: "approved", word: `PR #${i.pr?.number ?? "?"} open`, ...pr };
     else {
       // Approved, no PR yet: it opens against main once everything it's built on has merged (§4.4).
-      const landed = (x: Item | undefined) => !!x && (x.state === "merged" || (x.state === "closed" && !unlanded(x)));
       const unmerged = s.depends_on.filter((d) => !landed(items.get(d)));
       out[s.id] = { state: "approved", word: unmerged.length ? `approved · PR opens after ${list(unmerged)} merge${unmerged.length === 1 ? "s" : ""}` : "approved · PR waits on Lannon's word" };
     }
@@ -338,15 +343,24 @@ export function tailDepth(steps: Pick<PlanStep, "id" | "depends_on">[], done: (i
  * done for it (doneForDependents) and nothing of it is stuck, longest chain ahead first, then plan
  * order, while fewer than `cap` steps hold a Builder. `ready` is what waits for a slot.
  */
-export function nextSteps(plan: Pick<Plan, "steps" | "status">, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP): { start: StepId[]; ready: StepId[]; busy: number } {
+/** Whether a step's work is on main: merged, or closed as already done. Until stacking (piece 6), what a step waits on must be this. */
+const landed = (i: Item | undefined) => !!i && (i.state === "merged" || (i.state === "closed" && !unlanded(i)));
+
+/**
+ * `on` is when a step counts as done for what waits on it: "approved" (the design, Q1 (a): the
+ * Reviewer's approval, its dependents stacked on its branch) or "merged" (its work is on main, so a
+ * dependent starts from main; the rule until stacking lands).
+ */
+export function nextSteps(plan: Pick<Plan, "steps" | "status">, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): { start: StepId[]; ready: StepId[]; busy: number } {
   const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
+  const doneFor = on === "merged" ? landed : doneForDependents;
   const stuck = new Set(plan.steps.filter((s) => stuckWhy(s.id, items.get(s.id), run)).map((s) => s.id));
   const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.has(s.id)).length;
   if (plan.status !== "approved") return { start: [], ready: [], busy };
-  const depth = tailDepth(plan.steps, (id) => doneForDependents(items.get(id)));
+  const depth = tailDepth(plan.steps, (id) => doneFor(items.get(id)));
   const order = new Map(plan.steps.map((s, n) => [s.id, n]));
   const ready = plan.steps
-    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneForDependents(items.get(d)) && !stuck.has(d)))
+    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneFor(items.get(d)) && !stuck.has(d)))
     .map((s) => s.id)
     .sort((a, b) => depth.get(b)! - depth.get(a)! || order.get(a)! - order.get(b)!);
   const n = Math.max(0, cap - busy);
@@ -369,8 +383,8 @@ export type PlanSummary = {
   approvedAt: string | null;
 };
 
-export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false): PlanSummary {
-  const boxes = stepState(p, run);
+export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false, on: "approved" | "merged" = "approved"): PlanSummary {
+  const boxes = stepState(p, run, DEFAULT_CAP, on);
   return {
     key: p.key, revision: p.revision, status: p.status, written: p.written, summary: p.summary,
     steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, depends_on: s.depends_on, box: boxes[s.id] })),

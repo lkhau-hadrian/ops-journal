@@ -103,10 +103,16 @@ export const seatId = (key: string, role: SeatRole) => `seat:${key}:${role}`;
 /** The ticket's one branch. */
 export const loopBranch = (key: string) => `agent/${key.toLowerCase()}`;
 
-/** A fresh loop for a ticket, on its branch and worktree. */
-export function newLoop(key: string, where: { repo: string; worktree: string; base: string }): Loop {
-  const seat = (role: SeatRole): Seat => ({ id: seatId(key, role), role, branch: loopBranch(key), worktree: where.worktree, repo: where.repo, surface: null, history: [] });
-  return { branch: loopBranch(key), worktree: where.worktree, repo: where.repo, base: where.base, seats: { builder: seat("builder"), reviewer: seat("reviewer") }, items: [] };
+/** A planned ticket's step (gh#174): its own branch, agent/<key>-s<n> (agent/<key>/s<n> would clash with the ref agent/<key>). */
+export const stepBranch = (key: string, step: string) => `${loopBranch(key)}-${step.toLowerCase()}`;
+/** A step's seat id: seat:<KEY>:S<n>:builder. */
+export const stepSeatId = (key: string, step: string, role: SeatRole) => `seat:${key}:${step}:${role}`;
+
+/** A fresh loop for a ticket, on its branch and worktree. `step` names a planned ticket's step: its own branch and seat ids; without it, as always. */
+export function newLoop(key: string, where: { repo: string; worktree: string; base: string }, step?: string): Loop {
+  const branch = step ? stepBranch(key, step) : loopBranch(key);
+  const seat = (role: SeatRole): Seat => ({ id: step ? stepSeatId(key, step, role) : seatId(key, role), role, branch, worktree: where.worktree, repo: where.repo, surface: null, history: [] });
+  return { branch, worktree: where.worktree, repo: where.repo, base: where.base, seats: { builder: seat("builder"), reviewer: seat("reviewer") }, items: [] };
 }
 
 /** Whether an item holds the loop's branch. A legacy item never does: its commits are on its
