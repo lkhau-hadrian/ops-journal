@@ -1509,7 +1509,22 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   // ops report <task-lead|pm|director|vp> <KEY|epic|dept|all> --json '<report>' — write a status report.
   // A task lead's reports keep their folder (reports-chain/manager/), so old and new read as one.
+  // ops report <dept|EPIC|"person"> [--since <YYYY-MM-DD>]   "Report on…" (#126 d): a draft to preview, no doc changes
+  // ops report add <draft-id>                                 Add: the draft into its docs, under Meetings and notes
   report(a) {
+    const levels = ["task-lead", "manager", "pm", "director", "vp"];
+    if (a._[0] === "add") {
+      const id = a._[1] ?? die("usage: ops report add <draft-id> (the id ops report printed)");
+      return import("../lib/report-on.ts").then((r) => { const x = r.addReport(id); out({ ok: true, ...x, open: x.added.map((s) => `${DOCS_URL}/docs/${s.dept}/${s.doc}#s=${s.section}`) }); }).catch((e) => die((e as Error).message));
+    }
+    if (a._[0] && !levels.includes(a._[0]) && a.json === undefined) { // a status report always carries --json
+      return import("../lib/report-on.ts").then(async (r) => {
+        const { askClaudeAsync } = await import("../lib/claude.ts");
+        const d = await r.buildReport(a._.join(" "), { since: str(a.since), ask: (p) => askClaudeAsync(p, 240000) });
+        out({ ok: true, draft: d.id, title: d.title, since: d.since, preview: path.join(r.draftsRoot(), `${d.id}.html`), goesTo: d.targets.map((t) => `${t.dept}/${t.doc}`), projects: d.groups, missing: d.missing, warnings: d.warnings,
+          note: d.targets.length ? `nothing added yet: ops report add ${d.id} puts it in ${d.targets.map((t) => t.title).join(", ")}` : "nothing added: no running doc to add it to" });
+      }).catch((e) => die((e as Error).message));
+    }
     if (a._[0] === "manager") oldName("ops report manager", "ops report task-lead");
     const level = (a._[0] === "task-lead" ? "manager" : a._[0]) as Report["level"];
     if (!["manager", "pm", "director", "vp"].includes(level)) die("usage: ops report <task-lead|pm|director|vp> <scope> --json '<report>'");

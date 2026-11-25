@@ -36,6 +36,7 @@ import { Drawer } from "./drawer";
 import { DocPanel, type DocDraft } from "./doc-panel";
 import { PlanCard, PlanStrip } from "./plan-view";
 import { planLine } from "@/lib/plan";
+import { ReportOn } from "./report-on";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -776,8 +777,12 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
         {onNote && <button type="button" onClick={onNote} title="A sticky beside this card, connected to it: its send icon files it in this project's running doc">Add note</button>}
         <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>
+        {p.epic && <ReportOn on={p.epic} name={s.title} />}
         {p.url && <a href={p.url} target="_blank" rel="noreferrer">Jira ↗</a>}
       </div>
+      {p.owners.some((o) => o.trim()) && (
+        <p className="fm-p-people">Report on{peopleOf(p.owners).filter((x) => x.name).map((x) => <ReportOn key={x.name} on={x.name} name={x.name} className="ro-person" label={x.name} />)}</p>
+      )}
       {r && (
         <>
           <h4>Its report · {ago(r.at, now)}{r.by === "rollup" ? " · rolled up" : ""}</h4>

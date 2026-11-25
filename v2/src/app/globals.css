@@ -1872,3 +1872,14 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .ps-slot .cvs-body { gap: 10px; } .ps-slot .cvs-body > .pc { flex: none; }
 .ps-slot .pc { border: 0; padding: 0; }
 .fm-p-plan { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
+/* "Report on…" (#126 d): the preview over the whole page, the same box as End meeting's. */
+.ro-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(16 23 37 / .28); }
+.ro-end { position: fixed; inset: 48px max(16px, calc((100vw - 1080px) / 2)) 24px; }
+.ro-prev { flex: 1; min-height: 360px; margin: 22px 0 0; }
+.ro-done { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--rule)); background: color-mix(in srgb, var(--ok) 8%, var(--sheet)); font-size: 13px; color: var(--ink-2); }
+.ro-done b { color: var(--ink); } .ro-done ul { margin: 6px 0 0; padding-left: 18px; } .ro-done a { color: var(--ink); font-weight: 600; }
+.fm-p-people { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 8px 0 0; font-size: 11.5px; color: var(--ink-3); }
+.ro-person { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); border-radius: 999px; padding: 1px 9px; font: 600 11.5px var(--f-body); cursor: pointer; }
+.ro-person:hover { color: var(--ink); border-color: var(--ink-3); }
+.lead-bar .lead-b:disabled { opacity: .6; cursor: progress; }
+@media (max-width: 760px) { .ro-end { inset: 12px; } }

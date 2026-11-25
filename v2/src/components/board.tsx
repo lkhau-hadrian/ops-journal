@@ -7,6 +7,7 @@ import { Tracker } from "@/components/pm/tracker";
 import type { SourceId } from "@/lib/pm/sources";
 import { deptName } from "@v2/lib/depts";
 import { LeadButton } from "./lead";
+import { ReportOn } from "./report-on";
 
 export function DeptBoard({ dept, source }: { dept: string; source: SourceId }) {
   const router = useRouter();
@@ -26,7 +27,7 @@ export function DeptBoard({ dept, source }: { dept: string; source: SourceId }) 
   }, [focus]);
   return (
     <>
-      <div className="lead-bar"><LeadButton level="director" scope={dept} label={`${name} director`} /></div>
+      <div className="lead-bar"><LeadButton level="director" scope={dept} label={`${name} director`} /><ReportOn on={dept} name={name} className="lead-b" label={`Report on ${name}…`} /></div>
       <Tracker source={source} chrome={false} onOpen={(t) => router.push(`/t/${dept}/${t.key}`)} />
     </>
   );

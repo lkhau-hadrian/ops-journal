@@ -87,10 +87,12 @@ export const NO_CHANGE = "No change this week";
 export type Note = { doc: string; title: string; at: string; by: string; chapter: string; text: string };
 export type Source = { docs: string[]; notes: Note[]; others: { doc: string; chapter: string; title: string; at: string; line?: string }[]; stands: { doc: string; text: string; standing?: Standing }[]; board: BoardLine[]; changed: boolean };
 
-const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+export const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 /** The version of a section that was current at the end of the week, if it existed by then. */
 const asOf = (s: Section, w: Week) => (byEnd(w, s.added) ? s.versions.filter((v) => byEnd(w, v.at)).at(-1) : undefined);
 const touched = (s: Section, w: Week) => s.versions.some((v) => inWeek(w, v.at));
+/** The words of "Where things stand" on a doc's summary page, when its owner has written them. */
+export const standOf = (summary: string) => { const s = /<section id="mc-stand"(?![^>]*unwritten)[^>]*>([\s\S]*?)<\/section>/.exec(summary)?.[1]; return s ? textOf(s).replace(/^Where things stand\s*/, "").slice(0, 2500) : ""; };
 
 function docsOf(r: RowSpec): DocMeta[] {
   const refs = [...(r.depts ?? []).flatMap((d) => listDocs(d).filter((x) => x.status === "running").map((x) => `${x.dept}/${x.id}`)), ...(r.docs ?? [])];
@@ -112,10 +114,10 @@ export function gather(r: RowSpec, w: Week): Source {
       else src.others.push({ doc: ref, chapter, title: s.title, at: v.at, line: s.line });
     }
     const sv = m.summary && m.summary.versions.filter((v) => byEnd(w, v.at)).at(-1);
-    const stand = sv ? /<section id="mc-stand"(?![^>]*unwritten)[^>]*>([\s\S]*?)<\/section>/.exec(sectionHtml(m.dept, m.id, SUMMARY_ID, sv.n) ?? "")?.[1] : undefined;
+    const stand = sv ? standOf(sectionHtml(m.dept, m.id, SUMMARY_ID, sv.n) ?? "") : "";
     const standing = m.standing && byEnd(w, m.standing.at) ? m.standing : undefined;
     if (standing && inWeek(w, standing.at)) src.changed = true;
-    if (stand || standing) src.stands.push({ doc: ref, text: stand ? textOf(stand).replace(/^Where things stand\s*/, "").slice(0, 2500) : "", standing });
+    if (stand || standing) src.stands.push({ doc: ref, text: stand, standing });
     src.board.push(...(m.board?.projects ?? []), ...(m.board?.tickets ?? []));
   }
   src.notes.sort((a, b) => (a.chapter === b.chapter ? b.at.localeCompare(a.at) : a.chapter === "notes" ? -1 : 1));
@@ -149,9 +151,9 @@ export function readRules(file = rulesFile()): Rules {
   if (!fs.existsSync(file)) throw new Error(`no rules file at ${file}: the card is always built by its rules. Nothing written.`);
   return parseRules(fs.readFileSync(file, "utf8"));
 }
-const neverLine = (rules: Rules) => (rules.never.length ? [`Never write any of: ${rules.never.map((n) => `"${n}"`).join(", ")}`] : []);
+export const neverLine = (rules: Rules) => (rules.never.length ? [`Never write any of: ${rules.never.map((n) => `"${n}"`).join(", ")}`] : []);
 const rulesFor = (rules: Rules, name: string) => [...rules.every, ...(rules.rows[name] ?? []), ...neverLine(rules)];
-const ruleBlock = (lines: string[]) => (lines.length ? `\n## Lannon's rules for this row: they come before anything below\n${lines.map((l) => `- ${l}`).join("\n")}\n` : "");
+export const ruleBlock = (lines: string[]) => (lines.length ? `\n## Lannon's rules for this row: they come before anything below\n${lines.map((l) => `- ${l}`).join("\n")}\n` : "");
 /** The phrases from "Never on the card" a line still has, as whole words. */
 export const broken = (text: string, never: string[]) => never.filter((n) => new RegExp(`(^|[^\\p{L}])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "iu").test(text));
 
@@ -389,10 +391,10 @@ export function breaches(c: Content, never: string[]): { where: string; text: st
 }
 
 /** Lines with a "Never on the card" phrase go back to the model once to be said without it; one that still has it comes back null, to be left off. */
-async function keepRules(lines: string[], rules: Rules, ask: Ask, w: Week, known: Set<string>, warnings: string[], where: string): Promise<(string | null)[]> {
+export async function keepRules(lines: string[], rules: Rules, ask: Ask, w: Week, known: Set<string>, warnings: string[], where: string, of = 'the "ENTAPPS Weekly Cadence Update" Teams card'): Promise<(string | null)[]> {
   const bad = lines.map((t, i) => ({ i, t, p: broken(t, rules.never) })).filter((x) => x.p.length);
   if (!bad.length) return lines;
-  const reply = await ask(`Rewrite each line of the "ENTAPPS Weekly Cadence Update" Teams card so it no longer contains any of: ${rules.never.map((n) => `"${n}"`).join(", ")}. Keep its meaning and length. ${rules.every.join(" ")}
+  const reply = await ask(`Rewrite each line of ${of} so it no longer contains any of: ${rules.never.map((n) => `"${n}"`).join(", ")}. Keep its meaning and length. ${rules.every.join(" ")}
 Reply with JSON only: {"lines": ["…"]}, in the same order.
 
 ${bad.map((b) => `- ${b.t}`).join("\n")}`);
@@ -419,7 +421,7 @@ async function rowByRules(r: Row, rules: Rules, ask: Ask, w: Week, known: Set<st
 
 export type WeekResult = { week: Week; size: number; limit: number; room: number; rows: { name: string; status: string; quiet: boolean }[]; incidents: number; files: Record<string, string>; doc?: string; warnings: string[] };
 
-async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } }));
