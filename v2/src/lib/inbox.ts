@@ -12,6 +12,7 @@ import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { current } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
+import { readPlanFile } from "@/lib/plan-store";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
@@ -30,7 +31,10 @@ export type Action =
   | { do: "resend"; label: string; id: string }               // type an undelivered message again
   | { do: "dismiss"; label: string; id: string }              // drop an undelivered line
   | { do: "send-unsent"; label: string; id: string }          // submit what's sitting in a window's box
-  | { do: "dismiss-unsent"; label: string; id: string };      // leave it, and stop showing it
+  | { do: "dismiss-unsent"; label: string; id: string }       // leave it, and stop showing it
+  | { do: "plan-approve"; label: string; revision: number }   // approve this revision of the ticket's plan (gh#174)
+  | { do: "plan-change"; label: string }                      // send the plan back to its Planner with a note
+  | { do: "plan-open"; label: string; url: string };          // the plan on the ticket's page
 
 export type Item = {
   id: string;
@@ -48,6 +52,7 @@ export type Item = {
   actions: Action[];
   group?: string; // lines from one report share a group; the panel shows the report's headline once
   ask?: Ask; // a question with its options: the panel shows them as buttons (POST /api/answer)
+  planner?: boolean; // the question is the Planner's: its buttons answer the Planner (gh#174)
 };
 
 
@@ -76,6 +81,19 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       } else if (w.state === "approved" && w.role === "worker") {
         items.push({ ...base, id: `m:${w.id}`, rank: 20, kind: "approve", title: `Approved and ready to go in: ${sub(w.subtask)}`, detail: w.verdict?.why ?? w.summary ?? "", since: w.updated,
           actions: [{ do: "merge", label: "Open a pull request", agent: w.id }, { do: "merge-local", label: "Merge locally", agent: w.id }, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : []), ...talk] });
+      }
+    }
+    // A big ticket's plan (gh#174): its Planner's open question, and the plan waiting on his approval. Neither ever defaults to an approval.
+    if (c.plan && !c.plan.skipped) {
+      const dept = deptOf(c.key);
+      const p = readPlanFile(c.key);
+      const base = { who: "Planner", seat: `seat:${c.key}:planner`, key: c.key, ticket: titleOf(c.key), subtask: null, dept };
+      if (c.plan.ask) items.push({ ...base, id: `pq:${c.key}:${c.plan.ask.id}`, rank: 10, kind: "question", title: `The Planner has a question on the plan`, detail: c.plan.ask.question, since: c.plan.ask.asked, actions: [], ask: c.plan.ask, planner: true });
+      if (p?.status === "proposed") {
+        const ready = p.steps.filter((x) => !x.depends_on.length).length;
+        items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "approve", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${ready} can start at once${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
+          detail: p.summary, since: p.written,
+          actions: [{ do: "plan-open", label: "Open the plan", url: `/t/${dept ?? "legal"}/${c.key}?tab=plan` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
       }
     }
     // The Builder's question on the item on the branch (the build loop, ask.ts), or the task lead's from a triage it escalated (gh#172).

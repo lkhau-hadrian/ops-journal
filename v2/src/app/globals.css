@@ -993,6 +993,7 @@ main { min-height: calc(100vh - 56px); }
 .ib-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .ib-acts button, .ib-answer button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 8px; padding: 4px 10px; font: 600 12px var(--f-body); cursor: pointer; }
 .ib-acts button.pri, .ib-answer button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.ib-acts a.ib-link { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: 8px; padding: 4px 10px; font: 600 12px var(--f-body); text-decoration: none; }
 .ib-acts button:disabled, .ib-answer button:disabled { opacity: .4; cursor: default; }
 .ib-detail.full { -webkit-line-clamp: unset; display: block; }
 /* A question's options as buttons (gh#171): the recommended one marked, the default's time under them. */

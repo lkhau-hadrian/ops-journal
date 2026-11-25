@@ -43,6 +43,13 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
+      else if (a.do === "plan-approve") { await post(`/api/plan/${it.key}`, { action: "approve", revision: a.revision }); onToast(`Approved plan r${a.revision}. Nothing is built yet: steps start once the scheduler runs them`); }
+      else if (a.do === "plan-change") {
+        if (open !== it.id) { setOpen(it.id); setText(""); setBusy(""); return; }
+        const t = text.trim(); if (!t) { setBusy(""); return; }
+        await post(`/api/plan/${it.key}`, { action: "change", note: t });
+        onToast("Sent to the Planner: it redraws, and the next revision replaces this one"); setOpen(null); setText("");
+      }
       else if (a.do === "tell") {
         if (open !== it.id) { setOpen(it.id); setText(""); setBusy(""); return; }
         const t = text.trim(); if (!t) { setBusy(""); return; }
@@ -89,15 +96,15 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {it.detail && it.detail !== it.title && it.kind === "decision" && <p className="ib-detail">{it.detail}</p>}
               <p className="ib-title">{it.title}</p>
               {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className={`ib-detail${it.ask ? " full" : ""}`}>{it.detail}</p>}
-              {it.ask && it.key && <AskOptions ask={it.ask} ticketKey={it.key} subtask={it.subtask} agent={(it.actions.find((a) => a.do === "tell") as { agent?: string } | undefined)?.agent} onToast={onToast} onDone={() => void load()} />}
+              {it.ask && it.key && <AskOptions ask={it.ask} ticketKey={it.key} subtask={it.subtask} agent={(it.actions.find((a) => a.do === "tell") as { agent?: string } | undefined)?.agent} planner={it.planner} onToast={onToast} onDone={() => void load()} />}
               {it.actions.length > 0 && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (
-                <form className="ib-answer" onSubmit={(e) => { e.preventDefault(); const a = it.actions.find((x) => x.do === "tell"); if (a) void run(it, a); }}>
-                  <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={`Your answer to ${it.who}…`} autoFocus onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.currentTarget.form as HTMLFormElement).requestSubmit(); }} />
+                <form className="ib-answer" onSubmit={(e) => { e.preventDefault(); const a = it.actions.find((x) => x.do === "tell" || x.do === "plan-change"); if (a) void run(it, a); }}>
+                  <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={it.actions.some((x) => x.do === "plan-change") ? "What to change in the plan…" : `Your answer to ${it.who}…`} autoFocus onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.currentTarget.form as HTMLFormElement).requestSubmit(); }} />
                   <div><button type="submit" className="pri" disabled={!text.trim() || !!busy}>Send</button><button type="button" onClick={() => setOpen(null)}>Cancel</button><span className="quiet">⌘↵ sends</span></div>
                 </form>
               )}

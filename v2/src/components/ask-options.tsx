@@ -6,14 +6,14 @@
 import { useState } from "react";
 import { fallbackLine, letter, type Ask } from "@/lib/ask";
 
-export function AskOptions({ ask, ticketKey, subtask, agent, onDone, onToast }: { ask: Ask; ticketKey: string; subtask?: string | null; agent?: string; onDone?: () => void; onToast?: (t: string) => void }) {
+export function AskOptions({ ask, ticketKey, subtask, agent, planner, onDone, onToast }: { ask: Ask; ticketKey: string; subtask?: string | null; agent?: string; planner?: boolean; onDone?: () => void; onToast?: (t: string) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState("");
   const [now] = useState(() => Date.now()); // the clock the default's time is read against: "today" or a weekday
   const press = async (i: number) => {
     setBusy(i); setErr("");
     try {
-      const r = await fetch("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: ticketKey, subtask, agent, question: ask.id, choice: i }) });
+      const r = await fetch("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: ticketKey, subtask, agent, ...(planner ? { planner: true } : {}), question: ask.id, choice: i }) });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
       onToast?.(`Answered: (${letter(i)}) ${ask.options[i]}`);

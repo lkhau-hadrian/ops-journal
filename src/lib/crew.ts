@@ -12,6 +12,7 @@ import { readJson, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import type { Ask } from "./ask.ts";
 import type { Loop } from "./build-loop.ts";
+import type { PlanCrew } from "./plan.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
 export type Role = "worker" | "reviewer";
@@ -58,8 +59,9 @@ export type LogLine = { ts: string; text: string; subtask?: string; worker?: str
 // following: Lannon's own sessions the manager passed an answer to; the heartbeat brings their
 // new replies to the manager, so it can tell him when one needs him.
 // loop: the two-seat build loop (see loop.ts), once the ticket has one; before that the
-// workers above are read as its history.
-export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
+// workers above are read as its history. plan: a big ticket's Planner and its clocks
+// (plan.ts, gh#174); the plan itself is ~/.ops/plans/<KEY>.json. A ticket has a loop or a plan.
+export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; plan?: PlanCrew; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
 
 const DIR = path.join(OPS_HOME, "crew");
 const file = (key: string) => path.join(DIR, `${key}.json`);

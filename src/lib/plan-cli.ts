@@ -1,0 +1,279 @@
+// `ops plan` (gh#174, docs/plans-on-the-map.md §2, §6): what each command does to a big ticket's
+// plan and its Planner seat, with every side effect (a window, Jira, the inbox, the task lead)
+// handed in, so the rules run in tests without WezTerm or Jira. ops.ts wires the real ones in.
+//
+//   start    the Planner's seat and window; the ticket is on a plan (and off `hand`)
+//   ask      the Planner's question, #171's Ask; Lannon answers or its default applies
+//   propose  the draft through checkPlan: refused with every reason, or saved as the next revision
+//   change   Lannon's note to the Planner; it redraws and proposes the next revision
+//   approve  Lannon's word on one revision; nothing is built yet (steps, and the Jira sub-tasks
+//            for steps that have none, come with the scheduler in piece 4)
+//   skip     Lannon says this big ticket needs no plan: it goes on today's loop
+//
+// The bar (§2) is handGate: a ticket with no loop and no plan, with BIG_AT open sub-tasks or more,
+// is refused at `hand` and starts with a Planner. Approval never defaults.
+import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
+import { log, type Crew } from "./crew.ts";
+import type { Decision } from "./decisions.ts";
+import type { Msg } from "./inbox.ts";
+import { BIG_AT, checkPlan, emptyPlan, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew } from "./plan.ts";
+
+export class Refused extends Error {}
+const refuse = (why: string): never => { throw new Refused(why); };
+
+/** The outside world, as the commands need it. */
+export type PlanIo = {
+  /** The ticket's plan file, and saving it (plan-store.ts). */
+  read: () => Plan | null;
+  save: (p: Plan) => void;
+  /** The ticket's sub-tasks, for the check and the bar; null when Jira can't say. */
+  subtasks: () => { key: string; open: boolean }[] | null;
+  /** The Planner's read-only worktree, made if it isn't there. */
+  worktree: () => string;
+  /** Opens the Planner's window with its brief; returns the surface. */
+  spawn: (brief: string) => string;
+  /** Reopens the Planner's own conversation; null when it's gone. */
+  resume?: (session: string) => string | null;
+  /** The Planner's brief (ops.ts writes it). */
+  brief: (note?: string) => string;
+  /** Tells a window; with a Msg, to the seat's inbox and the doorbell rings (inbox.ts). */
+  tell: (surface: string, text: string, msg?: Msg) => boolean;
+  alive: (surface: string | null) => boolean;
+  close: (surface: string | null) => void;
+  /** Removes the Planner's worktree once the plan is approved. */
+  dropWorktree?: (worktree: string) => void;
+  /** A line in Lannon's Needs you and bell. */
+  /** A line in Lannon's bell: "question" for the Planner's question, "manager" for the plan waiting on his approval. */
+  ping: (p: { kind: "question" | "stuck" | "manager"; title: string; body?: string }) => void;
+  /** Marks the plan's open pings of that kind seen: his answer, or his approval or Change. */
+  answered?: (kind: "question" | "manager") => void;
+  /** Tells the task lead, once, through its inbox. */
+  lead: (text: string, key: string) => void;
+  decide?: (d: Omit<Decision, "key" | "ts">) => void;
+  now?: () => string;
+};
+
+const by = (b: { lead: boolean; because?: string }) => (b.lead ? `The task lead, on Lannon's word ("${(b.because ?? "").slice(0, 120)}"),` : "Lannon");
+/** Lannon's word is required, from the app or carried by the task lead. */
+function word(b: { lead: boolean; because?: string }, verb: string) {
+  if (!b.because?.trim()) refuse(`${b.lead ? "the task lead " : ""}${verb} only on Lannon's word: pass --because "<what he said>"`);
+}
+
+export type Planned = Crew & { plan: PlanCrew };
+/** Whether the ticket is on a plan (and not skipped). */
+export const onPlan = (c: Crew): c is Planned => !!c.plan && !c.plan.skipped;
+
+/**
+ * The bar, at `ops agent hand` (§2): null lets the hand through on today's path. Only a ticket
+ * that hasn't started is asked: one on the loop or with agents keeps running whatever its size. A planned
+ * ticket refuses every hand; the scheduler starts steps (piece 4). A big ticket (BIG_AT or more
+ * open sub-tasks) starts with a Planner. Jira unreachable: the hand goes through as today.
+ */
+export function handGate(c: Crew, subtask: string, plan: Plan | null, subs: { key: string; open: boolean }[] | null): string | null {
+  if (c.loop || c.workers.length) return null; // already running (the loop, or the old per-agent path): as it is
+  if (c.plan?.skipped) return null;
+  if (c.plan) {
+    if (!plan || plan.status !== "approved") return `${c.key} is on a plan: nothing is built until Lannon approves it${plan?.revision ? ` (r${plan.revision} is ${plan.status})` : " (the Planner is drawing it)"}. Open it on the map, or ops plan show ${c.key}`;
+    const s = plan.steps.find((x) => x.subtask === subtask.toUpperCase());
+    return s ? `${subtask} is step ${s.id} of ${c.key}'s plan r${plan.revision}: it starts by itself once everything it waits on is done (${s.depends_on.length ? s.depends_on.join(", ") : "nothing"}). Nothing is handed by hand on a planned ticket`
+      : `${subtask} isn't in ${c.key}'s plan r${plan.revision}: send a Change to the Planner to add it (ops plan change ${c.key} "<note>")`;
+  }
+  const open = (subs ?? []).filter((x) => x.open).length;
+  if (open < BIG_AT) return null;
+  return `${c.key} is big (${open} open sub-tasks): it starts with a Planner, who draws the steps and the design for Lannon to approve before anything is built. On his word: ops plan start ${c.key} --by task-lead --because "<his words>". If he says it needs no plan: ops plan skip ${c.key} --because "<his words>"`;
+}
+
+/** Opens the Planner's window: its open one hears the note; else its own conversation resumes; else a fresh one with its brief. */
+export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): string {
+  const seat = c.plan.planner ?? refuse(`${c.key} has no Planner yet: ops plan start ${c.key}`);
+  const at = io.now?.() ?? new Date().toISOString();
+  if (io.alive(seat.surface)) {
+    if (note && !io.tell(seat.surface!, note, msg)) refuse("couldn't reach the Planner's window");
+    return seat.surface!;
+  }
+  const back = seat.session && io.resume ? io.resume(seat.session) : null;
+  if (back) {
+    seat.surface = back;
+    seat.history.push({ at, what: "the Planner resumed its conversation" });
+    if (note && !io.tell(back, note, msg)) refuse("couldn't reach the Planner's window");
+    return back;
+  }
+  if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
+  seat.surface = io.spawn(io.brief(note));
+  seat.history.push({ at, what: "the Planner's window opened" });
+  return seat.surface;
+}
+
+/** `ops plan start <KEY>`: the ticket goes on a plan, and its Planner opens. Nothing else exists until he approves (AC-1). */
+export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanIo): { plan: Plan; surface: string; resumed: boolean } {
+  word(b, "starts a Planner");
+  if (c.loop) refuse(`${c.key} is already on the build loop (${c.loop.branch}): it keeps running as it is. A plan is for a ticket that hasn't started`);
+  if (c.workers.some((w) => ["working", "needs-you", "review", "changes", "approved"].includes(w.state))) refuse(`${c.key} still has agents working on the old path: finish or stop them first`);
+  const at = io.now?.() ?? new Date().toISOString();
+  const had = c.plan && !c.plan.skipped ? c.plan : null;
+  const plan = io.read() ?? emptyPlan(c.key, at);
+  if (plan.status === "approved") refuse(`${c.key}'s plan r${plan.revision} is already approved`);
+  if (!had) {
+    c.plan = { since: at, because: b.because!.trim().slice(0, 400), planner: { id: plannerSeatId(c.key), worktree: io.worktree(), surface: null, history: [] } };
+    if (!io.read()) io.save(plan);
+    log(c, `${by(b)} put ${c.key} on a plan: a Planner draws the steps and the design, and nothing is built until Lannon approves it.`);
+  }
+  const p = c as Planned;
+  p.plan.planner ??= { id: plannerSeatId(c.key), worktree: io.worktree(), surface: null, history: [] };
+  const wasOpen = io.alive(p.plan.planner.surface);
+  const surface = wakePlanner(p, io);
+  return { plan, surface, resumed: !!had && !wasOpen };
+}
+
+/** `ops plan ask <KEY> "<question>" --options …`: the Planner needs Lannon (#171's Ask); one open question at a time. */
+export function ask(c: Planned, q: Ask, io: PlanIo): Ask {
+  const plan = io.read();
+  if (plan?.status === "approved") refuse(`${c.key}'s plan is approved: there's nothing left to ask for it`);
+  if (c.plan.ask) refuse(`the Planner already has a question open ("${c.plan.ask.question.slice(0, 80)}"): wait for that one first`);
+  c.plan.ask = q;
+  if (plan && !plan.questions.includes(q.id)) { plan.questions.push(q.id); io.save(plan); }
+  log(c, `The Planner needs Lannon on ${c.key}'s plan: "${q.question.slice(0, 200)}"`);
+  io.ping({ kind: "question", title: `The Planner needs you on ${c.key}'s plan`, body: askBody(q).slice(0, 900) });
+  return q;
+}
+
+/** A settled question as a decision-log line. */
+const settled = (a: Ask, choice: number | null, answer: string, b: Decision["by"]): Omit<Decision, "key" | "ts"> => ({
+  id: a.id, question: a.question, options: a.options, recommend: a.recommend, because: a.because, choice,
+  answer: choice !== null ? optionLabel(a, choice) : answer.slice(0, 400), by: b, from: a.from, ...(a.changes ? { changes: a.changes } : {}) });
+
+/**
+ * `ops plan tell <KEY> "<words>" [--question <id>]`: Lannon's answer or words, typed into the
+ * Planner's window (as every answer is). To its open question, one word picks the option and is
+ * typed whole; either way one line in the decision log.
+ */
+export function tell(c: Planned, text: string, io: PlanIo, question?: string): { typed: string } {
+  const open = c.plan.ask;
+  if (question && open?.id !== question) refuse(`that question is already settled (answered, or it went with its default): see ops decisions ${c.key}`);
+  const choice = open ? choiceOf(text, open.options) : null;
+  const typed = open && choice !== null ? answerText(open, choice) : text;
+  const seat = c.plan.planner;
+  if (!seat || !io.alive(seat.surface) || !io.tell(seat.surface!, typed)) refuse("the Planner's window is closed; wake it first (ops plan wake " + c.key + ")");
+  if (open) { io.decide?.(settled(open, choice, text, "Lannon")); c.plan.ask = undefined; io.answered?.("question"); }
+  c.plan.quiet = { lastMove: io.now?.() ?? new Date().toISOString() };
+  log(c, `Lannon told the Planner: "${typed.slice(0, 200)}"`);
+  return { typed };
+}
+
+/** The Planner's question past its time: the default applies (the beat's step); the caller tells the window. */
+export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">): Ask {
+  const a = c.plan.ask!;
+  io.decide?.(settled(a, a.default, "", "default"));
+  c.plan.ask = undefined;
+  io.answered?.("question");
+  return a;
+}
+
+/** The check's context: the ticket's sub-tasks, and (once approved) the steps that have started. Nothing starts until piece 4. */
+const ctxOf = (io: PlanIo): CheckCtx => { const s = io.subtasks(); return s ? { subtasks: s } : {}; };
+
+/**
+ * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any
+ * error refuses it with every reason, and nothing about the plan changes except the refusal it
+ * keeps for the map. A passing one is the next revision, proposed, and it replaces the last on
+ * the map; Lannon hears once (Needs you), and so does the task lead.
+ */
+export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; warnings: Finding[] } {
+  const at = io.now?.() ?? new Date().toISOString();
+  const cur = io.read() ?? emptyPlan(c.key, at);
+  if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved: a Change from Lannon comes first`);
+  if (c.plan.ask?.mustAsk) refuse(`your question "${c.plan.ask.question.slice(0, 80)}" is a must-ask and Lannon hasn't answered: wait for him before proposing`);
+  const { plan: read, findings } = readPlan(raw, ctxOf(io));
+  if (!read) {
+    io.save({ ...cur, refused: { at, findings: findings.filter((f) => f.level === "error") } });
+    c.plan.quiet = { lastMove: at };
+    log(c, `The Planner's draft for ${c.key} was refused: ${findings.filter((f) => f.level === "error").map((f) => f.text).join("; ").slice(0, 300)}`);
+    return refuse(refusal(findings)!);
+  }
+  const warnings = findings.filter((f) => f.level === "warn");
+  const next: Plan = { ...cur, ...read, revision: cur.revision + 1, status: "proposed", written: at, warnings, refused: undefined };
+  io.save(next);
+  c.plan.quiet = { lastMove: at };
+  c.plan.waiting = { on: "approval", since: at };
+  const ready = next.steps.filter((s) => !s.depends_on.length).length;
+  const line = `${next.steps.length} step${next.steps.length === 1 ? "" : "s"}, ${ready} can start at once${warnings.length ? `, ${warnings.length} warning${warnings.length === 1 ? "" : "s"}` : ""}`;
+  log(c, `The Planner proposed ${c.key}'s plan r${next.revision}: ${line}. It waits on Lannon's approval.`);
+  io.ping({ kind: "manager", title: `The plan for ${c.key} waits on you: r${next.revision}, ${line}`, body: next.summary.slice(0, 600) });
+  io.lead(`[From the Planner · via Mission Control, not Lannon] The plan for ${c.key} is proposed (r${next.revision}: ${line}). It's on the map and in Needs you. Tell Lannon in one line; nothing is built until he approves it.`, `plan-proposed:${c.key}:r${next.revision}`);
+  return { plan: next, warnings };
+}
+
+/** `ops plan change <KEY> "<note>"` (Lannon, AC-4): the note goes to the Planner, which resumes and proposes the next revision. */
+export function change(c: Planned, note: string, b: { lead: boolean; because?: string }, io: PlanIo): Plan {
+  if (!note.trim()) refuse('say what to change: ops plan change <KEY> "<note>"');
+  const at = io.now?.() ?? new Date().toISOString();
+  const cur = io.read() ?? refuse(`${c.key} has no plan yet`);
+  if (cur.status === "drafting" && !cur.revision) refuse(`the Planner hasn't proposed ${c.key}'s plan yet: tell it directly (ops plan tell ${c.key} "<words>")`);
+  if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved and steps run from it; changing a running plan comes with piece 4`);
+  const next: Plan = { ...cur, status: "changes", changes: [...cur.changes, { at, revision: cur.revision, note: note.trim().slice(0, 1200) }] };
+  io.save(next);
+  c.plan.waiting = undefined;
+  c.plan.quiet = { lastMove: at };
+  io.answered?.("manager");
+  log(c, `${by(b)} sent ${c.key}'s plan r${cur.revision} back to the Planner: "${note.trim().slice(0, 200)}"`);
+  const text = `Lannon sent plan r${cur.revision} back with a change: "${note.trim()}" — Redraw it (your draft is ~/.ops/drafts/${c.key}/plan.json), then propose again; r${cur.revision + 1} replaces r${cur.revision} on the map.`;
+  wakePlanner(c, io, text, { kind: "plan-change", key: `plan-change:${c.key}:r${cur.revision}:${at}`, seat: c.plan.planner!.id });
+  return next;
+}
+
+/**
+ * `ops plan approve <KEY> --revision <n>` (Lannon): his word on exactly the revision he saw
+ * (approving r2 when r3 is current is refused, the way the approved label is pinned to a head).
+ * The Planner's window closes and its worktree goes; its conversation is kept for a later Change.
+ * Nothing is built yet: steps start once the scheduler is wired (piece 4).
+ */
+export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string }, io: PlanIo): Plan {
+  word(b, "approves a plan");
+  const at = io.now?.() ?? new Date().toISOString();
+  const cur = io.read() ?? refuse(`${c.key} has no plan yet`);
+  if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is already approved`);
+  if (cur.status !== "proposed") refuse(`${c.key}'s plan is ${cur.status === "changes" ? `back with the Planner (r${cur.revision} has a change)` : "still being drawn"}: approve it once it's proposed`);
+  if (revision !== cur.revision) refuse(`r${revision} isn't the plan on the map: r${cur.revision} is. Look at r${cur.revision}, then approve that one`);
+  if (c.plan.ask?.mustAsk) refuse(`the Planner's must-ask question is still open ("${c.plan.ask.question.slice(0, 80)}"): answer it first`);
+  // Checked again: the sub-tasks may have changed in Jira since it was proposed.
+  const why = refusal(checkPlan(cur, ctxOf(io)));
+  if (why) refuse(`r${cur.revision} no longer passes the check: ${why.replace(/^the plan is refused /, "")}`);
+  const next: Plan = { ...cur, status: "approved", approved: { at, revision: cur.revision, words: b.because!.trim().slice(0, 400) } };
+  io.save(next);
+  c.plan.waiting = undefined;
+  io.answered?.("manager");
+  const seat = c.plan.planner;
+  if (seat) {
+    io.close(seat.surface); seat.surface = null;
+    io.dropWorktree?.(seat.worktree);
+    seat.history.push({ at, what: `plan r${cur.revision} approved: the window closed, its conversation kept` });
+  }
+  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). Steps start from it once the scheduler runs them; nothing is built yet.`);
+  io.lead(`[From Mission Control · not Lannon] Lannon approved ${c.key}'s plan r${cur.revision}. Its steps start by themselves as Builders come free; you don't hand them out.`, `plan-approved:${c.key}:r${cur.revision}`);
+  return next;
+}
+
+/** `ops plan skip <KEY>` (Lannon): this big ticket needs no plan; `hand` works on it as today. */
+export function skip(c: Crew, b: { lead: boolean; because?: string }, io: Pick<PlanIo, "read" | "close" | "now">): void {
+  word(b, "skips the plan");
+  if (c.loop) refuse(`${c.key} is already on the build loop: there's no plan to skip`);
+  const p = io.read();
+  if (p?.status === "approved") refuse(`${c.key}'s plan r${p.revision} is approved: it runs from the plan`);
+  const at = io.now?.() ?? new Date().toISOString();
+  if (c.plan?.planner) { io.close(c.plan.planner.surface); c.plan.planner.surface = null; }
+  c.plan = { ...(c.plan ?? { since: at, because: b.because!.trim().slice(0, 400) }), skipped: { at, because: b.because!.trim().slice(0, 400) } };
+  log(c, `${by(b)} said ${c.key} needs no plan: it goes on the build loop as today, a sub-task at a time.`);
+}
+
+/** One block for the CLI: the plan's status, its steps, and what waits on whom. */
+export function render(p: Plan | null, c: Crew): string {
+  if (c.plan?.skipped) return `${c.key}: no plan (skipped on Lannon's word, ${c.plan.skipped.at.slice(0, 10)}): on the build loop as today.`;
+  if (!p) return `${c.key}: no plan.`;
+  const L = [`${c.key} · plan r${p.revision} · ${p.status}${p.approved ? ` (approved ${p.approved.at.slice(0, 16).replace("T", " ")})` : ""}`];
+  if (p.summary) L.push(`  ${p.summary}`);
+  for (const s of p.steps) L.push(`  ${s.id} ${s.title}${s.subtask ? ` (${s.subtask})` : " (sub-task made on approve)"}${s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""} · ${s.size.est}${s.size.loc ? ` ~${s.size.loc} lines` : ""}`);
+  for (const w of p.warnings ?? []) L.push(`  ⚠ ${w.text}`);
+  if (p.refused) L.push(`  last draft refused: ${p.refused.findings.map((f) => f.text).join("; ")}`);
+  if (c.plan?.ask) L.push(`  the Planner asks: ${c.plan.ask.question}`);
+  return L.join("\n");
+}

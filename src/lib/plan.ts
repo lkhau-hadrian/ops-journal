@@ -11,8 +11,10 @@
 //
 // The step graph is drawn from depends_on and nothing else, so it can't disagree with the table
 // (why Trailboss's P-DAG-SYNC has no counterpart here).
+import type { Ask } from "./ask.ts";
 import { approved, type Item, type Loop } from "./build-loop.ts";
 import { under } from "./criteria.ts";
+import type { Quiet, Waiting } from "./quiet.ts";
 
 export type StepId = string;
 export const STEP_ID = /^S[1-9]\d*$/;
@@ -21,6 +23,8 @@ const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 export const LOC_BUDGET = 600;
 /** How many steps build at once, unless the plan's run says otherwise. */
 export const DEFAULT_CAP = 3;
+/** The bar (§2): a ticket with this many open sub-tasks or more starts with a Planner. */
+export const BIG_AT = 3;
 
 export type PlanStep = {
   id: StepId;
@@ -52,7 +56,26 @@ export type Plan = {
   questions: string[]; // ids of the #171 Asks raised for it (ask.ts); their answers are in the decision log
   approved: { at: string; revision: number; words: string } | null;
   changes: { at: string; revision: number; note: string }[];
+  warnings?: Finding[]; // what the check warned about on this revision: shown, never a refusal
   refused?: { at: string; findings: Finding[] };
+};
+
+/** A plan before its first proposal: the Planner is reading and drawing. */
+export const emptyPlan = (key: string, at: string): Plan => ({ key, revision: 0, status: "drafting", written: at, summary: "", steps: [], design: { parts: [], links: [], machines: [] }, questions: [], approved: null, changes: [] });
+
+/** The Planner's seat: one per ticket, its read-only worktree, the window it's in and the conversation it resumes. */
+export type PlannerSeat = { id: string; worktree: string; surface: string | null; session?: string; history: { at: string; what: string }[] };
+export const plannerSeatId = (key: string) => `seat:${key}:planner`;
+
+/** What the crew file keeps of a planned ticket (crew.ts `plan`): who put it on a plan, the Planner, its open question, and the clocks the beat keeps. */
+export type PlanCrew = {
+  since: string;
+  because: string; // Lannon's words it started on
+  planner?: PlannerSeat;
+  ask?: Ask; // the Planner's open question (#171)
+  quiet?: Quiet; // the Planner's stuck clock (quiet.ts)
+  waiting?: Waiting; // what waits on Lannon: the plan's approval, or a must-ask question
+  skipped?: { at: string; because: string }; // Lannon said this big ticket needs no plan: it goes on the loop
 };
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */

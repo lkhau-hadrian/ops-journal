@@ -41,10 +41,10 @@ export const seatDir = (seat: string) => path.join(root(), safe(seat));
 
 /**
  * A seat's name, the same from either side: "ENTAPPS-221.builder" (a loop seat, seat:<KEY>:<role>),
- * "ENTAPPS-221.task-lead", "pm.ENTAPPS-292", "director.legal", "vp".
+ * "ENTAPPS-221.planner" (a big ticket's Planner, gh#174), "ENTAPPS-221.task-lead", "pm.ENTAPPS-292", "director.legal", "vp".
  */
 export function seatOf(g: { seat?: string; role?: string; key?: string; scope?: string }): string | null {
-  const m = g.seat?.match(/^seat:([^:]+):(builder|reviewer)$/);
+  const m = g.seat?.match(/^seat:([^:]+):(builder|reviewer|planner)$/);
   if (m) return `${m[1].toUpperCase()}.${m[2]}`;
   if (g.role === "manager" && g.key) return `${g.key.toUpperCase()}.task-lead`;
   if (g.role === "vp") return "vp";
