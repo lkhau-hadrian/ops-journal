@@ -718,11 +718,11 @@ function openLead(level: Lead, scope: string, dry: boolean) {
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, chainBrief(level, scope));
-  if (dry) return out({ ok: true, dry: true, ticket_id: t.id, level, scope, brief_file: file });
   const home = leadHome();
   const env = envVars(launchEnv(t.id, { OPS_ROLE: level, OPS_CHAIN_SCOPE: scope }));
   const title = leadTitle(level, scope);
   const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+  if (dry) return out({ ok: true, dry: true, ticket_id: t.id, level, scope, brief_file: file, command: script });
   const front = frontApp();
   const r = openTerminal(t.id, home, script, title);
   if (front && r.pane) refocus(front); // only a WezTerm window comes forward
@@ -777,14 +777,21 @@ function openTerminal(ticketId: string, cwd: string, script: string, title: stri
   return { surface: tmuxSurface(name), segment, pane: o.window === true ? openViewer(name, cwd) : null };
 }
 
-/** Open a badged window running Claude with a first message; returns its surface. */
+/** A builder's or reviewer's Claude flags: the commands it can never run (loop.SEAT_DENY), last, since the flag takes every word after it. */
+const seatDeny = () => ` --disallowedTools ${loop.SEAT_DENY.map(sh).join(" ")}`;
+
+/** The command a builder or reviewer window runs: Claude with its brief, or its own conversation again, behind the seat's denies. */
+function seatScript(cwd: string, title: string, env: Record<string, string>, start: { brief: string } | { session: string }): string {
+  const what = "brief" in start ? `"$(cat ${sh(start.brief)})"` : `--resume ${sh(start.session)}`;
+  return `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${envVars(env)} claude ${what}${seatDeny()}; exec $SHELL -l`;
+}
+
+/** Open a badged window running Claude with a first message; returns its surface. Every caller is a builder or reviewer seat. */
 function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string, env: Record<string, string>): string {
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, firstMessage);
-  const vars = envVars(launchEnv(t.id, env));
-  const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude "$(cat ${sh(file)})"; exec $SHELL -l`;
-  return openTerminal(t.id, cwd, script, title).surface;
+  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { brief: file }), title).surface;
 }
 
 /**
@@ -794,9 +801,7 @@ function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title: string
  */
 function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
   if (!findTranscript(session)) return null;
-  const vars = envVars(launchEnv(t.id, env));
-  const script = `printf '\\033]0;${title.replace(/'/g, "")}\\007'; cd ${sh(cwd)} && ${vars} claude --resume ${sh(session)}; exec $SHELL -l`;
-  return openTerminal(t.id, cwd, script, title).surface;
+  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { session }), title).surface;
 }
 
 /** The window a surface is, in words, for a receipt: its seat's name, else its pane. */
@@ -1037,13 +1042,21 @@ function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): str
 }
 
 /** The real world for loop-cli on one ticket: the seats' terminals, GitHub, the inbox, the task lead. */
+/** Where a loop seat's window opens: the project's folder inside the loop's worktree, else the worktree. */
+function loopCwd(t: Ticket, l: Loop): string {
+  const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null;
+  const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : "";
+  return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree;
+}
+const seatEnv = (key: string, l: Loop, role: SeatRole) => ({ OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id });
+
 function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
-  const cwd = (() => { const projRepo = t.project_id ? listProjects().find((p) => p.id === t.project_id)?.repo : null; const sub = projRepo && fs.existsSync(projRepo) ? path.relative(git(projRepo, "rev-parse", "--show-toplevel"), projRepo) : ""; return sub && !sub.startsWith("..") && fs.existsSync(path.join(l.worktree, sub)) ? path.join(l.worktree, sub) : l.worktree; })();
+  const cwd = loopCwd(t, l);
   return {
-    spawn: (role, brief, title) => spawnClaude(t, cwd, brief, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }),
+    spawn: (role, brief, title) => spawnClaude(t, cwd, brief, `${t.id} · ${title}`, seatEnv(key, l, role)),
     // The Builder comes back to its own conversation (it knows the branch and the earlier items);
     // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
-    resume: (role, session, title) => resumeClaude(t, cwd, session, `${t.id} · ${title}`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: loopCurrent(l)?.key ?? "", OPS_SEAT: l.seats[role].id }),
+    resume: (role, session, title) => resumeClaude(t, cwd, session, `${t.id} · ${title}`, seatEnv(key, l, role)),
     // Review notes and resubmits go to the seat's inbox and ring at once (inbox.ts); the file is
     // there even if the doorbell couldn't be typed, and the heartbeat rings again. Lannon's own
     // words (ops agent tell, no Msg) are typed.
@@ -1581,6 +1594,13 @@ const cmds: Record<string, (a: Args) => void> = {
             const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
             const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
             const note = a._.slice(2).join(" ").trim() || undefined;
+            if (dry) {
+              // What wake would do, without a window: the open one is told, else its conversation resumes, else a fresh one starts with the brief.
+              const seat = l.seats[role], cwd = loopCwd(x.t, l), title = `${x.t.id} · ${x.key} · ${role} · ${i.key}`;
+              const open = io.alive(seat.surface), back = !open && !!seat.session && !!findTranscript(seat.session);
+              const command = open ? null : seatScript(cwd, title, launchEnv(x.t.id, seatEnv(x.key, l, role)), back ? { session: seat.session! } : { brief: "<its brief, written on wake>" });
+              return out({ ok: true, dry: true, seat: role, item: i.key, would: open ? `tell its open window (${seat.surface})` : back ? "resume its conversation" : "open a new window with its brief", cwd, disallowed_tools: loop.SEAT_DENY, command });
+            }
             const surface = run(() => loop.wake(c, role, i, io, note)); save();
             return out({ ok: true, seat: role, surface });
           }
@@ -1973,7 +1993,9 @@ const cmds: Record<string, (a: Args) => void> = {
       first = ` "$(cat ${JSON.stringify(file)})"`;
     }
     const hello = `Mission Control · reopening ${asManager ? "the task lead" : `your conversation on ${label}`}…${moved ? ` This folder is on ${moved.now} now; the session was on ${moved.was}. Nothing was checked out.` : ""}`;
-    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo ${sh(hello)}; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}; exec $SHELL -l`;
+    // A builder's or reviewer's conversation comes back behind the same denies it started with.
+    const seat = !!(g.seat_id || g.worker_id);
+    const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo ${sh(hello)}; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}${seat ? seatDeny() : ""}; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, branch: moved, command: script });
     // A second click while the first window is still starting (not bound yet, so not found above): open nothing.
     const at = Date.now();
