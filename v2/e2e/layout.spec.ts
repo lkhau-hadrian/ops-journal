@@ -125,6 +125,76 @@ test.describe("the drawer at 1512", () => {
   });
 });
 
+// Sizing a panel never moves the map (gh#167): the pan and zoom you left stay put through every
+// drag, double-click, fold, open and close of the doc, the chat and the side panel; Fit still fits.
+for (const width of [1512, 1920]) {
+  test.describe(`the map's view at ${width}`, () => {
+    test.use({ viewport: { width, height: width === 1512 ? 982 : 1080 } });
+    test("stays where you left it while the panels change size", async ({ page }) => {
+      await page.goto("/flow");
+      await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("mc-v3-drawer") || k === "mc-v3-doc-open") localStorage.removeItem(k); });
+      await page.reload();
+      await page.locator(".fm-card").first().waitFor();
+      await page.waitForTimeout(800); // the first fit
+      const view = () => page.locator(".fm-cards").evaluate((el) => (el as HTMLElement).style.transform);
+      const fitted = await view();
+
+      // Pan off to a corner and zoom in, as you would to read one branch.
+      const board = (await page.locator(".fm-board").boundingBox())!;
+      await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+      await page.mouse.wheel(-400, -250);
+      await page.getByRole("button", { name: "Zoom in" }).click();
+      await page.waitForTimeout(200);
+      const mine = await view();
+      expect(mine, "panned and zoomed away from the fit").not.toBe(fitted);
+      const same = async (what: string) => { await page.waitForTimeout(250); expect(await view(), what).toBe(mine); };
+
+      const drag = async (name: RegExp, dx: number) => {
+        const g = (await page.getByRole("separator", { name }).boundingBox())!;
+        await page.mouse.move(g.x + g.width / 2, g.y + 300);
+        await page.mouse.down();
+        await page.mouse.move(g.x + g.width / 2 + dx, g.y + 300, { steps: 6 });
+        await page.mouse.up();
+      };
+
+      // The doc: open it, drag its edge wider and narrower, reset it, close it.
+      await page.locator(".fm-side .fm-tabs").getByRole("button", { name: "Doc" }).click();
+      await page.locator(".dr-doc").waitFor();
+      await same("opening the doc");
+      const w0 = (await page.locator(".dr-doc").boundingBox())!.width;
+      await drag(/size the doc/, -160);
+      expect((await page.locator(".dr-doc").boundingBox())!.width, "the drag widened the doc").toBeGreaterThan(w0 + 100);
+      await same("dragging the doc wider");
+      await drag(/size the doc/, 120);
+      await same("dragging the doc narrower");
+      await page.getByRole("separator", { name: /size the doc/ }).dblclick();
+      await same("resetting the doc's width");
+      await page.getByRole("button", { name: "Close the doc" }).click();
+      await expect(page.locator(".dr-doc")).toHaveCount(0);
+      await same("closing the doc");
+
+      // The chat: open it, drag the drawer's edge, fold and open the side panel, close it.
+      await openMapChat(page);
+      await same("opening the chat");
+      await drag(/size the drawer/, -120);
+      await same("dragging the chat wider");
+      await drag(/size the drawer/, 80);
+      await same("dragging the chat narrower");
+      const rail = page.locator(".dr-rail");
+      if (await rail.count()) await page.getByRole("button", { name: "Open the side panel" }).click();
+      else await page.getByRole("button", { name: "Fold the side panel into icons" }).click();
+      await same("folding or opening the side panel");
+      await page.locator(".fm-chat").getByRole("button", { name: "Close", exact: true }).click();
+      await expect(page.locator(".fm-chat")).toHaveCount(0);
+      await same("closing the chat");
+
+      await page.getByRole("button", { name: "Fit", exact: true }).click();
+      await page.waitForTimeout(200);
+      expect(await view(), "Fit still fits").not.toBe(mine);
+    });
+  });
+}
+
 test.describe("screenshots at 1512", () => {
   test.use({ viewport: { width: 1512, height: 982 } });
   for (const v of VIEWS) {
