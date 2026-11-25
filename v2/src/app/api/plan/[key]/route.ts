@@ -21,7 +21,8 @@ export async function GET(_req: Request, ctx: Ctx) {
   const plan = readPlanFile(key);
   if (!plan) return NextResponse.json({ error: `${key} has no plan` }, { status: 404 });
   const c = readCrew(key);
-  const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck };
+  const desk = c.plan?.desk;
+  const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
   const started = c.plan && !c.plan.skipped ? startedSteps(c as Parameters<typeof startedSteps>[0]) : [];
   return NextResponse.json({ at: new Date().toISOString(), key, plan, states: stepState(plan, run, DEFAULT_CAP, STARTS_ON), findings: plan.revision ? checkPlan(plan, started.length ? { started } : {}) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     planner: c.plan ? { ask: c.plan.ask ?? null, skipped: !!c.plan.skipped, surface: c.plan.planner?.surface ?? null, session: c.plan.planner?.session ?? null } : null }, { headers: { "Cache-Control": "no-store" } });

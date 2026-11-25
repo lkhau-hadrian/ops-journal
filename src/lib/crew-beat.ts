@@ -28,6 +28,7 @@ import { beatPlan } from "./plan-beat.ts";
 import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { dueSteps, stepView } from "./plan-run.ts";
+import { deskBeat, inLine } from "./plan-desk.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -248,7 +249,7 @@ function deptOfKey(key: string): string | null {
 }
 
 /** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. `step` names a planned ticket's step (gh#174). */
-function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string): LoopBeat {
+function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string, waitingReview?: boolean): LoopBeat {
   const l = c.loop;
   const slug = repoSlug(l.worktree);
   return beatLoop(c, {
@@ -279,7 +280,8 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string)
       return r;
     },
     progress: (item, since) => loopProgress(c, item, since),
-    lastActive: (role) => seatLastActive(c, role),
+    // A step waiting in line for the one Reviewer (plan-desk.ts) is waiting on the desk, not quiet: its Reviewer's clock reads now.
+    lastActive: (role) => (role === "reviewer" && waitingReview ? new Date().toISOString() : seatLastActive(c, role)),
     showing: (s) => {
       const w = readWindow(s), screen = w && "screen" in w ? w.screen : null;
       const at = promptOn(screen);
@@ -373,14 +375,16 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
   if (onPlan(c) && !c.loop) {
     const merged: string[] = [];
     for (const id of Object.keys(c.plan.steps ?? {})) {
-      const r = beatLoopFor(stepView(c, id), open, id);
+      const r = beatLoopFor(stepView(c, id), open, id, inLine(c, id));
       merged.push(...r.merged);
     }
+    // The one Reviewer: a desk whose step left review (settled on GitHub, closed) frees; the next in line is woken through ops.
+    deskBeat(c, { close: (s) => { if (s) closePane(s, open); }, alive: (s) => !!s && open.has(s) }); // ops does the waking, below
     const r = beatPlanFor(c, open);
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);
-    // Only call ops when a step may start (it makes a worktree and opens a window).
-    if (p && dueSteps(c, p).length) execOps(["plan", "next", c.key]);
+    // Only call ops when a step may start or the Reviewer may move on (it makes a worktree, opens a window).
+    if (p && (dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
     return { ...r, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.

@@ -4,15 +4,14 @@
 //
 //   subtasksOnApprove  a step with no Jira sub-task gets one under the ticket, its criteria as an
 //                      "Acceptance criteria" heading (Q2 (a)); the plan records the keys
-//   startSteps         the scheduler, one at a time for now (cap 1): a step starts from main once
-//                      everything it waits on has merged; its loop is made, its sub-task queued,
-//                      its Builder woken with the step's own brief
+//   startSteps         the scheduler: up to CAP steps at work at once (building, fixing or in review,
+//                      Q3 (a)), each starting from main once everything it waits on has merged; its
+//                      loop is made, its sub-task queued, its Builder woken with the step's own brief
 //   stepOf / stepView  which step a sub-task is, and the crew as that step's loop sees it
-//   changeApproved     a Change to an approved plan: the steps that started are kept as they were
-//                      (P-LAUNCHED), and the Planner redraws the rest
 //
-// Steps start only from main until stacking lands (piece 6), and one at a time until the shared
-// Reviewer does (piece 5): with one step at work, its own Reviewer seat is the one Reviewer.
+// A Change to an approved plan keeps the steps that started as they were (P-LAUNCHED, plan-cli.ts).
+// One Reviewer serves every step in turn (plan-desk.ts). Steps start only from main until stacking
+// lands (piece 6).
 // Pure enough to test: Jira, git and the windows are handed in. Server only via ops.ts.
 import type { Loop } from "./build-loop.ts";
 import { enqueue, newLoop } from "./build-loop.ts";
@@ -24,8 +23,8 @@ import type { Planned } from "./plan-cli.ts";
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
 
-/** Steps at work at once, until the shared Reviewer (piece 5): one. */
-export const SERIAL_CAP = 1;
+/** Steps at work at once: three (the design's default). One Reviewer serves them all, in turn. */
+export const CAP = 3;
 /** Until stacking (piece 6), a step waits for what it depends on to merge: its branch starts from main. */
 export const STARTS_ON = "merged" as const;
 
@@ -91,11 +90,11 @@ export function contractOf(s: PlanStep, at: string): Contract {
 
 /**
  * The scheduler's one move (ops plan next, on approve, on every step's merge and every beat):
- * start what nextSteps says may start now, at most SERIAL_CAP at work, each only once everything
+ * start what nextSteps says may start now, at most CAP at work, each only once everything
  * it waits on has merged. A step whose worktree can't be made is stuck with the reason, and its
  * dependents wait; nothing starts twice (a step with a loop is never started again).
  */
-export function startSteps(c: Planned, p: Plan, io: RunIo, cap = SERIAL_CAP): { started: StepId[]; ready: StepId[] } {
+export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started: StepId[]; ready: StepId[] } {
   if (p.status !== "approved") return { started: [], ready: [] };
   const at = io.now?.() ?? new Date().toISOString();
   c.plan.steps ??= {};
@@ -122,7 +121,7 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap = SERIAL_CAP): { 
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap = SERIAL_CAP): StepId[] => (p.status === "approved" ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, STARTS_ON).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap = CAP): StepId[] => (p.status === "approved" ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, STARTS_ON).start : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);

@@ -7,7 +7,7 @@ import { done, review, type Io } from "../loop-cli.ts";
 import { log, type Crew } from "../crew.ts";
 import { checkPlan, stepState, type Plan, type PlanStep } from "../plan.ts";
 import { approve, change, propose, start, type Planned, type PlanIo } from "../plan-cli.ts";
-import { contractOf, dueSteps, planDone, SERIAL_CAP, startSteps, STARTS_ON, startedSteps, stepOf, stepView, subtaskBody, subtasksOnApprove, type RunIo } from "../plan-run.ts";
+import { contractOf, dueSteps, planDone, startSteps, STARTS_ON, startedSteps, stepOf, stepView, subtaskBody, subtasksOnApprove, type RunIo } from "../plan-run.ts";
 
 const T0 = "2026-11-25T17:00:00.000Z";
 const step = (id: string, depends_on: string[], subtask: string | null, o: Partial<PlanStep> = {}): PlanStep =>
@@ -57,10 +57,9 @@ test("the sub-task body reads back as the step's contract through criteria.ts", 
 
 // ── the scheduler, one at a time ─────────────────────────────────────────────
 
-test("AC-3 (serial): approve starts one step, the critical path first, from main, with its own branch and worktree", () => {
+test("AC-3 (serial): at cap 1, approve starts one step, the critical path first, from main, with its own branch and worktree", () => {
   const c = crew(), { io, made, woken } = runIo();
-  const r = startSteps(c, approvedPlan(G), io);
-  assert.equal(SERIAL_CAP, 1);
+  const r = startSteps(c, approvedPlan(G), io, 1);
   assert.deepEqual(r, { started: ["S1"], ready: ["S4"] });
   assert.deepEqual([made, woken], [["S1"], ["S1"]]);
   const l = c.plan.steps!.S1;
@@ -71,28 +70,30 @@ test("AC-3 (serial): approve starts one step, the critical path first, from main
   assert.match(c.log[0].text, /^Step S1 of ENT-10's plan started: ENT-11 "Step S1" on agent\/ent-10-s1, from main\.$/);
 });
 
-test("nothing starts twice, nothing starts while a step is at work, and nothing before approval", () => {
+test("nothing starts twice, nothing starts past the cap, and nothing before approval", () => {
   const c = crew(), { io } = runIo();
-  startSteps(c, approvedPlan(G), io);
-  assert.deepEqual(startSteps(c, approvedPlan(G), io).started, [], "S1 at work: the cap holds");
-  assert.deepEqual(dueSteps(c, approvedPlan(G)), []);
+  startSteps(c, approvedPlan(G), io, 1);
+  assert.deepEqual(startSteps(c, approvedPlan(G), io, 1).started, [], "S1 at work: a cap of 1 holds");
+  assert.deepEqual(dueSteps(c, approvedPlan(G), 1), []);
   assert.deepEqual(startSteps(crew(), { ...approvedPlan(G), status: "proposed" }, io).started, []);
 });
 
 test("AC-3: finishing a step starts what waited on it, once it's merged (not on the Reviewer's approval, until stacking)", () => {
-  const c = crew(), { io, woken } = runIo();
+  const c = crew(), { io: io0, woken } = runIo();
+  const io: RunIo = io0;
   const p = approvedPlan(G);
-  startSteps(c, p, io);
+  const startSteps1 = (cc: Planned, pp: Plan, ii: RunIo) => startSteps(cc, pp, ii, 1);
+  startSteps1(c, p, io);
   const i = c.plan.steps!.S1.items[0];
   Object.assign(i, { state: "in review", rounds: [{ n: 1, at: T0, verdict: "approved" }] });
-  assert.deepEqual(startSteps(c, p, io).started, ["S4"], "S1 approved frees the slot; S2 and S3 wait for its merge, S4 waits on nothing");
+  assert.deepEqual(startSteps1(c, p, io).started, ["S4"], "S1 approved frees the slot; S2 and S3 wait for its merge, S4 waits on nothing");
   assert.equal(stepState(p, { steps: c.plan.steps! }, 1, STARTS_ON).S2.word, "waits for S1 to merge");
   Object.assign(c.plan.steps!.S4.items[0], { state: "merged", pr: { number: 9, url: "u", merged: T0 } });
   Object.assign(i, { state: "merged", pr: { number: 8, url: "u", merged: T0 } });
-  assert.deepEqual(startSteps(c, p, io).started, ["S2"], "S1 merged: S2 starts (one at a time), S3 next");
+  assert.deepEqual(startSteps1(c, p, io).started, ["S2"], "S1 merged: S2 starts (one at a time), S3 next");
   assert.deepEqual(woken, ["S1", "S4", "S2"]);
   Object.assign(c.plan.steps!.S2.items[0], { state: "merged", pr: { number: 10, url: "u", merged: T0 } });
-  assert.deepEqual(startSteps(c, p, io).started, ["S3"]);
+  assert.deepEqual(startSteps1(c, p, io).started, ["S3"]);
   Object.assign(c.plan.steps!.S3.items[0], { state: "closed" });
   assert.ok(planDone(c, p), "every step merged or closed as already done");
 });
@@ -108,7 +109,7 @@ test("a worktree that can't be made leaves that step stuck with the reason; what
 
 test("a wake that fails is logged, and the step stays on its loop for the heartbeat to wake again", () => {
   const c = crew(), { io } = runIo({ wakeBuilder: () => { throw new Error("no tmux"); } });
-  assert.deepEqual(startSteps(c, approvedPlan(G), io).started, ["S1"]);
+  assert.deepEqual(startSteps(c, approvedPlan(G), io, 1).started, ["S1"]);
   assert.equal(c.plan.steps!.S1.items[0].state, "building");
   assert.match(c.log.at(-1)!.text, /S1's Builder couldn't be woken: no tmux/);
 });
@@ -130,7 +131,7 @@ function world(over: Partial<Io> = {}) {
 
 test("DNT-1: done and review run unchanged on a step's loop, and their lines land in the ticket's one log", () => {
   const c = crew(), { io: rio } = runIo();
-  startSteps(c, approvedPlan(G), rio);
+  startSteps(c, approvedPlan(G), rio, 1);
   const v = stepView(c, "S1"), w = world();
   assert.equal(v.loop, c.plan.steps!.S1, "the step's own loop");
   done(v, "ENT-11", { summary: "built it", tests: "npm test: 12 pass", report: "/rep", outcome: "shipped" }, w.io);
@@ -169,7 +170,7 @@ function planWorld(file: Plan) {
 
 test("Change on an approved, running plan: started steps keep going and are named to the Planner; nothing new starts", () => {
   const c = crew(), { io: rio } = runIo();
-  startSteps(c, approvedPlan(G), rio);
+  startSteps(c, approvedPlan(G), rio, 1);
   const w = planWorld(approvedPlan(G));
   c.plan.planner = { id: "seat:ENT-10:planner", worktree: "", surface: null, session: "sess-p", history: [] };
   assert.throws(() => change(c, "S3 isn't needed", { lead: true }, w.io), /changes a running plan only on Lannon's word/);
@@ -178,13 +179,13 @@ test("Change on an approved, running plan: started steps keep going and are name
   assert.equal(c.plan.planner.worktree, "/r/app-ent-10-plan", "its read-only worktree, back for the redraw");
   assert.match(w.told[0], /S1 \(ENT-11\) has already started: keep it exactly as it is in your draft/);
   assert.match(c.log.at(-1)!.text, /S1 has started and keeps going; nothing new starts until the redrawn plan is approved\.$/);
-  assert.deepEqual(startSteps(c, w.file(), rio).started, [], "not approved: nothing starts");
+  assert.deepEqual(startSteps(c, w.file(), rio, 1).started, [], "not approved: nothing starts");
   assert.equal(c.plan.steps!.S1.items[0].state, "building", "S1 untouched");
 });
 
 test("the redraw may change steps not started, never a started one (P-LAUNCHED); approving it carries on from there", () => {
   const c = crew(), { io: rio } = runIo();
-  startSteps(c, approvedPlan(G), rio);
+  startSteps(c, approvedPlan(G), rio, 1);
   const w = planWorld({ ...approvedPlan(G), status: "changes", changes: [{ at: T0, revision: 1, note: "drop S3" }] });
   const rewrite = { summary: "s", steps: [{ ...G[0], criteria: ["something else"] }, G[1], G[3]], design: { parts: [], links: [] } };
   assert.throws(() => propose(c, rewrite, w.io), /S1 has started: a Change can't rewrite it/);
@@ -196,7 +197,7 @@ test("the redraw may change steps not started, never a started one (P-LAUNCHED);
   approve(c, 2, { lead: false, because: "Lannon pressed Approve on plan r2" }, w.io);
   assert.equal(w.file().status, "approved");
   assert.deepEqual(Object.keys(c.plan.steps!), ["S1"], "S1 keeps its loop, not restarted");
-  assert.deepEqual(startSteps(c, w.file(), rio).started, [], "S1 still at work: one at a time");
+  assert.deepEqual(startSteps(c, w.file(), rio, 1).started, [], "S1 still at work: at a cap of 1, nothing more");
   assert.deepEqual(checkPlan(w.file(), { started: startedSteps(c) }).filter((f) => f.level === "error"), []);
 });
 
@@ -229,7 +230,7 @@ test("a step's loop beats through its view: GitHub's merge settles that step, th
   const { beatLoop } = await import("../loop-beat.ts");
   const c = crew(), { io: rio } = runIo();
   const p = approvedPlan(G);
-  startSteps(c, p, rio);
+  startSteps(c, p, rio, 1);
   const i = c.plan.steps!.S1.items[0];
   Object.assign(i, { state: "pr-open", pr: { number: 81, url: "u" }, rounds: [{ n: 1, at: T0, verdict: "approved" }] });
   const told: string[] = [], reset: string[] = [];
@@ -238,6 +239,6 @@ test("a step's loop beats through its view: GitHub's merge settles that step, th
   assert.equal(c.plan.steps!.S1.items[0].state, "merged", "on the step's own loop");
   assert.deepEqual(reset, ["ENT-11"], "the step's branch is reset, not the ticket's");
   assert.ok(!told.some((x) => x.startsWith("Loop update")), "the plan's beat tells the task lead once, for every step");
-  assert.deepEqual(dueSteps(c, p), ["S2"], "S2's turn now: the beat runs ops plan next");
-  assert.deepEqual(startSteps(c, p, rio).started, ["S2"]);
+  assert.deepEqual(dueSteps(c, p, 1), ["S2"], "S2's turn now: the beat runs ops plan next");
+  assert.deepEqual(startSteps(c, p, rio, 1).started, ["S2"]);
 });

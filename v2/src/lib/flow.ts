@@ -255,7 +255,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const alias = t.aliases.find((a) => JIRA.test(a)) ?? null;
     for (const g of t.segments) {
       const key = g.jira_key ?? alias;
-      let seat: string | null = chainSeatOf(g, key);
+      // A planned ticket's Planner or step seat (gh#174): its own leaf, never one of your sessions.
+      let seat: string | null = chainSeatOf(g, key) ?? (g.seat_id && /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/.test(g.seat_id) ? g.seat_id : null);
       if (!seat && key) {
         const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
         if (!label) continue;
@@ -444,7 +445,15 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     if (!mgr || !p) continue;
     const c = readCrew(key);
     // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
-    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck }, !!c.plan?.ask, STARTS_ON);
+    const desk = c.plan?.desk;
+    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, !!c.plan?.ask, STARTS_ON);
+    // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
+    if (desk && (desk.on || desk.line.length)) {
+      const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;
+      const rid = on?.seats.reviewer.id ?? `seat:${key}:reviewer`;
+      fill(rid, "reviewer", mgr.id, mgr.dept, "Reviewer", `${desk.on ? `${desk.on} · reviewing` : "free"}${desk.line.length ? ` · ${desk.line.length} in line (${desk.line.map((x) => x.step).join(", ")})` : ""}`, null,
+        on ? { subtask: subOf(on.items[0].key) ?? { key: on.items[0].key, title: on.items[0].key, status: "inprogress" } } : {});
+    }
     // The Builder of each step at work, as a leaf under the task lead, beside the Planner.
     for (const [sid, sl] of Object.entries(c.plan?.steps ?? {})) {
       const it = sl.items[0];
