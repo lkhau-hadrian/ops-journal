@@ -17,6 +17,7 @@ import { dialogLine } from "@/lib/quiet";
 import { Conversation } from "./conversation";
 import { LoopWidget } from "./loop-widget";
 import { Drawer } from "./drawer";
+import { AskOptions } from "./ask-options";
 
 type Workspace = {
   at: string; key: string; loop: Loop; summary: LoopSummary;
@@ -175,6 +176,7 @@ function ItemPanel({ ticketKey, item, title, checks, summary, head, onDone }: { 
       <h3>{title || item.key}</h3>
       <p className="ws-state">{item.state}{item.because ? <span className="quiet"> · queued on “{item.because}”</span> : null}</p>
       {item.question && <p className="ws-ask"><b>Asking you:</b> {item.question}</p>}
+      {item.ask && !item.legacy && <AskOptions ask={item.ask} ticketKey={ticketKey} subtask={item.key} onDone={onDone} />}
       {item.pr && (
         <dl>
           <dt>Pull request</dt>

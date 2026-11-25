@@ -8,6 +8,10 @@ import { ask, done, hand, merge, review, tell } from "../loop-cli.ts";
 import { newLoop, type Loop } from "../build-loop.ts";
 import type { Crew } from "../crew.ts";
 import { parsePrs } from "../prs.ts";
+import { parseAsk, type Ask } from "../ask.ts";
+
+/** A question as the Builder asks it, at `asked`, with its default due at `by` (or a must-ask). */
+const q = (question: string, asked: string, more: Partial<Parameters<typeof parseAsk>[0]> = {}) => parseAsk({ question, options: "Clamp | Equal height", recommend: "b", because: "fewer jumps", default: "b", by: "2026-10-30T12:00:00.000Z", from: "the Builder", ...more }, "q_7", asked) as Ask;
 
 type C = Crew & { loop: Loop };
 const fresh = (): C => ({ key: "ENTAPPS-221", workers: [], log: [], loop: newLoop("ENTAPPS-221", { repo: "/repos/litt", worktree: "/repos/litt-entapps-221", base: "abc" }) });
@@ -474,7 +478,7 @@ test("a question waiting on Lannon: raised at 24 and 48 hours, never twice a day
   const c = fresh(); const w = world();
   hand(c, "A-1", { lead: false }, w.io);
   const ioAt = { ...w.io, now: () => "2026-10-27T12:00:00.000Z" };
-  ask(c, "A-1", "Clamp or equal height?", ioAt);
+  ask(c, "A-1", q("Clamp or equal height?", "2026-10-27T12:00:00.000Z", { mustAsk: true }), ioAt);
   const item = c.loop.items[0];
   assert.equal(item.asked, "2026-10-27T12:00:00.000Z");
   const dir: string[] = [], seen: string[] = [];
@@ -511,4 +515,40 @@ test("ENTAPPS-507's real shape (6 Nov question, pinged once, no asked stamp): it
   assert.equal(w.pings.at(-1)!.title, "The builder's question on ENTAPPS-507 has waited on you 16 days");
   w.io.at = "2026-11-23T19:00:00.000Z"; beatLoop(c, w.io);
   assert.equal(dir.length, 1, "not twice today");
+});
+
+test("a question past its --by goes with its default: the Builder hears it once, the log says defaulted, the wait on Lannon ends", () => {
+  const c = fresh(); const w = world();
+  const decided: { by: string; choice: number | null }[] = [], msgs: { kind: string; key: string }[] = [], seen: string[] = [];
+  w.io.decide = (d) => decided.push(d);
+  w.io.answered = (sub) => seen.push(sub);
+  const type = w.io.tell;
+  w.io.tell = (s, text, m) => { if (m) msgs.push(m); return type(s, text, m); };
+  hand(c, "A-1", { lead: false }, w.io);
+  ask(c, "A-1", q("Clamp or equal height?", "2026-10-27T12:00:00.000Z", { by: "2026-10-27T16:00:00.000Z" }), w.io);
+  const item = c.loop.items[0];
+  w.io.at = "2026-10-27T15:59:00.000Z"; beatLoop(c, w.io);
+  assert.deepEqual([decided.length, item.question], [0, "Clamp or equal height?"], "not yet");
+  assert.equal(item.waiting?.on, "question", "it waits on Lannon until then");
+  w.io.at = "2026-10-27T16:00:00.000Z"; beatLoop(c, w.io);
+  assert.deepEqual(decided.map((d) => [d.by, d.choice]), [["default", 1]]);
+  const heard = w.told.filter((t) => t.includes("No answer from Lannon by"));
+  assert.equal(heard.length, 1);
+  assert.match(heard[0], /No answer from Lannon by 9:00am: going with \(b\) Equal height\./, "his time, Pacific");
+  assert.deepEqual(msgs.find((m) => m.kind === "default"), { kind: "default", key: "default:q_7", seat: "seat:ENTAPPS-221:builder" });
+  assert.deepEqual([item.question, item.ask, item.waiting, seen], [undefined, undefined, undefined, ["A-1"]], "the wait on Lannon ends with it");
+  assert.match(c.log.find((e) => e.text.startsWith("No answer from Lannon on A-1"))!.text, /goes with its default, \(b\) Equal height/);
+  w.io.at = "2026-10-27T18:00:00.000Z"; beatLoop(c, w.io);
+  assert.equal(decided.length, 1, "once");
+});
+
+test("a --must-ask question never defaults: days later it still waits on Lannon", () => {
+  const c = fresh(); const w = world();
+  const decided: unknown[] = [];
+  w.io.decide = (d) => decided.push(d);
+  hand(c, "A-1", { lead: false }, w.io);
+  ask(c, "A-1", q("Drop the prod table?", "2026-10-27T12:00:00.000Z", { mustAsk: true }), w.io);
+  for (const t of ["2026-10-27T17:00", "2026-10-29T17:00", "2026-11-03T17:00"]) { w.io.at = `${t}:00.000Z`; beatLoop(c, w.io); }
+  assert.deepEqual([decided.length, c.loop.items[0].question, c.loop.items[0].waiting?.on], [0, "Drop the prod table?", "question"]);
+  assert.equal(w.told.filter((t) => t.includes("going with")).length, 0);
 });

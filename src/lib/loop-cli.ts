@@ -17,6 +17,8 @@ import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS
 import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
+import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
+import type { Decision } from "./decisions.ts";
 
 /** The outside world, as the commands need it. */
 export type Io = {
@@ -48,6 +50,8 @@ export type Io = {
   head?: () => string | null;
   /** The files the branch changes against its base, for do-not-touch. */
   changedFiles?: () => string[];
+  /** Appends a line to the ticket's decision log (decisions.ts). */
+  decide?: (d: Omit<Decision, "key" | "ts">) => void;
   now?: () => string;
 };
 
@@ -238,24 +242,42 @@ export function close(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   return { item: i, ...freeBranch(c, i, false, reset ?? (() => ({ tag: null, leftovers: false })), io) };
 }
 
-/** `ops agent ask <SUB-TASK> "<question>"`: the builder needs Lannon; the item notes it, he sees it in his inbox. */
-export function ask(c: Crew & { loop: Loop }, subtask: string, question: string, io: Io): Item {
+/** `ops agent ask <SUB-TASK> "<question>" --options … --default …`: the builder needs Lannon; the item holds the question (ask.ts), he sees it on Needs you. */
+export function ask(c: Crew & { loop: Loop }, subtask: string, q: Ask, io: Io): Item {
   const i = find(c.loop, subtask) ?? refuse(`${subtask} isn't in the loop`);
   if (i.state !== "building" && i.state !== "changes") refuse(`${subtask} is ${i.state}; only the item being built asks`);
-  i.question = question.slice(0, 400); i.asked = io.now?.() ?? new Date().toISOString();
-  log(c, `The builder needs Lannon on ${subtask}: "${question.slice(0, 200)}"`, null, subtask);
-  io.ping({ kind: "question", subtask, title: `The builder needs you on ${subtask}`, body: question.slice(0, 600) });
+  i.question = q.question; i.ask = q; i.asked = q.asked;
+  log(c, `The builder needs Lannon on ${subtask}: "${q.question.slice(0, 200)}"`, null, subtask);
+  io.ping({ kind: "question", subtask, title: `The builder needs you on ${subtask}`, body: askBody(q).slice(0, 900) });
   return i;
 }
 
-/** `ops agent tell <builder|reviewer> "<message>"`: Lannon's answer or instruction, typed into the seat's window; clears a pending question. */
-export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io: Io): { sent: boolean } {
+/** A settled question as a decision-log line (decisions.ts adds the ticket and the time). */
+const settled = (subtask: string, a: Ask, choice: number | null, answer: string, by: Decision["by"]): Omit<Decision, "key" | "ts"> => ({
+  subtask, id: a.id, question: a.question, options: a.options, recommend: a.recommend, because: a.because, choice,
+  answer: choice !== null ? optionLabel(a, choice) : answer.slice(0, 400), by, from: a.from, ...(a.changes ? { changes: a.changes } : {}) });
+
+/** `ops agent tell <builder|reviewer> "<message>"`: Lannon's answer or instruction, typed into the seat's window. To the Builder's open question,
+ *  one word (a letter, a number, the option's words) picks its option and is typed in full; anything else goes as his words. Either way, one line in the decision log. */
+export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io: Io): { sent: boolean; typed: string } {
   const seat = c.loop.seats[role];
-  if (!io.alive(seat.surface) || !io.tell(seat.surface!, text)) refuse(`the ${role}'s window is closed; wake it first`);
   const cur = current(c.loop);
-  if (role === "builder" && cur?.question) cur.question = undefined;
-  log(c, `Lannon told the ${role}: "${text.slice(0, 200)}"`, null, cur?.key);
-  return { sent: true };
+  const open = role === "builder" ? cur?.ask : undefined;
+  const choice = open ? choiceOf(text, open.options) : null;
+  const typed = open && choice !== null ? answerText(open, choice) : text;
+  if (!io.alive(seat.surface) || !io.tell(seat.surface!, typed)) refuse(`the ${role}'s window is closed; wake it first`);
+  if (open) io.decide?.(settled(cur!.key, open, choice, text, "Lannon"));
+  if (role === "builder" && cur?.question) { cur.question = undefined; cur.ask = undefined; }
+  log(c, `Lannon told the ${role}: "${typed.slice(0, 200)}"`, null, cur?.key);
+  return { sent: true, typed };
+}
+
+/** The default applies (the beat's step, loop-beat 4a): the question clears and the log says defaulted; the caller tells the seat. */
+export function applyDefault(i: Item, io: Pick<Io, "decide">): Ask {
+  const a = i.ask!;
+  io.decide?.(settled(i.key, a, a.default, "", "default"));
+  i.question = undefined; i.ask = undefined;
+  return a;
 }
 
 /**

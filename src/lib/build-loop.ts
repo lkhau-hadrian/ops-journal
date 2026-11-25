@@ -19,6 +19,7 @@
 // through crew.ts's readCrew/saveCrew, by the CLI and the heartbeat alike. One writer per
 // fact: only loop-beat marks an item merged (it asks GitHub); the CLI never does. Pure rules here.
 // (src/lib/loop.ts is V1's ticket loop step, unrelated.)
+import type { Ask } from "./ask.ts";
 import type { Crew, Worker } from "./crew.ts";
 import type { Contract, Score } from "./criteria.ts";
 // Client-safe: no node imports here. The map widget and the workspace grid import this module.
@@ -57,6 +58,7 @@ export type Item = {
   summary?: string; // what the builder says it did
   tests?: string; // what the builder says it ran, and the result
   question?: string; // what the builder is asking Lannon
+  ask?: Ask; // the question in full: options, recommendation, default and its time (ask.ts)
   asked?: string; // when it asked
   waiting?: { on: "question" | "approval"; since: string; day?: number; asked?: string }; // what waits on Lannon and the last day it was raised again (quiet.ts waitStep)
   quiet?: { lastMove: string; nudged?: string; stuck?: string; untyped?: { since: string; why: string } }; // stuck detection (quiet.ts): when it last moved, and what was done about the quiet
@@ -144,7 +146,7 @@ export function startRefusal(l: Loop, key: string): string | null {
 export function done(l: Loop, key: string, what: Pick<Item, "summary" | "tests" | "report">, at = now()): Item {
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (i.state !== "building" && i.state !== "changes") refuse(`${key} is ${i.state}; only the item being built can be done`);
-  Object.assign(i, what, { state: "in review", updated: at, question: undefined });
+  Object.assign(i, what, { state: "in review", updated: at, question: undefined, ask: undefined });
   return i;
 }
 
@@ -270,7 +272,7 @@ export function fromWorkers(key: string, workers: Worker[], where?: { repo: stri
       key: sub, legacy: true, state: builders.length ? AGENT_TO_ITEM[last.state] : "closed",
       queued: ws[0].started, started: builders[0]?.started, updated: last.updated,
       rounds: reviewers.map((r, n) => ({ n: n + 1, at: r.updated, verdict: legacyVerdict(r, n === reviewers.length - 1 && builders.some((b) => b.state === "approved" || b.state === "merged")), ...(r.notes ? { notes: r.notes } : {}) })),
-      ...(last.summary ? { summary: last.summary } : {}), ...(last.tests ? { tests: last.tests } : {}), ...(last.question ? { question: last.question } : {}),
+      ...(last.summary ? { summary: last.summary } : {}), ...(last.tests ? { tests: last.tests } : {}), ...(last.question ? { question: last.question } : {}), ...(last.ask ? { ask: last.ask } : {}),
       ...(last.verdict ? { verdict: last.verdict } : {}), ...(last.report ? { report: last.report } : {}), ...(last.pr ? { pr: last.pr } : {}),
     };
     // An old merged record meant "PR open" as much as "merged" (the worktree went when the PR

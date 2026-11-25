@@ -21,6 +21,8 @@ import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
 import { addPing, markSeenWhere } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
+import { defaultDue, defaultText, optionLabel } from "./ask.ts";
+import { addDecision, type Decision } from "./decisions.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -130,6 +132,8 @@ export function beatCrew(c: Crew, io: {
   reply?: (ticketId: string, segmentId: string, since: string) => { text: string; ts: string } | null; // a followed session's newest reply after `since`
   sessionName?: (key: string, ticketId: string, segmentId: string) => string; // its map label, for the sender line
   isAgent?: (ticketId: string, segmentId: string) => boolean; // the segment is an agent's window, not Lannon's
+  decide?: (d: Omit<Decision, "key" | "ts">) => void; // a line in the ticket's decision log (decisions.ts)
+  answered?: (subtask: string) => void; // its open question pings are marked seen
   at?: string;
 }): Beat {
   const at = io.at ?? now();
@@ -154,6 +158,16 @@ export function beatCrew(c: Crew, io: {
     const since = c.log.filter((e) => e.worker === w.id).map((e) => e.ts).sort().at(-1) ?? w.started;
     const line = io.progress(w, since);
     if (line) log(c, line, w);
+  }
+  // A question past its time (ask.ts, gh#171): its default applies. The agent hears it once,
+  // the decision log says defaulted, and it's working again. A must-ask one waits for Lannon.
+  for (const w of c.workers.filter((x) => x.state === "needs-you" && defaultDue(x.ask, at))) {
+    const a = w.ask!;
+    io.decide?.({ subtask: w.subtask, id: a.id, question: a.question, options: a.options, recommend: a.recommend, because: a.because, choice: a.default, answer: optionLabel(a, a.default!), by: "default", from: a.from, ...(a.changes ? { changes: a.changes } : {}) });
+    const heard = io.alive(w) && io.tell(w.surface!, `[From Mission Control's heartbeat · not Lannon] ${defaultText(a, Date.parse(at))} Carry on with that on ${w.subtask}; it's in the ticket's decision log.`, { kind: "default", key: `default:${a.id}` });
+    set(w, { state: "working", question: undefined, ask: undefined });
+    io.answered?.(w.subtask);
+    log(c, `No answer from Lannon on ${w.subtask} by its time: ${w.name} goes with its default, ${optionLabel(a, a.default!)}.${heard ? "" : " Its window is closed: it reads the decision when it's reopened."}`, w);
   }
   // Sessions the manager is following for Lannon: bring it each one's newest reply, once.
   // Only Lannon's own sessions are followed. A follow that points at an agent's window (a
@@ -273,6 +287,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     // To the director's inbox: Lannon works in the director's chat, and its doorbell rings on the beat's last step.
     director: (text, key) => { const d = deptOfKey(c.key); return !!d && (post(`director.${d}`, { kind: "waiting-on-lannon", key, text }), true); },
     answered: (sub) => { markSeenWhere({ key: c.key, subtask: sub, kind: "question" }); },
+    decide: (d) => { addDecision({ ...d, key: c.key }); },
   });
 }
 
@@ -341,6 +356,8 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     reply: latestReply,
     sessionName,
     isAgent: (ticketId, segmentId) => { const g = listTickets().find((x) => x.id === ticketId)?.segments.find((x) => x.id === segmentId); return !!g && (!!g.role || !!g.worker_id); },
+    decide: (d) => { addDecision({ ...d, key: c.key }); },
+    answered: (sub) => { markSeenWhere({ key: c.key, subtask: sub, kind: "question" }); },
   });
   saveCrew(c, { fileWins: true });
   return r;

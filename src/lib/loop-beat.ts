@@ -7,7 +7,8 @@
 // are handed in. Server only.
 import { approved, current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
-import { afterClosed, afterMerge, wake, type Io } from "./loop-cli.ts";
+import { afterClosed, afterMerge, applyDefault, wake, type Io } from "./loop-cli.ts";
+import { defaultDue, defaultText } from "./ask.ts";
 import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
@@ -127,6 +128,18 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     }
     for (const i of l.items) if (i !== cur) i.dialog = undefined; // only the item on the branch has seats on it
     cur.dialog = Object.keys(kept).length ? kept : undefined;
+  }
+
+  // 3c. A question past its time (ask.ts, gh#171): its default applies. The Builder hears it once
+  //     (its inbox, keyed on the question), the decision log says defaulted, and the wait on
+  //     Lannon ends with it (4b). A must-ask question never gets here: it waits for him.
+  if (cur && defaultDue(cur.ask, at)) {
+    const seat = l.seats.builder;
+    const a = applyDefault(cur, io);
+    const text = `[From Mission Control's heartbeat · not Lannon] ${defaultText(a, Date.parse(at))} Carry on with that on ${cur.key}; it's in the ticket's decision log.`;
+    const heard = !!seat.surface && io.alive(seat.surface) && io.tell(seat.surface, text, { kind: "default", key: `default:${a.id}`, seat: seat.id });
+    log(c, `No answer from Lannon on ${cur.key} by its time: the builder goes with its default, (${String.fromCharCode(97 + a.default!)}) ${a.options[a.default!]}.${heard ? "" : " Its window is closed: it reads the decision when it wakes."}`, null, cur.key);
+    cur.quiet = { lastMove: at }; // the Builder's clock starts again from the answer, like any answer
   }
 
   // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the

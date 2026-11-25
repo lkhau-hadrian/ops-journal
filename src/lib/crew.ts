@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
+import type { Ask } from "./ask.ts";
 import type { Loop } from "./build-loop.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
@@ -43,6 +44,7 @@ export type Worker = {
   summary?: string; // what it says it did
   tests?: string; // what it says it ran, and the result
   question?: string; // what it's asking you
+  ask?: Ask; // the question in full: options, recommendation, default and its time (ask.ts)
   notes?: string; // a reviewer's verdict notes
   verdict?: { ready: boolean; why: string; evidence: string[] }; // the manager's, on approval
   report?: string; // the delivery report's folder (~/.ops/reports/<SUB-TASK>/<id>), once it says done

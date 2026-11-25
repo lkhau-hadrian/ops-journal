@@ -198,3 +198,23 @@ test("a fetch GitHub refused tells the task lead once a day; any other failure i
   assert.equal(unread("G-5.task-lead").length, 0, "not an authentication failure: logged, not told");
   assert.match(errors.at(-1)!, /^\[crew G-5\] beat failed: gh pr view 3: HTTP 502$/);
 });
+
+test("gh#171 on the per-agent path: a worker's question past its --by goes with its default, once; a must-ask stays needs-you", async () => {
+  const { parseAsk } = await import("../ask.ts");
+  type Ask = import("../ask.ts").Ask;
+  const c = fresh();
+  const ask = parseAsk({ question: "Which wording?", options: "Short | Long", recommend: "a", because: "it fits", default: "a", by: "2026-10-20T12:00:00.000Z", from: "Agent 1" }, "q_w1", "2026-10-20T10:00:00.000Z") as Ask;
+  const must = parseAsk({ question: "Email the customer?", options: "Yes | No", recommend: "b", because: "not ours", mustAsk: true, from: "Agent 2" }, "q_w2", "2026-10-20T10:00:00.000Z") as Ask;
+  const w = worker(c, { state: "needs-you", question: ask.question, ask });
+  const m = worker(c, { state: "needs-you", question: must.question, ask: must, subtask: "ENTAPPS-144" });
+  const told: string[] = [], decided: { id: string; by: string; answer: string }[] = [], seen: string[] = [];
+  const io = { alive: () => true, progress: () => null, manager: () => null, tell: (_s: string, t: string) => { told.push(t); return true; }, decide: (d: { id: string; by: string; answer: string }) => decided.push(d), answered: (s: string) => seen.push(s) };
+  beatCrew(c, { ...io, at: "2026-10-20T11:59:00.000Z" });
+  assert.deepEqual([decided.length, w.state], [0, "needs-you"]);
+  beatCrew(c, { ...io, at: "2026-10-20T12:00:00.000Z" });
+  beatCrew(c, { ...io, at: "2026-10-20T13:00:00.000Z" });
+  assert.deepEqual(decided.map((d) => [d.id, d.by, d.answer]), [["q_w1", "default", "(a) Short"]]);
+  assert.deepEqual([w.state, w.question, w.ask, seen], ["working", undefined, undefined, ["ENTAPPS-143"]]);
+  assert.equal(told.filter((t) => /No answer from Lannon by 5:00am: going with \(a\) Short\./.test(t)).length, 1, "heard once, in his time");
+  assert.deepEqual([m.state, m.ask?.id], ["needs-you", "q_w2"], "a must-ask never defaults");
+});

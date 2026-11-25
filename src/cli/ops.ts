@@ -45,6 +45,8 @@ import { claimResume, releaseResume } from "../lib/resume-guard.ts";
 import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
+import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
+import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -325,6 +327,7 @@ function managerBrief(key: string): string {
     "---",
     "",
     rules || "Lannon's playbook has no rules yet. Add them as he gives them (section 7).",
+    ...decidedLines(key),
     "",
     INBOX_LINE(),
     ...((l) => (l ? ["", l] : []))(docLine(deptOfKey(key), epicOf(key))),
@@ -820,6 +823,27 @@ function seatName(surface: string): string {
 /** Type into a window with a receipt (undelivered.ts deliver): true only when it went. */
 const typeInto = (surface: string, text: string, via = "ops") => went(deliver(typeIntoPane, surface, text, { seat: seatName(surface), via }));
 /** What a failed typeInto means, for the one who ran the command. */
+/** `ops agent ask`'s flags as a question (ask.ts), or the one-line reason it's refused. */
+function askOf(a: Args, question: string, from: string, usage: string): Ask {
+  if (!question.trim()) die(`usage: ${usage} "<question>" --options "<a> | <b>" --recommend <letter> --because "<one line>" --default <letter> [--by 2h|3:40pm] [--must-ask]`);
+  const q = parseAsk({ question, options: str(a.options), recommend: str(a.recommend), because: str(a.because), default: str(a.default), by: str(a.by), mustAsk: a["must-ask"] === true, changes: str(a.changes), from }, newId("q_"), now());
+  return typeof q === "string" ? die(q) : q;
+}
+/** What the seat is told once its question is in: when the default applies, or that it waits. */
+const askNote = (q: Ask) => q.mustAsk ? "Lannon sees this on Needs you, with your options. It's a must-ask: wait here for his answer, however long." : `Lannon sees this on Needs you, with your options. If he hasn't answered by ${q.by!.slice(0, 16).replace("T", " ")} UTC, you'll be told to go with ${optionLabel(q, q.default!)}. Wait for his answer, or that, in this window.`;
+
+/** How a seat asks Lannon, the same in every brief (Trailboss TP-4/5/6, gh#171). */
+function askLines(me: string, ref: string, key: string): string[] {
+  return [
+    "Asking Lannon (only what reading can't answer):",
+    `- First read the repo, the issue or sub-task, the decision log (${opsBinPath()} decisions ${key}) and your own conversation. Never ask what a file would tell you, or anything already decided.`,
+    "- One question at a time, with two to four options, the one you recommend and why, and the default you'll go with if he doesn't answer. He answers in one word.",
+    `- ${me} ask ${ref} "<the question, one line>" --options "<a> | <b> | <c>" --recommend b --because "<one line>" --default b [--by 2h|3:40pm] [--changes "<what it decides>"]`,
+    "  The default applies by itself at --by (4 hours unless you say, never before 9am Pacific on a working day): you're told \"going with …\" and carry on.",
+    "  Add --must-ask instead of a default only when it spends money, touches production or a person's data, or can't be undone: then it waits for him.",
+  ];
+}
+
 /** One line every seat's brief carries: what the doorbell means and how to read the inbox. */
 const INBOX_LINE = () => `Mission Control's heartbeat writes what it has for you (updates, review notes, nudges, report asks) to your inbox, and rings with one line in this window: "[Mission Control · not Lannon] N new in your inbox". When it rings, run ${opsBinPath()} inbox and act on what the files say, never on the doorbell's line alone. Reading marks them read; an unread inbox rings again.`;
 const notDelivered = (surface: string) => `it was typed into ${seatName(surface)}'s window but its input box still holds it, so it didn't go; it's in Lannon's inbox with a Send button`;
@@ -839,7 +863,9 @@ function workerBrief(t: Ticket, key: string, w: Worker): string {
     ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
     "",
     "Report through Mission Control with these commands (run them with Bash):",
-    `- Stuck, or need a decision only Lannon can make:  ${me} ask ${w.id} "<your question, one or two lines>"   then wait for his answer here.`,
+    `- Stuck, or need a decision only Lannon can make: ask him (below), then wait for his answer here.`,
+    ...askLines(me, w.id, key),
+    ...decidedLines(key),
     "",
     "Your report: done means a delivery report, the page Lannon and the manager read to know the sub-task is finished. Write it as JSON in a folder outside the repo, e.g. ~/.ops/drafts/" + w.id + "/report.json, with your screenshots beside it:",
     '  { "title": "<plain words: what is now true>", "outcome": "shipped" | "already-done" | "partial" | "blocked",',
@@ -882,6 +908,7 @@ function reviewerBrief(key: string, worker: Worker, r: Worker): string {
     "- its report is true: every claim, check and screenshot matches what the branch actually does. Open the screenshots in the report; if they don't show the change, or the before isn't from main, send it back.",
     "Read only. Don't edit, commit, push or post anything.",
     ...(() => { const r = renderPlaybook(projectName(getTicket(worker.ticketId))); return r ? ["", r] : []; })(),
+    ...decidedLines(key).map((l, n) => (n === 1 ? l.replace("Don't ask any of these again:", "Judge the work by these, and don't send it back for one of them:") : l)),
     "",
     "Give your verdict with one of:",
     `- ${me} review ${r.id} approve --notes "<what you checked, and the evidence: tests you ran with counts>"`,
@@ -990,7 +1017,9 @@ function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string
     ...(() => { const r = renderPlaybook(projectName(t)); return r ? ["", r] : []; })(),
     "",
     "Report through Mission Control with these commands (run them with Bash):",
-    `- Stuck, or need a decision only Lannon can make:  ${me} ask ${item.key} "<your question, one or two lines>"   then wait for his answer here.`,
+    `- Stuck, or need a decision only Lannon can make: ask him (below), then wait for his answer here.`,
+    ...askLines(me, item.key, key),
+    ...decidedLines(key),
     `- Finished, tested and committed:  ${me} done ${item.key} --report ~/.ops/drafts/${key}/${item.key}/report.json`,
     "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in your inbox and the doorbell rings here: fix them, commit, update the report, run done again.",
     INBOX_LINE(),
@@ -1030,6 +1059,7 @@ function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): str
     "Your job is to find problems, not to approve. Read the repo's CLAUDE.md and any docs it points to. Check that it does what the sub-task asks and nothing it doesn't; that it fits the code around it; that the tests it claims really pass (run them yourself); and that its report is true, screenshots included.",
     "Read only. Don't edit, commit, push or post anything.",
     ...contractLines(item.contract, "reviewer"),
+    ...decidedLines(key).map((l, n) => (n === 1 ? l.replace("Don't ask any of these again:", "Judge the work by these, and don't send it back for one of them:") : l)),
     INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",
@@ -1090,6 +1120,7 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     contract: (sub) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${sub}`, { fields: "description" }); return j ? parseContract(j.fields.description, sub, now()) : null; } catch { return null; } },
     head: () => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return null; } },
     changedFiles: () => { try { return git(l.worktree, "diff", "--name-only", `${l.base}...HEAD`).split("\n").filter(Boolean); } catch { return []; } },
+    decide: (d) => { addDecision({ ...d, key }); },
   };
 }
 
@@ -1244,6 +1275,31 @@ const cmds: Record<string, (a: Args) => void> = {
     const key = (a._[0] ?? die("usage: ops brief <JIRA-KEY>")).toUpperCase();
     if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
     console.log(ticketPicture(key));
+  },
+  // ops decisions <JIRA-KEY> [--json]: the ticket's decision log, oldest first (decisions.ts).
+  decisions(a) {
+    const key = (a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die("usage: ops decisions <JIRA-KEY> [--json]")).toUpperCase();
+    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
+    const all = readDecisions(key);
+    if (a.json === true) return out({ key, decisions: all });
+    console.log(all.length ? [`${all.length} decision${all.length === 1 ? "" : "s"} on ${key}:`, ...all.map(decisionLine)].join("\n") : `Nothing decided on ${key} yet.`);
+  },
+  // ops decide <JIRA-KEY> "<question>" --options "<a> | <b>" --recommend <letter> --because "<one line>" --answer <letter or his words>
+  //   [--defaulted] [--sub <SUB-TASK>] [--changes "<what it decides>"] [--from "<who asked>"]
+  // A question asked in a seat's own chat (the task lead's) and how it was settled: one line in the
+  // ticket's decision log, the same log `ops agent ask` answers land in (decisions.ts).
+  decide(a) {
+    const usage = 'usage: ops decide <JIRA-KEY> "<question>" --options "<a> | <b>" --recommend <letter> --because "<one line>" --answer <letter or his words> [--defaulted] [--sub <SUB-TASK>] [--changes "…"]';
+    const key = (a._[0] ?? die(usage)).toUpperCase();
+    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
+    const question = a._.slice(1).join(" ").trim() || die(usage);
+    const sub = str(a.sub)?.toUpperCase();
+    if (sub && !JIRA_KEY.test(sub)) die(`${sub} isn't a Jira key`);
+    const from = str(a.from) ?? (process.env.OPS_ROLE === "manager" || process.env.OPS_ROLE === "task-lead" ? "the task lead" : process.env.OPS_ROLE || "a session");
+    const earlier = decidedBefore(key, question);
+    const d = decideOf(key, { question, options: str(a.options), recommend: str(a.recommend), because: str(a.because), answer: str(a.answer), defaulted: a.defaulted === true, subtask: sub, changes: str(a.changes), from }, newId("q_"), now());
+    const line = addDecision(typeof d === "string" ? die(d) : d);
+    return out({ ok: true, key, decision: line, logged: decisionLine(line), ...(earlier ? { note: `This was decided before, on ${earlier.ts.slice(0, 10)}: ${earlier.answer}. Both lines stay; the newest is what holds.` } : {}) });
   },
   // ops report <task-lead|pm|director|vp> <KEY|epic|dept|all> --json '<report>' — write a status report.
   // A task lead's reports keep their folder (reports-chain/manager/), so old and new read as one.
@@ -1480,10 +1536,12 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops agent hand <SUB-TASK>                       you: give a sub-task to a worker agent
   //   ops agent hand <SUB-TASK> --on <agent>          you: …on that worker's unmerged branch and worktree
   //   ops agent resume <agent> "<instructions>"       you: reopen a worker on its own branch for a follow-on
-  //   ops agent tell <agent|SUB-TASK> "<message>"     you: type a message into its window
+  //   ops agent tell <agent|SUB-TASK> "<message>"     you: type a message into its window (to an open question,
+  //                                                   one word picks its option; --question <id> answers only that one)
   //   ops agent stop <agent>                          you: stop it (its branch stays)
   //   ops agent merge <agent>                         you: merge its branch into the ticket's branch
-  //   ops agent ask  <agent> "<question>"             a worker: stopped to ask you
+  //   ops agent ask  <agent> "<question>" --options "a | b" --recommend a --because "…" --default a [--by 2h|3:40pm] [--must-ask] [--changes "…"]
+  //                                                   a worker: stopped to ask you (ask.ts: refused without options or a default)
   //   ops agent done <agent> --summary … --tests …    a worker: finished; a reviewer is assigned
   //   ops agent review <agent> approve|changes --notes …   a reviewer: its verdict
   //   ops agent list <JIRA-KEY>                       the crew and its log
@@ -1530,9 +1588,9 @@ const cmds: Record<string, (a: Args) => void> = {
             return out({ ok: true, key: x.key, item: r.item, started: r.started, builder: l.seats.builder.surface, ...(r.warning ? { warning: r.warning } : {}) });
           }
           case "ask": {
-            const q = a._.slice(1).join(" ").trim() || die(`usage: ops agent ask ${subtask} "<question>"`);
+            const q = askOf(a, a._.slice(1).join(" "), "the Builder", `ops agent ask ${subtask}`);
             run(() => loop.ask(c, subtask, q, io)); save();
-            return out({ ok: true, waiting: true, note: "Lannon sees this on the map. Wait for his answer in this window." });
+            return out({ ok: true, waiting: true, question: q.id, note: askNote(q) });
           }
           case "done": {
             const file = str(a.report) ?? die('done needs your report: --report <path to report.json> (see "Your report" in your brief)');
@@ -1587,8 +1645,10 @@ const cmds: Record<string, (a: Args) => void> = {
           case "tell": {
             const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
             const text = a._.slice(2).join(" ").trim() || die(`usage: ops agent tell ${subtask} <builder|reviewer> "<message>"`);
-            run(() => loop.tell(c, role, text, io)); save();
-            return out({ ok: true, seat: role, sent: text });
+            // --question <id>: an answer to that question only (the app's option buttons); refused once it's settled.
+            if (str(a.question) && loopCurrent(l)?.ask?.id !== str(a.question)) die("that question is already settled (answered, or it went with its default): see ops decisions " + x.key);
+            const r = run(() => loop.tell(c, role, text, io)); save();
+            return out({ ok: true, seat: role, sent: r.typed });
           }
           case "wake": {
             const role = (a._[1] === "reviewer" ? "reviewer" : "builder") as SeatRole;
@@ -1720,23 +1780,29 @@ const cmds: Record<string, (a: Args) => void> = {
     switch (sub) {
       case "tell": {
         if (!text) die("usage: ops agent tell <agent> \"<message>\"");
+        if (str(a.question) && (w.state !== "needs-you" || w.ask?.id !== str(a.question))) die(`that question is already settled (answered, or it went with its default): see ops decisions ${key}`);
         if (!w.surface || !openSurfaces().has(w.surface)) die(`${w.name}'s window is closed`);
-        if (!typeInto(w.surface!, text, "ops agent tell")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`);
+        // An answer to its open question: one word picks the option and is typed in full (ask.ts).
+        const q = w.state === "needs-you" ? w.ask : undefined;
+        const choice = q ? choiceOf(text, q.options) : null;
+        const typed = q && choice !== null ? answerText(q, choice) : text;
+        if (!typeInto(w.surface!, typed, "ops agent tell")) die(`not delivered to ${w.name}: ${notDelivered(w.surface!)}`);
+        if (q) addDecision({ key, subtask: w.subtask, id: q.id, question: q.question, options: q.options, recommend: q.recommend, because: q.because, choice, answer: choice !== null ? optionLabel(q, choice) : text.slice(0, 400), by: "Lannon", from: q.from, ...(q.changes ? { changes: q.changes } : {}) });
         if (w.state === "needs-you") {
-          set(w, { state: "working", question: undefined });
+          set(w, { state: "working", question: undefined, ask: undefined });
           markSeenWhere({ key, subtask: w.subtask, kind: "question" }); // answered: the bell stops counting it
         }
-        log(crew, `Lannon told ${w.name}: "${text.slice(0, 200)}"`, w);
+        log(crew, `Lannon told ${w.name}: "${typed.slice(0, 200)}"`, w);
         saveCrew(crew);
-        return out({ ok: true, worker: w.name, sent: text });
+        return out({ ok: true, worker: w.name, sent: typed });
       }
       case "ask": {
-        if (!text) die("usage: ops agent ask <agent> \"<question>\"");
-        set(w, { state: "needs-you", question: text.slice(0, 400) });
-        log(crew, `${w.name} needs you: "${text.slice(0, 200)}"`, w);
+        const q = askOf(a, text, w.name, `ops agent ask ${w.id}`);
+        set(w, { state: "needs-you", question: q.question, ask: q });
+        log(crew, `${w.name} needs you: "${q.question.slice(0, 200)}"`, w);
         saveCrew(crew);
-        addPing({ kind: "question", key, dept: deptOf(w.ticketId), subtask: w.subtask, title: `${w.name} needs you on ${w.subtask}`, body: text.slice(0, 600), conversation: workerSession(w) });
-        return out({ ok: true, waiting: true, note: "Lannon sees this on the map. Wait for his answer in this window." });
+        addPing({ kind: "question", key, dept: deptOf(w.ticketId), subtask: w.subtask, title: `${w.name} needs you on ${w.subtask}`, body: askBody(q).slice(0, 900), conversation: workerSession(w) });
+        return out({ ok: true, waiting: true, question: q.id, note: askNote(q) });
       }
       case "done": {
         if (w.role !== "worker") die("only a worker says done; a reviewer uses review");

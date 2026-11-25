@@ -6,6 +6,10 @@ import { afterMerge, ask, close, done, hand, hasLoop, merge, Refused, review, te
 import { newLoop, type Loop } from "../build-loop.ts";
 import { parseContract } from "../criteria.ts";
 import type { Crew } from "../crew.ts";
+import { parseAsk, type Ask } from "../ask.ts";
+
+/** A question as a seat asks it: two options, b recommended and the default, due an hour after it's asked. */
+const q = (question: string, more: Partial<Parameters<typeof parseAsk>[0]> = {}) => parseAsk({ question, options: "the first | the second", recommend: "b", because: "it reads better", default: "b", by: "2026-10-27T13:00:00.000Z", from: "the Builder", ...more }, "q_1", "2026-10-27T12:00:00.000Z") as Ask;
 
 type C = Crew & { loop: Loop };
 const fresh = (): C => ({ key: "ENTAPPS-221", workers: [], log: [], loop: newLoop("ENTAPPS-221", { repo: "/repos/litt", worktree: "/repos/litt-entapps-221", base: "abc" }) });
@@ -112,10 +116,10 @@ test("done with already-done or blocked closes the item: the branch frees and th
 test("ask marks the item's question and pings; tell types into the seat's window and clears it; a closed window is refused", () => {
   const c = fresh(); const w = world();
   hand(c, "A-1", { lead: false }, w.io);
-  ask(c, "A-1", "which wording?", w.io);
+  ask(c, "A-1", q("which wording?"), w.io);
   assert.deepEqual([c.loop.items[0].question, w.pings.at(-1)], ["which wording?", "question: The builder needs you on A-1"]);
-  tell(c, "builder", "the second one", w.io);
-  assert.deepEqual([c.loop.items[0].question, w.told.at(-1)![1]], [undefined, "the second one"]);
+  tell(c, "builder", "something else entirely", w.io);
+  assert.deepEqual([c.loop.items[0].question, c.loop.items[0].ask, w.told.at(-1)![1]], [undefined, undefined, "something else entirely"]);
   assert.throws(() => tell(c, "reviewer", "hi", w.io), /the reviewer's window is closed; wake it first/);
   const s = wake(c, "reviewer", c.loop.items[0], w.io);
   assert.equal(s, c.loop.seats.reviewer.surface);
@@ -183,4 +187,17 @@ test("criteria (#80): a do-not-touch the diff touches can't pass without naming 
   assert.throws(() => review(c, "ENTAPPS-269", "approve", "fine", w.io, [ok, { id: "DNT-1", verdict: "pass", note: "looks fine" }]), /DNT-1 is do-not-touch and the diff touches src\/lib\/inbox\.ts/);
   review(c, "ENTAPPS-269", "changes", "inbox.ts is off limits", w.io, [ok, { id: "DNT-1", verdict: "fail", note: "inbox.ts +12 lines" }]);
   assert.equal(c.loop.items[0].state, "changes");
+});
+
+test("a one-word answer picks the option: typed in full to the Builder, and one decision-log line, by Lannon", () => {
+  const c = fresh(); const decided: unknown[] = [];
+  const w = world({ decide: (d) => decided.push(d) });
+  hand(c, "A-1", { lead: false }, w.io);
+  ask(c, "A-1", q("Clamp or equal height?", { options: "Clamp | Equal height", changes: "tile height" }), w.io);
+  const r = tell(c, "builder", "b", w.io);
+  assert.equal(r.typed, `Lannon's answer to "Clamp or equal height?": (b) Equal height.`);
+  assert.equal(w.told.at(-1)![1], r.typed);
+  assert.deepEqual(decided, [{ subtask: "A-1", id: "q_1", question: "Clamp or equal height?", options: ["Clamp", "Equal height"], recommend: 1, because: "it reads better", choice: 1, answer: "(b) Equal height", by: "Lannon", from: "the Builder", changes: "tile height" }]);
+  tell(c, "builder", "b", w.io);
+  assert.equal(decided.length, 1, "answered once: a later word to the Builder is only a message");
 });
