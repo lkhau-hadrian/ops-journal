@@ -13,12 +13,15 @@
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
+//   triage → the task lead's call on a stuck, blocked or twice-sent-back item (triage.ts): rewrite,
+//            rerun, split, false-alarm or escalate, each with a cause; Lannon hears only on escalate
 import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import type { Decision } from "./decisions.ts";
+import { criterionOf, intoOf, RAISED_WORD, reworkQuestion, triageLate, triageRefusal, triageText, TRIAGE_MIN, type Cause, type Outcome, type Raised, type Triage, type TriageInput } from "./triage.ts";
 
 /** The outside world, as the commands need it. */
 export type Io = {
@@ -52,6 +55,18 @@ export type Io = {
   changedFiles?: () => string[];
   /** Appends a line to the ticket's decision log (decisions.ts). */
   decide?: (d: Omit<Decision, "key" | "ts">) => void;
+  /** Posts to the ticket's task lead's inbox (triage, gh#172); false when there's no task lead to tell. */
+  toLead?: (text: string, key: string) => boolean;
+  /** The tail of a seat's window, or null when it can't be read. */
+  screen?: (surface: string) => string | null;
+  /** The branch's newest commit in one line ("a1b2c3d fix the clamp (12 minutes ago)"), or null. */
+  lastCommit?: () => string | null;
+  /** Uncommitted files in the worktree. */
+  dirty?: () => string[];
+  /** Lannon's earlier decision on this ticket to the same question, if any (decisions.ts decidedBefore). */
+  decided?: (question: string) => Decision | null;
+  /** The ops command a message names, when it isn't "ops" on PATH. */
+  ops?: string;
   now?: () => string;
 };
 
@@ -146,13 +161,22 @@ export function hand(c: Crew & { loop: Loop }, subtask: string, by: { lead: bool
 /** `ops agent done <SUB-TASK>`: the builder says it's done; the item goes to review and the reviewer wakes. */
 export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary: string; tests: string; report: string; outcome: "shipped" | "partial" | "already-done" | "blocked" }, io: Io, reset?: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean }): { item: Item; closed: boolean } {
   const l = c.loop;
-  if (what.outcome === "already-done" || what.outcome === "blocked") {
+  if (what.outcome === "blocked") {
+    // Blocked goes to the task lead first (triage, gh#172): the item stays on the branch, so a rerun or rewrite has it to work on.
+    const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
+    if (i.state !== "building" && i.state !== "changes") refuse(`${subtask} is ${i.state}; only the item being built can be reported blocked`);
+    Object.assign(i, { summary: what.summary.slice(0, 600), tests: what.tests.slice(0, 400), report: what.report, updated: io.now?.() ?? new Date().toISOString() });
+    log(c, `The builder says ${subtask} is blocked: ${what.summary.slice(0, 200)} Its report is the record.`, null, subtask);
+    raiseTriage(c, i, "blocked", "builder", { title: `${subtask} is blocked · report ready`, body: what.summary.slice(0, 400), last: `reported ${subtask} blocked: ${what.summary.slice(0, 200)}` }, io);
+    return { item: i, closed: false };
+  }
+  if (what.outcome === "already-done") {
     // Nothing to review or merge: the report is the record. The branch frees (the watcher resets it) and the next item starts.
     const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
     if (!HOLDS_BRANCH.includes(i.state)) refuse(`${subtask} is ${i.state}; only the item on the branch can be closed by its builder`);
     Object.assign(i, { summary: what.summary, tests: what.tests, report: what.report, state: "closed", updated: io.now?.() ?? new Date().toISOString() });
-    log(c, `The builder closed ${subtask}: ${what.outcome === "already-done" ? "it was already done" : "it's blocked"}. ${what.summary.slice(0, 200)} Its report is the record.`, null, subtask);
-    io.ping({ kind: what.outcome === "blocked" ? "stuck" : "complete", subtask, title: `${subtask} ${what.outcome === "blocked" ? "is blocked" : "complete"} · report ready`, body: what.summary.slice(0, 400) });
+    log(c, `The builder closed ${subtask}: it was already done. ${what.summary.slice(0, 200)} Its report is the record.`, null, subtask);
+    io.ping({ kind: "complete", subtask, title: `${subtask} complete · report ready`, body: what.summary.slice(0, 400) });
     io.nudge(`The builder closed ${subtask} (${what.outcome}). Its report: ${what.report}/index.html.`, subtask);
     freeBranch(c, i, false, reset ?? (() => ({ tag: null, leftovers: false })), io);
     return { item: i, closed: true };
@@ -184,10 +208,11 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
   if (verdict === "changes") {
     const backs = i.rounds.filter((r) => r.verdict === "changes").length;
     log(c, `The reviewer sent ${subtask} back (round ${i.rounds.length})${failed.length ? `, ${failed.length} criteria failing` : ""}: ${notes.slice(0, 240)}`, null, subtask);
-    if (backs >= 2) io.ping({ kind: "stuck", subtask, title: `${subtask} sent back ${backs} times`, body: notes.slice(0, 400) });
     // The same builder, same branch, same worktree: it wakes with the notes.
     wake(c, "builder", i, io, `Review: changes needed on ${subtask}. ${notes}${failed.length ? ` Failing criteria: ${failed.join("; ")}.` : ""} — Fix these on this branch, commit, update your report, then run the done command again.`,
       { kind: "review-notes", key: `review-notes:${subtask}:round-${i.rounds.length}`, seat: c.loop.seats.builder.id });
+    // Sent back twice: the task lead triages it first (gh#172), never straight to Lannon.
+    if (backs >= 2) raiseTriage(c, i, "sent-back", "builder", { title: `${subtask} sent back ${backs} times`, body: notes.slice(0, 400), last: i.summary ? `resubmitted: ${i.summary.slice(0, 200)}` : c.loop.seats.builder.history.at(-1)?.what ?? "nothing on record" }, io);
     return i;
   }
   const lannons = scores.filter((x) => x.verdict === "n/a").map((x) => `${x.id}: ${x.note}`);
@@ -301,6 +326,105 @@ export function afterClosed(c: Crew & { loop: Loop }, subtask: string, at: strin
   i.state = "closed"; i.updated = at;
   log(c, `PR #${i.pr?.number ?? "?"} for ${subtask} was closed on GitHub without merging. ${subtask} has left the loop.`, null, subtask);
   return freeBranch(c, i, false, reset, io, at);
+}
+
+/**
+ * Stuck, blocked or sent back twice (gh#172): the task lead gets one triage message in its inbox
+ * (triage.ts triageText) and Lannon hears nothing yet. `f` is the line he would have had. One
+ * open triage per item: a second reason while one is open adds a log line, not a message. With
+ * no task lead to tell, Lannon hears at once, as before.
+ */
+export function raiseTriage(c: Crew & { loop: Loop }, i: Item, why: Raised, seat: SeatRole, f: { title: string; body: string; last: string }, io: Io, at = io.now?.() ?? new Date().toISOString()): Triage {
+  if (i.triage) { log(c, `${i.key} is ${RAISED_WORD[why]} too; its triage from ${i.triage.at.slice(11, 16)} UTC is still open with the task lead.`, null, i.key); return i.triage; }
+  const t: Triage = { id: `tr_${Date.parse(at).toString(36)}${i.triaged?.length ?? 0}`, why, seat, at, title: f.title, body: f.body };
+  i.triage = t;
+  const surface = c.loop.seats[seat].surface;
+  const text = triageText({ key: c.key, sub: i.key, t, last: f.last, commit: io.lastCommit?.() ?? null, screen: surface && io.alive(surface) ? io.screen?.(surface) ?? null : null, report: i.report, ops: io.ops });
+  if (io.toLead?.(text, `triage:${i.key}:${t.id}`)) {
+    log(c, `${i.key} is ${RAISED_WORD[why]}: it went to the task lead for triage first. Lannon hears only if it's escalated, or not triaged in ${TRIAGE_MIN} minutes.`, null, i.key);
+  } else {
+    t.escalated = at;
+    io.ping({ kind: "stuck", subtask: i.key, title: f.title, body: `${f.body} (no task lead to triage it)` });
+    log(c, `${i.key} is ${RAISED_WORD[why]}, and there's no task lead to triage it: Lannon has been told.`, null, i.key);
+  }
+  return t;
+}
+
+/** The beat's step (loop-beat 4c): an open triage the task lead hasn't settled in 30 minutes is one ping to Lannon, saying so. */
+export function lateTriage(c: Crew & { loop: Loop }, i: Item, io: Pick<Io, "ping">, at: string): boolean {
+  const t = i.triage;
+  if (!t || !triageLate(t, at)) return false;
+  t.escalated = at;
+  const min = Math.round((Date.parse(at) - Date.parse(t.at)) / 60_000);
+  io.ping({ kind: "stuck", subtask: i.key, title: `${t.title}: the task lead didn't triage it`, body: `It went to the task lead ${min} minutes ago and hasn't been triaged. ${t.body}` });
+  log(c, `The task lead hasn't triaged ${i.key} in ${min} minutes: Lannon has been told it didn't.`, null, i.key);
+  return true;
+}
+
+/**
+ * `ops agent triage <SUB-TASK> <outcome> --cause <cause> --why "<one line>"`: the task lead's call on
+ * an open triage. Refused without a cause. A rewrite or split that would drop uncommitted work in
+ * the worktree is held for Lannon's OK (--ok "<his words>", or an earlier decision on the same
+ * question); everything else does what it says at once, and the cause is kept on the item.
+ */
+export function triage(c: Crew & { loop: Loop }, subtask: string, x: TriageInput, io: Io, more: { ask?: Ask; reset?: (sub: string, merged: boolean) => { tag: string | null; leftovers: boolean } } = {}): { item: Item; outcome: Outcome; held?: string[]; next?: Item | null } {
+  const why = triageRefusal(x);
+  if (why) refuse(why);
+  const l = c.loop, at = io.now?.() ?? new Date().toISOString();
+  const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
+  const t = i.triage ?? refuse(`${subtask} has no open triage: Mission Control raises one when a seat is stuck, blocked or sent back twice`);
+  const outcome = x.outcome as Outcome, cause = x.cause as Cause, line = x.why!.trim().slice(0, 240);
+  const into = outcome === "split" ? intoOf(x.into?.join("|")) : [];
+  if (outcome === "split") for (const k of into) if (find(l, k)) refuse(`${k} is already in the loop; split into new sub-tasks`);
+  if (outcome === "escalate" && !more.ask) refuse('escalate asks Lannon one question, with a default: --question "<one line>" --options "<a> | <b>" --recommend <letter> --because "<one line>" --default <letter>');
+  if (outcome === "escalate" && more.ask!.mustAsk) refuse("an escalate carries a default Lannon can let stand: --default <letter>, not --must-ask");
+
+  // Work that would be lost waits for him: unless he's said so (--ok), or decided it already.
+  if (outcome === "rewrite" || outcome === "split") {
+    const files = io.dirty?.() ?? [], question = reworkQuestion(subtask, outcome);
+    if (files.length && !x.ok?.trim() && io.decided?.(question)?.choice !== 0) {
+      t.held = { at, outcome, cause, why: line, files };
+      const list = files.slice(0, 8).join(", ") + (files.length > 8 ? `, and ${files.length - 8} more` : "");
+      io.ping({ kind: "question", subtask, title: `The task lead would ${outcome} ${subtask}: OK to drop uncommitted work?`, body: `${question}\nUncommitted: ${list}.\nWhy: ${line} (cause: ${cause}).\n(a) Yes, go ahead\n(b) No: commit it first\nMust ask: it waits for you.` });
+      log(c, `The task lead would ${outcome} ${subtask} (cause ${cause}: ${line}), but ${files.length} uncommitted file${files.length === 1 ? "" : "s"} in the worktree would go: held for Lannon's OK.`, null, subtask);
+      return { item: i, outcome, held: files };
+    }
+    if (files.length && x.ok?.trim()) io.decide?.({ subtask, id: `q_${Date.parse(at).toString(36)}`, question, options: ["Yes, go ahead", "No: commit it first"], recommend: null, choice: 0, answer: `(a) Yes, go ahead · "${x.ok.trim().slice(0, 200)}"`, by: "Lannon", from: "the task lead" });
+  }
+
+  const msg = (what: string) => ({ kind: "triage", key: `triage:${t.id}:${what}`, seat: l.seats[t.seat].id });
+  let next: Item | null | undefined;
+  if (outcome === "rewrite") {
+    const added = (x.criteria ?? []).map((ln) => criterionOf(ln)!);
+    if (added.length) {
+      const kept = (i.contract?.criteria ?? []).filter((k) => !added.some((a) => a.id === k.id));
+      i.contract = { from: i.contract?.from ?? subtask, at, criteria: [...kept, ...added].sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id, undefined, { numeric: true })) };
+    }
+    i.rewrite = { at, ...(x.wording?.trim() ? { wording: x.wording.trim().slice(0, 1200) } : {}) };
+    const crit = i.contract?.criteria.length ? ` Its criteria now: ${i.contract.criteria.map((k) => `${k.id}: ${k.text}`).join("; ")}.` : "";
+    wake(c, "builder", i, io, `[From the task lead · not Lannon] ${subtask} is rewritten (triage: ${line}).${i.rewrite.wording ? ` It now reads: ${i.rewrite.wording}` : ""}${crit} Work to this from here, on this branch.`, msg("rewrite"));
+  } else if (outcome === "rerun") {
+    wake(c, t.seat, i, io, `[From the task lead · not Lannon] Run ${subtask} again: ${x.note?.trim() || line}`, msg("rerun"));
+  } else if (outcome === "split") {
+    for (const k of into) { const n = enqueue(l, k, `split from ${subtask}: ${line}`, at); const ct = io.contract?.(k); if (ct) n.contract = ct; }
+    // The pieces go first in the queue, in the order given.
+    const first = queued(l).find((q) => !into.includes(q.key));
+    for (const k of into) if (first) { const n = find(l, k)!; l.items.splice(l.items.indexOf(n), 1); l.items.splice(l.items.indexOf(first), 0, n); }
+    i.split = into;
+    const held = HOLDS_BRANCH.includes(i.state);
+    Object.assign(i, { state: "closed", updated: at });
+    log(c, `The task lead split ${subtask} into ${into.join(", ")}; ${subtask} has left the loop.`, null, subtask);
+    if (held) next = freeBranch(c, i, false, more.reset ?? (() => ({ tag: null, leftovers: false })), io, at).next;
+  } else if (outcome === "escalate") {
+    const a = more.ask!;
+    i.question = a.question; i.ask = a; i.asked = a.asked;
+    io.ping({ kind: "question", subtask, title: `The task lead needs you on ${subtask}`, body: askBody(a).slice(0, 900) });
+  }
+  if (outcome !== "split") i.quiet = { lastMove: at }; // the quiet clock restarts from the task lead's call
+  (i.triaged ??= []).push({ at, raised: t.why, outcome, cause, why: line, ...(into.length ? { into } : {}) });
+  i.triage = undefined;
+  log(c, `The task lead triaged ${subtask} (${RAISED_WORD[t.why]}): ${outcome}, cause ${cause}: ${line}${outcome === "escalate" ? `. Lannon has its question: "${more.ask!.question.slice(0, 160)}"` : ""}.`, null, subtask);
+  return { item: i, outcome, ...(next !== undefined ? { next } : {}) };
 }
 
 /** What GitHub last sent the item back for, while the fix for it is on hand: a PR opens only after an approval, so an item with an open PR that's back in changes or review was sent back from GitHub. */

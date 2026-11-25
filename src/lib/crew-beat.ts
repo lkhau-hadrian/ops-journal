@@ -5,11 +5,12 @@
 // from the agents, so a report reads the same whether it came from the cadence, the agent
 // itself (`ops agent ask|done|review`), or you. Server only.
 import fs from "node:fs";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, now } from "./store.ts";
-import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, typeIntoPane, windowDialog } from "./surface.ts";
+import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
 import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
@@ -288,6 +289,11 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
     director: (text, key) => { const d = deptOfKey(c.key); return !!d && (post(`director.${d}`, { kind: "waiting-on-lannon", key, text }), true); },
     answered: (sub) => { markSeenWhere({ key: c.key, subtask: sub, kind: "question" }); },
     decide: (d) => { addDecision({ ...d, key: c.key }); },
+    // Triage (gh#172): a stuck seat goes to the task lead's inbox first; its doorbell rings on the beat's last step.
+    toLead: (text, key) => { const lead = seatOf({ role: "manager", key: c.key }); return !!lead && (post(lead, { kind: "triage", key, text }), true); },
+    screen: (s) => screenOf(s, 30),
+    lastCommit: () => { try { return execFileSync("git", ["-C", l.worktree, "log", "-1", "--format=%h %s (%cr)", `${l.base}..HEAD`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; } },
+    ops: path.join(import.meta.dirname, "../../bin/ops"),
   });
 }
 

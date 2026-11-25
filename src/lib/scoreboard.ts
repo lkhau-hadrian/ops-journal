@@ -10,14 +10,16 @@
 //                   Reviewer's first approval: ready), waiting on Lannon (ready → merged); to
 //                   ready and to merge from the start. Ready is the approval, not the PR
 //                   opening, because the PR opens only on Lannon's word: that wait is his.
+//   triage causes   the cause the task lead gave each triage it settled (triage.ts, gh#172)
 //
 // Unknown is not zero: a number that wasn't measured is null and shows as "–" (Trailboss's 0
 // sometimes meant "not observed"). Over budget is shown, never enforced: when Trailboss blocked
 // on it, 13 agents stopped with finished, green work and no PR. The "more than 2 rounds" flag
-// only shows; Lannon is already pinged at the second send-back (loop-cli.ts review).
+// only shows; the second send-back already goes to the task lead for triage (loop-cli.ts review).
 // Client-safe: no node imports. The PRs board imports it.
 import type { Item, Loop } from "./build-loop.ts";
 import type { History, Size } from "./prs.ts";
+import { causesLine, causesOf, type Cause } from "./triage.ts";
 
 export const MAX_ROUNDS = 2;
 export type Flag = "rounds" | "over" | "reworked";
@@ -36,6 +38,8 @@ export type Row = {
   size: Size | null;
   hours: { building: number | null; review: number | null; lannon: number | null; ready: number | null; merge: number | null };
   flags: Flag[];
+  /** The causes of the triages settled on it, oldest first. */
+  causes: Cause[];
 };
 
 export type Score = {
@@ -49,6 +53,8 @@ export type Score = {
   /** Median hours from start to merge over the merged items; null when none merged. */
   medianMerge: number | null;
   flags: Flag[];
+  /** Triages settled on the ticket, counted by cause. */
+  causes: Partial<Record<Cause, number>>;
 };
 
 /** Hours between two times, to a tenth; null when either is unknown. */
@@ -86,6 +92,7 @@ export function rowOf(i: Item, h: History | null, doneAt: string | null): Row {
       ready: hoursBetween(i.started, ready), merge: hoursBetween(i.started, merged),
     },
     flags,
+    causes: (i.triaged ?? []).map((t) => t.cause),
   };
 }
 
@@ -108,6 +115,7 @@ export function scoreOf(key: string, l: Loop, log: { ts: string; text: string }[
     over: rows.filter((r) => r.flags.includes("over")).length,
     medianMerge: median(rows.map((r) => r.hours.merge).filter((h): h is number => h !== null)),
     flags: (["rounds", "over", "reworked"] as Flag[]).filter((f) => rows.some((r) => r.flags.includes(f))),
+    causes: causesOf(l.items),
   };
 }
 
@@ -127,6 +135,7 @@ export function line(s: Score): string {
     `${n(s.ci)} CI cycle${s.ci === 1 ? "" : "s"}`,
     `${s.over} over budget`,
     `${hrs(s.medianMerge)} median to merge`,
+    ...(causesLine(s.causes) ? [`triaged: ${causesLine(s.causes)}`] : []),
   ];
   return parts.join(" · ");
 }
@@ -138,7 +147,7 @@ const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function sectionHtml(s: Score): string {
   const size = (z: Size | null) => (z ? `+${z.add} −${z.del}` : "–");
   const chips = (fs: Flag[]) => fs.map((f) => `<span class="chip ${f === "reworked" ? "warn" : "bad"}">${FLAG_LABEL[f]}</span>`).join(" ");
-  const rows = s.rows.map((r) => `<tr><td>${r.pr ? `<a href="${esc(r.pr.url)}">${esc(r.key)}</a> · #${r.pr.number}` : esc(r.key)}</td><td>${esc(r.state)}</td><td>${r.sentBack} · ${n(r.yours)}</td><td>${n(r.ci)}</td><td>${size(r.size)}</td><td>${hrs(r.hours.building)} · ${hrs(r.hours.review)} · ${hrs(r.hours.lannon)}</td><td>${hrs(r.hours.ready)}</td><td>${hrs(r.hours.merge)}</td><td>${chips(r.flags)}</td></tr>`).join("\n        ");
+  const rows = s.rows.map((r) => `<tr><td>${r.pr ? `<a href="${esc(r.pr.url)}">${esc(r.key)}</a> · #${r.pr.number}` : esc(r.key)}</td><td>${esc(r.state)}</td><td>${r.sentBack} · ${n(r.yours)}</td><td>${n(r.ci)}</td><td>${size(r.size)}</td><td>${hrs(r.hours.building)} · ${hrs(r.hours.review)} · ${hrs(r.hours.lannon)}</td><td>${hrs(r.hours.ready)}</td><td>${hrs(r.hours.merge)}</td><td>${chips(r.flags)}</td><td>${r.causes.length ? esc(r.causes.join(", ")) : "–"}</td></tr>`).join("\n        ");
   return `<section class="section" id="scoreboard">
     <header>
       <p class="eyebrow">Scoreboard</p>
@@ -147,7 +156,7 @@ export function sectionHtml(s: Score): string {
     </header>
     <div class="table-scroll">
       <table class="cases">
-        <thead><tr><th>Item</th><th>State</th><th>Rounds (Reviewer · you)</th><th>CI cycles</th><th>Lines</th><th>Build · review · you</th><th>To ready</th><th>To merge</th><th>Flags</th></tr></thead>
+        <thead><tr><th>Item</th><th>State</th><th>Rounds (Reviewer · you)</th><th>CI cycles</th><th>Lines</th><th>Build · review · you</th><th>To ready</th><th>To merge</th><th>Flags</th><th>Triage causes</th></tr></thead>
         <tbody>
         ${rows}
         </tbody>
