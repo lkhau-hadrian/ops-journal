@@ -12,7 +12,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
-import type { LoopSummary, SeatView } from "@/lib/build-loop";
+import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
+import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
@@ -58,6 +59,7 @@ export type Seat = {
   order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
+  question?: { ask: Ask; key: string; subtask: string; agent?: string }; // the Builder's open question with its options (ask.ts); agent on the old path
   issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
   /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
   pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
@@ -403,10 +405,14 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   // state and its chat (Agent 14 is one click away). The old commands still run the old path.
   await breathe();
   const loops = readLoops([...loopTickets], agents);
-  for (const [key, { summary }] of loops) {
+  for (const [key, { summary, loop }] of loops) {
     const mgr = seats.get(mgrId(key));
     if (!mgr) continue;
     mgr.loop = summary;
+    // The question on the item on the ring: the loop's, or on the old path the worker waiting on it (answered by its id).
+    const ringItem = onRing(loop);
+    const asker = ringItem?.ask ? [...workers.values()].find((x) => x.key === key && x.w.state === "needs-you" && x.w.ask?.id === ringItem.ask!.id) : undefined;
+    const question = ringItem?.ask ? { ask: ringItem.ask, key, subtask: ringItem.key, ...(asker ? { agent: asker.w.id } : {}) } : undefined;
     for (const role of ["builder", "reviewer"] as const) {
       const v = summary.seats[role];
       const id = `seat:${key}:${role}`;
@@ -419,8 +425,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
       const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
       add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
-        stuck: v.state === "dead-auth" ? "Logged out" : null, ask: null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
-        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null });
+        stuck: v.state === "dead-auth" ? "Logged out" : null, ask: role === "builder" ? ringItem?.question ?? null : null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
+        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}) });
     }
   }
 

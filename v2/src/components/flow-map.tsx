@@ -25,6 +25,7 @@ import { Conversation } from "./conversation";
 import { TerminalPane } from "./terminal";
 import { WindowsPanel } from "./windows-panel";
 import { InboxPanel } from "./inbox-panel";
+import { AskOptions } from "./ask-options";
 import { AskBar } from "./ask-bar";
 import { BranchFilter, useHiddenBranches } from "./branch-filter";
 import { SketchLayer, useSketch, type Ties, type Tool } from "./sketch-layer";
@@ -856,6 +857,7 @@ function IssuePanel({ s, onClose, talking, onTalk, toast, onLand }: { s: Seat; o
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.map((l) => <span key={l}>{l}</span>)}</div>}
       <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "No session has worked on it yet"}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      {s.question && <AskOptions ask={s.question.ask} ticketKey={s.question.key} subtask={s.question.subtask} agent={s.question.agent} onToast={toast} />}
       {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
       <div className="fm-p-acts">
         {s.chat && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
@@ -892,6 +894,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
         : <><h2>{s.title}</h2><p className="fm-p-task">{s.task}</p></>}
       <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{s.workerState ? ` · ${s.workerState.replace("-", " ")}` : ""}{s.window ? ` · window ${s.window.split(":")[1]}` : ""}</p>
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
+      {s.question && <AskOptions ask={s.question.ask} ticketKey={s.question.key} subtask={s.question.subtask} agent={s.question.agent} onToast={toast} />}
       {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
       {(() => {
         // The ticket's timing in one line, with the way to its row on the Gantt tab.

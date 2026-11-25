@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Action, Item } from "@v2/lib/inbox";
 import { deptColor } from "@v2/lib/depts";
+import { AskOptions } from "./ask-options";
 
 const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
@@ -87,7 +88,8 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {(it.ticket || it.key) && <p className="ib-ticket">{it.ticket ?? it.key}{it.ticket && it.key ? <span>{it.key}{it.subtask ? ` · ${it.subtask}` : ""}</span> : null}</p>}
               {it.detail && it.detail !== it.title && it.kind === "decision" && <p className="ib-detail">{it.detail}</p>}
               <p className="ib-title">{it.title}</p>
-              {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className="ib-detail">{it.detail}</p>}
+              {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className={`ib-detail${it.ask ? " full" : ""}`}>{it.detail}</p>}
+              {it.ask && it.key && <AskOptions ask={it.ask} ticketKey={it.key} subtask={it.subtask} agent={(it.actions.find((a) => a.do === "tell") as { agent?: string } | undefined)?.agent} onToast={onToast} onDone={() => void load()} />}
               {it.actions.length > 0 && lastOfGroup && (
                 <div className="ib-acts">
                   {it.actions.map((a) => <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}

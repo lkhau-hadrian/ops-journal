@@ -10,6 +10,8 @@
 import { liveAgents } from "@/lib/agents-live";
 import { listReports, readReport } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
+import { current } from "@/lib/build-loop";
+import type { Ask } from "@/lib/ask";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
@@ -45,6 +47,7 @@ export type Item = {
   since: string; // ISO: when it started waiting
   actions: Action[];
   group?: string; // lines from one report share a group; the panel shows the report's headline once
+  ask?: Ask; // a question with its options: the panel shows them as buttons (POST /api/answer)
 };
 
 
@@ -69,11 +72,18 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
         // and it last spoke after asking) is stale; say so instead of showing it as new.
         const stale = at - Date.parse(w.updated) > 86_400_000;
         items.push({ ...base, id: `q:${w.id}`, rank: stale ? 25 : 10, kind: "question", title: stale ? `${w.name} asked about ${sub(w.subtask)} ${Math.round((at - Date.parse(w.updated)) / 86_400_000)} days ago and is still marked as waiting` : `${w.name} has a question on ${sub(w.subtask)}`, detail: w.question ?? a?.ask ?? "", since: w.updated,
-          actions: [{ do: "tell", label: "Answer", agent: w.id }, ...talk, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : [])] });
+          actions: [{ do: "tell", label: w.ask ? "Answer in words" : "Answer", agent: w.id }, ...talk, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : [])], ...(w.ask ? { ask: w.ask } : {}) });
       } else if (w.state === "approved" && w.role === "worker") {
         items.push({ ...base, id: `m:${w.id}`, rank: 20, kind: "approve", title: `Approved and ready to go in: ${sub(w.subtask)}`, detail: w.verdict?.why ?? w.summary ?? "", since: w.updated,
           actions: [{ do: "merge", label: "Open a pull request", agent: w.id }, { do: "merge-local", label: "Merge locally", agent: w.id }, ...(w.report ? [{ do: "report", label: "Its report", url: `/api/report/${w.subtask}/${path.basename(w.report)}/index.html` } as Action] : []), ...talk] });
       }
+    }
+    // The Builder's question on the item on the branch (the build loop, ask.ts).
+    const cur = c.loop ? current(c.loop) : undefined;
+    if (cur?.question) {
+      const dept = deptOf(c.key);
+      items.push({ id: `lq:${c.key}:${cur.key}`, rank: 10, kind: "question", who: "Builder", seat: `seat:${c.key}:builder`, key: c.key, ticket: titleOf(c.key), subtask: cur.key, dept,
+        title: `The Builder has a question on ${sub(cur.key)}`, detail: cur.question, since: cur.asked ?? cur.updated, actions: [], ...(cur.ask ? { ask: cur.ask } : {}) });
     }
   }
 
