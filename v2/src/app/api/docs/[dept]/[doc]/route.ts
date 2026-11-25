@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isChapter, unfoldBoard } from "@/lib/doc-kit";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
-import { addSection, deleteSection, docBrief, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
+import { addSection, clearWaiting, deleteSection, docBrief, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
@@ -23,6 +23,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 //   { action: "edit", section, html }   { action: "restore", section, version }
 //   { action: "delete" | "undelete", section }   { action: "reorder", ids }
 //   { action: "set", title?, order?, look? }   { action: "heights", heights }   what the reader measured, kept with the doc
+//   { action: "done" | "undone", what, note? }   a Needs you item marked done (or back), and its owner's inbox told (#163)
 export async function POST(req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -38,6 +39,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (b.action === "delete" || b.action === "undelete") return NextResponse.json({ ok: true, section: deleteSection(dept, doc, sec, b.action === "undelete") });
     if (b.action === "reorder" && Array.isArray(b.ids)) return NextResponse.json({ ok: true, ids: reorderSections(dept, doc, b.ids.filter((x): x is string => typeof x === "string")) });
     if (b.action === "set") return NextResponse.json({ ok: true, doc: setDoc(dept, doc, { title: typeof b.title === "string" ? b.title : undefined, order: b.order === "newest-top" || b.order === "newest-bottom" ? b.order : undefined, look: LOOKS.includes(b.look as Look) ? (b.look as Look) : undefined }) });
+    if ((b.action === "done" || b.action === "undone") && typeof b.what === "string") return NextResponse.json({ ok: true, ...clearWaiting(dept, doc, { what: b.what.slice(0, 400), note: typeof b.note === "string" ? b.note : undefined, undo: b.action === "undone" }) });
     if (b.action === "heights" && b.heights && typeof b.heights === "object") return NextResponse.json({ ok: true, heights: saveHeights(dept, doc, b.heights as DocHeights) });
   } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
   return NextResponse.json({ error: "unknown action" }, { status: 400 });

@@ -25,8 +25,9 @@ import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
 import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
 import { briefOf } from "./doc-brief.ts";
-import { SUMMARY_ID, WAITING_ID, chapterOf, isChapter, lineOfHtml, pagesOf, summaryPage, waitingPage } from "./doc-kit.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { SUMMARY_ID, WAITING_ID, chapterOf, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
+import { keyOf, post, seatOf } from "./inbox.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -50,7 +51,7 @@ const deptLabel = (id: string) => DEPARTMENTS.find((d) => d.id === id)?.name ?? 
 // ---- the log: who did what to which doc (#137) ------------------------------------------------
 
 /** One thing done to a doc. `by` is whoever did it: a seat, "lannon", or "mission-control" for the app itself. */
-export type LogLine = { at: string; by: string; did: "started" | "archived" | "renamed" | "look" | "added" | "edited" | "restored" | "deleted" | "brought back" | "stood"; doc: string; what?: string };
+export type LogLine = { at: string; by: string; did: "started" | "archived" | "renamed" | "look" | "added" | "edited" | "restored" | "deleted" | "brought back" | "stood" | "cleared" | "uncleared"; doc: string; what?: string };
 const logFile = () => path.join(docsRoot(), "log.jsonl");
 /** Writes one line. A log that can't be written never stops the change it records. */
 function logDid(line: Omit<LogLine, "at">) {
@@ -414,11 +415,50 @@ export function standFromReport(r: ReportLike, by: string): DocMeta | null {
 export function waitingAll(dept?: string): WaitingRow[] {
   const all = listDocs(dept).filter((r) => r.status === "running").flatMap((r) => {
     const m = readDoc(r.dept, r.id), st = m?.standing;
-    return (st?.waiting ?? []).map((w) => ({ ...w, dept: m!.dept, doc: m!.id, title: m!.title, project: m!.project, by: st!.by, at: st!.at, lannon: onLannon(w.on) }));
+    return (st?.waiting ?? []).map((w) => ({ ...w, dept: m!.dept, doc: m!.id, title: m!.title, project: m!.project, by: st!.by, at: st!.at, lannon: onLannon(w.on), done: !!clearedAs(w, m!.cleared) }));
   });
   // A director's item that one of its projects already says is the project's, said more closely: it shows once, there.
-  const kept = all.filter((w) => w.project || !coveredBy(w.what, all.filter((p) => p.project && p.dept === w.dept && p.lannon === w.lannon).map((p) => p.what)));
+  // What he marked done (#163) leaves after that, so the director's way of saying it doesn't come back in its place.
+  const kept = all.filter((w) => w.project || !coveredBy(w.what, all.filter((p) => p.project && p.dept === w.dept && p.lannon === w.lannon).map((p) => p.what))).filter((w) => !w.done).map(({ done: _, ...w }) => w);
   return kept.sort((a, b) => Number(b.lannon) - Number(a.lannon) || b.at.localeCompare(a.at) || a.dept.localeCompare(b.dept));
+}
+
+/** The seat whose report a doc's standing is: a project's manager, else its department's director (inbox.ts seatOf's names). */
+export const ownerSeat = (m: Pick<DocMeta, "dept" | "project">) => seatOf(m.project ? { role: "pm", scope: m.project.toUpperCase() } : { role: "director", scope: m.dept })!;
+const pt = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+/**
+ * Lannon marks a waiting item done from the doc's Needs you (#163): it leaves the list at once and
+ * stays off it while its owner's reports still say it (matched by its words), the seat that said
+ * it hears in its inbox, so its next report can drop it, and the docs log keeps who cleared what.
+ * Undo (`undo`) puts it back, and the seat hears that too. Reports are never rewritten.
+ */
+export function clearWaiting(dept: string, doc: string, input: { what: string; note?: string; by?: string; undo?: boolean }, at = now()): { cleared: Cleared | null; seat: string; told: boolean } {
+  const what = input.what.trim().replace(/\s+/g, " "), note = input.note?.trim().replace(/\s+/g, " ").slice(0, 160) || undefined, by = input.by ?? "lannon";
+  if (!what) throw new Error("which item?");
+  const r = changeDoc(dept, doc, (m) => {
+    const seat = ownerSeat(m), had = m.cleared ?? [];
+    if (input.undo) {
+      const gone = had.find((c) => sameWords(c.what, what));
+      if (!gone) throw new Error(`"${what}" isn't marked done here`);
+      m.cleared = had.filter((c) => c !== gone);
+      if (!m.cleared.length) delete m.cleared;
+      return { cleared: null, seat, item: gone };
+    }
+    const w = m.standing?.waiting?.find((x) => sameWords(x.what, what));
+    if (!w) throw new Error(`"${what}" isn't on this doc's waiting list`);
+    if (clearedAs(w, had)) throw new Error(`"${what}" is already marked done`);
+    const c: Cleared = { what: w.what, on: w.on, at, by, ...(note ? { note } : {}), said: m.standing!.at, seat };
+    m.cleared = [...had, c];
+    return { cleared: c, seat, item: c };
+  });
+  const item = r.item.what, ref = `${dept}/${doc}`;
+  const text = input.undo
+    ? `From Lannon via the doc: not done after all: ${item}. It is back on his Needs you; keep it in your next report.`
+    : `From Lannon via the doc: done: ${item}${note ? ` (${note})` : ""}. Marked done ${pt(at)} PT in ${ref}. Leave it out of your next report, or say what is still left of it.`;
+  let told = false;
+  try { told = post(r.seat, { kind: input.undo ? "lannon-undone" : "lannon-done", key: `${input.undo ? "undone" : "done"}:${ref}:${keyOf(item)}:${at}`, from: "Lannon, via the doc", text }, at).fresh; } catch { /* the item stays cleared; the log says it wasn't told */ }
+  logDid({ by, did: input.undo ? "uncleared" : "cleared", doc: ref, what: `${item}${note ? ` (${note})` : ""}${told ? ` · told ${r.seat}` : ` · ${r.seat} not told`}` });
+  return { cleared: r.cleared, seat: r.seat, told };
 }
 
 /** A running doc's standing, for whoever chases it: not written, or how many entries were added since it was. */

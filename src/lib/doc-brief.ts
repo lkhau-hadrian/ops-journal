@@ -3,15 +3,19 @@
 // everything else, folded. Every line comes from the doc and its projects' docs as they are (what
 // their owners said is waiting, the sections added, the board's dates); a model writes none of
 // it, and nothing is stored. Pure and client-safe.
+import { clearedAs } from "./doc-kit.ts";
 import type { BoardLine, Brief, BriefItem, BriefTo, DocMeta, Standing, Waiting } from "./docs-types.ts";
 
 /** A project's doc under a department's own doc. */
-export type BriefDoc = Pick<DocMeta, "id" | "dept" | "title" | "project" | "sections" | "standing" | "board">;
+export type BriefDoc = Pick<DocMeta, "id" | "dept" | "title" | "project" | "sections" | "standing" | "board" | "cleared">;
 const DAY = 86_400_000;
 const SOON = 7; // days: a date this close is at risk
 const FIRST = 7; // days shown as new when he has never looked
+const KEEP_CLEARED = 14; // days a cleared line its owner no longer says stays under Cleared
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const day = (iso: string) => { const d = new Date(iso); return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
+/** "Mon 23 Nov 8:15pm". */
+const stamp = (iso: string) => { const d = new Date(iso), h = d.getHours(); return `${day(iso)} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}${h < 12 ? "am" : "pm"}`; };
 const onLannon = (w: Waiting) => /\blannon\b/i.test(w.on);
 const done = (t: BoardLine) => /^(done|closed|resolved)/i.test(t.status);
 const ymd = (iso: string) => iso.slice(0, 10);
@@ -30,12 +34,21 @@ export function briefOf(m: BriefDoc, kids: BriefDoc[] = [], since?: string, cove
   // Who said it and when; a project's owner is named by its project ("Project manager · ENTAPPS-313" says it already).
   const who = (d: BriefDoc, own: boolean, st: Standing) => `${own || st.by.includes(label(d)) ? "" : `${label(d)} · `}${st.by}, ${day(st.at)}`;
 
-  // What its owners said is waiting: on him first, then on anyone else.
+  // What its owners said is waiting: on him first, then on anyone else. What he marked done
+  // (#163) leaves once the same thing said twice is one, so another's wording can't bring it back.
   const said = docs.flatMap(({ d, own }) => (d.standing?.waiting ?? []).map((w, k) => ({ w, d, own, k, st: d.standing! })));
   const once = (list: typeof said) => list.filter((x) => !x.own || !covered(x.w.what, list.filter((y) => !y.own).map((y) => y.w.what)));
-  const waits = (mine: boolean) => once(said.filter((x) => onLannon(x.w) === mine)).map(({ w, d, own, k, st }): BriefItem => ({
+  const waits = (mine: boolean) => once(said.filter((x) => onLannon(x.w) === mine)).filter((x) => !clearedAs(x.w, x.d.cleared)).map(({ w, d, own, k, st }): BriefItem => ({
     id: `w:${d.id}:${k}`, text: w.what, sub: mine ? who(d, own, st) : `waits on ${w.on} · ${who(d, own, st)}`, when: st.at, to: at(d, own, { chapter: "open" }),
+    ...(mine ? { clear: { doc: `${d.dept}/${d.id}`, what: w.what } } : {}),
   }));
+  // What he marked done, newest first: when, his note, and whether its owner's report since still
+  // says it. One its owner has dropped leaves the fold after two weeks; it stays cleared all the same.
+  const cleared = docs.flatMap(({ d, own }) => (d.cleared ?? []).flatMap((c): BriefItem[] => {
+    const st = d.standing, listed = (st?.waiting ?? []).some((w) => !!clearedAs(w, [c])), still = listed && !!st && st.at > c.said;
+    if (!listed && now - Date.parse(c.at) > KEEP_CLEARED * DAY) return [];
+    return [{ id: `c:${d.id}:${c.what}`, text: c.what, sub: `Done · you, ${stamp(c.at)}${own ? "" : ` · ${label(d)}`}`, when: c.at, to: at(d, own, { chapter: "open" }), clear: { doc: `${d.dept}/${d.id}`, what: c.what, note: c.note, still: still ? st!.by : undefined } }];
+  })).sort((a, b) => (b.when ?? "").localeCompare(a.when ?? ""));
 
   // New since he last looked: each section added or rewritten, and one line for every standing rewritten.
   const from = since ?? new Date(now - FIRST * DAY).toISOString();
@@ -73,5 +86,5 @@ export function briefOf(m: BriefDoc, kids: BriefDoc[] = [], since?: string, cove
   }));
 
   const st = m.standing;
-  return { since, needs: waits(true), fresh, risks: [...outlooks, ...dated], others: waits(false), tickets, ticketsAt: own?.at, done: own?.done, outlook: st ? { outlook: st.outlook, why: st.why, by: st.by, at: st.at } : undefined };
+  return { since, needs: waits(true), fresh, risks: [...outlooks, ...dated], others: waits(false), cleared, tickets, ticketsAt: own?.at, done: own?.done, outlook: st ? { outlook: st.outlook, why: st.why, by: st.by, at: st.at } : undefined };
 }
