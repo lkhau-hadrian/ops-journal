@@ -1,0 +1,154 @@
+// gh#174 piece 2 end to end, through the real `ops`: a big ticket refuses `hand` and starts with
+// a Planner and nothing else; a bad draft is refused with its reasons and saves nothing; a good one
+// is r1 on Needs you; Change reaches the Planner and r2 replaces r1; approve is pinned to the
+// revision and builds nothing; a small ticket's hand makes today's loop. Scratch HOME and ~/.ops,
+// a fake Jira (curl), a fake tmux, a real git repo.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-plan-"));
+const OPS_HOME = path.join(HOME, ".ops"), BIN = path.join(HOME, "bin"), TM = path.join(HOME, "tmux");
+const OPS = path.join(import.meta.dirname, "..", "ops.ts");
+const REPO = path.join(HOME, "app");
+for (const d of [BIN, OPS_HOME, TM, path.join(HOME, "repos")]) fs.mkdirSync(d, { recursive: true });
+const fake = (name: string, body: string) => { fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(BIN, name), 0o755); };
+const sub = (k: string, name: string, done = false) => `{"key":"${k}","fields":{"summary":"${name}","status":{"name":"${done ? "Done" : "To Do"}","statusCategory":{"key":"${done ? "done" : "new"}"}}}}`;
+// BIG-1 has three open sub-tasks; SMALL-1 two. A sub-task resolves to its parent.
+fake("curl", `for u; do :; done
+case "$u" in
+  */issue/BIG-1[1-3]*) k=$(echo "$u" | sed -E 's#.*/issue/(BIG-1[1-3]).*#\\1#'); echo '{"key":"'$k'","fields":{"summary":"A step","description":"h2. Acceptance criteria\\\\n* it works","status":{"name":"To Do"},"issuetype":{"subtask":true},"parent":{"key":"BIG-1","fields":{"summary":"The big story"}}}}' ;;
+  */issue/BIG-1*) echo '{"key":"BIG-1","fields":{"summary":"The big story","status":{"name":"In Progress"},"issuetype":{"subtask":false},"subtasks":[${sub("BIG-11", "API filter")},${sub("BIG-12", "List filter")},${sub("BIG-13", "Saved views")},${sub("BIG-14", "Old work", true)}]}}' ;;
+  */issue/SMALL-1[1-2]*) k=$(echo "$u" | sed -E 's#.*/issue/(SMALL-1[1-2]).*#\\1#'); echo '{"key":"'$k'","fields":{"summary":"A step","status":{"name":"To Do"},"issuetype":{"subtask":true},"parent":{"key":"SMALL-1","fields":{"summary":"The small story"}}}}' ;;
+  */issue/SMALL-1*) echo '{"key":"SMALL-1","fields":{"summary":"The small story","status":{"name":"In Progress"},"issuetype":{"subtask":false},"subtasks":[${sub("SMALL-11", "One")},${sub("SMALL-12", "Two")}]}}' ;;
+  *) echo '{}' ;;
+esac
+printf '\\n200'`);
+// The seats' Claude: records the command line it started with, then stays up like a real one.
+fake("claude", `echo "$*" > ${JSON.stringify(path.join(TM, "claude-"))}"$OPS_SEGMENT_ID"; exec sleep 60`);
+fs.writeFileSync(path.join(HOME, ".zshrc"), `export PATH=${JSON.stringify(BIN)}:$PATH\nunset -f claude 2>/dev/null\n`);
+fake("gh", "exit 1");
+fake("wezterm", "exit 1");
+// A tmux server of its own (mc-test-*), as ops-open.test.ts runs: real sessions, a fake claude in them.
+const LABEL = `mc-test-plan-${process.pid}`;
+process.env.OPS_HOME = OPS_HOME;
+process.env.OPS_TMUX_LABEL = LABEL;
+const tmux = await import("../../lib/tmux.ts");
+const hasTmux = !!tmux.tmuxBin();
+after(() => { if (hasTmux) tmux.killServerForTests(); });
+const env = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "none", JIRA_URL: "https://jira.test", JIRA_TOKEN: "t", OPS_TMUX_LABEL: LABEL, PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", TMUX: "", TMUX_PANE: "",
+  OPS_SEGMENT_ID: "", OPS_TMUX_SESSION: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_SEAT: "", OPS_WORKER: "", OPS_LAUNCH_TICKET: "", OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_RESUMED_FROM: "" };
+const skip = { skip: !hasTmux && "no tmux here" };
+const until = (f: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end && !f()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); return f(); };
+const raw = (args: string[], more: Record<string, string> = {}) => execFileSync("node", ["--no-warnings", OPS, ...args], { encoding: "utf8", env: { ...env, ...more }, stdio: ["ignore", "pipe", "pipe"] });
+const ops = (...args: string[]) => JSON.parse(raw(args));
+const refused = (args: string[], more: Record<string, string> = {}) => { try { raw(args, more); } catch (e) { return String((e as { stderr?: string }).stderr); } return assert.fail(`ops ${args.join(" ")} wasn't refused`); };
+const crew = (k: string) => { try { return JSON.parse(fs.readFileSync(path.join(OPS_HOME, "crew", `${k}.json`), "utf8")); } catch { return null; } };
+const planFile = () => JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "BIG-1.json"), "utf8"));
+const sessions = () => (tmux.listSessions() ?? []).map((x) => x.name);
+const pings = () => { try { return JSON.parse(fs.readFileSync(path.join(OPS_HOME, "pings.json"), "utf8")) as { kind: string; title: string; seen?: string }[]; } catch { return []; } };
+const draft = (o: object) => { const f = path.join(OPS_HOME, "drafts", "BIG-1", "plan.json"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(o)); return f; };
+const step = (id: string, depends_on: string[], subtask: string | null, o: object = {}) => ({ id, title: `Step ${id}`, subtask, changes: [`src/${id}.ts`], depends_on, criteria: [`npm test: ${id}`], size: { est: "S", loc: 80 }, ...o });
+const GOOD = { summary: "Adds the filter: the API first, then the list and saved views.", steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-12"), step("S3", ["S1"], "BIG-13")], design: { parts: [{ id: "api", label: "GET /api/requests", kind: "route", steps: ["S1"] }, { id: "list", label: "Requests list", kind: "ui", steps: ["S2"] }], links: [{ from: "list", to: "api", label: "reads" }] } };
+
+execFileSync("git", ["init", "-q", "-b", "main", REPO]);
+execFileSync("git", ["-C", REPO, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "one"]);
+ops("project", "create", "app", "--repo", REPO);
+ops("create", "The big story", "--project", "app", "--alias", "BIG-1");
+ops("create", "The small story", "--project", "app", "--alias", "SMALL-1");
+
+test("AC-1: hand on a big ticket is refused with the way to plan it; nothing is made", skip, () => {
+  const why = refused(["agent", "hand", "BIG-11", "--by", "task-lead", "--because", "go"]);
+  assert.match(why, /^ops: BIG-1 is big \(3 open sub-tasks\): it starts with a Planner/);
+  assert.equal(crew("BIG-1"), null, "no crew file, no loop");
+  assert.deepEqual(sessions(), [], "no window");
+});
+
+test("AC-1: ops plan start opens the Planner and nothing else, in a read-only worktree off main", skip, () => {
+  assert.match(refused(["plan", "start", "BIG-1", "--by", "task-lead"]), /starts a Planner only on Lannon's word/);
+  assert.match(refused(["plan", "start", "BIG-1", "--because", "go"], { OPS_SEAT: "seat:BIG-1:builder" }), /only Lannon .* can start a plan; a seat can't/);
+  const r = ops("plan", "start", "BIG-1", "--by", "task-lead", "--because", "yes, plan it first");
+  assert.equal(r.plan, "drafting");
+  const c = crew("BIG-1");
+  assert.equal(c.loop, undefined, "no loop: no Builder, no Reviewer");
+  assert.equal(c.plan.planner.id, "seat:BIG-1:planner");
+  assert.equal(sessions().length, 1, "one window, the Planner's");
+  const wt = c.plan.planner.worktree;
+  assert.ok(wt.endsWith("/repos/app-big-1-plan"));
+  assert.equal(execFileSync("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(), "HEAD", "detached: it has no branch to commit to");
+  assert.ok(!fs.existsSync(path.join(wt, "node_modules")), "no packages: it reads, never builds");
+  const seg = sessions()[0].replace(/^mc-[^-]+-/, "");
+  assert.ok(until(() => fs.existsSync(path.join(TM, `claude-${seg}`))), "its Claude started");
+  assert.match(fs.readFileSync(path.join(TM, `claude-${seg}`), "utf8"), /--disallowedTools .*Bash\(git push\)/, "the seats' deny list");
+  const briefs = path.join(OPS_HOME, "briefs");
+  const brief = fs.readFileSync(path.join(briefs, fs.readdirSync(briefs).sort().at(-1)!), "utf8");
+  assert.match(brief, /^You're the Planner for Jira ticket BIG-1/);
+  assert.match(brief, /- BIG-11 API filter \[To Do\]\n {4}- AC-1: it works/, "each sub-task with its criteria");
+  assert.match(brief, /- BIG-14 Old work \[Done\] \(done: no step needed\)/);
+  assert.match(brief, /plan propose BIG-1 --file ~\/\.ops\/drafts\/BIG-1\/plan\.json/);
+  assert.match(brief, /plan ask BIG-1 "<the question, one line>" --options/, "#171's question, on the Planner's command");
+  assert.match(planFile().status, /^drafting$/);
+  // Still refused at hand: nothing is built until he approves.
+  assert.match(refused(["agent", "hand", "BIG-11"]), /BIG-1 is on a plan: nothing is built until Lannon approves it \(the Planner is drawing it\)/);
+  assert.match(refused(["agent", "loop", "BIG-1"]), /BIG-1 is on a plan/);
+});
+
+test("AC-2: a draft with a cycle, a missing step and no criteria is refused with the reasons; nothing is proposed", skip, () => {
+  const f = draft({ ...GOOD, steps: [step("S1", ["S3"], "BIG-11"), step("S2", ["S9"], "BIG-12", { criteria: [] }), step("S3", ["S1"], "BIG-13")] });
+  const why = refused(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" });
+  assert.equal(why.trim(), "ops: the plan is refused (3 problems):\n- S2 waits on S9, which isn't a step\n- the steps go round in a circle: S1 → S3 → S1\n- S2 has no acceptance criteria");
+  const p = planFile();
+  assert.deepEqual([p.status, p.revision], ["drafting", 0]);
+  assert.equal(p.refused.findings.length, 3);
+  assert.ok(!pings().some((x) => /waits on you/.test(x.title)), "Lannon isn't told of a refused draft");
+});
+
+test("a good draft is r1, proposed: on Needs you with Approve, and in the bell", skip, () => {
+  const f = draft(GOOD);
+  const r = JSON.parse(raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" }));
+  assert.deepEqual([r.revision, r.status, r.steps], [1, "proposed", 3]);
+  assert.equal(planFile().refused, undefined);
+  assert.match(pings().at(-1)!.title, /^The plan for BIG-1 waits on you: r1, 3 steps, 1 can start at once$/);
+  assert.match(raw(["plan", "show", "BIG-1"]), /^BIG-1 · plan r1 · proposed\n {2}Adds the filter[^\n]*\n {2}S1 Step S1 \(BIG-11\) · S ~80 lines\n {2}S2 Step S2 \(BIG-12\) · waits on S1/);
+});
+
+test("AC-4: Change goes to the Planner's inbox and the redrawn r2 replaces r1 (r1 kept beside it)", skip, () => {
+  assert.match(refused(["plan", "change", "BIG-1", "more"], { OPS_SEAT: "seat:BIG-1:planner" }), /a seat can't/);
+  const r = ops("plan", "change", "BIG-1", "Saved views first, then the list", "--because", "Lannon sent a change");
+  assert.deepEqual([r.status, r.revision], ["changes", 1]);
+  const inbox = path.join(OPS_HOME, "inbox", "BIG-1.planner");
+  const msg = fs.readdirSync(inbox).filter((x) => x.endsWith(".md")).map((x) => fs.readFileSync(path.join(inbox, x), "utf8")).find((x) => /kind: plan-change/.test(x))!;
+  assert.match(msg, /Lannon sent plan r1 back with a change: "Saved views first, then the list"/);
+  assert.ok(pings().filter((x) => /waits on you: r1/.test(x.title)).every((x) => x.seen), "r1's approval line is settled");
+  const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12")] });
+  const r2 = JSON.parse(raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" }));
+  assert.deepEqual([r2.revision, r2.status], [2, "proposed"]);
+  assert.equal(planFile().steps[1].subtask, "BIG-13", "the redrawn plan is the one on file");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "BIG-1.r1.json"), "utf8")).revision, 1, "r1 kept as history");
+});
+
+test("approve is Lannon's, pinned to the revision on the map, and builds nothing", skip, () => {
+  assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--by", "task-lead", "--because", "he said yes"]), /the task lead never approves one/);
+  assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--because", "he said yes"], { OPS_ROLE: "manager" }), /the task lead never approves one/, "nor from its window without --by");
+  assert.match(refused(["plan", "approve", "BIG-1", "--revision", "1", "--because", "Lannon pressed Approve on plan r1"]), /r1 isn't the plan on the map: r2 is/);
+  const r = ops("plan", "approve", "BIG-1", "--revision", "2", "--because", "Lannon pressed Approve on plan r2");
+  assert.deepEqual([r.approved, r.steps], [2, 3]);
+  const c = crew("BIG-1");
+  assert.equal(c.loop, undefined, "no loop: no Builder exists yet");
+  assert.equal(c.plan.planner.surface, null);
+  assert.ok(until(() => sessions().length === 0), "the Planner's window closed");
+  assert.ok(!fs.existsSync(c.plan.planner.worktree), "its worktree went");
+  assert.match(refused(["agent", "hand", "BIG-12"]), /BIG-12 is step S3 of BIG-1's plan r2: it starts by itself once everything it waits on is done \(S2\)/);
+});
+
+test("AC-5: a small ticket's hand makes today's loop, exactly as before", skip, () => {
+  const r = ops("agent", "hand", "SMALL-11", "--by", "task-lead", "--because", "go");
+  assert.equal(r.started, true);
+  const c = crew("SMALL-1");
+  assert.equal(c.plan, undefined, "no plan");
+  assert.equal(c.loop.branch, "agent/small-1");
+  assert.deepEqual(c.loop.items.map((i: { key: string; state: string }) => [i.key, i.state]), [["SMALL-11", "building"]]);
+});

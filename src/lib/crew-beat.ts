@@ -24,6 +24,9 @@ import { addPing, markSeenWhere } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
 import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { addDecision, type Decision } from "./decisions.ts";
+import { beatPlan } from "./plan-beat.ts";
+import { onPlan, type Planned } from "./plan-cli.ts";
+import { readPlanFile } from "./plan-store.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -341,7 +344,33 @@ export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat |
 }
 
 /** One crew's beat with the real world wired in, saved; null when there was nothing to do. */
+/** A planned ticket's beat (gh#174), before its steps run: the Planner's clocks, its question's default, the approval raised daily. */
+function beatPlanFor(c: Planned, open: Set<string>): Beat {
+  const seat = c.plan.planner;
+  const r = beatPlan(c, {
+    read: () => readPlanFile(c.key),
+    alive: (s) => !!s && open.has(s),
+    tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.seat === seat?.id ? `${c.key} planner` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
+    lastActive: () => {
+      const g = listTickets().flatMap((t) => t.segments).filter((x) => x.seat_id === seat?.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+      const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
+      return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
+    },
+    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: p.title, body: p.body }),
+    decide: (d) => { addDecision({ ...d, key: c.key }); },
+    answered: (kind) => { markSeenWhere({ key: c.key, subtask: "plan", kind }); },
+    lead: () => managerWindow(c.key),
+  });
+  return { key: c.key, lines: r.lines, told: r.told, closed: [] };
+}
+
 function beatOne(c: Crew, open: Set<string>): Beat | null {
+  // A ticket on a plan with no loop (gh#174): the Planner's beat. Its steps' loops come with piece 4.
+  if (onPlan(c) && !c.loop) {
+    const r = beatPlanFor(c, open);
+    saveCrew(c, { fileWins: true });
+    return r;
+  }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
   if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
     // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
