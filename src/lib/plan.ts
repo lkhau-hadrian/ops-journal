@@ -82,6 +82,8 @@ export type PlanCrew = {
   desk?: { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] }; // the one Reviewer: the step it's on, and the line (plan-desk.ts)
   /** What each stacked step is built on (plan-stack.ts): the commit its branch starts from, and each unmerged step under it at its approved head. */
   stacks?: Record<StepId, Stack>;
+  /** Milliseconds each step waited in line for the one Reviewer, all rounds together (plan-desk.ts drain). */
+  deskWaits?: Record<StepId, number>;
 };
 
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */

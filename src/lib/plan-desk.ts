@@ -101,6 +101,9 @@ export function drain(c: Planned, open: (next: StepId, note?: string) => void): 
   desk.line = desk.line.filter((x) => awaitsReview(c.plan.steps?.[x.step]?.items[0]));
   const next = desk.line.shift();
   if (!next) return null;
+  // How long it waited for the Reviewer, kept per step for the scoreboard (plan-score.ts).
+  const waited = Math.max(0, Date.now() - Date.parse(next.at));
+  (c.plan.deskWaits ??= {})[next.step] = (c.plan.deskWaits[next.step] ?? 0) + waited;
   log(c, `The Reviewer moves to ${next.step}, next in line${desk.line.length ? `; ${desk.line.map((x) => x.step).join(", ")} still wait${desk.line.length === 1 ? "s" : ""}` : ""}.`, null, c.plan.steps![next.step].items[0].key);
   desk.on = next.step; desk.since = new Date().toISOString(); // the desk is its before the wake, so a wake through deskIo goes straight through
   open(next.step, next.note);
