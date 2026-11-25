@@ -8,6 +8,7 @@ import { LoopWorkspace } from "@v2/components/loop-workspace";
 import { readCrew } from "@/lib/crew";
 import { readPlanFile } from "@/lib/plan-store";
 import { PlanCard } from "@v2/components/plan-view";
+import { PlanScoreboard } from "@v2/components/plan-score";
 import { MC_REPO } from "@/lib/gh-issues";
 import { openPrsOf } from "@/lib/pr-groups";
 import { readPrs } from "@/lib/prs";
@@ -54,10 +55,10 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         {planned && <Link href={`${base}?tab=plan`} className={view === "plan" ? "on" : ""}>Plan</Link>}
         <Link href={`${base}?tab=loop`} className={view === "loop" ? "on" : ""}>Workspace</Link>
         <Link href={`${base}?tab=map`} className={view === "map" ? "on" : ""}>Stage map</Link>
-        {!onLoop && <span className="quiet">{hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
+        {!onLoop && <span className="quiet">{planned ? "On a plan: each step runs on its own loop" : hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
       </nav>
       {view === "plan"
-        ? <div className="tc-plan"><PlanCard ticketKey={t.key} /></div>
+        ? <div className="tc-plan"><PlanCard ticketKey={t.key} /><PlanScoreboard ticketKey={t.key} /></div>
         : view === "loop"
         ? <LoopWorkspace dept={d.id} ticketKey={t.key} subtasks={steps.map((s) => ({ key: s.key, title: s.title, status: s.status }))} />
         : <LiveMap ticket={ticket} dept={d.id} proposals={proposals} managerSession={managerSession} />}

@@ -1883,3 +1883,35 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .ro-person:hover { color: var(--ink); border-color: var(--ink-3); }
 .lead-bar .lead-b:disabled { opacity: .6; cursor: progress; }
 @media (max-width: 760px) { .ro-end { inset: 12px; } }
+
+/* ── the plan's scoreboard (gh#174 piece 7): a row per step, numbers in tabular figures, 1px rules ── */
+.tc-plan { display: flex; flex-direction: column; gap: 16px; }
+.sc { max-width: 1400px; border: 1px solid var(--rule); background: var(--sheet); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sc-h h3 { font: 700 14px var(--f-display); }
+.sc-h p { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; max-width: 110ch; }
+.sc-frame { overflow-x: auto; }
+.sc-t { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.sc-t th, .sc-t td { padding: 7px 10px; border-top: 1px solid var(--rule-soft); text-align: left; vertical-align: top; white-space: nowrap; }
+.sc-t thead th { border-top: 0; border-bottom: 1px solid var(--rule); font: 700 10.5px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); vertical-align: bottom; }
+.sc-t thead th span { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+.sc-t tbody th { font-weight: 400; white-space: normal; min-width: 220px; max-width: 320px; }
+.sc-t tbody th b { font: 700 12px var(--f-mono); color: var(--ink); margin-right: 4px; }
+.sc-title { color: var(--ink); }
+.sc-key { display: block; font: 11px var(--f-mono); color: var(--ink-3); margin-top: 2px; }
+.sc-t td.num { font-family: var(--f-mono); font-size: 12px; }
+.sc-t td.num em { font-style: normal; color: var(--ink-3); }
+.sc-t a { color: var(--now); }
+.sc-dim { color: var(--ink-3); }
+.sc-bad { color: var(--late); }
+.sc-warn { color: color-mix(in srgb, var(--plan-edge) 80%, var(--ink)) !important; }
+.sc-off td, .sc-off th { color: var(--ink-3); }
+.sc-st { display: inline-block; padding: 1px 7px; border: 1px solid var(--rule); font-size: 11.5px; color: var(--ink-2); }
+.sc-st.st-building { border-color: var(--bar); color: var(--bar); background: var(--bar-soft); }
+.sc-st.st-in-review { border-color: var(--sess); color: var(--sess); background: var(--sess-soft); }
+.sc-st.st-approved { border-color: var(--ok); color: var(--ok); }
+.sc-st.st-done { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.sc-st.st-stuck { border-color: var(--late); color: var(--late); background: var(--late-soft); }
+.sc-st.st-waiting { border-style: dashed; color: var(--ink-3); }
+.sc-flag { display: inline-block; padding: 1px 6px; margin-right: 4px; font-size: 11px; border: 1px solid; }
+.sc-flag.bad { color: var(--late); border-color: var(--late); background: var(--late-soft); }
+.sc-flag.warn { color: color-mix(in srgb, var(--plan-edge) 80%, var(--ink)); border-color: var(--plan-edge); background: color-mix(in srgb, var(--plan) 22%, var(--sheet)); }

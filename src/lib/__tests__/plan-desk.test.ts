@@ -142,3 +142,14 @@ test("drain hands the desk to the next step before its wake, so the wake opens i
   assert.equal(deskOf(c).on, "S2");
   assert.ok(c.plan.steps!.S2.seats.reviewer.surface && w.open.has(c.plan.steps!.S2.seats.reviewer.surface), "S2's Reviewer window is open");
 });
+
+test("the time a step waits in line is kept for the scoreboard when the Reviewer reaches it", () => {
+  const c = crew(), w = windows();
+  startSteps(c, plan(W), runIo());
+  finish(c, "S1", w); finish(c, "S2", w);
+  deskOf(c).line[0].at = new Date(Date.now() - 90 * 60_000).toISOString(); // S2 joined the line 90 minutes ago
+  verdict(c, "S1", "approve", w);
+  const ms = c.plan.deskWaits!.S2;
+  assert.ok(ms >= 89 * 60_000 && ms <= 91 * 60_000, `about 90 minutes: ${ms}`);
+  assert.equal(c.plan.deskWaits!.S1, undefined, "S1 never waited");
+});
