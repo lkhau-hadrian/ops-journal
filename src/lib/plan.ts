@@ -79,6 +79,7 @@ export type PlanCrew = {
   steps?: Record<StepId, Loop>; // each started step's own one-item loop (plan-run.ts): branch agent/<key>-s<n>
   started?: Record<StepId, { at: string; revision: number; step: PlanStep }>; // what each step was when it started: a Change can't rewrite it (P-LAUNCHED)
   stuck?: Record<StepId, string>; // a step that couldn't start, or can't go on, and why
+  desk?: { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] }; // the one Reviewer: the step it's on, and the line (plan-desk.ts)
 };
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */

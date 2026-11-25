@@ -52,6 +52,7 @@ import * as plan from "../lib/plan-cli.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
+import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -1304,6 +1305,33 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
   return r;
 }
 
+/** After a step's command (plan-desk.ts): a held Reviewer wake is noted; an approved step's Builder window closes; the desk lets go of a step no longer in review. */
+function settleStep(t: Ticket, key: string, c: plan.Planned, step: string, held: boolean) {
+  const l = c.plan.steps![step], i = l.items[0];
+  if (held) log(c, `${i.key} waits in line for the Reviewer, which is on ${c.plan.desk?.on}.`, null, i.key);
+  if (builderIdle(l) && l.seats.builder.surface) {
+    closeAgentWindow(l.seats.builder.surface);
+    l.seats.builder.surface = null;
+    log(c, `${step}'s Builder window closed: the Reviewer approved ${i.key}, so its slot is free. Its conversation is kept for a send-back.`, null, i.key);
+  }
+  // The desk's step had its verdict here: its Reviewer window closes; drainDesk (after the save) wakes the next.
+  if (c.plan.desk?.on === step && !(i.state === "in review" && i.rounds.at(-1)?.verdict !== "approved")) releaseDesk(c, step, { close: (s) => closeAgentWindow(s) });
+}
+
+/** The next step in line gets the Reviewer, through the same wake the loop uses (its own conversation, resumed for a later round). */
+function drainDesk(t: Ticket, key: string) {
+  const c = readCrew(key) as plan.Planned;
+  if (!plan.onPlan(c) || c.plan.desk?.on) return;
+  let woke: string | null = null;
+  drain(c, (next, note) => {
+    const v = stepView(c, next), l = v.loop;
+    const d = deskIo(c, next, loopIo(t, key, l));
+    try { loop.wake(v, "reviewer", l.items[0], d.io, note ?? `${l.items[0].key} is next for review: the Builder finished it and it waited its turn. Its report: ${l.items[0].report ? `${l.items[0].report}/index.html` : "(none)"}.`, { kind: "resubmitted", key: `desk:${next}:round-${l.items[0].rounds.length + 1}`, seat: l.seats.reviewer.id }); woke = next; }
+    catch (e) { log(c, `The Reviewer couldn't be woken on ${next}: ${(e as Error).message.slice(0, 200)}. The heartbeat tries again.`, null, l.items[0].key); c.plan.desk!.on = null; c.plan.desk!.line.unshift({ step: next, at: now(), ...(note ? { note } : {}) }); }
+  });
+  if (woke !== null || c.plan.desk) saveCrew(c);
+}
+
 /** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
 const loopReset = (l: Loop, key: string) => (sub: string, merged: boolean) => resetToMain(l.worktree, key, sub, merged, loopCurrent(l)?.key ?? null);
 
@@ -1532,7 +1560,8 @@ const cmds: Record<string, (a: Args) => void> = {
         return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
       }
       case "next": {
-        // The scheduler, by hand or from the heartbeat: start what may start now.
+        // The scheduler, by hand or from the heartbeat: the Reviewer moves on to the next in line, then what may start starts.
+        drainDesk(t, key);
         const r = scheduleSteps(t, key);
         return out({ ok: true, key, started: r.started, ready: r.ready });
       }
@@ -1879,10 +1908,19 @@ const cmds: Record<string, (a: Args) => void> = {
         const view = planStep ? stepView(x.crew as plan.Planned, planStep) : null;
         const l = view ? view.loop : loopFor(x.t, x.key, x.crew, dry);
         const c = (view ?? x.crew) as Crew & { loop: Loop };
-        const io = loopIo(x.t, x.key, l);
+        // A step's Reviewer goes through the desk (plan-desk.ts): one Reviewer window for the whole plan, the rest in line.
+        const desk = planStep ? deskIo(x.crew as plan.Planned, planStep, loopIo(x.t, x.key, l)) : null;
+        const io = desk ? desk.io : loopIo(x.t, x.key, l);
         const subtask = x.subtask ?? die(`${x.key} is a ticket, not a sub-task: name the sub-task`);
-        // A step's change of state can free the next one (a close, an already-done): the scheduler looks once it's saved.
-        const save = () => { if (dry) return; saveCrew(x.crew); if (planStep) scheduleSteps(x.t, x.key); };
+        // After a step's command: a wake held in line is put back; a verdict (or the item leaving review)
+        // frees the desk for the next in line; an approved step's Builder window closes (its slot frees,
+        // its conversation kept); then the scheduler looks, since that may let another step start.
+        const save = () => {
+          if (dry) return;
+          if (planStep) settleStep(x.t, x.key, x.crew as plan.Planned, planStep, desk!.queued());
+          saveCrew(x.crew);
+          if (planStep) { drainDesk(x.t, x.key); scheduleSteps(x.t, x.key); }
+        };
         switch (sub) {
           case "hand": {
             if (dry) return out({ ok: true, dry: true, key: x.key, subtask, loop: renderLoop(l), would: loopCurrent(l) ? `queue behind ${loopCurrent(l)!.key}` : "start the builder now" });
