@@ -32,7 +32,8 @@ type Type = Parameters<typeof deliver>[0];
 const KEEP_READ_MS = 14 * 24 * 3600_000;
 /** An unread inbox rings again after this long with nothing new (a beat or two). */
 export const RING_AGAIN_MS = 20 * 60_000;
-const OPS_BIN = path.join(import.meta.dirname, "../../bin/ops");
+// The app's bundle has no dirname (#163 posts from it): `ops` on PATH there, which only a doorbell would name.
+const OPS_BIN = import.meta.dirname ? path.join(import.meta.dirname, "../../bin/ops") : "ops";
 
 const root = () => path.join(OPS_HOME, "inbox");
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_");

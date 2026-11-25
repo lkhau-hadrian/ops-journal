@@ -6,7 +6,7 @@
 // Every running doc reads as the same five chapters (docs-types.ts CHAPTERS), each with its own
 // block; `outline` is the doc in that order, for the reader, its contents and the PDF.
 // Pure and client-safe.
-import { CHAPTERS, type BoardLine, type ChapterId, type DocMeta, type Section, type Standing, type Waiting } from "./docs-types.ts";
+import { CHAPTERS, type BoardLine, type ChapterId, type Cleared, type DocMeta, type Section, type Standing, type Waiting } from "./docs-types.ts";
 
 export const SUMMARY_ID = "where-things-stand";
 /** "Open and next" opens on what the doc's owner said is waiting: a page of its own, kept current, never stored. */
@@ -179,11 +179,17 @@ const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 /** How its owner says it's going, as a status word with the reason beside it. */
 const outlook = (st?: Standing) => (st?.outlook ? `<span class="chip c-${OUTLOOK[st.outlook]}">${cap(st.outlook)}</span>${st.why ? ` <span class="why">${esc(st.why)}</span>` : ""}` : "");
 const forLannon = (w: Waiting) => /\blannon\b/i.test(w.on);
+/** Two waiting items are one when their words are (#163): what he marked done stays done however its owner's report words its case and spacing. */
+export const sameWords = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
+/** What he marked done that this item is, if any. */
+export const clearedAs = (w: Pick<Waiting, "what">, cleared: Cleared[] = []) => cleared.find((c) => sameWords(c.what, w.what));
+/** What its owner said is waiting, less what he marked done from Needs you. */
+export const openWaiting = (m: Pick<DocMeta, "standing" | "cleared">): Waiting[] => (m.standing?.waiting ?? []).filter((w) => !clearedAs(w, m.cleared));
 /** What's waiting, as the "open" list: his items first, each with who it waits on. */
 export const waitingList = (items: Waiting[]) => `<ul class="open">${[...items].sort((a, b) => Number(forLannon(b)) - Number(forLannon(a))).map((w) => `<li><strong>${esc(w.what)}</strong><span class="chip c-${forLannon(w) ? "warn" : "later"}">Waits on ${esc(w.on)}</span></li>`).join("")}</ul>`;
 /** "Open and next"'s first page: what the doc's owner said is waiting when they last reported, or that nothing is. */
-export function waitingPage(m: Pick<DocMeta, "title" | "standing">): string {
-  const st = m.standing, items = st?.waiting ?? [], mine = items.filter(forLannon).length;
+export function waitingPage(m: Pick<DocMeta, "title" | "standing" | "cleared">): string {
+  const st = m.standing, items = openWaiting(m), mine = items.filter(forLannon).length;
   const lede = !items.length ? "Nothing is waiting on anyone." : `${plural(items.length, "thing")} waiting${mine ? `, ${mine} on Lannon` : ""}.`;
   return kitPage({ title: "What's waiting", eyebrow: `${m.title} · open and next`, lede, facts: st ? [["Said by", st.by], ["When", clock(st.at)]] : [], body: items.length ? `<section>${waitingList(items)}</section>` : "" });
 }

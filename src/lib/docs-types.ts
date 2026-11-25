@@ -48,6 +48,12 @@ export type Waiting = { what: string; on: string };
  * whole, so an item that is no longer waiting leaves by not being said again.
  */
 export type Standing = { at: string; by: string; outlook?: Outlook; why?: string; waiting?: Waiting[] };
+/**
+ * Something Lannon marked done from the doc's Needs you (#163): off the list at once, whatever its
+ * owner's reports still say (matched by its text), until he undoes it. `said` is when the report
+ * he cleared it from was written; `seat` is whose inbox heard.
+ */
+export type Cleared = { what: string; on: string; at: string; by: string; note?: string; said: string; seat: string };
 /** One waiting item with the doc it came from, for the view across every doc. */
 export type WaitingRow = Waiting & { dept: string; doc: string; title: string; project?: string; by: string; at: string; lannon: boolean };
 
@@ -65,6 +71,8 @@ export type DocMeta = {
   summary?: Section;
   /** Who last wrote where things stand, and how they say it's going. Absent: nobody has written it. */
   standing?: Standing;
+  /** What Lannon marked done from Needs you (#163), newest last. */
+  cleared?: Cleared[];
   /** What Jira's board said about this doc's scope when last asked (`ops doc board`): a department's projects and its tickets with no project, or a project's tickets. Facts only. */
   board?: { at: string; projects?: BoardLine[]; /** its open tickets */ tickets: BoardLine[]; /** how many more are done, and not listed */ done?: number };
   /** What its pages wear when shown or printed (lib/doc-skin.ts); absent is "own", as written. */
@@ -83,7 +91,8 @@ export type DocMeta = {
 /** Where a line of a doc's brief opens: another doc ("<dept>/<doc>"), and a section or chapter in it (#150). */
 export type BriefTo = { doc?: string; section?: string; chapter?: ChapterId };
 /** One line of a doc's brief: read in two seconds, its detail one click away. */
-export type BriefItem = { id: string; text: string; sub?: string; when?: string; /** a board date, YYYY-MM-DD */ due?: string; tone?: "late" | "soon" | "risk" | "blocked" | "new" | "updated"; to?: BriefTo };
+export type BriefItem = { id: string; text: string; sub?: string; when?: string; /** a board date, YYYY-MM-DD */ due?: string; tone?: "late" | "soon" | "risk" | "blocked" | "new" | "updated"; to?: BriefTo;
+  /** A Needs you line he can mark done, or a cleared one he can undo: the doc it was said in ("<dept>/<doc>") and its words (#163). */ clear?: { doc: string; what: string; note?: string; /** its owner's report since still lists it: who */ still?: string } };
 /**
  * A doc's brief (#150): what a leader asks of it first, in that order: what needs him, what's new
  * since he last looked, what's at risk and when, then everything else (folded). Worked out from
@@ -95,6 +104,8 @@ export type Brief = {
   needs: BriefItem[]; fresh: BriefItem[]; risks: BriefItem[];
   /** Waiting on someone else. */
   others: BriefItem[];
+  /** What he marked done from Needs you, newest first (#163). */
+  cleared: BriefItem[];
   /** Every open project and ticket on the board, and how many more are done. */
   tickets: BriefItem[]; ticketsAt?: string; done?: number;
   outlook?: Pick<Standing, "outlook" | "why" | "by" | "at">;
