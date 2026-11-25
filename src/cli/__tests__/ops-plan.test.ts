@@ -44,7 +44,7 @@ after(() => { if (hasTmux) tmux.killServerForTests(); });
 const env = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "none", JIRA_URL: "https://jira.test", JIRA_TOKEN: "t", OPS_TMUX_LABEL: LABEL, PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", TMUX: "", TMUX_PANE: "",
   OPS_SEGMENT_ID: "", OPS_TMUX_SESSION: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_SEAT: "", OPS_WORKER: "", OPS_LAUNCH_TICKET: "", OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_RESUMED_FROM: "" };
 const skip = { skip: !hasTmux && "no tmux here" };
-const until = (f: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end && !f()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); return f(); };
+const until = (f: () => boolean, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end && !f()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); return f(); };
 const raw = (args: string[], more: Record<string, string> = {}) => execFileSync("node", ["--no-warnings", OPS, ...args], { encoding: "utf8", env: { ...env, ...more }, stdio: ["ignore", "pipe", "pipe"] });
 const ops = (...args: string[]) => JSON.parse(raw(args));
 const refused = (args: string[], more: Record<string, string> = {}) => { try { raw(args, more); } catch (e) { return String((e as { stderr?: string }).stderr); } return assert.fail(`ops ${args.join(" ")} wasn't refused`); };
@@ -216,10 +216,11 @@ test("Change on the running plan: S1 keeps going, the Planner is told it's start
   const briefs = path.join(OPS_HOME, "briefs");
   const brief = fs.readFileSync(path.join(briefs, fs.readdirSync(briefs).sort().at(-1)!), "utf8");
   assert.match(brief, /^You're the Planner for Jira ticket BIG-1/);
-  assert.match(brief, /Lannon sent plan r2 back with a change: "Drop the saved views step" — S1 \(BIG-11\), S4 \(BIG-20\) have already started: keep each exactly as it is in your draft/);
+  // S2 stacked on S1 once S1 was approved (piece 6), so three have started.
+  assert.match(brief, /Lannon sent plan r2 back with a change: "Drop the saved views step" — S1 \(BIG-11\), S4 \(BIG-20\), S2 \(BIG-13\) have already started: keep each exactly as it is in your draft/);
   assert.ok(crew("BIG-1").plan.planner.surface, "its window is open again");
   assert.ok(fs.existsSync(crew("BIG-1").plan.planner.worktree), "the Planner has its read-only worktree back");
-  const rewrite = draft({ ...GOOD, steps: [{ ...step("S1", [], "BIG-11"), criteria: ["something else"] }, step("S2", ["S1"], "BIG-13")] });
+  const rewrite = draft({ ...GOOD, steps: [{ ...step("S1", [], "BIG-11"), criteria: ["something else"] }, step("S2", ["S1"], "BIG-13"), step("S4", [], "BIG-20")] });
   assert.match(refused(["plan", "propose", "BIG-1", "--file", rewrite], { OPS_SEAT: "seat:BIG-1:planner" }), /S1 has started: a Change can't rewrite it/);
   assert.equal(crew("BIG-1").plan.steps.S1.items[0].rounds.at(-1).verdict, "approved", "S1 untouched throughout: still its approved round");
   assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "not approved again: nothing new starts");

@@ -80,7 +80,12 @@ export type PlanCrew = {
   started?: Record<StepId, { at: string; revision: number; step: PlanStep }>; // what each step was when it started: a Change can't rewrite it (P-LAUNCHED)
   stuck?: Record<StepId, string>; // a step that couldn't start, or can't go on, and why
   desk?: { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] }; // the one Reviewer: the step it's on, and the line (plan-desk.ts)
+  /** What each stacked step is built on (plan-stack.ts): the commit its branch starts from, and each unmerged step under it at its approved head. */
+  stacks?: Record<StepId, Stack>;
 };
+
+/** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
+export type Stack = { base: string; on: { step: StepId; head: string }[]; at: string; restacks?: { at: string; from: string; to: string; why: string; tag: string; same: boolean }[] };
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */
 export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[] };
