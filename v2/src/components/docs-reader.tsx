@@ -378,7 +378,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
-                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && inked.has(r.s.id)} fresh={freshHere.get(r.s.id)}
+                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && inked.has(r.s.id)} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : ""}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} fixed={(id) => !flows(id)} />
@@ -394,8 +394,9 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
 
 // One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
 // `flow`: the page is laid out at the pane's own width, this tall on screen; `asDrawn`: it keeps the ink's width while the rest reflow.
-function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, onMove, onAct, onPdf }: {
-  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean; flow?: number; asDrawn?: boolean; fresh?: string;
+// `redo`: the summary reloads when what he marked done changes, so its "Waiting on Lannon" box follows (#179).
+function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, redo, onMove, onAct, onPdf }: {
+  s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean; flow?: number; asDrawn?: boolean; fresh?: string; redo: string;
   onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>; onPdf: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -405,7 +406,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState(""); // the page (src) the frame has finished loading
   const newest = s.versions.at(-1)?.n ?? 0; // 0: chapter 1's summary, shown from the doc before its first save
-  const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}&look=${look}`; // look: reload when the doc's look changes
+  const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}${redo && `.${encodeURIComponent(redo)}`}&look=${look}`; // look: reload when the doc's look changes
   const send = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ mc: 1, ...m }, "*");
 
   const startEdit = () => { setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };

@@ -91,3 +91,25 @@ test("a project's line goes to its project manager's inbox, and the director's w
   assert.deepEqual(mine(), ["Pick the tile height"]);
   assert.match(brief().cleared[0].sub!, /^Done · you, .* · ENTAPPS-292$/);
 });
+
+// The summary's "Waiting on Lannon" box (#179): shown without what he marked done, at once; Undo brings it back; the stored page isn't touched.
+test("the summary's Waiting on Lannon box drops a cleared item when shown, Undo brings it back, and the stored page is unchanged", () => {
+  docs.newDoc("people-ops");
+  docs.standFromReport({ level: "director", scope: "people-ops", health: "at-risk", headline: "People Ops stands here.", needsLannon: ["Sign the offer template", "Pick the onboarding date"], at: tick() }, "Director · People Ops");
+  const m0 = docs.readDoc("people-ops", "people-ops")!, n = m0.summary!.versions.at(-1)!.n;
+  const file = path.join(home, "docs", "people-ops", "people-ops", "s", kit.SUMMARY_ID, `v${n}.html`);
+  const stored = fs.readFileSync(file, "utf8");
+  const box = (m = docs.readDoc("people-ops", "people-ops")!) => /<div class="wait" id="mc-wait">[\s\S]*?<\/div>/.exec(kit.withOpenWaiting(docs.sectionHtml("people-ops", "people-ops", kit.SUMMARY_ID)!, m))?.[0] ?? "";
+  assert.match(box(), /Waiting on Lannon <span>2<\/span>.*Sign the offer template.*Pick the onboarding date/);
+
+  docs.clearWaiting("people-ops", "people-ops", { what: "sign the  offer template" });
+  assert.match(box(), /Waiting on Lannon <span>1<\/span><\/h3><ul><li>Pick the onboarding date<\/li><\/ul>/, "gone at once, matched by its words");
+  assert.equal(fs.readFileSync(file, "utf8"), stored, "the stored summary is unchanged");
+  assert.equal(docs.readDoc("people-ops", "people-ops")!.summary!.versions.at(-1)!.n, n, "no new version written");
+
+  docs.clearWaiting("people-ops", "people-ops", { what: "Pick the onboarding date" });
+  assert.equal(box(), "", "nothing left on him: no box");
+  docs.clearWaiting("people-ops", "people-ops", { what: "Sign the offer template", undo: true });
+  assert.match(box(), /Waiting on Lannon <span>1<\/span><\/h3><ul><li>Sign the offer template<\/li><\/ul>/, "Undo brings it back");
+  assert.equal(fs.readFileSync(file, "utf8"), stored, "still unchanged");
+});
