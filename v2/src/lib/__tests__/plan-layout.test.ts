@@ -66,3 +66,36 @@ test("machine: states in the order the moves reach them, forward over, back unde
   assert.ok(change.at.y < top); // over the row
   assert.ok(m.h >= redraw.at.y && m.w > m.states.at(-1)!.x);
 });
+
+test("steps wrap: a long chain at 3 columns a band runs on below, with a wire down to the next band", () => {
+  const chain = ["S1", "S2", "S3", "S4", "S5", "S6"].map((id, i, a) => ({ id, depends_on: i ? [a[i - 1]] : [] }));
+  const flat = layoutSteps(chain), wrapped = layoutSteps(chain, { ...STEP_BOX, wrap: 3 });
+  const by = (l: ReturnType<typeof layoutSteps>) => Object.fromEntries(l.boxes.map((b) => [b.id, b]));
+  const w = by(wrapped);
+  assert.equal(w.S4.x, w.S1.x, "S4 starts the second band, under S1");
+  assert.ok(w.S4.y > w.S3.y + w.S3.h, "below the first band");
+  assert.ok(wrapped.w < flat.w / 1.8, "about half as wide");
+  const down = wrapped.edges.find((e) => e.from === "S3" && e.to === "S4")!;
+  assert.ok(!down.back);
+  assert.ok(down.d.startsWith(`M${w.S3.x + w.S3.w},`) && down.d.endsWith(` ${w.S4.x},${w.S4.y + w.S4.h / 2}`), "out of S3's right edge, into S4's left");
+  assert.deepEqual(layoutSteps(chain.slice(0, 3), { ...STEP_BOX, wrap: 3 }).boxes.map((b) => b.y), layoutSteps(chain.slice(0, 3)).boxes.map((b) => b.y), "a short chain is unchanged");
+});
+
+test("design wraps too: five parts in a line at 3 a band, the wire down to the next band keeps its label", () => {
+  const parts = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  const links = [["a", "b"], ["b", "c"], ["c", "d"], ["d", "e"]].map(([from, to]) => ({ from, to, label: `${from} to ${to}` }));
+  const l = layoutDesign(parts, links, 3);
+  const at = Object.fromEntries(l.boxes.map((b) => [b.id, b]));
+  assert.equal(at.d.x, at.a.x);
+  assert.ok(at.d.y > at.c.y + at.c.h);
+  const cd = l.edges.find((e) => e.from === "c")!;
+  assert.ok(!cd.back && cd.label === "c to d" && cd.at!.y < at.d.y, "labelled, above the band it runs into");
+});
+
+test("no box ever sits above the frame: a two-step column beside one-step ones starts at the padding", () => {
+  for (const wrap of [undefined, 3]) {
+    const l = layoutSteps([{ id: "S1", depends_on: [] }, { id: "S2", depends_on: ["S1"] }, { id: "S3", depends_on: ["S1"] }, { id: "S4", depends_on: ["S2", "S3"] }, { id: "S5", depends_on: ["S4"] }], wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
+    assert.ok(Math.min(...l.boxes.map((b) => b.y)) >= 12, `wrap ${wrap}: top is inside`);
+    assert.ok(Math.max(...l.boxes.map((b) => b.y + b.h)) <= l.h, `wrap ${wrap}: bottom is inside`);
+  }
+});

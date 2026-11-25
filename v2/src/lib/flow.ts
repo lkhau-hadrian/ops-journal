@@ -15,6 +15,8 @@ import { liveAgents, type LiveAgent } from "@/lib/agents-live";
 import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
+import { summarizePlan, type PlanSummary } from "@/lib/plan";
+import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
@@ -32,7 +34,7 @@ import { readInbox } from "./inbox";
 import { kept } from "./shared";
 import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "builder" | "reviewer" | "worker" | "session" | "issue";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -58,6 +60,7 @@ export type Seat = {
   /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
   order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
+  plan?: PlanSummary; // a big ticket's plan (gh#174): on its task lead and its Planner, the step strip and the boxes' states
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
   question?: { ask: Ask; key: string; subtask: string; agent?: string }; // the Builder's open question with its options (ask.ts); agent on the old path
   issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
@@ -269,9 +272,11 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const raws: Raw[] = [];
   const crewDir = path.join(OPS_HOME, "crew");
   const loopTickets = new Set<string>(); // every ticket with crew records: all draw as the two-seat widget
+  const planned = new Set<string>(); // big tickets on a plan (gh#174): the Planner's leaf and the step strip
   for (const f of fs.existsSync(crewDir) ? fs.readdirSync(crewDir).filter((x) => x.endsWith(".json")) : []) {
     const c = readCrew(f.replace(/\.json$/, ""));
     if (c.loop || c.workers.length) loopTickets.add(c.key);
+    if (c.plan && !c.plan.skipped) planned.add(c.key);
     for (const w of c.workers) workers.set(w.id, { w, key: c.key });
     const byName = (n: string) => {
       // Names repeat after a worker finishes; pick the one alive at that line's time.
@@ -428,6 +433,21 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
         stuck: v.state === "dead-auth" ? "Logged out" : null, ask: role === "builder" ? ringItem?.question ?? null : null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
         subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}) });
     }
+  }
+
+  // A big ticket's plan (gh#174): its summary on the task lead's card, and the Planner as a leaf
+  // under it while the plan is drawn or waits on Lannon (it closes on approval). One small file per planned ticket.
+  for (const key of planned) {
+    const mgr = seats.get(mgrId(key));
+    const p = readPlanFile(key);
+    if (!mgr || !p) continue;
+    const c = readCrew(key);
+    mgr.plan = summarizePlan(p, { steps: {} }, !!c.plan?.ask);
+    const id = `seat:${key}:planner`;
+    const a = liveOf(id);
+    if (p.status === "approved" && !a?.live) continue;
+    const task = p.status === "proposed" ? `r${p.revision} proposed · waits on you` : p.status === "changes" ? `redrawing after your change to r${p.revision}` : c.plan?.ask ? "asking you" : p.revision ? `redrawing r${p.revision + 1}` : "reading and drawing";
+    fill(id, "planner", mgr.id, mgr.dept, "Planner", task, null, { plan: mgr.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
   }
 
   // Your own sessions: the ones the chain messaged, or running.

@@ -352,3 +352,42 @@ export function nextSteps(plan: Pick<Plan, "steps" | "status">, run: PlanRun = {
   const n = Math.max(0, cap - busy);
   return { start: ready.slice(0, n), ready: ready.slice(n), busy };
 }
+
+// ── what the map carries: the plan in one small record per task lead ────────────
+
+/** A planned ticket as the flow map draws it on the task lead's card, the Planner's leaf and its panel (no design: that's read when the plan is opened). */
+export type PlanSummary = {
+  key: string;
+  revision: number;
+  status: Plan["status"];
+  written: string;
+  summary: string;
+  steps: (Pick<PlanStep, "id" | "title" | "subtask" | "depends_on"> & { box: Box })[];
+  warnings: number;
+  refused: number; // errors on the Planner's last refused draft, 0 when none
+  asking: boolean; // the Planner has a question open for Lannon
+  approvedAt: string | null;
+};
+
+export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false): PlanSummary {
+  const boxes = stepState(p, run);
+  return {
+    key: p.key, revision: p.revision, status: p.status, written: p.written, summary: p.summary,
+    steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, depends_on: s.depends_on, box: boxes[s.id] })),
+    warnings: p.warnings?.length ?? 0, refused: p.refused?.findings.length ?? 0, asking, approvedAt: p.approved?.at ?? null,
+  };
+}
+
+/** The plan's state in a few words, for a card or a Needs-you line. */
+export function planLine(p: Pick<PlanSummary, "revision" | "status" | "steps" | "asking">): string {
+  const n = p.steps.length, ready = p.steps.filter((s) => !s.depends_on.length).length;
+  const steps = `${n} step${n === 1 ? "" : "s"}`;
+  if (p.status === "approved") {
+    const by = (st: BoxState) => p.steps.filter((s) => s.box.state === st).length;
+    const parts = [by("building") && `${by("building")} building`, by("in review") && `${by("in review")} in review`, by("approved") + by("done") && `${by("approved") + by("done")} of ${n} approved`, by("stuck") && `${by("stuck")} stuck`].filter(Boolean);
+    return `plan r${p.revision} approved · ${parts.length ? parts.join(" · ") : `${steps}, none started`}`;
+  }
+  if (p.status === "proposed") return `plan r${p.revision} · ${steps}, ${ready} at once · waits on you`;
+  if (p.status === "changes") return `plan r${p.revision} · back with the Planner`;
+  return p.asking ? "plan · the Planner asks you" : p.revision ? `plan · redrawing r${p.revision + 1}` : "plan · the Planner is drawing it";
+}

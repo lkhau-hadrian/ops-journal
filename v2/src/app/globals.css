@@ -1774,3 +1774,101 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .cvs-seg button + button { border-left: 1px solid var(--rule); }
 .cvs-seg button.on { background: var(--cvs-c); color: #fff; cursor: default; }
 .cvs-seg button:not(.on):hover { color: var(--ink); background: var(--sheet-2); }
+
+/* ── a big ticket's plan (gh#174): the step graph, the design, and the card that holds them ── */
+/* Square boxes and 1px rules (the Console look); every state is a word as well as a colour. */
+.pv-frame { overflow: auto; max-width: 100%; }
+/* A picture fits its column (the drawer at 560px shows all six steps), and never grows past its own size; below 0.6 of it the frame scrolls instead. */
+.pv-svg { display: block; width: 100%; height: auto; font-family: var(--f-body); }
+.pv-box { fill: var(--sheet); stroke: var(--rule); stroke-width: 1; }
+.pv-wire { fill: none; stroke: var(--ink-3); stroke-width: 1.25; }
+.pv-wire.back { stroke-dasharray: 4 3; }
+.pv-wire.lit { stroke: var(--ink); stroke-width: 1.75; }
+.pv-head { fill: var(--ink-3); }
+.pv-id { font: 700 10.5px var(--f-mono); fill: var(--ink); }
+.pv-sub { font-weight: 400; fill: var(--ink-3); }
+.pv-t { font: 500 11.5px var(--f-body); fill: var(--ink); }
+.pv-st { font: 700 9.5px var(--f-body); letter-spacing: .06em; text-transform: uppercase; fill: var(--ink-3); }
+.pv-verb { font: italic 500 10.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; }
+.pv-kind { font: 600 9px var(--f-mono); fill: var(--ink-3); letter-spacing: .04em; }
+.pv-step.click { cursor: pointer; }
+.pv-step:focus-visible { outline: none; }
+.pv-step:focus-visible .pv-box, .pv-step.lit .pv-box { stroke: var(--ink); stroke-width: 1.75; }
+.pv-step.st-waiting .pv-box { stroke-dasharray: 4 3; }
+.pv-step.st-waiting .pv-t, .pv-step.st-waiting .pv-id { fill: var(--ink-3); }
+.pv-step.st-ready .pv-box { stroke: var(--ink); }
+.pv-step.st-building .pv-box { fill: var(--bar-soft); stroke: var(--bar); }
+.pv-step.st-building .pv-st { fill: var(--bar); }
+.pv-step.st-in-review .pv-box { fill: var(--sess-soft); stroke: var(--sess); }
+.pv-step.st-in-review .pv-st { fill: var(--sess); }
+.pv-step.st-approved .pv-box { stroke: var(--ok); stroke-width: 1.5; }
+.pv-step.st-approved .pv-st, .pv-step.st-done .pv-st { fill: var(--ok); }
+.pv-step.st-done .pv-box { fill: var(--ok-soft); stroke: var(--ok); }
+.pv-step.st-stuck .pv-box { fill: var(--late-soft); stroke: var(--late); stroke-width: 1.5; }
+.pv-step.st-stuck .pv-st { fill: var(--late); }
+.pv-step.st-building .pv-box { animation: pv-breathe 2.4s ease-in-out infinite; }
+@keyframes pv-breathe { 50% { stroke-opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .pv-step.st-building .pv-box { animation: none; } }
+.pv-part .pv-box { fill: var(--sheet-2); }
+.pv-part.lit .pv-box { stroke: var(--ink); stroke-width: 1.75; fill: var(--sheet); }
+.pv-state .pv-box { fill: var(--sheet-2); }
+.pv-state.start .pv-box { stroke: var(--ink); }
+.pv-design { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pv-machine { margin: 0; }
+.pv-machine figcaption, .pc h5 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 6px; }
+.pv-none { font-size: 12.5px; color: var(--ink-3); }
+
+.pc { container-type: inline-size; border: 1px solid var(--rule); background: var(--sheet); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pc.s-proposed { border-color: var(--ink-2); }
+.pc-wait, .pc-err { font-size: 12.5px; color: var(--ink-3); }
+.pc-err { color: var(--late); }
+.pc-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pc-h b { font: 700 14px var(--f-display); }
+.pc-h span { font-size: 12.5px; color: var(--ink-2); }
+.pc.s-proposed .pc-h span { color: var(--ink); font-weight: 600; }
+.pc-fold { margin-left: auto; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 3px 9px; font: 600 12px var(--f-body); cursor: pointer; }
+.pc-sum { font-size: 13px; line-height: 1.45; max-width: 68ch; color: var(--ink); text-wrap: pretty; }
+/* Steps above, the design under: each picture gets the card's whole width, so neither shrinks to fit beside the other. */
+.pc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+/* A machine and the parts sit side by side only when there's room for both at their own size. */
+@container (min-width: 1500px) { .pv-design { flex-direction: row; align-items: flex-start; gap: 28px; } .pv-design > * { flex: 1 1 0; min-width: 0; } }
+.pc-col { min-width: 0; }
+.pc-warn { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.pc-warn li { font-size: 12.5px; color: var(--ink); padding: 5px 8px; border-left: 3px solid var(--plan-edge); background: color-mix(in srgb, var(--plan) 22%, var(--sheet)); }
+.pc-warn b { font-weight: 700; margin-right: 4px; }
+.pc-refused { font-size: 12.5px; padding: 6px 9px; border-left: 3px solid var(--late); background: var(--late-soft); }
+.pc-refused ul { margin: 4px 0 0; padding-left: 18px; }
+.pc-changes { font-size: 12px; color: var(--ink-3); }
+.pc-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
+.pc-acts button, .pc-note button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 6px 12px; font: 600 12.5px var(--f-body); cursor: pointer; }
+.pc-acts button.pri, .pc-note button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.pc-acts button:disabled, .pc-note button:disabled { opacity: .5; cursor: default; }
+.pc-acts button:focus-visible, .pc-note button:focus-visible, .pc-fold:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+.pc-acts .quiet { font-size: 12px; color: var(--ink-3); }
+.pc-note { display: flex; flex-direction: column; gap: 6px; }
+.pc-note textarea { width: 100%; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 8px; font: 13px/1.4 var(--f-body); resize: vertical; }
+.pc-note div { display: flex; gap: 8px; align-items: center; }
+.pc-note .quiet { font-size: 12px; color: var(--ink-3); }
+
+/* On the map: a task lead's card carries the steps as a strip; the Planner is a leaf of its own. */
+.fm-c-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 5px; min-width: 0; }
+.ps { flex: none; display: block; }
+.ps-wire { fill: none; stroke: var(--ink-3); stroke-width: .9; }
+.ps-box { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
+.ps-box.st-waiting { stroke-dasharray: 2 1.5; }
+.ps-box.st-building { fill: var(--bar); stroke: var(--bar); }
+.ps-box.st-in-review { fill: var(--sess); stroke: var(--sess); }
+.ps-box.st-approved { stroke: var(--ok); stroke-width: 1.5; }
+.ps-box.st-done { fill: var(--ok); stroke: var(--ok); }
+.ps-box.st-stuck { fill: var(--late); stroke: var(--late); }
+.fm-c-pl { font-size: 11px; color: var(--ink-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-c-pl.s-proposed { color: var(--ink); font-weight: 700; }
+.fm-card.k-planner { border-radius: 10px; padding: 9px 11px; gap: 3px; background: var(--sheet); border-style: dashed; }
+.fm-panel .pc { margin-top: 4px; }
+.cvs-plan { padding: 2px 0; flex: none; }
+.ib-plan { margin-top: 8px; border: 1px solid var(--rule-soft); background: var(--sheet); padding: 4px; }
+.tc-plan { flex: 1; overflow: auto; padding: 18px 20px; background: var(--paper); }
+.tc-plan .pc { max-width: 1400px; padding: 16px 18px; }
+.ps-slot .cvs-body { gap: 10px; } .ps-slot .cvs-body > .pc { flex: none; }
+.ps-slot .pc { border: 0; padding: 0; }
+.fm-p-plan { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }

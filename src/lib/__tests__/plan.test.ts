@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newLoop, type Item, type ItemState, type Loop } from "../build-loop.ts";
-import { checkPlan, findCycle, nextSteps, readPlan, refusal, stepState, tailDepth, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
+import { checkPlan, findCycle, nextSteps, planLine, readPlan, refusal, stepState, summarizePlan, tailDepth, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = [], o: Partial<PlanStep> = {}): PlanStep =>
   ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id.toLowerCase()}.ts`], depends_on, criteria: [`npm test: ${id} passes`], size: { est: "S", loc: 100 }, ...o });
@@ -222,4 +222,22 @@ test("a one-step plan is fine", () => {
   const one = withSubs([step("S1")]);
   assert.deepEqual(checkPlan(raw(one)), []);
   assert.deepEqual(nextSteps(plan("approved", one)).start, ["S1"]);
+});
+
+// ── what the map carries ─────────────────────────────────────────────────────
+
+test("the map's line for a plan: drawing, proposed with how many start at once, back with the Planner, approved by state", () => {
+  const ps = withSubs([step("S1"), step("S2", ["S1"]), step("S3")]);
+  const base = { key: "ENTAPPS-999", written: T, summary: "", design: { parts: [], links: [], machines: [] }, questions: [], approved: null, changes: [] };
+  const line = (p: Partial<Plan>, run?: PlanRun, asking = false) => planLine(summarizePlan({ ...base, revision: 1, status: "proposed", steps: ps, ...p } as Plan, run, asking));
+  assert.equal(line({ revision: 0, status: "drafting", steps: [] }), "plan · the Planner is drawing it");
+  assert.equal(line({ revision: 0, status: "drafting", steps: [] }, undefined, true), "plan · the Planner asks you");
+  assert.equal(line({}), "plan r1 · 3 steps, 2 at once · waits on you");
+  assert.equal(line({ status: "changes" }), "plan r1 · back with the Planner");
+  assert.equal(line({ status: "drafting", revision: 1 }), "plan · redrawing r2"); // a refused redraw keeps r1 on file
+  assert.equal(line({ status: "approved" }), "plan r1 approved · 3 steps, none started");
+  const run: PlanRun = { steps: { S1: loopAt("ENTAPPS-1001", "in review", approvedRound), S3: loopAt("ENTAPPS-1003", "building") } };
+  assert.equal(line({ status: "approved" }, run), "plan r1 approved · 1 building · 1 of 3 approved");
+  const s = summarizePlan({ ...base, revision: 1, status: "approved", steps: ps, warnings: [{ rule: "P-SIZE", level: "warn", text: "x" }] } as Plan, run);
+  assert.deepEqual([s.warnings, s.refused, s.steps.map((x) => x.box.state)], [1, 0, ["approved", "ready", "building"]]);
 });
