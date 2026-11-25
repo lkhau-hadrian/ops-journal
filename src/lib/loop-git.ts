@@ -16,20 +16,25 @@ export const loopWorktree = (top: string, key: string, step?: string) => path.jo
  * the life of the ticket. Falls back to local HEAD when offline. Returns where it is and
  * the commit it started from.
  */
-export function ensureWorktree(top: string, key: string, step?: string): { branch: string; worktree: string; base: string; made: boolean } {
+export function ensureWorktree(top: string, key: string, step?: string, from?: string): { branch: string; worktree: string; base: string; made: boolean } {
   const branch = step ? stepBranch(key, step) : loopBranch(key), worktree = loopWorktree(top, key, step);
   if (fs.existsSync(worktree)) {
     const on = (() => { try { return git(worktree, "rev-parse", "--abbrev-ref", "HEAD"); } catch { return ""; } })();
     if (on !== branch) throw new Error(`${worktree} is on ${on || "no branch"}, not ${branch}. Check it out there first: git -C ${worktree} switch ${branch}`);
-    return { branch, worktree, base: mergeBase(worktree), made: false };
+    return { branch, worktree, base: from ?? mergeBase(worktree), made: false };
   }
+  // `from`: a stacked step's base (plan-git.ts stackBase), a commit, never moved from here.
   let base = "";
-  try { git(top, "fetch", "--quiet", "origin", "main"); base = git(top, "rev-parse", "origin/main"); }
-  catch { base = git(top, "rev-parse", "HEAD"); }
+  if (from) base = git(top, "rev-parse", "--verify", `${from}^{commit}`);
+  else {
+    try { git(top, "fetch", "--quiet", "origin", "main"); base = git(top, "rev-parse", "origin/main"); }
+    catch { base = git(top, "rev-parse", "HEAD"); }
+  }
   const exists = (() => { try { git(top, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`); return true; } catch { return false; } })();
   if (exists) git(top, "worktree", "add", worktree, branch); // the branch outlived an old worktree: pick it up where it was
   else git(top, "worktree", "add", "-b", branch, worktree, base);
-  return { branch, worktree, base: exists ? mergeBase(worktree) : base, made: true };
+  // A step branch picked up where it was keeps its own history: its base is `from` only if `from` is under it, else where it forked from main.
+  return { branch, worktree, base: !exists ? base : from && (() => { try { git(worktree, "merge-base", "--is-ancestor", from, "HEAD"); return true; } catch { return false; } })() ? base : mergeBase(worktree), made: true };
 }
 
 /** Where the branch forked from main: the review diff starts here. */

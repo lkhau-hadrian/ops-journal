@@ -3,7 +3,7 @@
 // stripping), no build step. Skills call this; the app reads the same files.
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync, execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
@@ -53,6 +53,9 @@ import { BIG_AT, LOC_BUDGET, PART_KINDS } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
+import { originMain, restack, stackBase } from "../lib/plan-git.ts";
+import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
+import { prHold, restackDue } from "../lib/plan-stack.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -1286,13 +1289,15 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
   if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: [], ready: [] };
   const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
   const r = startSteps(c, p, {
-    worktree: (id) => {
+    worktree: (id, from) => {
       if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo to make a worktree from`);
       const top = git(projRepo, "rev-parse", "--show-toplevel");
-      const wt = ensureWorktree(top, key, id);
+      const wt = ensureWorktree(top, key, id, from);
       // A new step worktree gets its own packages (gh#87), installed in the window before Claude starts.
       return { repo: top, worktree: wt.worktree, base: wt.base };
     },
+    // A step on approved work not merged yet starts on it (plan-git.ts): one head, or several merged by Mission Control.
+    stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
   });
   saveCrew(c);
@@ -1302,6 +1307,23 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     try { loop.wake(v, "builder", v.loop.items[0], loopIo(t, key, v.loop)); saveCrew(c2); }
     catch (e) { log(c2, `${id}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 200)}. ops plan next ${key} tries again.`, null, v.loop.items[0].key); saveCrew(c2); }
   }
+  return r;
+}
+
+/** The git a planned ticket's restacks run on (plan-restack.ts): its repo's origin/main, stacked bases, a move in the step's own worktree. */
+function restackGit(t: Ticket, key: string): RestackGit | null {
+  const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
+  if (!projRepo || !fs.existsSync(projRepo)) return null;
+  const top = git(projRepo, "rev-parse", "--show-toplevel");
+  return { main: () => originMain(top), base: (on) => stackBase(top, on), move: (l, id, oldBase, newBase) => restack(l.worktree, l.branch, key, id, oldBase, newBase) };
+}
+
+/** Restacks what can move now, saves, and returns what happened (ops plan next, the heartbeat, and a step's done). */
+function restackSteps(t: Ticket, key: string, only?: string): Moved[] {
+  const c = readCrew(key) as plan.Planned, p = readPlanFile(key), g = restackGit(t, key);
+  if (!plan.onPlan(c) || !p || p.status !== "approved" || !g) return [];
+  const r = restackPlan(c, p, g, only);
+  if (r.length) saveCrew(c);
   return r;
 }
 
@@ -1560,10 +1582,11 @@ const cmds: Record<string, (a: Args) => void> = {
         return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
       }
       case "next": {
-        // The scheduler, by hand or from the heartbeat: the Reviewer moves on to the next in line, then what may start starts.
+        // By hand or from the heartbeat: stacked steps whose base moved are restacked, the Reviewer moves on, then what may start starts.
+        const moved = restackSteps(t, key);
         drainDesk(t, key);
         const r = scheduleSteps(t, key);
-        return out({ ok: true, key, started: r.started, ready: r.ready });
+        return out({ ok: true, key, restacked: moved, started: r.started, ready: r.ready });
       }
       case "skip": {
         lannons();
@@ -1936,6 +1959,19 @@ const cmds: Record<string, (a: Args) => void> = {
           }
           case "done": {
             const file = str(a.report) ?? die('done needs your report: --report <path to report.json> (see "Your report" in your brief)');
+            // A stacked step whose base moved (§4.4): moved onto the new base first, while the worktree is clean; a conflict is the Builder's to resolve.
+            if (planStep && !dry && restackDue((x.crew as plan.Planned).plan.stacks?.[planStep], (x.crew as plan.Planned).plan.steps ?? {})) {
+              let dirtyNow = ""; try { dirtyNow = git(l.worktree, "status", "--porcelain", "--untracked-files=all"); } catch {}
+              if (dirtyNow) die(`uncommitted changes in the worktree:\n${dirtyNow}\ncommit them (or drop them), then run done again`);
+              const mv = restackSteps(x.t, x.key, planStep)[0];
+              const st = (readCrew(x.key) as plan.Planned).plan.stacks?.[planStep];
+              if (mv && mv.did !== "moved" && mv.did !== "carried") die(`${planStep} has to be moved onto what it's built on first, and that didn't go through: ${mv.why}. Rebase it yourself, then run done again:  git -C ${l.worktree} rebase --onto ${st?.base ?? "<new base>"} ${l.base} ${l.branch}  (resolve, git rebase --continue)`);
+              // Moved and saved: done runs again from the top on the new base (once: the stack is current now).
+              if (mv && process.env.OPS_RESTACKED !== "1") {
+                const again = spawnSync("node", ["--no-warnings", path.join(import.meta.dirname, "ops.ts"), "agent", ...process.argv.slice(3)], { stdio: "inherit", env: { ...process.env, OPS_RESTACKED: "1" } });
+                process.exit(again.status ?? 1);
+              }
+            }
             const input = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(file), "utf8")) as ReportInput; } catch (e) { return die(`can't read ${file}: ${(e as Error).message}`); } })();
             const problems = validateReport(input, path.dirname(path.resolve(file)));
             if (problems.length) die(`your report isn't ready:\n- ${problems.join("\n- ")}`);
@@ -1976,6 +2012,8 @@ const cmds: Record<string, (a: Args) => void> = {
             if (a.local === true) die("the loop opens pull requests only; a local merge isn't on this path");
             const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
             if (dry) { const b = baseOnMain(l.worktree, l.base); return out({ ok: true, dry: true, pr: true, branch: l.branch, repo: repoSlug(l.worktree), base_on_main: b.ok, state: i.state }); }
+            // A stacked step's PR opens against main once what it's built on has merged (§4.4; prBaseRefusal still checks the branch itself).
+            if (planStep) { const ps = planStepOf(readPlanFile(x.key), subtask); const hold = ps ? prHold(ps, (x.crew as plan.Planned).plan.steps ?? {}) : null; if (hold) die(hold); }
             commitPrAssets(l, i);
             const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), io));
             save();

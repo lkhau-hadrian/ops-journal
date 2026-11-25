@@ -7,7 +7,7 @@ import { done, review, type Io } from "../loop-cli.ts";
 import { log, type Crew } from "../crew.ts";
 import { checkPlan, stepState, type Plan, type PlanStep } from "../plan.ts";
 import { approve, change, propose, start, type Planned, type PlanIo } from "../plan-cli.ts";
-import { contractOf, dueSteps, planDone, startSteps, STARTS_ON, startedSteps, stepOf, stepView, subtaskBody, subtasksOnApprove, type RunIo } from "../plan-run.ts";
+import { contractOf, dueSteps, planDone, startSteps, startedSteps, stepOf, stepView, subtaskBody, subtasksOnApprove, type RunIo } from "../plan-run.ts";
 
 const T0 = "2026-11-25T17:00:00.000Z";
 const step = (id: string, depends_on: string[], subtask: string | null, o: Partial<PlanStep> = {}): PlanStep =>
@@ -78,7 +78,7 @@ test("nothing starts twice, nothing starts past the cap, and nothing before appr
   assert.deepEqual(startSteps(crew(), { ...approvedPlan(G), status: "proposed" }, io).started, []);
 });
 
-test("AC-3: finishing a step starts what waited on it, once it's merged (not on the Reviewer's approval, until stacking)", () => {
+test("with no way to stack (no stackBase), a step waits for what it's on to merge and starts from main", () => {
   const c = crew(), { io: io0, woken } = runIo();
   const io: RunIo = io0;
   const p = approvedPlan(G);
@@ -87,7 +87,7 @@ test("AC-3: finishing a step starts what waited on it, once it's merged (not on 
   const i = c.plan.steps!.S1.items[0];
   Object.assign(i, { state: "in review", rounds: [{ n: 1, at: T0, verdict: "approved" }] });
   assert.deepEqual(startSteps1(c, p, io).started, ["S4"], "S1 approved frees the slot; S2 and S3 wait for its merge, S4 waits on nothing");
-  assert.equal(stepState(p, { steps: c.plan.steps! }, 1, STARTS_ON).S2.word, "waits for S1 to merge");
+  assert.equal(stepState(p, { steps: c.plan.steps! }, 1, "merged").S2.word, "waits for S1 to merge", "with no way to stack, it waits for the merge");
   Object.assign(c.plan.steps!.S4.items[0], { state: "merged", pr: { number: 9, url: "u", merged: T0 } });
   Object.assign(i, { state: "merged", pr: { number: 8, url: "u", merged: T0 } });
   assert.deepEqual(startSteps1(c, p, io).started, ["S2"], "S1 merged: S2 starts (one at a time), S3 next");
@@ -103,7 +103,7 @@ test("a worktree that can't be made leaves that step stuck with the reason; what
   const r = startSteps(c, approvedPlan(G), io);
   assert.deepEqual(r.started, []);
   assert.match(c.plan.stuck!.S1, /^its worktree couldn't be made: fatal: 'agent\/ent-10-s1' is already checked out/);
-  const box = stepState(approvedPlan(G), { steps: {}, stuck: c.plan.stuck }, 1, STARTS_ON);
+  const box = stepState(approvedPlan(G), { steps: {}, stuck: c.plan.stuck }, 1, "merged");
   assert.deepEqual([box.S1.state, box.S2.word], ["stuck", "waits on S1 (S1 stuck)"]);
 });
 

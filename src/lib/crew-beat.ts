@@ -29,6 +29,7 @@ import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { dueSteps, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
+import { restackDue } from "./plan-stack.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -383,8 +384,9 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     const r = beatPlanFor(c, open);
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);
-    // Only call ops when a step may start or the Reviewer may move on (it makes a worktree, opens a window).
-    if (p && (dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
+    // Only call ops when a stacked step's base moved, a step may start, or the Reviewer may move on (it runs git, makes worktrees, opens windows).
+    const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
+    if (p && (restackDueNow || dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
     return { ...r, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.

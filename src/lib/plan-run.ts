@@ -5,19 +5,21 @@
 //   subtasksOnApprove  a step with no Jira sub-task gets one under the ticket, its criteria as an
 //                      "Acceptance criteria" heading (Q2 (a)); the plan records the keys
 //   startSteps         the scheduler: up to CAP steps at work at once (building, fixing or in review,
-//                      Q3 (a)), each starting from main once everything it waits on has merged; its
-//                      loop is made, its sub-task queued, its Builder woken with the step's own brief
+//                      Q3 (a)), each once everything it waits on is approved by the Reviewer (Q1 (a)):
+//                      from main, or stacked on that approved work (plan-stack.ts); its loop is made,
+//                      its sub-task queued, its Builder woken with the step's own brief
 //   stepOf / stepView  which step a sub-task is, and the crew as that step's loop sees it
 //
 // A Change to an approved plan keeps the steps that started as they were (P-LAUNCHED, plan-cli.ts).
-// One Reviewer serves every step in turn (plan-desk.ts). Steps start only from main until stacking
-// lands (piece 6).
+// One Reviewer serves every step in turn (plan-desk.ts). A stacked step is moved onto its new base as
+// what it's on merges or is re-approved (plan-restack.ts), and its PR opens once that's all on main.
 // Pure enough to test: Jira, git and the windows are handed in. Server only via ops.ts.
 import type { Loop } from "./build-loop.ts";
 import { enqueue, newLoop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Contract } from "./criteria.ts";
-import { nextSteps, type Plan, type PlanStep, type StepId } from "./plan.ts";
+import { nextSteps, type Plan, type PlanStep, type Stack, type StepId } from "./plan.ts";
+import { baseFor } from "./plan-stack.ts";
 import type { Planned } from "./plan-cli.ts";
 
 export class Refused extends Error {}
@@ -25,8 +27,8 @@ const refuse = (why: string): never => { throw new Refused(why); };
 
 /** Steps at work at once: three (the design's default). One Reviewer serves them all, in turn. */
 export const CAP = 3;
-/** Until stacking (piece 6), a step waits for what it depends on to merge: its branch starts from main. */
-export const STARTS_ON = "merged" as const;
+/** A step starts once what it waits on is approved by the Reviewer (Q1 (a)), stacked on that work (plan-stack.ts). */
+export const STARTS_ON = "approved" as const;
 
 /** The crew as one step's loop sees it: the same crew object (its log, its told), with `loop` that step's. */
 export type StepCrew = Crew & { loop: Loop };
@@ -72,8 +74,10 @@ export function subtasksOnApprove(p: Plan, make: (title: string, body: string) =
 
 /** The world the scheduler needs: where a step's worktree is made, its contract, and the Builder's window. */
 export type RunIo = {
-  /** Makes (or finds) the step's branch and worktree from main; returns where and the commit it started from. */
-  worktree: (step: StepId) => { repo: string; worktree: string; base: string };
+  /** Makes (or finds) the step's branch and worktree, from `from` (a stacked base) or else main; returns where and the commit it started from. */
+  worktree: (step: StepId, from?: string) => { repo: string; worktree: string; base: string };
+  /** The commit a stacked step starts from: one head, or several merged (plan-git.ts stackBase); a conflict says where. Absent: steps start from main only, once what they wait on merges. */
+  stackBase?: (on: { step: StepId; head: string }[]) => { sha: string } | { conflict: string[]; between: string[] };
   /** The step's contract, from its plan entry (not Jira: the plan is what Lannon approved). */
   contract?: (s: PlanStep) => Contract;
   /** Wakes the step's Builder on its item (loop-cli.wake through ops.ts, which writes the step brief). */
@@ -100,19 +104,35 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started
   c.plan.steps ??= {};
   c.plan.started ??= {};
   const run = { steps: c.plan.steps, stuck: c.plan.stuck };
-  const { start, ready } = nextSteps(p, run, cap, STARTS_ON);
+  // Without a way to make a stacked base, a step waits for what it's on to merge and starts from main.
+  const on = io.stackBase ? STARTS_ON : "merged";
+  const { start, ready } = nextSteps(p, run, cap, on);
   const started: StepId[] = [];
+  const stick = (id: StepId, sub: string, why: string) => { (c.plan.stuck ??= {})[id] = why; log(c, `${id} (${sub}) couldn't start: ${why}`, null, sub); };
   for (const id of start) {
     const s = p.steps.find((x) => x.id === id)!;
     if (!s.subtask) { (c.plan.stuck ??= {})[id] = `${id} has no Jira sub-task: approve again to make it`; continue; }
+    // Its base (§4.3): main, or the approved work it waits on, merged into one commit when there are several.
+    const b = baseFor(s, c.plan.steps);
+    let from: string | undefined, stack: Stack | undefined;
+    if ("missing" in b) { stick(id, s.subtask, `${b.missing.join(", ")} ${b.missing.length === 1 ? "was" : "were"} approved with no recorded head to build on: its Reviewer approves again`); continue; }
+    if ("on" in b) {
+      const r = io.stackBase!(b.on);
+      if ("conflict" in r) { stick(id, s.subtask, `${r.between.join(" and ")} don't merge cleanly (${r.conflict.join(", ") || "their files"}), so ${id} has nothing whole to build on: a Change to the plan, or merge one first`); continue; }
+      from = r.sha;
+      stack = { base: r.sha, on: b.on, at };
+    }
     let where: { repo: string; worktree: string; base: string };
-    try { where = io.worktree(id); } catch (e) { (c.plan.stuck ??= {})[id] = `its worktree couldn't be made: ${(e as Error).message.slice(0, 200)}`; log(c, `${id} (${s.subtask}) couldn't start: its worktree couldn't be made. ${(e as Error).message.slice(0, 200)}`, null, s.subtask); continue; }
+    try { where = io.worktree(id, from); } catch (e) { stick(id, s.subtask, `its worktree couldn't be made: ${(e as Error).message.slice(0, 200)}`); continue; }
     const l = newLoop(c.key, where, id);
     const item = enqueue(l, s.subtask, `plan r${p.revision}, step ${id}`, at);
     item.contract = io.contract ? io.contract(s) : contractOf(s, at);
     c.plan.steps[id] = l;
     c.plan.started[id] = { at, revision: p.revision, step: s };
-    log(c, `Step ${id} of ${c.key}'s plan started: ${s.subtask} "${s.title.slice(0, 120)}" on ${l.branch}, from main${s.depends_on.length ? ` (${s.depends_on.join(", ")} merged)` : ""}.`, null, s.subtask);
+    if (stack) (c.plan.stacks ??= {})[id] = stack;
+    if (c.plan.stuck?.[id]) delete c.plan.stuck[id];
+    const whence = stack ? `on ${stack.on.map((u) => `${u.step}'s approved ${u.head.slice(0, 7)}`).join(" + ")} (not merged yet; it's moved onto main as they merge)` : `from main${s.depends_on.length ? ` (${s.depends_on.join(", ")} on main)` : ""}`;
+    log(c, `Step ${id} of ${c.key}'s plan started: ${s.subtask} "${s.title.slice(0, 120)}" on ${l.branch}, ${whence}.`, null, s.subtask);
     started.push(id);
   }
   // Windows last, once the loops are on the crew: a wake that fails leaves the step queued for the beat to wake again.
@@ -121,7 +141,7 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap = CAP): StepId[] => (p.status === "approved" ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, STARTS_ON).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap = CAP, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, on).start : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);
