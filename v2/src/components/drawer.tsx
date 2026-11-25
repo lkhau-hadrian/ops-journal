@@ -26,8 +26,8 @@ const RAIL = 44;
 const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)));
 
 /** `name` adds `<name>-chat` and `<name>-side` to the two parts; `room` is what the page left of it always keeps. */
-export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, room, onResize }: {
-  id: string; name: string; chat: React.ReactNode; side: React.ReactNode; tabs: DrawerTab[]; tab?: string; onTab?: (id: string) => void; room: number; onResize?: () => void;
+export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, room }: {
+  id: string; name: string; chat: React.ReactNode; side: React.ReactNode; tabs: DrawerTab[]; tab?: string; onTab?: (id: string) => void; room: number;
   /** A running doc's panel, left of the chat; toggle is its button on the folded strip. */
   doc?: React.ReactNode; toggle?: DrawerToggle;
 }) {
@@ -42,8 +42,8 @@ export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, ro
   const sideW = folded ? RAIL : clamp(s.side, 280, Math.min(640, vw - room));
   const chatW = chat ? clamp(s.chat, 400, Math.max(400, vw - room - sideW)) : 0;
   const docW = doc ? clamp(s.doc, DOC_MIN, Math.max(DOC_MIN, vw - room - sideW - chatW)) : 0;
-  const later = () => { if (onResize) window.setTimeout(onResize, 0); };
-  const setFold = (fold: Saved["fold"]) => { setS((c) => ({ ...c, fold })); later(); };
+  // Sizing a part never touches the page beside it: a map keeps its pan and zoom (gh#167).
+  const setFold = (fold: Saved["fold"]) => setS((c) => ({ ...c, fold }));
 
   // Dragging the edge left widens the chat when one is open, else the side panel.
   const grab = (e: React.PointerEvent) => {
@@ -52,14 +52,14 @@ export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, ro
     const move = (ev: PointerEvent) => setS((c) => ({ ...c, [part]: part === "chat"
       ? clamp(w0 + x0 - ev.clientX, 400, Math.max(400, window.innerWidth - room - sideW))
       : clamp(w0 + x0 - ev.clientX, 280, Math.min(640, window.innerWidth - room)) }));
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); later(); };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   };
   const grabDoc = (e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation();
     const x0 = e.clientX, w0 = docW;
     const move = (ev: PointerEvent) => setS((c) => ({ ...c, doc: clamp(w0 + x0 - ev.clientX, DOC_MIN, Math.max(DOC_MIN, window.innerWidth - room - sideW - chatW)) }));
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); later(); };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   };
 
@@ -67,14 +67,14 @@ export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, ro
     <div className="dr relative flex min-h-0 flex-none" style={{ width: docW + chatW + sideW }}>
       {doc && (
         <div className={`dr-doc ${name}-doc relative min-h-0 min-w-0 flex-none`} style={{ width: docW }}>
-          <span className="dr-grip absolute inset-y-0 -left-1 z-[5] w-2 cursor-col-resize touch-none" onPointerDown={grabDoc} onDoubleClick={() => { setS((c) => ({ ...c, doc: DEF.doc })); later(); }}
+          <span className="dr-grip absolute inset-y-0 -left-1 z-[5] w-2 cursor-col-resize touch-none" onPointerDown={grabDoc} onDoubleClick={() => setS((c) => ({ ...c, doc: DEF.doc }))}
             role="separator" aria-orientation="vertical" aria-label="Drag to size the doc" title="Drag to size · double-click to reset" />
           {doc}
         </div>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1">
       {(chat || !folded) && (
-        <span className="dr-grip absolute inset-y-0 -left-1 z-[5] w-2 cursor-col-resize touch-none" onPointerDown={grab} onDoubleClick={() => { setS((c) => ({ ...c, chat: DEF.chat, side: DEF.side })); later(); }}
+        <span className="dr-grip absolute inset-y-0 -left-1 z-[5] w-2 cursor-col-resize touch-none" onPointerDown={grab} onDoubleClick={() => setS((c) => ({ ...c, chat: DEF.chat, side: DEF.side }))}
           role="separator" aria-orientation="vertical" aria-label="Drag to size the drawer" title="Drag to size · double-click to reset" />
       )}
       {chat && <div className={`dr-chat ${name}-chat relative min-h-0 min-w-0 flex-1`}>{chat}</div>}
@@ -82,7 +82,7 @@ export function Drawer({ id, name, chat, side, doc, toggle, tabs, tab, onTab, ro
         <nav className="dr-rail flex flex-none flex-col items-stretch gap-0.5 py-2" style={{ width: RAIL }} aria-label="Side panel, folded">
           <button type="button" onClick={() => setFold("open")} aria-label="Open the side panel" title="Open the side panel">«</button>
           {toggle && (
-            <button type="button" className={`flex flex-col items-center justify-center gap-1${toggle.on ? " on" : ""}`} onClick={() => { toggle.onClick(); later(); }} aria-label={toggle.label} aria-pressed={toggle.on} title={toggle.label}>
+            <button type="button" className={`flex flex-col items-center justify-center gap-1${toggle.on ? " on" : ""}`} onClick={toggle.onClick} aria-label={toggle.label} aria-pressed={toggle.on} title={toggle.label}>
               <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" aria-hidden="true"><path d={ICON[toggle.icon]} /></svg>
             </button>
           )}

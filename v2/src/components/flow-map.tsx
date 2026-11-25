@@ -232,7 +232,7 @@ export function FlowMap() {
     const k = clamp(Math.min(el.clientWidth / (maxX - minX), H / (maxY - minY)), 0.2, 1.2);
     setView({ k, x: (el.clientWidth - (maxX - minX) * k) / 2 - minX * k, y: TOP + (H - (maxY - minY) * k) / 2 - minY * k });
   }, [seats, pos, sizeOf]);
-  const closeDoc = useCallback(() => { setDocOpen(false); setDocDraft(null); window.setTimeout(fit, 0); }, [fit]);
+  const closeDoc = useCallback(() => { setDocOpen(false); setDocDraft(null); }, []);
   const fitted = useRef(false);
   useEffect(() => { if (!fitted.current && seats.length) { fitted.current = true; fit(); } }, [fit, seats.length]);
   const zoomAt = (f: number, sx: number, sy: number) => setView((v) => { const k = clamp(v.k * f, 0.15, 2.5); return { k, x: sx - ((sx - v.x) * k) / v.k, y: sy - ((sy - v.y) * k) / v.k }; });
@@ -499,7 +499,7 @@ export function FlowMap() {
         ]} />
       </div>
 
-      <Drawer id="flow" name="fm" room={360} onResize={fit} tab={side} onTab={(t) => setSide(t as typeof side)}
+      <Drawer id="flow" name="fm" room={360} tab={side} onTab={(t) => setSide(t as typeof side)}
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
@@ -512,7 +512,7 @@ export function FlowMap() {
             <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
             <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
             <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); pick(null); }}>Windows</button>
-            <button type="button" className={docOpen ? "on" : ""} onClick={() => { setDocOpen((v) => !v); setTimeout(fit, 0); }} aria-pressed={docOpen} title="The running doc, beside the map">Doc</button>
+            <button type="button" className={docOpen ? "on" : ""} onClick={() => setDocOpen((v) => !v)} aria-pressed={docOpen} title="The running doc, beside the map">Doc</button>
           </nav>
           {showWindows ? (
             <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
