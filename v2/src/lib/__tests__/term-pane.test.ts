@@ -1,8 +1,8 @@
 // The live terminal pane's decisions (gh#152): what a close means, the wait before trying
-// again, the tab's id, and the clipboard text tmux hands over.
+// again, the tab's id, the clipboard text tmux hands over, and which links on its screen open (gh#164).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLOSE, GIVE_UP, afterClose, backoff, osc52Text, shortPath, stateWord, viewId } from "../term-pane.ts";
+import { CLOSE, GIVE_UP, LINK_RE, afterClose, backoff, osc52Text, shortPath, stateWord, viewId, webLink } from "../term-pane.ts";
 
 test("a close: another tab's is taken or busy; everything else (ended, detached, a restart, a drop) tries again", () => {
   assert.equal(afterClose(CLOSE.taken), "taken");
@@ -46,4 +46,18 @@ test("the header's state reads the seat as the map does: stuck first", () => {
   assert.equal(stateWord({ state: "off", stuck: null }), null);
   assert.equal(stateWord(null), null);
   assert.equal(shortPath("/Users/lannon.khau/repos/x"), "~/repos/x");
+});
+
+test("links on the screen: http and https, whole, without the sentence's punctuation; file: and javascript: stay text", () => {
+  const found = (line: string) => line.match(new RegExp(LINK_RE.source, "g")) ?? [];
+  const pr = "https://github.com/lkhau-hadrian/ops-journal/pull/166";
+  assert.deepEqual(found(`see ${pr}.`), [pr]);
+  assert.deepEqual(found(`(${pr})`), [pr]);
+  assert.deepEqual(found("open http://localhost:3010/t/legal/ENTAPPS-292, then"), ["http://localhost:3010/t/legal/ENTAPPS-292"]);
+  const bifrost = "https://bifrost.corp.hadrian.co/workspace/mcp-sessions/auth?flow=3f9c2a7e-1b4d-4c8a-9e2f-7a6b5c4d3e2f&state=eyJhbGciOiJIUzI1NiJ9.eyJzIjoxfQ.sig_part-AB12&redirect=%2Fdone";
+  assert.deepEqual(found(`  Sign in: ${bifrost}`), [bifrost], "a long sign-in link with its query, whole");
+  assert.deepEqual(found("file:///etc/passwd and javascript:alert(1) and ftp://x.y/z"), []);
+  assert.equal(webLink(pr), pr);
+  assert.equal(webLink("http://localhost:3010/"), "http://localhost:3010/");
+  for (const no of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi", "not a url"]) assert.equal(webLink(no), null, no);
 });

@@ -23,7 +23,7 @@ fake("gh", "exit 1");
 fake("wezterm", `echo "$*" >> ${JSON.stringify(SPAWNS)}; sleep 1; echo 4242`); // a window takes a moment to open
 // The window's Claude: `claude --resume <id>` becomes that session, whose SessionStart hook runs `ops bind`.
 fake("claude", `CLAUDE_CODE_SESSION_ID="$2" exec node --no-warnings ${JSON.stringify(OPS)} bind`);
-const env: NodeJS.ProcessEnv = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "http://127.0.0.1:9", PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", CLAUDE_CODE_CHILD_SESSION: "", OPS_LAUNCH_TICKET: "", OPS_RESUMED_FROM: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "" };
+const env: NodeJS.ProcessEnv = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "http://127.0.0.1:9", PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", CLAUDE_CODE_CHILD_SESSION: "", OPS_LAUNCH_TICKET: "", OPS_RESUMED_FROM: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_SEGMENT_ID: "", OPS_TMUX_SESSION: "", TMUX: "", TMUX_PANE: "" }; // run from a tmux seat, its segment id would name the test's
 const ops = (...args: string[]) => JSON.parse(execFileSync("node", ["--no-warnings", OPS, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }));
 const git = (...args: string[]) => execFileSync("git", ["-C", DIR, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 

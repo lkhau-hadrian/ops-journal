@@ -130,6 +130,14 @@ export function FlowMap() {
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
     setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
+  // Sessions open in the app only (gh#164): after a launch or resume from here, or "Show terminal"
+  // on one with no WezTerm window, the seat's terminal opens in the drawer, on the session ops named.
+  const land = (s: Seat, r: unknown) => {
+    const b = r as { ticket_id?: string; segment?: string | null } | null | undefined;
+    if (!b?.ticket_id || !b.segment) return;
+    setChat({ title: s.kind === "project" ? `${s.project?.epic} project manager` : s.kind === "issue" ? `Issue ${s.title}` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: { ticketId: b.ticket_id, segmentId: b.segment }, dept: s.dept });
+    setSlot("terminal");
+  };
 
   // The map asks again 4 seconds after its last answer came back, never while one is on its
   // way, and not while the tab is hidden (gh#89: overlapping polls from every tab piled up on
@@ -511,12 +519,12 @@ export function FlowMap() {
           ) : side === "gantt" ? (
             <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
           ) : picked?.kind === "issue" ? (
-            <IssuePanel key={picked.id} s={picked} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
+            <IssuePanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked?.kind === "project" ? (
-            <ProjectPanel key={picked.id} s={picked} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+            <ProjectPanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked ? (
-            <SeatPanel key={picked.id} s={picked} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
+            <SeatPanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} />
           ) : side === "inbox" ? (
             <InboxPanel onSeat={(id) => { setSide("feed"); pick(id); }} onTalk={(label, ticketId, segmentId, dept) => setChat({ title: label, kind: "manager", task: "", chat: { ticketId, segmentId }, dept })} onToast={setToast} />
           ) : (
@@ -721,7 +729,7 @@ const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("e
 // The side panel for a project: what it is, its task leads (worst first), and the way to its group on the Gantt.
 // A project with a live project manager is that agent too: the panel shows its state and
 // report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
-function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast, onNote }: { onNote?: () => void; s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast, onNote, onLand }: { onNote?: () => void; onLand: (r: unknown) => void; s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
   const p = s.project!;
   const r = s.report;
   const [busy, setBusy] = useState("");
@@ -746,10 +754,10 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       <div className="fm-p-acts">
         {p.epic && sess && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
-        {p.epic && !s.live && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${p.epic} project manager`, () => post(`/api/lead/pm/${p.epic}`))} title="Open a project manager for this epic: it reads its tickets' reports and reports to the director">Start a project manager</button>}
-        {p.epic && !s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening the ${p.epic} project manager`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {p.epic && !s.live && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${p.epic} project manager`, () => post(`/api/lead/pm/${p.epic}`).then(onLand))} title="Open a project manager for this epic: it reads its tickets' reports and reports to the director">Start a project manager</button>}
+        {p.epic && !s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening the ${p.epic} project manager`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }).then(onLand))}>Reopen it</button>}
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
-        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
+        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Showing its terminal", () => showTerm(sess, onLand))}>Show terminal</button>}
         <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
         {onNote && <button type="button" onClick={onNote} title="A sticky beside this card, connected to it: its send icon files it in this project's running doc">Add note</button>}
         <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>
@@ -814,6 +822,13 @@ const DAY_MS = 86_400_000;
 const dayMs = (d: string) => Date.parse(d.slice(0, 10) + "T00:00:00Z");
 const shortD = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
+/** "Show terminal": its WezTerm window when one shows it; else (inApp) its terminal opens here, in the drawer (gh#164). */
+async function showTerm(sess: { ticketId: string; segmentId: string }, onLand: (r: unknown) => void) {
+  const b = await post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }) as { inApp?: boolean };
+  if (b.inApp) onLand({ ticket_id: sess.ticketId, segment: sess.segmentId });
+  return b;
+}
+
 async function post(url: string, body?: unknown) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   const b = await r.json().catch(() => ({}));
@@ -823,12 +838,12 @@ async function post(url: string, body?: unknown) {
 
 // One of Mission Control's GitHub issues: what it asks, and one button to start a session on
 // it (ops launch gh#N, in its own worktree, like a task lead) or to talk to the one that's on it.
-function IssuePanel({ s, onClose, talking, onTalk, toast }: { s: Seat; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+function IssuePanel({ s, onClose, talking, onTalk, toast, onLand }: { s: Seat; onLand: (r: unknown) => void; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
   const i = s.issue!;
   const [busy, setBusy] = useState(false);
   const start = async () => {
     setBusy(true);
-    try { const r = await post("/api/launch", { issue: i.number }) as { already_open?: boolean }; toast(r.already_open ? `#${i.number}'s session is already open: brought it to the front` : `Starting a session on #${i.number} · its chat opens here once it's up`); }
+    try { const r = await post("/api/launch", { issue: i.number }) as { already_open?: boolean }; onLand(r); toast(r.already_open ? `#${i.number}'s session is already open: its terminal is here` : `Starting a session on #${i.number} · its terminal is here`); }
     catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
     setBusy(false);
   };
@@ -853,7 +868,7 @@ function IssuePanel({ s, onClose, talking, onTalk, toast }: { s: Seat; onClose: 
 
 // Everything about one seat, and every control for it, in one place. Each button runs the
 // same `ops` command a terminal would, so the crew log reads the same whoever pressed it.
-function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts, onNote }: { onNote?: () => void; s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
+function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gantts, onNote, onLand }: { onNote?: () => void; onLand: (r: unknown) => void; s: Seat; now: number; byId: Map<string, Seat>; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onGantt: (dept: string) => void; gantts: Flow["gantts"] }) {
   const r = s.report;
   const parent = s.parent ? byId.get(s.parent) : null;
   const [busy, setBusy] = useState("");
@@ -892,13 +907,13 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
       })()}
       <div className="fm-p-acts">
         {sess && s.kind !== "you" && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
-        {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all"))}>Start it</button>}
-        {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} · its chat opens here once it's up`, () => post(`/api/lead/director/${s.dept}`))}>{sess ? "Start a new one" : "Start it"}</button>}
-        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} task lead`, () => post("/api/launch", { key: s.title, manager: true }))}>Start a task lead</button>}
-        {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }))}>Reopen its window</button>}
+        {!s.live && s.kind === "vp" && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Starting the VP", () => post("/api/lead/vp/all").then(onLand))}>Start it</button>}
+        {!s.live && s.kind === "director" && s.dept && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} · its chat opens here once it's up`, () => post(`/api/lead/director/${s.dept}`).then(onLand))}>{sess ? "Start a new one" : "Start it"}</button>}
+        {!s.live && s.kind === "manager" && !sess && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Starting the ${s.title} task lead`, () => post("/api/launch", { key: s.title, manager: true }).then(onLand))}>Start a task lead</button>}
+        {!s.live && sess && s.kind !== "you" && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening ${s.title}`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }).then(onLand))}>Reopen it</button>}
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))} title="Press the keys that answer the startup prompt it's stopped at">Answer the prompt</button>}
         {s.live && sess && s.state === "working" && <button type="button" disabled={!!busy} onClick={() => void act(`Interrupted ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits">Interrupt</button>}
-        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Window in front", () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { focus: true }))}>Show terminal</button>}
+        {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Showing its terminal", () => showTerm(sess, onLand))}>Show terminal</button>}
         {workerId && key && s.workerState === "needs-you" && <button type="button" className="fm-pri" onClick={() => setAnswer(answer === null ? "" : null)}>Answer</button>}
         {workerId && key && s.workerState === "approved" && s.kind === "worker" && <><button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act("Pull request opened", () => post(`/api/crew/${key}`, { action: "merge", agent: workerId }))}>Open a pull request</button><button type="button" disabled={!!busy} onClick={() => void act("Merged locally", () => post(`/api/crew/${key}`, { action: "merge-local", agent: workerId }))}>Merge locally</button></>}
         {workerId && key && s.live && s.workerState && ["working", "needs-you", "review", "changes", "approved"].includes(s.workerState) && <button type="button" disabled={!!busy} onClick={() => void act(`Stopped ${s.title}`, () => post(`/api/crew/${key}`, { action: "stop", agent: workerId }))} title="Closes its window; its branch keeps whatever it committed">Stop</button>}

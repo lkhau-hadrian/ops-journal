@@ -40,6 +40,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   // matching remains only for segments recorded before surfaces existed.
   if (isPaneSurface(seg.surface_id)) {
     const r = focusPane(seg.surface_id!);
+    if (r === "in-app") return NextResponse.json({ ok: false, reason: "it has no WezTerm window: open it in Mission Control's terminal pane", in_app: true, surface_id: seg.surface_id });
     if (r !== "focused") return NextResponse.json({ ok: false, reason: r === "closed" ? "the window this ticket was started in is closed" : "WezTerm is not running", surface_id: seg.surface_id });
     return NextResponse.json({ ok: true, window: seg.surface_id, cwd: seg.cwd, running: !!live, exact: true });
   }

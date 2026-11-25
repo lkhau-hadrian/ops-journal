@@ -1,8 +1,9 @@
 "use client";
 // A seat's live terminal, in the drawer where its chat sits (gh#152): its real Claude session,
 // shown through the app's terminal server (src/lib/term-server.ts), so typing goes straight in and
-// the spinner, tool calls and permission prompts show and are answered here. The same session is
-// open in its WezTerm window too; closing this pane, switching seats or reloading only detaches.
+// the spinner, tool calls and permission prompts show and are answered here. Sessions open here
+// only (gh#164); Open in WezTerm attaches a window to the same session when he wants one. Closing
+// this pane or that window, switching seats or reloading only detaches.
 //
 // The header says which session it is (seat, ticket, folder) and wears the seat's colour, so a
 // wrong one would show at once. The server picks the session from Mission Control's record and
@@ -13,12 +14,16 @@
 // A screenshot pasted (⌘V) into it or dropped on it is saved as the chat saves one (gh#162:
 // the ticket's folder, a screenshot artifact) and its path typed at the prompt, as a Mac terminal
 // types a dropped file, so Claude reads it as an image. Nothing is sent until Enter.
+//
+// Links on its screen (https://…, http://localhost:…) open in a new tab on a click, one link even
+// when it wraps across lines; only http and https open, with noopener (webLink in term-pane).
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
+import type { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
-import { GIVE_UP, afterClose, backoff, osc52Text, shortPath, stateWord, viewId } from "@v2/lib/term-pane";
+import { GIVE_UP, LINK_RE, afterClose, backoff, osc52Text, shortPath, stateWord, viewId, webLink } from "@v2/lib/term-pane";
 import { refuseShots, typedPaths } from "@/lib/shot-rules";
 
 type Target =
@@ -52,7 +57,9 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   const [dropping, setDropping] = useState(false);
-  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null); // the header's word after a paste or drop
+  const [said, setSaid] = useState<{ ok: boolean; text: string; head?: string } | null>(null); // the header's word after a paste, a drop or Open in WezTerm
+  const sayTimer = useRef(0);
+  const say = useRef((ok: boolean, text: string, head?: string) => { window.clearTimeout(sayTimer.current); setSaid({ ok, text, head }); sayTimer.current = window.setTimeout(() => setSaid(null), ok ? 4000 : 7000); }).current;
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLElement>(null);
   const term = useRef<{ x: XTerm; fit: FitAddon } | null>(null);
@@ -120,8 +127,6 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
     kick.current = (o = {}) => { tries = 0; take = !!o.take; if (o.reopening) reopening = Date.now() + 45_000; void look(); };
     // Screenshots: refused here first (nothing is sent), saved by the app, then their paths typed
     // in as a paste, through the same input as a key, at the cursor. Enter is his to press.
-    let sayTimer = 0;
-    const say = (ok: boolean, text: string) => { window.clearTimeout(sayTimer); setSaid({ ok, text }); sayTimer = window.setTimeout(() => setSaid(null), ok ? 4000 : 7000); };
     attach.current = (files, how) => {
       if (!files.length) return;
       const no = refuseShots(files);
@@ -146,7 +151,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
     };
 
     void (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+      const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-web-links")]);
       if (!alive || !box.current) return;
       x = new Terminal({
         fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize: 13, lineHeight: 1.15, scrollback: 0, // tmux keeps the history
@@ -154,6 +159,9 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       });
       fit = new FitAddon();
       x.loadAddon(fit);
+      // A link opens in a new tab with no opener; anything that isn't http(s) is never opened.
+      const links: WebLinksAddon = new WebLinksAddon((e, uri) => { const u = webLink(uri); if (!u) return; e.preventDefault(); window.open(u, "_blank", "noopener,noreferrer"); }, { urlRegex: LINK_RE });
+      x.loadAddon(links);
       x.open(box.current);
       const t = x, f = fit;
       term.current = { x: t, fit: f };
@@ -182,7 +190,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
       const mq = matchMedia("(prefers-color-scheme: dark)");
       const retheme = () => { t.options.theme = themeFor(frame.current ?? box.current!, seatColor); };
       mq.addEventListener("change", retheme);
-      cleanup = () => { host.removeEventListener("paste", onPaste, true); window.clearTimeout(sayTimer); cancelAnimationFrame(raf); ro.disconnect(); mq.removeEventListener("change", retheme); osc.dispose(); input.dispose(); sized.dispose(); t.dispose(); term.current = null; };
+      cleanup = () => { host.removeEventListener("paste", onPaste, true); window.clearTimeout(sayTimer.current); cancelAnimationFrame(raf); ro.disconnect(); mq.removeEventListener("change", retheme); osc.dispose(); input.dispose(); sized.dispose(); t.dispose(); term.current = null; };
       void look();
     })();
     return () => {
@@ -197,14 +205,16 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
 
   const retry = () => kick.current();
   const takeIt = () => kick.current({ take: true });
-  const act = async (what: "resume" | "focus") => {
+  const act = async (what: "resume" | "focus" | "window") => {
     setBusy(what);
     try {
       const r = what === "resume"
         ? await fetch("/api/resume", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: ticketId, segment: segmentId }) })
-        : await fetch(`/api/session/${ticketId}/${segmentId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: true }) });
+        : await fetch(`/api/session/${ticketId}/${segmentId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what === "window" ? { window: true } : { focus: true }) });
       const b = await r.json().catch(() => ({}));
-      setNote(r.ok ? (what === "resume" ? "Reopening it: the terminal appears here in a few seconds" : "Its window is in front now") : `Couldn't: ${b.error ?? r.status}`);
+      const done = what === "resume" ? "Reopening it: the terminal appears here in a few seconds" : what === "window" ? (b.window === "opened" ? "Opened in WezTerm: closing that window only detaches it" : "Its WezTerm window is in front") : "Its window is in front now";
+      if (what === "window") say(r.ok, r.ok ? done : `Couldn't open WezTerm: ${b.error ?? r.status}`, r.ok ? undefined : "No window");
+      else setNote(r.ok ? done : `Couldn't: ${b.error ?? r.status}`);
       if (r.ok && what === "resume") kick.current({ reopening: true });
     } finally { setBusy(""); }
   };
@@ -224,13 +234,14 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
             <b className="trm-name">{label}</b>
             {st && <span className={`trm-st ${st.cls}`}>{st.word}</span>}
             {phase === "retrying" && <span className="trm-st retry">Reconnecting…</span>}
-            {said && <span className={`trm-said${said.ok ? "" : " no"}`} role="status">{said.ok ? said.text : "Not attached"}</span>}
+            {said && <span className={`trm-said${said.ok ? "" : " no"}`} role="status">{said.ok ? said.text : said.head ?? "Not attached"}</span>}
           </div>
           <div className="trm-m mono" title={live ? `${live.name} · ${live.cwd}` : undefined}>
             ticket {ticketId}{live ? <> · {shortPath(live.cwd)} · <span className="trm-sess">{live.name}</span></> : null}
           </div>
         </div>
         <div className="trm-h-r">
+          {live && <button type="button" className="trm-wez" disabled={!!busy} onClick={() => void act("window")} title="Attach a WezTerm window to this same session; closing it only detaches">{busy === "window" ? "Opening…" : "Open in WezTerm ↗"}</button>}
           <div className="trm-seg" role="group" aria-label="View">
             <button type="button" onClick={onChat}>Chat</button>
             <button type="button" className="on" aria-pressed="true">Terminal</button>

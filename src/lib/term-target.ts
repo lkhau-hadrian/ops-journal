@@ -4,7 +4,7 @@
 // @mc_segment, set by ops) must name that segment back. Nothing is guessed from titles, panes or
 // the newest session, and a name never comes from the browser. Server only.
 import { isTmuxSurface, isWezSurface, tmuxNameOf } from "./surface.ts";
-import type { SessionInfo } from "./tmux.ts";
+import { sessionName, type SessionInfo } from "./tmux.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 export type Target =
@@ -29,6 +29,7 @@ const newest = (a: Segment, b: Segment) => b.started_at.localeCompare(a.started_
 /** The terminal for the segment Lannon clicked. */
 export function resolveTarget(t: Ticket | undefined, segmentId: string, io: TargetIo): Target {
   const s = t?.segments.find((x) => x.id === segmentId);
+  if (t && !s) return starting(t, segmentId, io);
   if (!t || !s) return { kind: "none", why: "no such session" };
   const same = conversation(t, s).sort(newest);
   let mismatch: Target | null = null;
@@ -48,4 +49,19 @@ export function resolveTarget(t: Ticket | undefined, segmentId: string, io: Targ
   const ends = same.map((x) => x.ended_at).filter((x): x is string => !!x).sort();
   const at = same.some((x) => x.ended_at === null) ? io.lastActive?.(same.find((x) => x.ended_at === null)!) ?? null : ends.at(-1) ?? null;
   return { kind: "ended", ticketId: t.id, segmentId: s.id, at, canResume: !!s.session_id };
+}
+
+/**
+ * A seat ops has just started and Claude hasn't bound yet (gh#164: the app opens its terminal
+ * straight after a launch or resume): its session is named for the segment it will become,
+ * mc-<ticket>-<segment>, and carries that ticket and segment as its labels from the start. Both
+ * must match; the name is made here from the ticket and segment, never taken from the browser.
+ */
+function starting(t: Ticket, segmentId: string, io: TargetIo): Target {
+  let name: string;
+  try { name = sessionName(t.id, segmentId); } catch { return { kind: "none", why: "no such session" }; }
+  const info = io.info(name);
+  if (info === undefined) return { kind: "none", why: "tmux didn't answer" };
+  if (info && info.name === name && info.ticket === t.id && info.segment === segmentId) return { kind: "tmux", name, ticketId: t.id, segmentId, cwd: info.cwd, title: info.title };
+  return { kind: "none", why: "no such session" };
 }

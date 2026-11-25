@@ -237,7 +237,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
     return ok;
   }, [url, call]);
   const pickOption = useCallback((n: string) => { void send(n, []); }, [send]);
-  const focus = useCallback(async () => { const { ok, b } = await call({ focus: true }); setSent({ busy: false, msg: ok ? "Its terminal is in front now" : `Couldn't bring it forward: ${b.error}` }); }, [call]);
+  const focus = useCallback(async () => { const { ok, b } = await call({ focus: true }); setSent({ busy: false, msg: !ok ? `Couldn't bring it forward: ${b.error}` : b.inApp ? (onTerminal ? "It has no WezTerm window: switch to Terminal above" : "It has no WezTerm window: it opens in the app's terminal") : "Its terminal is in front now" }); }, [call, onTerminal]);
   // A sub-task link in a reply ([ENTAPPS-144](#sub:ENTAPPS-144)) lights up its bar instead of navigating.
   // Read through a ref, so the rows keep one handler however often the page above redraws.
   const handlers = useRef({ onKey, onReport });

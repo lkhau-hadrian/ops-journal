@@ -91,6 +91,15 @@ test("the record decides: its session, only when that session names the seat bac
   assert.equal(resolveTarget(t, "s_ab", { info: () => undefined, wezOpen: () => false }).kind, "none", "tmux unreadable: nothing, not a guess");
   assert.equal(resolveTarget(t, "s_nope", io({})).kind, "none");
 });
+test("a seat just started, not bound yet (gh#164): found by the session named for it, only when its labels say so", () => {
+  const io = (m: Record<string, ReturnType<typeof info> | null>) => ({ info: (n: string) => m[n] ?? null, wezOpen: () => false });
+  const t = tk([seg("s_ab", "tmux:mc-12-s_ab")]);
+  assert.deepEqual(resolveTarget(t, "s_new", io({ "mc-12-s_new": info("mc-12-s_new", "12", "s_new") })), { kind: "tmux", name: "mc-12-s_new", ticketId: "12", segmentId: "s_new", cwd: "/w", title: "" });
+  assert.equal(resolveTarget(t, "s_new", io({ "mc-12-s_new": info("mc-12-s_new", "12", "s_other") })).kind, "none", "labelled for another segment");
+  assert.equal(resolveTarget(t, "s_new", io({ "mc-12-s_new": info("mc-12-s_new", "13", "s_new") })).kind, "none", "labelled for another ticket");
+  assert.equal(resolveTarget(t, "s_new", io({})).kind, "none", "no such session");
+  assert.equal(resolveTarget(t, "s_new", { info: () => undefined, wezOpen: () => false }).kind, "none");
+});
 test("an ended session says when; an older WezTerm seat says so; a resumed conversation finds its live session", () => {
   const io = (m: Record<string, ReturnType<typeof info> | null>, wez = new Set<string>()) => ({ info: (n: string) => m[n] ?? null, wezOpen: (s: string) => wez.has(s) });
   const ended = resolveTarget(tk([seg("s_ab", "tmux:mc-12-s_ab", { ended_at: "2026-11-23T11:00:00.000Z" })]), "s_ab", io({}));
