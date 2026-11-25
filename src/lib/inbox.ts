@@ -21,6 +21,7 @@ import { withLock } from "./lock.ts";
 import { OPS_HOME, listTickets, now } from "./store.ts";
 import { SUBMIT, pressKeys, promptLine, screenOf } from "./surface.ts";
 import { closeUndelivered, deliver, readUndelivered, went } from "./undelivered.ts";
+import { expectLife } from "./life.ts";
 import type { Segment } from "./types.ts";
 
 export type InboxMsg = { name: string; kind: string; key: string; from: string; at: string; text: string };
@@ -172,9 +173,18 @@ export function ring(seat: string, surface: string, type: Type, who = { seat, vi
   if (!msgs.length) return "nothing";
   const newest = msgs.at(-1)!.name, last = lastRang(seat);
   if (last && last.newest === newest && Date.parse(at) - Date.parse(last.at) < RING_AGAIN_MS) return "waiting";
-  if (!went(deliver(type, surface, doorbellText(msgs.length), who)) && !(box && unstick(box, surface))) return "not typed"; // the file stays: the next beat rings again
-  writeJson(rangFile(seat), { at, newest } satisfies Rang);
+  if (!ringNow(seat, surface, type, who, at, box)) return "not typed"; // the file stays: the next beat rings again
+  expectLife(surface, at, seat); // the next beat checks it answered (life.ts, gh#114)
   return "rang";
+}
+
+/** The doorbell now, whenever it last rang (the woken-seat check's one ring more, revive.ts); false when it couldn't be typed. */
+export function ringNow(seat: string, surface: string, type: Type, who = { seat, via: "the heartbeat" }, at = now(), box?: Box): boolean {
+  const msgs = unread(seat);
+  if (!msgs.length) return false;
+  if (!went(deliver(type, surface, doorbellText(msgs.length), who)) && !(box && unstick(box, surface))) return false;
+  writeJson(rangFile(seat), { at, newest: msgs.at(-1)!.name } satisfies Rang);
+  return true;
 }
 
 /** A doorbell's receipt is settled once its seat has nothing unread: the seat read what it rang for. */

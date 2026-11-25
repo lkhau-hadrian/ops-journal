@@ -67,6 +67,8 @@ export type Io = {
   decided?: (question: string) => Decision | null;
   /** The ops command a message names, when it isn't "ops" on PATH. */
   ops?: string;
+  /** A wake went into this window: the heartbeat checks the seat answers (life.ts, gh#114). */
+  woke?: (surface: string, role: SeatRole) => void;
   now?: () => string;
 };
 
@@ -106,6 +108,7 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
   const at = io.now?.() ?? new Date().toISOString();
   if (io.alive(seat.surface)) {
     if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
+    if (note) io.woke?.(seat.surface!, role);
     return seat.surface!;
   }
   const title = `${c.key} · ${role} · ${item.key}`;
@@ -114,12 +117,14 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
     seat.surface = resumed;
     seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
     if (note && !io.tell(resumed, note, msg)) refuse(`couldn't type into the ${role}'s window`);
+    io.woke?.(resumed, role);
     return resumed;
   }
   if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
   const surface = io.spawn(role, io.brief(role, item, note), title);
   seat.surface = surface;
   seat.history.push({ item: item.key, at, what: `${role} window opened for ${item.key}` });
+  io.woke?.(surface, role);
   return surface;
 }
 

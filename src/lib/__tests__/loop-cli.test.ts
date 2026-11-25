@@ -201,3 +201,14 @@ test("a one-word answer picks the option: typed in full to the Builder, and one 
   tell(c, "builder", "b", w.io);
   assert.equal(decided.length, 1, "answered once: a later word to the Builder is only a message");
 });
+
+test("wake marks the window it went into, so the heartbeat checks the seat answered (gh#114); an open window with no note isn't woken", () => {
+  const c = fresh(); const woke: string[] = [];
+  const w = world({ woke: (s, role) => woke.push(`${role} ${s}`) });
+  hand(c, "A-1", { lead: false }, w.io);
+  assert.deepEqual(woke, ["builder wezterm:1"], "a window opened for the seat");
+  wake(c, "builder", c.loop.items[0], w.io);
+  assert.deepEqual(woke, ["builder wezterm:1"], "open already, nothing typed: nothing to check");
+  wake(c, "builder", c.loop.items[0], w.io, "Review: changes needed on A-1.");
+  assert.deepEqual(woke, ["builder wezterm:1", "builder wezterm:1"], "a note typed into its open window");
+});
