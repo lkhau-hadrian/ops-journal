@@ -448,15 +448,26 @@ export function viewersOf(surface: string): { surface: string; pane: number; tty
 
 /**
  * Bring a seat's terminal forward. A tmux session's own WezTerm window when one shows it; with
- * none (closed, so only detached), a new WezTerm window attached to the same session.
+ * none, "in-app": it's seen in the app's terminal pane, and no window is opened for it (gh#164).
+ * A WezTerm-only seat (from before tmux) is focused as before.
  */
-export function focusPane(surface: string): "focused" | "closed" | "no-wezterm" {
+export function focusPane(surface: string): "focused" | "closed" | "no-wezterm" | "in-app" {
   const name = tmuxNameOf(surface);
   if (!name) return focusWezPane(surface);
   if (!hasSession(name)) return "closed";
   const v = viewersOf(surface)[0];
   if (v) return focusWezPane(v.surface);
-  return openViewer(name) ? "focused" : "no-wezterm";
+  return "in-app";
+}
+
+/** A WezTerm window on a seat's tmux session, asked for (`ops open`, the pane's Open in WezTerm): its own if one shows it, else a new one. */
+export function openWindow(surface: string, cwd?: string): "focused" | "opened" | "closed" | "no-wezterm" {
+  const name = tmuxNameOf(surface);
+  if (!name) return focusWezPane(surface);
+  if (!hasSession(name)) return "closed";
+  const v = viewersOf(surface)[0];
+  if (v) return focusWezPane(v.surface);
+  return openViewer(name, cwd) ? "opened" : "no-wezterm";
 }
 
 /** A new WezTerm window showing a tmux session (a view: closing it detaches). The pane id, or null. */
@@ -467,7 +478,7 @@ export function openViewer(name: string, cwd?: string): string | null {
     // `wezterm` from PATH, as ops has always spawned its windows; the app's own copy when PATH has none.
     const bin = (process.env.PATH ?? "").split(":").map((d) => `${d}/wezterm`).find((f) => fs.existsSync(f)) ?? WEZ;
     const pane = execFileSync(bin, ["cli", "spawn", "--new-window", ...(cwd ? ["--cwd", cwd] : []), "--", ...attachArgv(name)], { encoding: "utf8", timeout: 15_000 }).trim();
-    osa(`tell application "WezTerm" to activate`);
+    if (!process.env.NODE_TEST_CONTEXT) osa(`tell application "WezTerm" to activate`); // a test's fake window never raises the real WezTerm
     return pane || null;
   } catch { return null; }
 }

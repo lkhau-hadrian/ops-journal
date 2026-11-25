@@ -194,7 +194,7 @@ function Panel({ seat, now, close, chat, act }: { seat: Seat; now: number; close
         <div className="cr-p-acts">
           <button type="button" className="pri" onClick={() => chat(a)}>Open chat</button>
           {a.state === "working" && <button type="button" onClick={() => void act(`Stopped ${a.name}`, () => post(url, { interrupt: true }))} title="Press Esc in its terminal: it stops this step and waits, keeping the conversation">Stop</button>}
-          <button type="button" onClick={() => void act("Window in front", () => post(url, { focus: true }))}>Show terminal</button>
+          <button type="button" onClick={() => void act("Showing its terminal", () => post(url, { focus: true }).then((b: { inApp?: boolean }) => { if (b.inApp) chat(a); }))}>Show terminal</button>
         </div>
       )}
       {!a && seat.start && <div className="cr-p-acts"><button type="button" className="pri" onClick={() => void seat.start!()}>Start it</button></div>}

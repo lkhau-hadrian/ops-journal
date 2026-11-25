@@ -9,7 +9,7 @@ import {
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
 } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor, transcriptTurns } from "../lib/harvest.ts";
-import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, sameSurface, supersededSegments, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
+import { closeSurface, currentSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, openWindow, sameSurface, supersededSegments, tmuxNameOf, tmuxSurface, typeIntoPane, wezPanes } from "../lib/surface.ts";
 import { hasSession, labelSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
 import type { JournalEntry, Segment, Star, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo, loopStep, openFlags, raiseFlag, resolveFlags } from "../lib/repo.ts";
@@ -526,7 +526,7 @@ function launchIssue(n: number, dry: boolean) {
   }
   const panes = openSurfaces();
   const run = runningSegments(t!).find((x) => isPaneSurface(x.surface_id) && panes.has(x.surface_id));
-  if (run) { focusPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
+  if (run) { focusPane(run.surface_id!); return out({ ok: true, issue: n, ticket_id: t!.id, segment: run.id, cwd: run.cwd, focused: run.surface_id, already_open: true }); }
   // The worktree exists now: a link where its node_modules should be goes (the link only, by ops,
   // so no session is ever asked), and the window installs a folder of its own.
   if (install && fs.lstatSync(path.join(worktree, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(path.join(worktree, "node_modules"));
@@ -534,8 +534,8 @@ function launchIssue(n: number, dry: boolean) {
   fs.writeFileSync(file, brief);
   const front = frontApp();
   const r = openTerminal(t!.id, worktree, script, title);
-  if (front) refocus(front);
-  out({ ok: true, issue: n, ticket_id: t!.id, cwd: worktree, branch, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front, npm_ci: install });
+  if (front && r.pane) refocus(front); // only a WezTerm window comes forward
+  out({ ok: true, issue: n, ticket_id: t!.id, segment: r.segment ?? null, cwd: worktree, branch, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front, npm_ci: install });
 }
 
 /** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
@@ -725,8 +725,8 @@ function openLead(level: Lead, scope: string, dry: boolean) {
   const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · opening the ${title}…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
   const front = frontApp();
   const r = openTerminal(t.id, home, script, title);
-  if (front) refocus(front);
-  return out({ ok: true, ticket_id: t.id, surface: r.surface, pane_id: r.pane, level, scope });
+  if (front && r.pane) refocus(front); // only a WezTerm window comes forward
+  return out({ ok: true, ticket_id: t.id, segment: r.segment ?? null, surface: r.surface, pane_id: r.pane, level, scope });
 }
 
 // ── the crew: worker and reviewer agents ────────────────────────────────────
@@ -760,12 +760,13 @@ function needsInstall(dir: string): boolean {
 
 /**
  * Start a seat's terminal running `script` (gh#152). With tmux on, the seat's own tmux session,
- * named mc-<ticket>-<segment> for the segment `ops bind` will open in it (OPS_SEGMENT_ID), and
- * a WezTerm window attached to it unless `window` is false: closing that window only detaches.
- * With tmux off (OPS_TMUX=0, or not installed), a WezTerm window, as before. Returns the surface
- * Mission Control talks to and the WezTerm pane, when one opened.
+ * named mc-<ticket>-<segment> for the segment `ops bind` will open in it (OPS_SEGMENT_ID), seen in
+ * the app's terminal pane; a WezTerm window attached to it only when `window` is true (gh#164:
+ * "id rather it open in the app only"; `ops open` attaches one later). Closing that window only
+ * detaches. With tmux off (OPS_TMUX=0, or not installed), a WezTerm window, as before. Returns the
+ * surface Mission Control talks to, the segment it will be (tmux only) and the WezTerm pane, when one opened.
  */
-function openTerminal(ticketId: string, cwd: string, script: string, title: string, o: { window?: boolean } = {}): { surface: string; pane: string | null } {
+function openTerminal(ticketId: string, cwd: string, script: string, title: string, o: { window?: boolean } = {}): { surface: string; pane: string | null; segment?: string } {
   if (!tmuxOn()) {
     const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
     return { surface: `wezterm:${pane}`, pane };
@@ -773,7 +774,7 @@ function openTerminal(ticketId: string, cwd: string, script: string, title: stri
   const segment = newId("s_");
   const name = sessionName(ticketId, segment);
   startSession({ name, cwd, ticket: ticketId, segment, title: title.replace(/ · (starting|resuming)…$/, ""), command: ["zsh", "-lic", script], env: { OPS_SEGMENT_ID: segment, OPS_TMUX_SESSION: name } });
-  return { surface: tmuxSurface(name), pane: o.window === false ? null : openViewer(name, cwd) };
+  return { surface: tmuxSurface(name), segment, pane: o.window === true ? openViewer(name, cwd) : null };
 }
 
 /** Open a badged window running Claude with a first message; returns its surface. */
@@ -1202,14 +1203,14 @@ const cmds: Record<string, (a: Args) => void> = {
     if (run) {
       focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       fs.rmSync(file, { force: true });
-      return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, cwd: run.cwd, focused: run.surface_id, already_open: true });
+      return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, segment: run.id, cwd: run.cwd, focused: run.surface_id, already_open: true });
     }
     // A task lead is talked to in the app, not its terminal: start its window behind whatever
     // is in front (WezTerm brings new windows forward; put the app back on top right after).
     const front = asManager ? frontApp() : null;
     const r = openTerminal(t.id, home, script, title);
-    if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front });
+    if (front && r.pane) refocus(front); // only a WezTerm window comes forward
+    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, segment: r.segment ?? null, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front });
   },
   // ops score <JIRA-KEY> [--html] — the ticket's retro scoreboard (lib/scoreboard.ts): every
   // item's review rounds, CI cycles, lines against budget and hours, from the loop and gh.
@@ -1909,6 +1910,21 @@ const cmds: Record<string, (a: Args) => void> = {
     }
     die(`unknown: ops agent ${sub}. commands: hand, resume, tell, stop, merge, ask, done, review, list (and on the loop: loop, close, wake)`);
   },
+  // ops open <ticket> [segment] — a WezTerm window on that ticket's live tmux session (gh#164):
+  // sessions open in the app only, and this is the way to get a window when he wants one. Its
+  // newest live session unless a segment is named; closing the window only detaches.
+  open(a) {
+    const t = must(a._[0]);
+    const live = openSurfaces();
+    const segs = t.segments.filter((x) => isPaneSurface(x.surface_id) && live.has(x.surface_id!) && (!a._[1] || x.id === a._[1]));
+    const g = segs.filter((x) => x.ended_at === null).sort((p, q) => q.started_at.localeCompare(p.started_at))[0]
+      ?? segs.sort((p, q) => q.started_at.localeCompare(p.started_at))[0]
+      ?? die(a._[1] ? `session ${a._[1]} on ticket ${t.id} isn't running` : `ticket ${t.id} has no session running`);
+    const r = openWindow(g.surface_id!, g.cwd ?? undefined);
+    if (r === "closed") die(`its terminal (${g.surface_id}) has ended`);
+    if (r === "no-wezterm") die("WezTerm didn't open a window");
+    out({ ok: true, ticket_id: t.id, segment: g.id, surface: g.surface_id, window: r });
+  },
   // ops resume <ticket> <segment> [--dry] — the app's "Continue this conversation".
   // Reopens that exact Claude conversation (claude --resume <session id>) in a new badged
   // window, in the folder it ran in, as a fresh session on the same ticket and sub-task.
@@ -1923,7 +1939,7 @@ const cmds: Record<string, (a: Args) => void> = {
       ?? t.segments.filter((x) => x.session_id === g.session_id && isTmuxSurface(x.surface_id) && open.has(x.surface_id!)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0];
     if (run) {
       focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
-      return out({ ok: true, ticket_id: t.id, focused: run.surface_id, already_open: true });
+      return out({ ok: true, ticket_id: t.id, segment: run.id, focused: run.surface_id, already_open: true });
     }
     // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
     // trusted checkout (see leadHome), so it never stops at the trust question again.
@@ -1964,11 +1980,11 @@ const cmds: Record<string, (a: Args) => void> = {
     const sid = g.session_id!; // checked at the top: a session with no saved conversation is refused
     if (!claimResume(sid, at)) return out({ ok: true, ticket_id: t.id, session: g.id, already_open: true, opening: true });
     const front = asManager || asLead ? frontApp() : null;
-    let term: { surface: string; pane: string | null };
+    let term: ReturnType<typeof openTerminal>;
     try { term = openTerminal(t.id, home, script, `${t.id} · ${label}`); }
     catch (e) { releaseResume(sid, at); throw e; }
-    if (front) refocus(front);
-    out({ ok: true, ticket_id: t.id, session: g.id, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved });
+    if (front && term.pane) refocus(front); // only a WezTerm window comes forward
+    out({ ok: true, ticket_id: t.id, session: g.id, segment: term.segment ?? null, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
   // Called by the SessionStart hook, so it must never fail loudly and never guess

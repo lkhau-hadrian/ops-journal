@@ -55,3 +55,18 @@ export function stateWord(seat: { state: string; stuck: string | null } | null |
 
 /** A folder as the header shows it: home as ~. */
 export const shortPath = (p: string, home = "/Users/") => p.replace(new RegExp(`^${home}[^/]+`), "~");
+
+/**
+ * Links on the terminal's screen (gh#164): http and https only, so file:, javascript: and the rest
+ * stay text. The addon joins a link that wraps across lines before matching, so a long one opens
+ * whole. Its end drops trailing punctuation a sentence puts after a link.
+ */
+export const LINK_RE = /https?:\/\/[^\s"'<>`{}|\\^]*[^\s"'<>`{}|\\^.,:;!?)\]]/;
+
+/** The URL a click opens: http(s) only, as the browser parses it; null for anything else. */
+export function webLink(uri: string): string | null {
+  try {
+    const u = new URL(uri);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch { return null; }
+}

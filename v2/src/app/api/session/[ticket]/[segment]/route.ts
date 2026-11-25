@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { getTicket, logEvent, now, readSummaries, runningTickets, saveTicket } from "@/lib/store";
 import { expireVanished } from "@/lib/segment";
-import { SUBMIT, focusPane, interruptPane, isPaneSurface, pressKeys, promptOn, screenOf, typeIntoPane } from "@/lib/surface";
+import { SUBMIT, focusPane, interruptPane, isPaneSurface, openWindow, pressKeys, promptOn, screenOf, typeIntoPane } from "@/lib/surface";
 import { deliver } from "@/lib/undelivered";
 import { findTranscript, tailTurns, turnCount, type Turn } from "@/lib/harvest";
 import { attachImages } from "@/lib/attachments";
@@ -77,7 +77,7 @@ function liveWindow(segs: NonNullable<ReturnType<typeof getTicket>>["segments"],
 }
 
 // POST { text } → type it into the session's window and press Enter, as if you'd typed it
-// there; { focus: true } → bring that window forward. The same for your own sessions, the
+// there; { focus: true } → bring that window forward (or { inApp: true }: it's seen here). The same for your own sessions, the
 // manager, and agents: one way to talk to any terminal from the app. Local-only app.
 // multipart { text, image… } → the same, with screenshots dropped or pasted into the chat:
 // each is saved in the ticket's folder (~/.ops/artifacts/<ticket>, as a screenshot
@@ -93,7 +93,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
   if (!t || !s) return NextResponse.json({ error: "no such session" }, { status: 404 });
   const form = multipart ? await req.formData().catch(() => null) : null;
   if (multipart && !form) return NextResponse.json({ error: "couldn't read the upload" }, { status: 400 });
-  const b = form ? { text: String(form.get("text") ?? "") } : (await req.json().catch(() => null)) as { text?: string; focus?: boolean; interrupt?: boolean; answerPrompt?: boolean } | null;
+  const b = form ? { text: String(form.get("text") ?? "") } : (await req.json().catch(() => null)) as { text?: string; focus?: boolean; window?: boolean; interrupt?: boolean; answerPrompt?: boolean } | null;
   const images = form ? form.getAll("image").filter((x): x is File => typeof x !== "string" && x.size > 0) : [];
   const win = liveWindow(t.segments, s);
   if (!win) return NextResponse.json({ error: "this session isn't open in a window. Continue the conversation to reopen it, then send." }, { status: 409 });
@@ -115,9 +115,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ ticket:
     logEvent({ ts: now(), type: "session.interrupt", ticket_id: t.id, data: { segment_id: segment, window: win } });
     return r === "sent" ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
   }
+  // A tmux session with no WezTerm window is seen here in the app: { inApp: true }, nothing opened (gh#164).
   if (b?.focus) {
     const r = focusPane(win);
+    if (r === "in-app") return NextResponse.json({ ok: true, inApp: true });
     return r === "focused" ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r === "closed" ? "its window is closed" : "WezTerm isn't running" }, { status: 409 });
+  }
+  // { window: true } → a WezTerm window on its tmux session, asked for (the pane's Open in WezTerm); closing it only detaches.
+  if (b?.window) {
+    const r = openWindow(win, s.cwd ?? undefined);
+    return r === "focused" || r === "opened" ? NextResponse.json({ ok: true, window: r }) : NextResponse.json({ error: r === "closed" ? "its terminal has ended" : "WezTerm didn't open a window" }, { status: 409 });
   }
   let text = (b?.text ?? "").trim().slice(0, 4000);
   if (!text && !images.length) return NextResponse.json({ error: "nothing to send" }, { status: 400 });
