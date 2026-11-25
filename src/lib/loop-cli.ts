@@ -51,6 +51,20 @@ export type Io = {
   now?: () => string;
 };
 
+/**
+ * What a Builder or Reviewer window can never run (Trailboss TE-19: executors never push, review,
+ * approve or label their own PR). Claude starts with these as --disallowedTools, so each is refused
+ * outright, never a dialog a seat freezes on. Mission Control's own push (ops agent merge, and the
+ * reviewed fix on approve) runs inside ops, not as the seat's command, so it still goes. A push
+ * through `git -C <dir>` or `-c k=v` is denied when push ends the command or is followed by a flag
+ * or origin: a looser `git * push *` also refused `git commit -m "… push …"` (gh#113).
+ */
+export const SEAT_DENY: string[] = [
+  "git push", "git push *",
+  ...["-C", "-c"].flatMap((o) => [`git ${o} * push`, `git ${o} * push -*`, `git ${o} * push origin*`]),
+  ...["gh pr merge", "gh pr review", "gh pr edit", "gh pr create", "gh label"].flatMap((c) => [c, `${c} *`]),
+].map((c) => `Bash(${c})`);
+
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
 const who = (by: { lead: boolean; because?: string }) => (by.lead ? `The task lead, on Lannon's word ("${(by.because ?? "").slice(0, 120)}"),` : "Lannon");
