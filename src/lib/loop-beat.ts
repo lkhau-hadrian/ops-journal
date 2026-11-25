@@ -208,7 +208,8 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
 /**
  * Review by label on one open PR (review-labels.ts): Lannon's changes-requested label, red
  * checks or a conflict send the item back to the same Builder, with what GitHub says in its
- * inbox; a stale approved label comes off; on his approval at the head, green, no open threads
+ * inbox; red checks that fail on main too are held, and the task lead hears once per main commit
+ * (gh#116); a stale approved label comes off; on his approval at the head, green, no open threads
  * and auto-merge on for the repo, it squash-merges. Each fact is acted on once (Item.github).
  */
 function fromGithub(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string): "merged" | null {
@@ -227,6 +228,12 @@ function fromGithub(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string): 
     const seat = c.loop.seats.builder.surface;
     io.tell(seat ?? "", sendBackText(i.key, step), { kind: "github", key: `github:${step.key}`, seat: c.loop.seats.builder.id });
     if (!io.alive(seat)) { try { wake(c, "builder", i, io); } catch { /* the inbox holds it; the next command wakes the seat */ } }
+  } else if (step.act === "held") {
+    // Main is red on the same checks: no send-back. The task lead hears once per main commit, however many heads or PRs it holds.
+    const heard = c.loop.items.some((x) => x.github?.some((g) => g.kind === "held" && g.sha === step.main));
+    const checks = step.checks.join(", "), main7 = step.main.slice(0, 7);
+    if (!i.github?.some((g) => g.key === step.key)) (i.github ??= []).push({ at, key: step.key, kind: "held", text: `${checks} fail${step.checks.length === 1 ? "s" : ""} on main at ${main7} too: not sent back`, sha: step.main });
+    if (!heard) log(c, `Main is red at ${main7} (${checks}), and PR #${n} for ${i.key} fails the same at ${f.head.slice(0, 7)}: not the Builder's to fix, so nothing was sent back. Its send-back is held until main is green, then goes back only if the PR still fails. Tell Lannon in one line if main stays red.`, null, i.key);
   } else if (step.act === "stale") {
     // A push since Lannon put approved on: his approval was of another head, so it comes off.
     if (io.unlabel?.(n, "approved")) once({ key: `stale:${n}:${f.label.approved?.at}`, kind: "stale", text: `approved was put on ${step.sha.slice(0, 7)}; the head is ${f.head.slice(0, 7)}`, sha: step.sha }, `The approved label on PR #${n} was for ${step.sha.slice(0, 7)}, and the head is now ${f.head.slice(0, 7)}: it's stale and came off. Lannon labels again to approve the new head.`);
