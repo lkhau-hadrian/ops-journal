@@ -22,6 +22,7 @@ import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { ringAll } from "../lib/inbox.ts";
+import { reviveBeat } from "../lib/revive-beat.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
@@ -250,6 +251,9 @@ function tick() {
   } catch (e) { console.error("chain beat failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
   try { if (!snappedToday()) { const sn = snapshotDocs(); console.log(`[docs] snapshot: ${sn.files} files → ${sn.path}${sn.dropped.length ? ` (dropped ${sn.dropped.join(", ")})` : ""}`); } } catch (e) { console.error("docs snapshot failed:", e); }
+  // Every live seat that can't reach the model, or was woken and never answered (revive.ts, gh#114):
+  // a carry-on typed, or Lannon told. Before the doorbells, so the ones rung below are judged next beat.
+  try { for (const l of reviveBeat(openSurfaces())) console.log(`[revive] ${l}`); } catch (e) { console.error("revive check failed:", e); }
   // Last: every seat with unread inbox files hears its one-line doorbell (inbox.ts), once when
   // they arrive and again while they sit unread.
   try {

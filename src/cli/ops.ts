@@ -26,6 +26,7 @@ import { publishReport, updateReport, validateReport, type ReportInput } from ".
 import { addPing, markSeenWhere, updatePing } from "../lib/pings.ts";
 import { deliver, went } from "../lib/undelivered.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { expectLife } from "../lib/life.ts";
 import { keyOf, post, post as postInbox, render as renderInbox, seatAt, seatFromEnv, seatOf, take as takeInbox, tellSeat } from "../lib/inbox.ts";
 import { windowScreens } from "../lib/windows.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
@@ -1131,6 +1132,7 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     dirty: () => { try { return git(l.worktree, "status", "--porcelain").split("\n").filter(Boolean).map((x) => x.slice(3)); } catch { return []; } },
     decided: (q) => decidedBefore(key, q),
     ops: opsBinPath(),
+    woke: (surface, role) => expectLife(surface, now(), `${key} ${role === "builder" ? "Builder" : "Reviewer"}`),
   };
 }
 

@@ -149,3 +149,12 @@ test("gh#99: our own doorbell left in the box is sent with Enter; anything else 
     assert.deepEqual([draft.typed, draft.keys, draft.line()], [[], [], held], "nothing typed, nothing pressed, his draft as it was");
   }
 });
+
+test("a doorbell that went marks its window as woken (gh#114); one that couldn't be typed doesn't", async () => {
+  const { readLife } = await import("../life.ts");
+  post("W-1.builder", { kind: "update", key: "u:w1", text: "A line." }, T(0));
+  assert.equal(ring("W-1.builder", "tmux:mc-w1-s_a", win("undelivered").type, who, T(1)), "not typed");
+  assert.equal(readLife().seats["tmux:mc-w1-s_a"], undefined);
+  assert.equal(ring("W-1.builder", "tmux:mc-w1-s_a", win().type, who, T(2)), "rang");
+  assert.equal(readLife().seats["tmux:mc-w1-s_a"].awaitingLife?.at, T(2));
+});

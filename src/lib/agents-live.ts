@@ -41,7 +41,7 @@ export type LiveAgent = {
 const BUSY_MS = 90_000;
 const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 
-type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
+type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; lastLive: string | null; errorAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
 const cache = new Map<string, { size: number; mtime: number; tail: Tail }>();
 
 /** One pass over a transcript, from `from`: its last state and its totals. Cached by size. */
@@ -49,7 +49,7 @@ function readTail(file: string, from: string): Tail {
   const st = fs.statSync(file);
   const c = cache.get(file + from);
   if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.tail;
-  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
+  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, lastLive: null, errorAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
   const seen = new Set<string>();
   for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
     if (!raw) continue;
@@ -67,7 +67,8 @@ function readTail(file: string, from: string): Tail {
     t.lastAt = j.timestamp;
     // An API failure ends the turn with its error as the text; the next real turn clears it.
     const said = (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n").trim();
-    if (j.isApiErrorMessage) { t.apiError = said.replace(/^API Error:\s*/, "").slice(0, 120) || "API error"; continue; }
+    if (j.isApiErrorMessage) { t.errorAt = j.timestamp; t.apiError = said.replace(/^API Error:\s*/, "").slice(0, 120) || "API error"; continue; }
+    t.lastLive = j.timestamp; // a real turn: the model answered
     if (said) { t.apiError = null; t.lastText = said; t.echoes = /^(echo\b|this (one )?is my own reply)/i.test(said) ? t.echoes + 1 : 0; }
     const key = j.requestId ?? j.timestamp;
     if (!seen.has(key)) {
@@ -92,6 +93,16 @@ function readTail(file: string, from: string): Tail {
   t.recent = t.recent.slice(0, 6);
   cache.set(file + from, { size: st.size, mtime: st.mtimeMs, tail: t });
   return t;
+}
+
+/** A seat's transcript as the woken-seat check reads it (revive.ts): its newest real turn (an API
+ *  error is none), the API error its last turn ended on, when it last wrote, and whether it ended
+ *  its turn on a question for Lannon. */
+export function transcriptLife(file: string, from: string): { lastLive: string | null; lastAt: string | null; apiError: string | null; waitingOnLannon: boolean } | null {
+  if (!fs.existsSync(file)) return null;
+  const t = readTail(file, from);
+  const failed = !!t.errorAt && t.errorAt > (t.lastLive ?? "");
+  return { lastLive: t.lastLive, lastAt: t.lastAt, apiError: failed ? t.apiError : null, waitingOnLannon: t.waiting && !t.apiError && !!askIn(t.lastText) };
 }
 
 /**
