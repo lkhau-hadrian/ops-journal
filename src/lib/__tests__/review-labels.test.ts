@@ -279,3 +279,68 @@ test("the PRs page shows the hold: who asked for changes, and a merge state that
   assert.deepEqual([behind.merge, behind.waits.on, behind.waits.why], ["behind", "agent", "Behind main: needs a rebase before it merges"]);
   assert.equal(row({ mergeStateStatus: "CLEAN" }).waits.on, "you");
 });
+
+// A red main (gh#116, Trailboss G189–G193): a check that fails on main's tip too isn't the Builder's.
+const redMain = (sha = M1, failing = ["test"]) => ({ sha, ci: "failure" as const, failing });
+
+test("main's tip and its checks are read in the same call", () => {
+  const raw = JSON.parse(LITT_153), pr = raw.data.repository.pullRequest;
+  pr.baseRef = { target: { oid: M1, statusCheckRollup: { state: "FAILURE", contexts: { nodes: [{ __typename: "CheckRun", name: "test", conclusion: "FAILURE" }, { __typename: "CheckRun", name: "lint", conclusion: "SUCCESS" }] } } } };
+  assert.deepEqual(parseFacts(JSON.stringify(raw)).main, { sha: M1, ci: "failure", failing: ["test"] });
+  pr.baseRef = { target: { oid: M1, statusCheckRollup: null } };
+  assert.deepEqual(parseFacts(JSON.stringify(raw)).main, { sha: M1, ci: null, failing: [] });
+});
+
+test("PR and main red on the same check: no send-back, the task lead hears once per main commit; a check only the PR fails still goes back", () => {
+  const item = { pr: { number: 91 }, github: [] };
+  const s = reviewStep(facts({ ci: "failure", failing: ["test"], main: redMain() }), item, false);
+  assert.deepEqual(s, { act: "held", key: `held:91:${H1}:${M1}`, main: M1, checks: ["test"] });
+  const own = reviewStep(facts({ ci: "failure", failing: ["test", "lint"], main: redMain() }), item, false);
+  assert.deepEqual([own.act, own.act === "send-back" && own.key], ["send-back", `ci:91:${H1}`], "lint is the PR's own: sent back as now");
+  if (own.act === "send-back") assert.match(own.notes, /- lint\n- test fails on main too \(m111111\): not this branch's to fix/);
+  assert.equal(reviewStep(facts({ ci: "failure", failing: ["test"], main: redMain(M1, ["lint"]) }), item, false).act, "send-back", "main red on another check: the PR's");
+
+  const c = fresh(); const f = { now: facts() as Facts | null }; const w = world(f, { lead: () => "wezterm:lead" });
+  toPrOpen(c, w.io);
+  const sent = () => w.told.filter((t) => t.kind === "github").length, notes = () => c.log.filter((e) => /Main is red/.test(e.text));
+  const before = sent();
+  f.now = facts({ ci: "failure", failing: ["test"], main: redMain() });
+  beatLoop(c, w.io);
+  const i = c.loop.items[0];
+  assert.deepEqual([i.state, sent() - before, i.github?.map((g) => g.kind)], ["pr-open", 0, ["held"]], "nothing sent back, the item stays pr-open");
+  assert.equal(notes().length, 1);
+  assert.match(notes()[0].text, /Main is red at m111111 \(test\), and PR #91 for A-1 fails the same at 1111111: not the Builder's to fix/);
+  assert.match(w.told.filter((t) => t.kind === "loop-update").at(-1)!.text, /Main is red at m111111/, "it reaches the task lead");
+  beatLoop(c, { ...w.io, at: "2026-11-12T10:10:00.000Z" });
+  f.now = facts({ head: H2, ci: "failure", failing: ["test"], main: redMain() });
+  beatLoop(c, { ...w.io, at: "2026-11-12T10:20:00.000Z" });
+  assert.deepEqual([notes().length, sent() - before], [1, 0], "same main commit: no second note, even on a new head");
+  f.now = facts({ head: H2, ci: "failure", failing: ["test"], main: redMain(M2), base: M2 });
+  beatLoop(c, { ...w.io, at: "2026-11-12T10:30:00.000Z" });
+  assert.deepEqual([notes().length, sent() - before], [2, 0], "main moved on and is still red: one more note");
+  assert.match(notes()[1].text, /Main is red at m222222/);
+  assert.ok(!w.calls.some((x) => x.startsWith("squash")));
+});
+
+test("main going green releases the held send-back, with a rebase first; main's next tip still running keeps it held", () => {
+  const c = fresh(); const f = { now: facts() as Facts | null }; const w = world(f);
+  toPrOpen(c, w.io);
+  f.now = facts({ ci: "failure", failing: ["test"], main: redMain() });
+  beatLoop(c, w.io);
+  f.now = facts({ ci: "failure", failing: ["test"], main: { sha: M2, ci: "pending", failing: [] }, base: M2 });
+  beatLoop(c, { ...w.io, at: "2026-11-12T10:10:00.000Z" });
+  assert.deepEqual([c.loop.items[0].state, w.told.filter((t) => t.kind === "github").length], ["pr-open", 0], "main's fix still running: held");
+  f.now = facts({ ci: "failure", failing: ["test"], main: { sha: M2, ci: "success", failing: [] }, base: M2 });
+  beatLoop(c, { ...w.io, at: "2026-11-12T10:20:00.000Z" });
+  const i = c.loop.items[0], msg = w.told.filter((t) => t.kind === "github");
+  assert.deepEqual([i.state, i.github?.map((g) => g.kind), msg.length], ["changes", ["held", "ci"], 1]);
+  assert.match(msg[0].text, /checks failed on PR #91 at 1111111[\s\S]*- test\n- Main was red on these and is green now at m222222: rebase onto origin\/main first/);
+
+  // Red only on the PR, main green: sent back at once, as before.
+  const d = fresh(); const g = { now: facts() as Facts | null }; const v = world(g);
+  toPrOpen(d, v.io);
+  g.now = facts({ ci: "failure", failing: ["test"], main: { sha: M1, ci: "success", failing: [] } });
+  beatLoop(d, v.io);
+  assert.deepEqual([d.loop.items[0].state, d.loop.items[0].github?.map((x) => x.kind)], ["changes", ["ci"]]);
+  assert.doesNotMatch(v.told.filter((t) => t.kind === "github")[0].text, /Main was red/);
+});

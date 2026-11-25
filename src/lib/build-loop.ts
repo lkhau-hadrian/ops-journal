@@ -40,7 +40,7 @@ export const IN_LOOP: ItemState[] = ["queued", "building", "in review", "changes
 export const HOLDS_BRANCH: ItemState[] = ["building", "in review", "changes", "pr-open"];
 
 /** A fact from the PR, keyed so it's acted on once: Lannon's label, red checks, a conflict; or a step taken: a push, a stale label off, a merge. */
-export type GithubEvent = { at: string; key: string; kind: "label" | "review" | "ci" | "conflict" | "behind" | "pushed" | "stale" | "merged" | "merge-failed"; text: string; sha?: string };
+export type GithubEvent = { at: string; key: string; kind: "label" | "review" | "ci" | "conflict" | "behind" | "pushed" | "stale" | "merged" | "merge-failed" | "held"; text: string; sha?: string };
 /** The kinds that send an open PR back to the Builder. */
 export const SENT_BACK: GithubEvent["kind"][] = ["label", "review", "ci", "conflict", "behind"];
 
