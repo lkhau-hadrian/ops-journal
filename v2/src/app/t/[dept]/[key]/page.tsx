@@ -6,6 +6,8 @@ import { mapTicket } from "@v2/lib/map-ticket";
 import { LiveMap } from "@v2/components/live-map";
 import { LoopWorkspace } from "@v2/components/loop-workspace";
 import { readCrew } from "@/lib/crew";
+import { readPlanFile } from "@/lib/plan-store";
+import { PlanCard } from "@v2/components/plan-view";
 import { MC_REPO } from "@/lib/gh-issues";
 import { openPrsOf } from "@/lib/pr-groups";
 import { readPrs } from "@/lib/prs";
@@ -28,7 +30,9 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const steps = lc.steps.filter((s) => s.key && !s.requirement);
   const crew = readCrew(t.key);
   const onLoop = !!crew.loop, hasCrew = onLoop || crew.workers.length > 0;
-  const view = tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
+  // A big ticket's plan (gh#174): its own tab, first while the ticket is planned and nothing is on the loop.
+  const planned = !!crew.plan && !crew.plan.skipped && !!readPlanFile(t.key);
+  const view = tab === "plan" && planned ? "plan" : tab === "map" || (!hasCrew && tab !== "loop" && !(planned && !tab)) ? "map" : planned && !tab && !onLoop ? "plan" : "loop";
   const base = `/t/${d.id}/${t.key}`;
   const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
   return (
@@ -47,11 +51,14 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         <a href={t.url} target="_blank" rel="noreferrer" className="tc-jira">Open in Jira ↗</a>
       </header>
       <nav className="tc-tabs" aria-label="Views">
+        {planned && <Link href={`${base}?tab=plan`} className={view === "plan" ? "on" : ""}>Plan</Link>}
         <Link href={`${base}?tab=loop`} className={view === "loop" ? "on" : ""}>Workspace</Link>
         <Link href={`${base}?tab=map`} className={view === "map" ? "on" : ""}>Stage map</Link>
         {!onLoop && <span className="quiet">{hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
       </nav>
-      {view === "loop"
+      {view === "plan"
+        ? <div className="tc-plan"><PlanCard ticketKey={t.key} /></div>
+        : view === "loop"
         ? <LoopWorkspace dept={d.id} ticketKey={t.key} subtasks={steps.map((s) => ({ key: s.key, title: s.title, status: s.status }))} />
         : <LiveMap ticket={ticket} dept={d.id} proposals={proposals} managerSession={managerSession} />}
     </div>

@@ -39,7 +39,7 @@ export type Action =
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "stuck" | "decision" | "undelivered" | "unsent";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -53,6 +53,7 @@ export type Item = {
   group?: string; // lines from one report share a group; the panel shows the report's headline once
   ask?: Ask; // a question with its options: the panel shows them as buttons (POST /api/answer)
   planner?: boolean; // the question is the Planner's: its buttons answer the Planner (gh#174)
+  steps?: { id: string; title: string; subtask: string | null; depends_on: string[] }[]; // a plan waiting on approval: its step graph, drawn in the line
 };
 
 
@@ -91,8 +92,8 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       if (c.plan.ask) items.push({ ...base, id: `pq:${c.key}:${c.plan.ask.id}`, rank: 10, kind: "question", title: `The Planner has a question on the plan`, detail: c.plan.ask.question, since: c.plan.ask.asked, actions: [], ask: c.plan.ask, planner: true });
       if (p?.status === "proposed") {
         const ready = p.steps.filter((x) => !x.depends_on.length).length;
-        items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "approve", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${ready} can start at once${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
-          detail: p.summary, since: p.written,
+        items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "plan", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${ready} can start at once${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
+          detail: p.summary, since: p.written, steps: p.steps.map((x) => ({ id: x.id, title: x.title, subtask: x.subtask, depends_on: x.depends_on })),
           actions: [{ do: "plan-open", label: "Open the plan", url: `/t/${dept ?? "legal"}/${c.key}?tab=plan` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
       }
     }

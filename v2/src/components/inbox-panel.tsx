@@ -7,8 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { Action, Item } from "@v2/lib/inbox";
 import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "./ask-options";
+import { PlanGraph } from "./plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -96,6 +97,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {it.detail && it.detail !== it.title && it.kind === "decision" && <p className="ib-detail">{it.detail}</p>}
               <p className="ib-title">{it.title}</p>
               {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className={`ib-detail${it.ask ? " full" : ""}`}>{it.detail}</p>}
+              {it.steps && it.steps.length > 0 && <div className="ib-plan"><PlanGraph steps={it.steps} wrap={2} /></div>}
               {it.ask && it.key && <AskOptions ask={it.ask} ticketKey={it.key} subtask={it.subtask} agent={(it.actions.find((a) => a.do === "tell") as { agent?: string } | undefined)?.agent} planner={it.planner} onToast={onToast} onDone={() => void load()} />}
               {it.actions.length > 0 && lastOfGroup && (
                 <div className="ib-acts">

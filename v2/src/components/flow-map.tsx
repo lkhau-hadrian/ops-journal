@@ -34,6 +34,8 @@ import type { Tag, TieCard } from "@v2/lib/sketch";
 import { GanttTab, timing } from "./gantt-tab";
 import { Drawer } from "./drawer";
 import { DocPanel, type DocDraft } from "./doc-panel";
+import { PlanCard, PlanStrip } from "./plan-view";
+import { planLine } from "@/lib/plan";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -41,7 +43,7 @@ type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number }
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session", issue: "GitHub issue" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", planner: "Planner", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session", issue: "GitHub issue" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";
@@ -84,6 +86,9 @@ export function FlowMap() {
   // The drawer's slot shows a seat's live terminal or its chat (gh#152): a seat running in tmux
   // opens on its terminal; Chat / Terminal switches, and the choice holds as you move between seats.
   const [slot, setSlot] = useState<"terminal" | "chat">(() => { try { return localStorage.getItem("mc-v3-slot") === "chat" ? "chat" : "terminal"; } catch { return "terminal"; } });
+  // A big ticket's plan in the drawer's slot (gh#174): clicking its task lead or its Planner opens
+  // the plan first, whatever the width; its chat and terminal are a click away, as for any seat.
+  const [planKey, setPlanKey] = useState<string | null>(null);
   useEffect(() => { try { localStorage.setItem("mc-v3-slot", slot); } catch { /* storage blocked: the choice lasts this visit */ } }, [slot]);
   // Whether the open seat has a terminal to show, asked of the app (it reads the seat's record and
   // tmux): any seat, a director, a PM, a builder or an issue's leaf, the same way.
@@ -129,6 +134,7 @@ export function FlowMap() {
   const pick = (id: string | null) => {
     setSel(id);
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
+    setPlanKey(s && (s.kind === "manager" || s.kind === "planner") && s.plan ? s.plan.key : null);
     setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
   // Sessions open in the app only (gh#164): after a launch or resume from here, or "Show terminal"
@@ -375,6 +381,12 @@ export function FlowMap() {
     return (upto ? list.filter((m) => upto.includes(m)) : list).slice(-120).reverse();
   }, [messages, sel, replay]);
 
+  // The plan under a chat (gh#174): the Planner's, or a planned ticket's task lead's, so it sits beside "Shall I begin?".
+  const planOfChat = (c: NonNullable<typeof chat>) => {
+    const s = flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId && (x.kind === "planner" || x.kind === "manager"));
+    const p = s?.plan;
+    return p ? { key: p.key, approved: p.status === "approved", onToast: setToast } : undefined;
+  };
   // The map's seat whose conversation the slot shows: its live window and state, for the terminal.
   const seatOf = (c: NonNullable<typeof chat>) => flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId) ?? null;
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
@@ -504,9 +516,9 @@ export function FlowMap() {
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={chat && (slot === "terminal" && termFor
-          ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} />
-          : <Conversation key={chat.chat.segmentId} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} />)}
+        chat={planKey ? <PlanSlot ticketKey={planKey} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
+          ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
+          : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} />)}
         side={<>
           <nav className="fm-tabs" aria-label="Side panel">
             <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
@@ -587,6 +599,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
   if (s.kind === "issue" && s.issue) return <IssueCard s={s} />;
   if (s.kind === "director" && s.dept === "mc") return <McCard s={s} />;
   if ((s.kind === "builder" || s.kind === "reviewer") && s.seat) return <SeatCard s={s} />;
+  if (s.kind === "planner") return <PlannerCard s={s} />;
   const crew = s.kind === "worker" || s.kind === "session";
   const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
   const done = subs.filter((x) => x.status === "done").length;
@@ -614,6 +627,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
         </>
       )}
       {s.pr && <PrChip pr={s.pr} />}
+      {s.kind === "manager" && s.plan && <div className="fm-c-plan" title={`${s.plan.summary || "Its plan"} · click for the plan`}><PlanStrip plan={s.plan} /><span className={`fm-c-pl s-${s.plan.status}`}>{planLine(s.plan)}</span></div>}
       {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
       {s.kind === "manager" && subs.length > 0 && (
         <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
@@ -806,6 +820,35 @@ function SeatCard({ s }: { s: Seat }) {
     </>
   );
 }
+// The plan in the drawer's slot (gh#174): the card with both pictures, Approve and Change, and the way to the seat's chat.
+function PlanSlot({ ticketKey, onToast, onChat, onClose }: { ticketKey: string; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
+  return (
+    <aside className="cvs ps-slot" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+      <header className="cvs-h">
+        <div className="cvs-h-l"><div className="cvs-k">The plan · <span className="mono">{ticketKey}</span></div><h3>Nothing is built until you approve it</h3></div>
+        <div className="cvs-h-r">
+          {onChat && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Plan</button><button type="button" onClick={onChat}>Chat</button></div>}
+          <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+      </header>
+      <div className="cvs-body"><PlanCard ticketKey={ticketKey} onToast={onToast} /></div>
+    </aside>
+  );
+}
+
+// A big ticket's Planner (gh#174): it draws the plan; Lannon approves it before any Builder exists.
+function PlannerCard({ s }: { s: Seat }) {
+  return (
+    <>
+      <div className="fm-c-row">
+        <span className="fm-c-lvl">Planner</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+      </div>
+      <div className="fm-c-item"><span className="fm-c-free">{s.task}</span></div>
+      {s.plan && s.plan.revision > 0 && <div className="fm-c-who">{s.plan.steps.length} step{s.plan.steps.length === 1 ? "" : "s"}{s.plan.warnings ? ` · ${s.plan.warnings} warning${s.plan.warnings === 1 ? "" : "s"}` : ""}</div>}
+    </>
+  );
+}
 const agoShort = (iso: string) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 
 // The ticket's timing in two words, on the card: late is bold, due soon plain.
@@ -933,7 +976,8 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
           <div><button type="submit" className="pri" disabled={!answer.trim() || !!busy}>Send</button><button type="button" onClick={() => setAnswer(null)}>Cancel</button><span className="quiet">⌘↵ sends</span></div>
         </form>
       )}
-      {s.subtasks && s.subtasks.length > 0 && (
+      {(s.kind === "manager" || s.kind === "planner") && s.plan && <p className="fm-p-plan">{planLine(s.plan)} · it&apos;s open beside the map</p>}
+      {s.subtasks && s.subtasks.length > 0 && !s.plan && (
         <>
           <h4>Sub-tasks · {s.subtasks.filter((x) => x.status === "done").length} of {s.subtasks.length} done</h4>
           <ol className="fm-p-subs">{s.subtasks.map((x) => (

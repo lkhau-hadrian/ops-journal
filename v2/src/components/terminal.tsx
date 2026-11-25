@@ -46,11 +46,13 @@ function themeFor(el: HTMLElement, seat: string) {
     : { background: bg, foreground: fg, cursor: seat, cursorAccent: bg, selectionBackground: "#cfd9f5", black: "#172033", red: "#b9382e", green: "#1c7c54", yellow: "#8a6a00", blue: "#2f4fc4", magenta: "#7a3fd1", cyan: "#0b7285", white: "#8a94a4", brightBlack: "#536075", brightRed: "#d4483c", brightGreen: "#22935f", brightYellow: "#a07c00", brightBlue: "#3456d1", brightMagenta: "#9b4dff", brightCyan: "#0c8599", brightWhite: "#172033" };
 }
 
-export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, onClose }: {
+export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, onClose, onPlan }: {
   label: string; ticketId: string; segmentId: string; color?: string | null;
   /** The seat as the map reads it, for the header's live state. */
   seat?: { state: string; stuck: string | null } | null;
   onChat: () => void; onClose: () => void;
+  /** Back to the plan in the drawer, on a planned ticket's seat (gh#174). */
+  onPlan?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("reading");
   const [target, setTarget] = useState<Target | null>(null);
@@ -243,6 +245,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         <div className="trm-h-r">
           {live && <button type="button" className="trm-wez" disabled={!!busy} onClick={() => void act("window")} title="Attach a WezTerm window to this same session; closing it only detaches">{busy === "window" ? "Opening…" : "Open in WezTerm ↗"}</button>}
           <div className="trm-seg" role="group" aria-label="View">
+            {onPlan && <button type="button" onClick={onPlan}>Plan</button>}
             <button type="button" onClick={onChat}>Chat</button>
             <button type="button" className="on" aria-pressed="true">Terminal</button>
           </div>
