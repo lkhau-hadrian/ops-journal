@@ -16,6 +16,7 @@ import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
 import { summarizePlan, type PlanSummary } from "@/lib/plan";
+import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
@@ -442,7 +443,16 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const p = readPlanFile(key);
     if (!mgr || !p) continue;
     const c = readCrew(key);
-    mgr.plan = summarizePlan(p, { steps: {} }, !!c.plan?.ask);
+    // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
+    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck }, !!c.plan?.ask, STARTS_ON);
+    // The Builder of each step at work, as a leaf under the task lead, beside the Planner.
+    for (const [sid, sl] of Object.entries(c.plan?.steps ?? {})) {
+      const it = sl.items[0];
+      if (!it || !["building", "changes", "in review"].includes(it.state)) continue;
+      const bid = sl.seats.builder.id;
+      const a = liveOf(bid);
+      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
+    }
     const id = `seat:${key}:planner`;
     const a = liveOf(id);
     if (p.status === "approved" && !a?.live) continue;

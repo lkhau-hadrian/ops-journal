@@ -6,8 +6,9 @@
 //   ask      the Planner's question, #171's Ask; Lannon answers or its default applies
 //   propose  the draft through checkPlan: refused with every reason, or saved as the next revision
 //   change   Lannon's note to the Planner; it redraws and proposes the next revision
-//   approve  Lannon's word on one revision; nothing is built yet (steps, and the Jira sub-tasks
-//            for steps that have none, come with the scheduler in piece 4)
+//   approve  Lannon's word on one revision: steps with no sub-task get one in Jira, then the
+//            scheduler starts what may start (plan-run.ts)
+//   change   also on a running plan: started steps keep going, nothing new starts until it's approved again
 //   skip     Lannon says this big ticket needs no plan: it goes on today's loop
 //
 // The bar (§2) is handGate: a ticket with no loop and no plan, with BIG_AT open sub-tasks or more,
@@ -16,7 +17,8 @@ import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Decision } from "./decisions.ts";
 import type { Msg } from "./inbox.ts";
-import { BIG_AT, checkPlan, emptyPlan, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew } from "./plan.ts";
+import { BIG_AT, checkPlan, emptyPlan, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
+import { subtasksOnApprove } from "./plan-run.ts";
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
@@ -50,6 +52,8 @@ export type PlanIo = {
   /** Tells the task lead, once, through its inbox. */
   lead: (text: string, key: string) => void;
   decide?: (d: Omit<Decision, "key" | "ts">) => void;
+  /** Makes a Jira sub-task under the ticket for a step that has none (Q2 (a)); its key, or null when Jira refused. */
+  makeSubtask?: (title: string, body: string) => string | null;
   now?: () => string;
 };
 
@@ -169,8 +173,10 @@ export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">
   return a;
 }
 
-/** The check's context: the ticket's sub-tasks, and (once approved) the steps that have started. Nothing starts until piece 4. */
-const ctxOf = (io: PlanIo): CheckCtx => { const s = io.subtasks(); return s ? { subtasks: s } : {}; };
+/** The steps that have started, as they were when they did (plan-run.ts records them): what a Change can't rewrite. */
+const startedOf = (c: Crew): PlanStep[] => Object.values(c.plan?.started ?? {}).map((x) => x.step);
+/** The check's context: the ticket's sub-tasks, and the steps that have started (P-LAUNCHED). */
+const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}) }; };
 
 /**
  * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any
@@ -183,7 +189,7 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   const cur = io.read() ?? emptyPlan(c.key, at);
   if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved: a Change from Lannon comes first`);
   if (c.plan.ask?.mustAsk) refuse(`your question "${c.plan.ask.question.slice(0, 80)}" is a must-ask and Lannon hasn't answered: wait for him before proposing`);
-  const { plan: read, findings } = readPlan(raw, ctxOf(io));
+  const { plan: read, findings } = readPlan(raw, ctxOf(io, c));
   if (!read) {
     io.save({ ...cur, refused: { at, findings: findings.filter((f) => f.level === "error") } });
     c.plan.quiet = { lastMove: at };
@@ -209,14 +215,19 @@ export function change(c: Planned, note: string, b: { lead: boolean; because?: s
   const at = io.now?.() ?? new Date().toISOString();
   const cur = io.read() ?? refuse(`${c.key} has no plan yet`);
   if (cur.status === "drafting" && !cur.revision) refuse(`the Planner hasn't proposed ${c.key}'s plan yet: tell it directly (ops plan tell ${c.key} "<words>")`);
-  if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved and steps run from it; changing a running plan comes with piece 4`);
+  // A running plan can change too: the steps that started keep going exactly as they are (the check refuses
+  // a revision that rewrites or drops one), no new step starts until the redrawn plan is approved, and
+  // the Planner gets its read-only worktree back to read from.
+  const running = cur.status === "approved" ? startedOf(c) : [];
+  if (cur.status === "approved") { word(b, "changes a running plan"); if (c.plan.planner) c.plan.planner.worktree = io.worktree(); }
   const next: Plan = { ...cur, status: "changes", changes: [...cur.changes, { at, revision: cur.revision, note: note.trim().slice(0, 1200) }] };
   io.save(next);
   c.plan.waiting = undefined;
   c.plan.quiet = { lastMove: at };
   io.answered?.("manager");
-  log(c, `${by(b)} sent ${c.key}'s plan r${cur.revision} back to the Planner: "${note.trim().slice(0, 200)}"`);
-  const text = `Lannon sent plan r${cur.revision} back with a change: "${note.trim()}" — Redraw it (your draft is ~/.ops/drafts/${c.key}/plan.json), then propose again; r${cur.revision + 1} replaces r${cur.revision} on the map.`;
+  log(c, `${by(b)} sent ${c.key}'s plan r${cur.revision} back to the Planner: "${note.trim().slice(0, 200)}"${running.length ? `. ${running.map((x) => x.id).join(", ")} ${running.length === 1 ? "has" : "have"} started and keep${running.length === 1 ? "s" : ""} going; nothing new starts until the redrawn plan is approved` : ""}.`);
+  const keep = running.length ? ` ${running.map((x) => `${x.id} (${x.subtask})`).join(", ")} ${running.length === 1 ? "has" : "have"} already started: keep ${running.length === 1 ? "it" : "each"} exactly as it is in your draft (same id, title, sub-task, changes, depends_on and criteria); the check refuses a draft that rewrites or drops a started step. Steps not started yet you may change, add or remove.` : "";
+  const text = `Lannon sent plan r${cur.revision} back with a change: "${note.trim()}" —${keep} Redraw it (your draft is ~/.ops/drafts/${c.key}/plan.json), then propose again; r${cur.revision + 1} replaces r${cur.revision} on the map.`;
   wakePlanner(c, io, text, { kind: "plan-change", key: `plan-change:${c.key}:r${cur.revision}:${at}`, seat: c.plan.planner!.id });
   return next;
 }
@@ -225,7 +236,7 @@ export function change(c: Planned, note: string, b: { lead: boolean; because?: s
  * `ops plan approve <KEY> --revision <n>` (Lannon): his word on exactly the revision he saw
  * (approving r2 when r3 is current is refused, the way the approved label is pinned to a head).
  * The Planner's window closes and its worktree goes; its conversation is kept for a later Change.
- * Nothing is built yet: steps start once the scheduler is wired (piece 4).
+ * Steps with no sub-task get one in Jira first. The caller then runs the scheduler (plan-run.ts).
  */
 export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string }, io: PlanIo): Plan {
   word(b, "approves a plan");
@@ -236,9 +247,18 @@ export function approve(c: Planned, revision: number, b: { lead: boolean; becaus
   if (revision !== cur.revision) refuse(`r${revision} isn't the plan on the map: r${cur.revision} is. Look at r${cur.revision}, then approve that one`);
   if (c.plan.ask?.mustAsk) refuse(`the Planner's must-ask question is still open ("${c.plan.ask.question.slice(0, 80)}"): answer it first`);
   // Checked again: the sub-tasks may have changed in Jira since it was proposed.
-  const why = refusal(checkPlan(cur, ctxOf(io)));
+  const why = refusal(checkPlan(cur, ctxOf(io, c)));
   if (why) refuse(`r${cur.revision} no longer passes the check: ${why.replace(/^the plan is refused /, "")}`);
-  const next: Plan = { ...cur, status: "approved", approved: { at, revision: cur.revision, words: b.because!.trim().slice(0, 400) } };
+  // Each step with no sub-task gets one in Jira (Q2 (a)); what was made is kept even when Jira stops part-way.
+  let withKeys = cur;
+  if (cur.steps.some((s) => !s.subtask)) {
+    if (!io.makeSubtask) refuse(`${cur.steps.filter((s) => !s.subtask).map((s) => s.id).join(", ")} ${cur.steps.filter((s) => !s.subtask).length === 1 ? "has" : "have"} no Jira sub-task, and Jira can't be written from here`);
+    const r = subtasksOnApprove(cur, io.makeSubtask!);
+    if (r.made.length) { io.save(r.plan); log(c, `Jira sub-tasks made for ${c.key}'s plan r${cur.revision}: ${r.made.map((m) => `${m.step} is ${m.key}`).join(", ")}.`); }
+    if (r.failed) refuse(r.failed);
+    withKeys = r.plan;
+  }
+  const next: Plan = { ...withKeys, status: "approved", approved: { at, revision: cur.revision, words: b.because!.trim().slice(0, 400) } };
   io.save(next);
   c.plan.waiting = undefined;
   io.answered?.("manager");
@@ -248,8 +268,8 @@ export function approve(c: Planned, revision: number, b: { lead: boolean; becaus
     io.dropWorktree?.(seat.worktree);
     seat.history.push({ at, what: `plan r${cur.revision} approved: the window closed, its conversation kept` });
   }
-  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). Steps start from it once the scheduler runs them; nothing is built yet.`);
-  io.lead(`[From Mission Control · not Lannon] Lannon approved ${c.key}'s plan r${cur.revision}. Its steps start by themselves as Builders come free; you don't hand them out.`, `plan-approved:${c.key}:r${cur.revision}`);
+  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). Its steps start by themselves, one at a time, each once what it waits on has merged.`);
+  io.lead(`[From Mission Control · not Lannon] Lannon approved ${c.key}'s plan r${cur.revision}. Its steps start by themselves, one at a time, each once what it waits on has merged; you don't hand them out. Each step's PR still opens and merges on his word.`, `plan-approved:${c.key}:r${cur.revision}`);
   return next;
 }
 

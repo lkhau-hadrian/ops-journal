@@ -176,7 +176,7 @@ test("approve: his word on exactly the revision on the map; the Planner's window
   assert.equal(c.loop, undefined, "no loop, no Builder: steps start with the scheduler");
   assert.equal(c.plan.waiting, undefined);
   assert.throws(() => approve(c, 1, Lannon, w.io), /already approved/);
-  assert.throws(() => change(c, "more", Lannon, w.io), /approved and steps run from it/);
+  assert.throws(() => change(c, "more", { lead: true }, w.io), /changes a running plan only on Lannon's word/); // a running plan changes on his word (piece 4)
 });
 
 test("approve checks the plan again: a sub-task gone from the ticket since it was proposed refuses it", () => {

@@ -42,6 +42,8 @@ export type LoopIo = Io & {
   link?: (subtask: string) => string | null;
   /** Posts to the department director's inbox (the chat Lannon works in); false when there's no director to tell. */
   director?: (text: string, key: string) => boolean;
+  /** A step of a planned ticket (gh#174): the plan's beat tells the task lead once for all its steps, so this loop's beat doesn't. */
+  quietLead?: boolean;
   /** Lannon answered: his open question pings about the sub-task are marked seen. */
   answered?: (subtask: string) => void;
   at?: string;
@@ -212,7 +214,7 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const fresh = c.log.slice(before);
   const unheard = c.log.filter((e) => e.ts > (c.told ?? ""));
   let told = false;
-  const win = io.lead();
+  const win = io.quietLead ? null : io.lead();
   if (win && (unheard.length || c.pendingAsk?.length)) {
     const lines = [...(c.pendingAsk ?? []), ...unheard.map((e) => `- [${e.subtask ? `${e.subtask} · ` : ""}the build loop] ${e.text}`)];
     const text = `Loop update for ${c.key} (via Mission Control's heartbeat, not Lannon), ${lines.length} line${lines.length === 1 ? "" : "s"}: ${lines.join(" ")} — Note anything that needs Lannon; tell him in one line if so.`;

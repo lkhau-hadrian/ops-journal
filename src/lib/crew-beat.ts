@@ -27,6 +27,7 @@ import { addDecision, type Decision } from "./decisions.ts";
 import { beatPlan } from "./plan-beat.ts";
 import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
+import { dueSteps, stepView } from "./plan-run.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -246,17 +247,18 @@ function deptOfKey(key: string): string | null {
   return deptOfProject(name)?.id ?? null;
 }
 
-/** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. */
-function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>): LoopBeat {
+/** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. `step` names a planned ticket's step (gh#174). */
+function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string): LoopBeat {
   const l = c.loop;
   const slug = repoSlug(l.worktree);
   return beatLoop(c, {
+    ...(step ? { quietLead: true } : {}),
     // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
     // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
-    spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? "", role]).surface ?? "",
+    spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? l.items[0]?.key ?? "", role]).surface ?? "",
     // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
-    tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
+    tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key}${step ? ` ${step}` : ""} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
@@ -365,11 +367,21 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat {
 }
 
 function beatOne(c: Crew, open: Set<string>): Beat | null {
-  // A ticket on a plan with no loop (gh#174): the Planner's beat. Its steps' loops come with piece 4.
+  // A ticket on a plan with no loop (gh#174): each started step's own loop beats (the watcher: its
+  // merge, its quiet, its review by label), then the Planner's clocks and the task lead's one update,
+  // then the scheduler, which starts the next step once one has merged (through ops, which owns briefs).
   if (onPlan(c) && !c.loop) {
+    const merged: string[] = [];
+    for (const id of Object.keys(c.plan.steps ?? {})) {
+      const r = beatLoopFor(stepView(c, id), open, id);
+      merged.push(...r.merged);
+    }
     const r = beatPlanFor(c, open);
     saveCrew(c, { fileWins: true });
-    return r;
+    const p = readPlanFile(c.key);
+    // Only call ops when a step may start (it makes a worktree and opens a window).
+    if (p && dueSteps(c, p).length) execOps(["plan", "next", c.key]);
+    return { ...r, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
   if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
