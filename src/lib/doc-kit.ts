@@ -194,11 +194,14 @@ export function waitingPage(m: Pick<DocMeta, "title" | "standing" | "cleared">):
   return kitPage({ title: "What's waiting", eyebrow: `${m.title} · open and next`, lede, facts: st ? [["Said by", st.by], ["When", clock(st.at)]] : [], body: items.length ? `<section>${waitingList(items)}</section>` : "" });
 }
 /** Under the headline on the summary: how many things wait on him, and the first three. The rest are in Open and next. */
-const waitingStrip = (m: DocMeta) => {
-  const mine = (m.standing?.waiting ?? []).filter(forLannon);
+const waitingStrip = (m: Pick<DocMeta, "standing" | "cleared">, open = false) => {
+  const mine = (open ? openWaiting(m) : m.standing?.waiting ?? []).filter(forLannon);
   if (!mine.length) return "";
   return `<div class="wait" id="mc-wait"><h3>Waiting on Lannon <span>${mine.length}</span></h3><ul>${mine.slice(0, 3).map((w) => `<li>${esc(w.what)}</li>`).join("")}</ul>${mine.length > 3 ? `<a href="#s=${WAITING_ID}">${mine.length - 3} more in Open and next</a>` : ""}</div>`;
 };
+const WAIT = /<div class="wait" id="mc-wait">[\s\S]*?<\/div>/;
+/** The summary as shown (#179): its "Waiting on Lannon" box less what he marked done, so Undo brings it back. Read time only; the stored page is never rewritten. */
+export const withOpenWaiting = (html: string, m: Pick<DocMeta, "standing" | "cleared">) => html.replace(WAIT, () => waitingStrip(m, true));
 /** The newest thing added to a doc or its projects' docs. */
 const newest = (m: DocMeta, kids: Kid[]) => [...entries(m).map((s) => s.added), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted).map((s) => s.added))].sort().at(-1);
 /** Under where things stand: its outlook, who wrote it and when, and a plain flag when entries have been added since. */
@@ -265,7 +268,7 @@ const timeline = (m: DocMeta, kids: Kid[]) => {
 const PART = { title: /<h1 id="mc-title">[\s\S]*?<\/h1>/, facts: /<div class="facts" id="mc-facts">[\s\S]*?<\/div>/, stand: /<section id="mc-stand"[^>]*>[\s\S]*?<\/section>/, glance: /<div class="glance" id="mc-glance"[^>]*>[\s\S]*?<\/div><\/div>/, tickets: /<section id="mc-tickets"[^>]*>[\s\S]*?<\/section>/, timeline: /<div id="mc-timeline">[\s\S]*?<\/div>(?=<\/section>)/ };
 const standPart = (inner: string, unwritten = false, by = "") => `<section id="mc-stand"${unwritten ? ' class="unwritten"' : ""}><h2>Where things stand</h2>${/<\/p>/.test(inner) ? inner.replace(/<\/p>/, () => `</p>${by}`) : `${inner}${by}`}</section>`;
 /** What an earlier summary said about where things stand, whichever layout it was written in. */
-const standOf = (prev: string) => PART.stand.exec(prev)?.[0].replace(/^<section id="mc-stand"[^>]*><h2>[\s\S]*?<\/h2>|<\/section>$/g, "").replace(/<p class="by" id="mc-by">[\s\S]*?<\/p>/, "").replace(/<div class="wait" id="mc-wait">[\s\S]*?<\/div>/, "");
+const standOf = (prev: string) => PART.stand.exec(prev)?.[0].replace(/^<section id="mc-stand"[^>]*><h2>[\s\S]*?<\/h2>|<\/section>$/g, "").replace(/<p class="by" id="mc-by">[\s\S]*?<\/p>/, "").replace(WAIT, "");
 /** Anything he or an agent added to an earlier summary beyond its kept-current parts is carried over whole. */
 const extrasOf = (prev: string) => { const main = /<main>([\s\S]*)<\/main>/.exec(prev)?.[1] ?? ""; return main.replace(PART.stand, "").replace(PART.tickets, "").replace(PART.glance, "").replace(/<section[^>]*><h2>(Timeline|Latest)<\/h2>[\s\S]*?<\/section>/, "").trim(); };
 

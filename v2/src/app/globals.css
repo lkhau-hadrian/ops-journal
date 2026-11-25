@@ -968,10 +968,11 @@ main { min-height: calc(100vh - 56px); }
 .fm-ctl button.on { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
 
 /* side-panel tabs, the inbox, toasts */
-.fm-tabs { display: flex; gap: 0; padding: 8px 30px 0 8px; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
-.fm-tabs button { flex: 0 1 auto; min-width: 0; border: 0; background: none; padding: 8px 8px; white-space: nowrap; font: 600 13px var(--f-body); color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center; }
+.fm-tabs { display: flex; gap: 0; padding: 8px 28px 0 6px; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
+/* Five tabs and a three-digit count fit the panel's default 360px (#179). */
+.fm-tabs button { flex: 0 1 auto; min-width: 0; border: 0; background: none; padding: 8px 4px; white-space: nowrap; font: 600 13px var(--f-body); color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; display: flex; gap: 4px; align-items: center; }
 .fm-tabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
-.fm-tabs button b { font: 700 11px var(--f-mono); background: var(--ink); color: var(--sheet); border-radius: 999px; padding: 1px 6px; }
+.fm-tabs button b { flex: none; font: 700 11px var(--f-mono); background: var(--ink); color: var(--sheet); border-radius: 999px; padding: 1px 4px; }
 .ib { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }
 .ib-h h2 { display: flex; align-items: center; gap: 8px; }
 .ib-n { font: 700 12px var(--f-mono); color: var(--ink-2); }
