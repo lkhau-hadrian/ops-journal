@@ -1,0 +1,331 @@
+// A big ticket's plan (gh#174, docs/plans-on-the-map.md): the steps the Planner proposes, each
+// with what it changes, what it waits on and its criteria, and a design picture (parts, links,
+// state machines). Lannon approves a revision before anything is built; then each step runs as
+// its own one-item build loop (build-loop.ts) and the steps that don't wait on each other run
+// side by side, up to a cap. Here are the rules only, pure and client-safe:
+//
+//   checkPlan   refuses a plan with a cycle, a depends_on that isn't a step, a step with no
+//               criteria (Trailboss D-ACYCLIC, D-IDS), and the rest of the doc's §3.4
+//   stepState   each step's box on the map, from its loop's item: one reader for every picture
+//   nextSteps   which steps start now: everything they wait on done, critical path first, cap
+//
+// The step graph is drawn from depends_on and nothing else, so it can't disagree with the table
+// (why Trailboss's P-DAG-SYNC has no counterpart here).
+import { approved, type Item, type Loop } from "./build-loop.ts";
+import { under } from "./criteria.ts";
+
+export type StepId = string;
+export const STEP_ID = /^S[1-9]\d*$/;
+const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
+/** BR-5: a step over this many lines is split before it starts. */
+export const LOC_BUDGET = 600;
+/** How many steps build at once, unless the plan's run says otherwise. */
+export const DEFAULT_CAP = 3;
+
+export type PlanStep = {
+  id: StepId;
+  title: string; // what it delivers, in words Lannon would use
+  subtask: string | null; // its Jira sub-task; null until Approve creates it
+  changes: string[]; // files or areas it changes
+  depends_on: StepId[]; // the steps it waits on
+  criteria: string[]; // each a command or check and the result expected
+  do_not_touch?: string[];
+  size: { est: "S" | "M" | "L"; loc?: number };
+};
+
+export const PART_KINDS = ["file", "module", "route", "ui", "store", "cli", "seat", "external"] as const;
+export type Part = { id: string; label: string; kind: (typeof PART_KINDS)[number]; steps?: StepId[] };
+export type Link = { from: string; to: string; label?: string }; // "reads", "writes", "calls", "draws"
+export type Machine = { of: string; start: string; states: string[]; moves: { from: string; to: string; on: string }[] };
+export type Design = { parts: Part[]; links: Link[]; machines: Machine[] };
+
+export type Finding = { rule: string; level: "error" | "warn"; step?: StepId; text: string };
+
+export type Plan = {
+  key: string;
+  revision: number;
+  status: "drafting" | "proposed" | "changes" | "approved";
+  written: string;
+  summary: string;
+  steps: PlanStep[];
+  design: Design;
+  questions: string[]; // ids of the #171 Asks raised for it (ask.ts); their answers are in the decision log
+  approved: { at: string; revision: number; words: string } | null;
+  changes: { at: string; revision: number; note: string }[];
+  refused?: { at: string; findings: Finding[] };
+};
+
+/** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */
+export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[] };
+
+const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
+const warn = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "warn", text, ...(step ? { step } : {}) });
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const isText = (x: unknown): x is string => typeof x === "string";
+const texts = (x: unknown) => Array.isArray(x) && x.every(isText);
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+
+/** P-SHAPE: whether the JSON is a plan at all; the other rules only run on one that is. */
+function shape(raw: unknown): Finding[] {
+  if (!isObj(raw)) return [err("P-SHAPE", "the plan isn't a JSON object")];
+  const out: Finding[] = [];
+  if (!Array.isArray(raw.steps)) return [err("P-SHAPE", "the plan has no steps list")];
+  raw.steps.forEach((s, n) => {
+    const name = isObj(s) && isText(s.id) && s.id.trim() ? s.id : `step ${n + 1}`;
+    if (!isObj(s)) return out.push(err("P-SHAPE", `${name} isn't an object`));
+    if (!isText(s.id) || !s.id.trim()) out.push(err("P-SHAPE", `${name} has no id`));
+    if (!isText(s.title) || !s.title.trim()) out.push(err("P-SHAPE", `${name} has no title`, name));
+    for (const f of ["changes", "depends_on", "criteria"] as const) if (!texts(s[f])) out.push(err("P-SHAPE", `${name}'s ${f} isn't a list of text`, name));
+    if (s.do_not_touch !== undefined && !texts(s.do_not_touch)) out.push(err("P-SHAPE", `${name}'s do_not_touch isn't a list of text`, name));
+    if (s.subtask !== null && s.subtask !== undefined && !isText(s.subtask)) out.push(err("P-SHAPE", `${name}'s subtask isn't a Jira key or null`, name));
+    const z = s.size;
+    if (!isObj(z) || !["S", "M", "L"].includes(z.est as string) || (z.loc !== undefined && (typeof z.loc !== "number" || z.loc < 0))) out.push(err("P-SHAPE", `${name}'s size isn't { est: "S" | "M" | "L", loc?: lines }`, name));
+  });
+  const d = raw.design;
+  if (!isObj(d)) out.push(err("P-SHAPE", "the plan has no design (parts, links, machines)"));
+  else {
+    if (!Array.isArray(d.parts) || !d.parts.every((p) => isObj(p) && isText(p.id) && isText(p.label) && PART_KINDS.includes(p.kind as Part["kind"]) && (p.steps === undefined || texts(p.steps)))) out.push(err("P-SHAPE", `the design's parts aren't a list of { id, label, kind: ${PART_KINDS.join(" | ")}, steps? }`));
+    if (!Array.isArray(d.links) || !d.links.every((l) => isObj(l) && isText(l.from) && isText(l.to) && (l.label === undefined || isText(l.label)))) out.push(err("P-SHAPE", "the design's links aren't a list of { from, to, label? }"));
+    if (d.machines !== undefined && (!Array.isArray(d.machines) || !d.machines.every((m) => isObj(m) && isText(m.of) && isText(m.start) && texts(m.states) && Array.isArray(m.moves) && m.moves.every((v) => isObj(v) && isText(v.from) && isText(v.to) && isText(v.on))))) out.push(err("P-SHAPE", "the design's machines aren't a list of { of, start, states, moves: { from, to, on } }"));
+  }
+  return out;
+}
+
+/** The first cycle in the steps' waits, as a path that ends where it starts (S2 → S4 → S2), or null. */
+export function findCycle(steps: Pick<PlanStep, "id" | "depends_on">[]): StepId[] | null {
+  const by = new Map(steps.map((s) => [s.id, s]));
+  const state = new Map<StepId, "open" | "done">();
+  const path: StepId[] = [];
+  const visit = (id: StepId): StepId[] | null => {
+    if (state.get(id) === "done") return null;
+    if (state.get(id) === "open") return [...path.slice(path.indexOf(id)), id];
+    state.set(id, "open"); path.push(id);
+    for (const d of by.get(id)?.depends_on ?? []) if (by.has(d)) { const c = visit(d); if (c) return c; }
+    path.pop(); state.set(id, "done");
+    return null;
+  };
+  for (const s of steps) { const c = visit(s.id); if (c) return c.reverse(); } // reversed, so it reads in the order the work goes
+  return null;
+}
+
+/** Whether `to` waits on `from`, directly or through other steps. */
+export function waitsOn(steps: Pick<PlanStep, "id" | "depends_on">[], to: StepId, from: StepId): boolean {
+  const by = new Map(steps.map((s) => [s.id, s.depends_on]));
+  const seen = new Set<StepId>();
+  const go = (id: StepId): boolean => (by.get(id) ?? []).some((d) => d === from || (!seen.has(d) && (seen.add(d), go(d))));
+  return go(to);
+}
+
+const sameStep = (a: PlanStep, b: PlanStep) => JSON.stringify([a.title, a.subtask, a.changes, a.depends_on, a.criteria, a.do_not_touch ?? []]) === JSON.stringify([b.title, b.subtask, b.changes, b.depends_on, b.criteria, b.do_not_touch ?? []]);
+
+/** Every finding on a proposed plan (docs/plans-on-the-map.md §3.4). Any error refuses it. */
+export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
+  const bad = shape(raw);
+  if (bad.length) return bad;
+  const p = raw as Pick<Plan, "steps"> & { design: Partial<Design> };
+  const steps = p.steps, out: Finding[] = [];
+  const ids = new Set<StepId>();
+  if (!steps.length) out.push(err("P-STEPS", "the plan has no steps"));
+  for (const s of steps) {
+    if (!STEP_ID.test(s.id)) out.push(err("P-IDS", `${s.id} isn't a step id: name steps S1, S2, …`, s.id));
+    if (ids.has(s.id)) out.push(err("P-IDS", `two steps are called ${s.id}`, s.id));
+    ids.add(s.id);
+  }
+  for (const s of steps) for (const d of s.depends_on) {
+    if (d === s.id) out.push(err("D-ACYCLIC", `${s.id} waits on itself`, s.id));
+    else if (!ids.has(d)) out.push(err("D-IDS", `${s.id} waits on ${d}, which isn't a step`, s.id));
+  }
+  const cycle = findCycle(steps.map((s) => ({ id: s.id, depends_on: s.depends_on.filter((d) => d !== s.id) })));
+  if (cycle) out.push(err("D-ACYCLIC", `the steps go round in a circle: ${cycle.join(" → ")}`, cycle[0]));
+  for (const s of steps) if (!s.criteria.some((c) => c.trim())) out.push(err("P-CRITERIA", `${s.id} has no acceptance criteria`, s.id));
+
+  // Sub-tasks: each one the ticket's own, each in one step at most.
+  const known = ctx.subtasks ? new Set(ctx.subtasks.map((x) => x.key.toUpperCase())) : null;
+  const owner = new Map<string, StepId>();
+  for (const s of steps) {
+    if (!s.subtask) continue;
+    const k = s.subtask.toUpperCase();
+    if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${s.subtask} isn't a Jira key`, s.id));
+    else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of this ticket's sub-tasks`, s.id));
+    if (owner.has(k)) out.push(err("P-SUBTASK", `${owner.get(k)} and ${s.id} are both ${k}`, s.id));
+    else owner.set(k, s.id);
+  }
+
+  // The design: every name it uses is drawn.
+  const parts = p.design.parts ?? [], partIds = new Set<string>();
+  for (const x of parts) {
+    if (partIds.has(x.id)) out.push(err("P-DESIGN", `two parts are called ${x.id}`));
+    partIds.add(x.id);
+    for (const st of x.steps ?? []) if (!ids.has(st)) out.push(err("P-DESIGN", `the part ${x.id} names ${st}, which isn't a step`));
+  }
+  for (const l of p.design.links ?? []) for (const end of [l.from, l.to]) if (!partIds.has(end)) out.push(err("P-DESIGN", `the link ${l.from} → ${l.to} names ${end}, a part that isn't drawn`));
+  for (const m of p.design.machines ?? []) {
+    const states = new Set(m.states);
+    if (!states.has(m.start)) out.push(err("P-DESIGN", `${m.of}'s machine starts at ${m.start}, which isn't one of its states`));
+    for (const v of m.moves) for (const end of [v.from, v.to]) if (!states.has(end)) out.push(err("P-DESIGN", `${m.of}'s move ${v.from} → ${v.to} names ${end}, which isn't one of its states`));
+  }
+
+  // After approval: a step that has started can't be removed or rewritten (Trailboss's launched-edit rule).
+  for (const was of ctx.started ?? []) {
+    const now = steps.find((s) => s.id === was.id);
+    if (!now) out.push(err("P-LAUNCHED", `${was.id} has started: a Change can't remove it`, was.id));
+    else if (!sameStep(was, now)) out.push(err("P-LAUNCHED", `${was.id} has started: a Change can't rewrite it`, was.id));
+  }
+
+  // Warnings: shown and kept, never a refusal.
+  if (!cycle) {
+    for (let i = 0; i < steps.length; i++) for (let j = i + 1; j < steps.length; j++) {
+      const a = steps[i], b = steps[j];
+      if (waitsOn(steps, a.id, b.id) || waitsOn(steps, b.id, a.id)) continue;
+      const shared = a.changes.filter((x) => b.changes.some((y) => under(x, y) || under(y, x)));
+      if (shared.length) out.push(warn("P-OVERLAP", `${a.id} and ${b.id} both change ${list(shared)} but don't wait on each other: they'll conflict`, b.id));
+    }
+  }
+  for (const s of steps) {
+    if (s.size.loc !== undefined && s.size.loc > LOC_BUDGET) out.push(warn("P-SIZE", `${s.id} is estimated at ${s.size.loc} lines, over the ${LOC_BUDGET}-line budget: split it`, s.id));
+    else if (s.size.est === "L" && s.size.loc === undefined) out.push(warn("P-SIZE", `${s.id} is estimated L with no line count: say how many, or split it`, s.id));
+  }
+  for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
+  return out;
+}
+
+/** The refusal Lannon and the Planner read: every error, one line each; null when the plan passes. */
+export function refusal(findings: Finding[]): string | null {
+  const errors = findings.filter((f) => f.level === "error");
+  if (!errors.length) return null;
+  return `the plan is refused (${errors.length} problem${errors.length === 1 ? "" : "s"}):\n${errors.map((f) => `- ${f.text}`).join("\n")}`;
+}
+
+/** The Planner's JSON as a plan, when it passes the check: lists it may leave out are filled in. */
+export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "summary" | "steps" | "design"> | null; findings: Finding[] } {
+  const findings = checkPlan(raw, ctx);
+  if (refusal(findings)) return { plan: null, findings };
+  const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design> };
+  const steps = r.steps.map((s) => ({ ...s, subtask: s.subtask ? s.subtask.toUpperCase() : null, do_not_touch: s.do_not_touch ?? [] }));
+  return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] } }, findings };
+}
+
+// ── running it: which steps start, and what each box shows ─────────────────────
+
+/** The Reviewer as the boxes need it: the step it's on, and the steps waiting for it, oldest first. */
+export type DeskView = { on: StepId | null; line: { step: StepId }[] };
+/** A plan's run: a loop per step started so far, the Reviewer, and what's stuck that a loop can't say. */
+export type PlanRun = {
+  steps: Record<StepId, Loop>;
+  desk?: DeskView;
+  stuck?: Record<StepId, string>; // closed as blocked, or what it waits on won't merge cleanly
+};
+
+/** The step's one item: its sub-task, else the loop's only one. */
+export const itemOf = (step: PlanStep, l: Loop | undefined): Item | undefined => l && (l.items.find((i) => !!step.subtask && i.key.toUpperCase() === step.subtask) ?? l.items[0]);
+
+/** A PR closed on GitHub without merging: the work didn't land. */
+const unlanded = (i: Item) => i.state === "closed" && !!i.pr && !i.pr.merged;
+
+/** Done for the steps that wait on it (decided 25 Nov, Q1 (a)): approved by the Reviewer, its PR open or merged, or closed as already done. */
+export function doneForDependents(i: Item | undefined): boolean {
+  if (!i) return false;
+  return approved(i) || i.state === "pr-open" || i.state === "merged" || (i.state === "closed" && !unlanded(i));
+}
+
+/** Holds a Builder slot (Q3 (a)): building, fixing, or in review and not yet approved. */
+export const atWork = (i: Item | undefined) => !!i && (["building", "changes"].includes(i.state) || (i.state === "in review" && !approved(i)));
+
+/** Why a step's loop can't go on, or null: told stuck by the quiet rule, at a dialog Lannon was pinged about, its PR closed unmerged, or the run says so. */
+function stuckWhy(id: StepId, i: Item | undefined, run: PlanRun): string | null {
+  if (run.stuck?.[id]) return run.stuck[id];
+  if (!i) return null;
+  if (unlanded(i)) return `its PR #${i.pr!.number} was closed without merging`;
+  if (["merged", "closed", "pr-open"].includes(i.state) || approved(i)) return null;
+  if (i.quiet?.stuck && i.quiet.stuck >= i.quiet.lastMove) return "nothing new for two hours, even after a nudge";
+  const d = Object.values(i.dialog ?? {}).find((x) => x?.pinged);
+  return d ? `stopped at a dialog: ${d.text.slice(0, 80)}` : null;
+}
+
+export type BoxState = "waiting" | "ready" | "building" | "in review" | "approved" | "done" | "stuck";
+export type Box = { state: BoxState; word: string; pr?: number; line?: number; why?: string };
+
+const nth = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
+
+/**
+ * Every step's box: the one reading the map strip, the full plan, the chat card and the ticket page
+ * all draw from. Before approval nothing is built, so a step is waiting (on its steps) or ready
+ * (starts on approval); after, ready means it starts as soon as a Builder is free.
+ */
+export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP): Record<StepId, Box> {
+  const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
+  const stuck = new Map(plan.steps.map((s) => [s.id, stuckWhy(s.id, items.get(s.id), run)]));
+  const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.get(s.id)).length;
+  const live = !plan.status || plan.status === "approved";
+  const out: Record<StepId, Box> = {};
+  for (const s of plan.steps) {
+    const i = items.get(s.id);
+    const why = stuck.get(s.id);
+    if (why) { out[s.id] = { state: "stuck", word: "stuck", why, ...(i?.pr ? { pr: i.pr.number } : {}) }; continue; }
+    if (!i || i.state === "queued") {
+      const open = s.depends_on.filter((d) => !doneForDependents(items.get(d)) || !!stuck.get(d));
+      const st = open.filter((d) => stuck.get(d));
+      out[s.id] = open.length ? { state: "waiting", word: `waits on ${list(open)}${st.length ? ` (${list(st)} stuck)` : ""}` }
+        : { state: "ready", word: !live ? "starts on approval" : busy < cap ? "ready · starting" : "ready · waits for a free Builder" };
+      continue;
+    }
+    const pr = i.pr ? { pr: i.pr.number } : {};
+    if (i.state === "merged") out[s.id] = { state: "done", word: `merged${i.pr ? ` #${i.pr.number}` : ""}`, ...pr };
+    else if (i.state === "closed") out[s.id] = { state: "done", word: "closed: already done" };
+    else if (i.state === "building") out[s.id] = { state: "building", word: "building" };
+    else if (i.state === "changes") {
+      const back = i.pr && !i.pr.merged && i.github?.length;
+      out[s.id] = { state: "building", word: back ? `fixing · sent back on PR #${i.pr!.number}` : `fixing · round ${i.rounds.length + 1}`, ...pr };
+    } else if (i.state === "in review" && !approved(i)) {
+      const at = run.desk?.line.findIndex((x) => x.step === s.id) ?? -1;
+      out[s.id] = run.desk?.on === s.id ? { state: "in review", word: "reviewing" }
+        : at >= 0 ? { state: "in review", word: `in review · ${nth(at + 1)} in line`, line: at + 1 }
+        : { state: "in review", word: "in review" };
+    } else if (i.state === "pr-open") out[s.id] = { state: "approved", word: `PR #${i.pr?.number ?? "?"} open`, ...pr };
+    else {
+      // Approved, no PR yet: it opens against main once everything it's built on has merged (§4.4).
+      const landed = (x: Item | undefined) => !!x && (x.state === "merged" || (x.state === "closed" && !unlanded(x)));
+      const unmerged = s.depends_on.filter((d) => !landed(items.get(d)));
+      out[s.id] = { state: "approved", word: unmerged.length ? `approved · PR opens after ${list(unmerged)} merge${unmerged.length === 1 ? "s" : ""}` : "approved · PR waits on Lannon's word" };
+    }
+  }
+  return out;
+}
+
+/** The longest chain of steps still ahead of each step (it, then what waits on it), over steps not done: the critical path goes first. */
+export function tailDepth(steps: Pick<PlanStep, "id" | "depends_on">[], done: (id: StepId) => boolean = () => false): Map<StepId, number> {
+  const after = new Map<StepId, StepId[]>(steps.map((s) => [s.id, []]));
+  for (const s of steps) for (const d of s.depends_on) after.get(d)?.push(s.id);
+  const memo = new Map<StepId, number>();
+  const go = (id: StepId, seen: Set<StepId>): number => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (seen.has(id)) return 0; // the check refuses cycles; never loop on one
+    seen.add(id);
+    const n = (done(id) ? 0 : 1) + Math.max(0, ...after.get(id)!.map((k) => go(k, seen)));
+    seen.delete(id);
+    memo.set(id, n);
+    return n;
+  };
+  for (const s of steps) go(s.id, new Set());
+  return memo;
+}
+
+/**
+ * Which steps start now. Only on an approved plan; a step starts once everything it waits on is
+ * done for it (doneForDependents) and nothing of it is stuck, longest chain ahead first, then plan
+ * order, while fewer than `cap` steps hold a Builder. `ready` is what waits for a slot.
+ */
+export function nextSteps(plan: Pick<Plan, "steps" | "status">, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP): { start: StepId[]; ready: StepId[]; busy: number } {
+  const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
+  const stuck = new Set(plan.steps.filter((s) => stuckWhy(s.id, items.get(s.id), run)).map((s) => s.id));
+  const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.has(s.id)).length;
+  if (plan.status !== "approved") return { start: [], ready: [], busy };
+  const depth = tailDepth(plan.steps, (id) => doneForDependents(items.get(id)));
+  const order = new Map(plan.steps.map((s, n) => [s.id, n]));
+  const ready = plan.steps
+    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneForDependents(items.get(d)) && !stuck.has(d)))
+    .map((s) => s.id)
+    .sort((a, b) => depth.get(b)! - depth.get(a)! || order.get(a)! - order.get(b)!);
+  const n = Math.max(0, cap - busy);
+  return { start: ready.slice(0, n), ready: ready.slice(n), busy };
+}

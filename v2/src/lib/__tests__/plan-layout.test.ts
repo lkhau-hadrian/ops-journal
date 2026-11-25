@@ -1,0 +1,68 @@
+// Where a plan's pictures put things (gh#174): steps in columns by what they wait on, the
+// design's parts by their links with cycles drawn back, a state machine as one strip.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX } from "../plan-layout.ts";
+
+const at = (l: ReturnType<typeof layoutSteps>) => Object.fromEntries(l.boxes.map((b) => [b.id, [b.col, b.row]]));
+
+test("steps: a column per depth, a fan sits centred on its widest column", () => {
+  const l = layoutSteps([{ id: "S1", depends_on: [] }, { id: "S2", depends_on: ["S1"] }, { id: "S3", depends_on: ["S1"] }, { id: "S4", depends_on: ["S2", "S3"] }]);
+  assert.deepEqual(at(l), { S1: [0, 0], S2: [1, 0], S3: [1, 1], S4: [2, 0] });
+  const y = (id: string) => l.boxes.find((b) => b.id === id)!.y + STEP_BOX.h / 2;
+  assert.equal(y("S1"), (y("S2") + y("S3")) / 2);
+  assert.equal(y("S4"), y("S1"));
+  assert.equal(l.edges.length, 4);
+  assert.ok(l.edges.every((e) => !e.back && e.d.startsWith("M")));
+  // The arrow leaves the right edge of the step waited on and meets the left edge of the one waiting.
+  const s1 = l.boxes.find((b) => b.id === "S1")!, s2 = l.boxes.find((b) => b.id === "S2")!;
+  const e = l.edges.find((x) => x.from === "S1" && x.to === "S2")!;
+  assert.ok(e.d.startsWith(`M${s1.x + s1.w},${s1.y + s1.h / 2} `));
+  assert.ok(e.d.endsWith(` ${s2.x},${s2.y + s2.h / 2}`));
+  assert.ok(l.w >= s1.x + 3 * STEP_BOX.w && l.h > 0);
+});
+
+test("steps: a column is ordered by the rows of what it waits on", () => {
+  // S4 waits on S3 (row 1), S5 on S2 (row 0): S5 sits above S4 though it comes later in the plan.
+  const l = layoutSteps([{ id: "S1", depends_on: [] }, { id: "S2", depends_on: ["S1"] }, { id: "S3", depends_on: ["S1"] }, { id: "S4", depends_on: ["S3"] }, { id: "S5", depends_on: ["S2"] }]);
+  assert.deepEqual(at(l).S5, [2, 0]);
+  assert.deepEqual(at(l).S4, [2, 1]);
+});
+
+test("steps: a cycle (refused upstream) is drawn, never looped on; unknown ids are skipped", () => {
+  const l = layoutSteps([{ id: "S1", depends_on: ["S2"] }, { id: "S2", depends_on: ["S1", "S9"] }]);
+  assert.equal(l.boxes.length, 2);
+  assert.equal(l.edges.filter((e) => e.back).length, 1);
+  assert.equal(l.edges.length, 2);
+});
+
+test("a one-step plan is one box", () => {
+  const l = layoutSteps([{ id: "S1", depends_on: [] }]);
+  assert.deepEqual(at(l), { S1: [0, 0] });
+  assert.deepEqual(l.edges, []);
+});
+
+test("design: columns by links, a cycle as a return arc, each link labelled at its middle", () => {
+  const l = layoutDesign([{ id: "list" }, { id: "api" }, { id: "store" }], [{ from: "list", to: "api", label: "reads" }, { from: "api", to: "store", label: "writes" }, { from: "store", to: "list", label: "notifies" }]);
+  assert.deepEqual(Object.fromEntries(l.boxes.map((b) => [b.id, b.col])), { list: 0, api: 1, store: 2 });
+  const back = l.edges.filter((e) => e.back);
+  assert.deepEqual(back.map((e) => `${e.from}>${e.to}:${e.label}`), ["store>list:notifies"]);
+  assert.ok(l.edges.every((e) => e.at && Number.isFinite(e.at.x) && Number.isFinite(e.at.y)));
+  // The return arc runs under the row, so the picture is taller than the boxes.
+  assert.ok(l.h > Math.max(...l.boxes.map((b) => b.y + b.h)) + 12);
+});
+
+test("machine: states in the order the moves reach them, forward over, back under", () => {
+  const m = layoutMachine({ start: "drafting", states: ["approved", "changes", "proposed", "drafting", "orphan"], moves: [
+    { from: "drafting", to: "proposed", on: "propose" }, { from: "proposed", to: "approved", on: "Approve" },
+    { from: "proposed", to: "changes", on: "Change" }, { from: "changes", to: "drafting", on: "redraw" }, { from: "proposed", to: "proposed", on: "refused" },
+  ] });
+  assert.deepEqual(m.states.map((s) => s.id), ["drafting", "proposed", "approved", "changes", "orphan"]);
+  assert.deepEqual(m.moves.filter((v) => v.back).map((v) => v.on), ["redraw"]);
+  const top = m.states[0].y;
+  const redraw = m.moves.find((v) => v.on === "redraw")!;
+  assert.ok(redraw.at.y > top + m.states[0].h); // under the row
+  const change = m.moves.find((v) => v.on === "Change")!;
+  assert.ok(change.at.y < top); // over the row
+  assert.ok(m.h >= redraw.at.y && m.w > m.states.at(-1)!.x);
+});
