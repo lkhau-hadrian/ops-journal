@@ -2,10 +2,13 @@
 // The one bar across V2: brand, one department switcher, the org views and the bell. The
 // departments are the board's (read by the layout): a ticket tagged for a new department
 // gives it a row in the switcher, so the bar stays the same width however many there are.
+// When main is ahead of the version serving, "New version ready · Update" sits beside the bell (gh#189).
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dept } from "@v2/lib/depts";
+import { chipOf, isStale, setPageStale, type AppStatus } from "@v2/lib/app-version";
+import { reloadKeepingView, restoreScroll } from "@v2/lib/view-keep";
 import { Bell } from "./bell";
 
 const hrefOf = (id: string) => (id === "legal" ? "/" : `/d/${id}`);
@@ -22,6 +25,7 @@ export function Nav({ depts }: { depts: Dept[] }) {
       <Link href="/org" className={`v2-org v2-org-2${path.startsWith("/org") ? " on" : ""}`}>Control room</Link>
       <Link href="/prs" className={`v2-org v2-org-2${path.startsWith("/prs") ? " on" : ""}`}>PRs</Link>
       <Link href="/docs" className={`v2-org v2-org-2${path.startsWith("/docs") ? " on" : ""}`}>Docs</Link>
+      <UpdateChip />
       <Bell />
     </header>
   );
@@ -88,6 +92,62 @@ function DeptSwitcher({ depts, current }: { depts: Dept[]; current: Dept | null 
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+// The version this page's code was built as (empty under `next dev`).
+const MINE = process.env.NEXT_PUBLIC_MC_RELEASE;
+
+// "New version ready · Update": shown only when main is ahead of what's serving, or the server
+// already moved on. Update builds beside the running version and swaps; once the new one serves,
+// the page reloads once with its view handed over (view-keep.ts). A failed build says why and
+// the page carries on as it was.
+function UpdateChip() {
+  const [s, setS] = useState<AppStatus | null>(null);
+  const [asked, setAsked] = useState(0); // the update his press started, by its pid (-1: starting it; 0: he hasn't pressed)
+  const [err, setErr] = useState("");
+  useEffect(() => { restoreScroll(); }, []);
+  useEffect(() => {
+    let alive = true, timer = 0;
+    const look = async () => {
+      const r = await fetch("/api/app", { cache: "no-store" }).catch(() => null);
+      const b = r?.ok ? ((await r.json().catch(() => null)) as AppStatus | null) : null;
+      if (!alive) return;
+      if (b) { setS(b); setPageStale(isStale(b, MINE)); }
+      // His Update, answered (that update's own word, never an earlier one's): the new version
+      // serves, so load it keeping the view; or it failed, and the page carries on.
+      const u = b?.update;
+      if (asked > 0 && u?.pid === asked) {
+        if (u.state === "done" && b?.release && b.release !== MINE) return reloadKeepingView();
+        if (u.state === "failed") { setAsked(0); setErr(u.why ?? "the update failed"); return; }
+      }
+      const busy = u?.state === "building" || u?.state === "swapping";
+      timer = window.setTimeout(look, asked || busy ? 1500 : 30_000);
+    };
+    void look();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [asked]);
+  const chip = chipOf(s, MINE);
+  if (!chip.show && !asked) return null;
+  const go = async () => {
+    setErr("");
+    if (chip.show && chip.state === "reload") return reloadKeepingView();
+    setAsked(-1);
+    const r = await fetch("/api/app", { method: "POST" }).catch(() => null);
+    const pid = r?.ok ? ((await r.json().catch(() => null)) as { pid?: number } | null)?.pid : undefined;
+    if (pid) setAsked(pid);
+    else { setAsked(0); setErr(((await r?.json().catch(() => null)) as { error?: string } | null)?.error ?? "Mission Control didn't answer"); }
+  };
+  const updating = !!asked || (chip.show && chip.state === "updating");
+  const why = err || (chip.show && chip.state === "failed" ? chip.why : "");
+  const ahead = s?.ahead ?? 0;
+  return (
+    <div className={`v2-upd${updating ? " busy" : ""}${why ? " bad" : ""}`} role="status">
+      {updating ? <span>Updating… <small>building beside this one</small></span>
+        : <button type="button" onClick={() => void go()} title={why ? `Last try: ${why}` : ahead ? `${ahead} change${ahead === 1 ? "" : "s"} on main since this version. Builds beside it, then swaps; your view stays.` : "The server has a newer version: load it, keeping your view"}>
+          <i aria-hidden="true" />{why ? "Update failed · Try again" : "New version ready"} <b>· Update</b>
+        </button>}
     </div>
   );
 }

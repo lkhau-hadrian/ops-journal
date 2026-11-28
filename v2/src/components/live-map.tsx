@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { StageMap, type Live } from "./stage-map";
 import type { LabTicket } from "@v2/lib/lab-ticket";
+import { pageIsStale } from "@v2/lib/app-version";
 
 export function LiveMap({ ticket, dept, proposals, managerSession }: { ticket: LabTicket; dept: string; proposals: Live["proposals"]; managerSession: Live["managerSession"] }) {
   const router = useRouter();
@@ -16,13 +17,14 @@ export function LiveMap({ ticket, dept, proposals, managerSession }: { ticket: L
   useEffect(() => {
     if (!starting) return;
     if (managerSession?.live) { const t = window.setTimeout(() => setStarting(false), 0); return () => window.clearTimeout(t); }
-    const t = window.setInterval(() => router.refresh(), 3000);
+    const t = window.setInterval(() => { if (!pageIsStale()) router.refresh(); }, 3000);
     const stop = window.setTimeout(() => setStarting(false), 90_000);
     return () => { window.clearInterval(t); window.clearTimeout(stop); };
   }, [starting, managerSession?.live, router]);
+  // Not once a newer version serves (gh#189): Next would turn the refresh into a full reload; he updates from the header.
   useEffect(() => {
     if (!moving) return;
-    const t = window.setInterval(() => { if (document.visibilityState === "visible") router.refresh(); }, 15_000);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible" && !pageIsStale()) router.refresh(); }, 15_000);
     return () => window.clearInterval(t);
   }, [moving, router]);
   const post = async (url: string, body: unknown) => {
