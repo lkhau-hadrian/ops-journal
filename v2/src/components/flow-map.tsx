@@ -44,6 +44,14 @@ type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number }
 
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
+// What a leaf's state word means, on hover (gh#194).
+const STATE_TIP: Record<Seat["state"] | "none", string> = {
+  working: "Its window is open and it wrote in the last 90 seconds",
+  waiting: "Its window is open and it ended its turn on a question for you",
+  idle: "Its window is open; it's quiet",
+  off: "Not running: it has a session, but its window is closed",
+  none: "No session yet: nothing has been started on it",
+};
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
 const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", planner: "Planner", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session", issue: "GitHub issue" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
@@ -695,7 +703,7 @@ function McCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Project manager · GitHub</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
       </div>
       <div className="fm-c-name">{s.title}</div>
       <div className="fm-c-task one">{s.task}</div>
@@ -713,7 +721,7 @@ function IssueCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Issue #{i.number}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "no session yet"}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "no session yet"}</span>
       </div>
       <div className="fm-c-name wrap">{i.assignee ? <Owner name={i.assignee} /> : null}{i.title}</div>
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.slice(0, 3).map((l) => <span key={l}>{l}</span>)}</div>}

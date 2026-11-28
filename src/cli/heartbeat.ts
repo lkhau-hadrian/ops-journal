@@ -3,7 +3,7 @@
 // live token count, and if anything happened, ask Claude (headless, on the
 // user's own plan) for one field-journal entry + a refreshed where-we-are.
 import fs from "node:fs";
-import { getTicket, listProjects, logEvent, newId, now, runningTickets, saveTicket, updateProject } from "../lib/store.ts";
+import { getTicket, listProjects, listTickets, logEvent, newId, now, runningTickets, saveTicket, updateProject } from "../lib/store.ts";
 import { commitsSince, diffStat, emptyUsage, findTranscript, transcriptDigest, transcriptTurns, usageBetween } from "../lib/harvest.ts";
 import { changeSummary, collectTouched } from "../lib/changes.ts";
 import type { JournalEntry, Ticket, Usage } from "../lib/types.ts";
@@ -14,7 +14,7 @@ import { summarizeSegment } from "../lib/summarize.ts";
 import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
-import { expireIdle, expireVanished } from "../lib/segment.ts";
+import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
 import { refreshBoards, snappedToday, snapshotDocs, type BoardTicket } from "../lib/docs.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
@@ -180,6 +180,8 @@ function tick() {
   // Then retire whatever went quiet, dated to its last real activity, so a forgotten
   // stop never bills a night or a weekend to the ticket.
   try {
+    // A segment idle expiry closed while its tmux session stayed open gets a new one from its next turn (gh#194); a no-op once repaired.
+    for (const r of reopenIdleClosed(listTickets())) console.log(`[${r.ticket_id}] ${r.resumed_from} was idle closed at ${r.closed_at.slice(0, 16)} with its window open → ${r.segment_id} from ${r.started_at.slice(0, 16)}`);
     for (const c of expireVanished(runningTickets())) {
       console.log(`[${c.ticket_id}] window closed → segment closed at ${c.ended_at.slice(0, 16)}`);
     }
