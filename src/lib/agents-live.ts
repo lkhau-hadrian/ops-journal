@@ -14,7 +14,7 @@ import { deptOf } from "./departments.ts";
 import { hint } from "./chat-status.ts";
 import type { Segment, Ticket } from "./types.ts";
 
-export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer";
+export type AgentKind = "vp" | "director" | "pm" | "manager" | "worker" | "reviewer" | "session"; // session: a plain launched window (ops launch gh#N, a ticket, a loop seat)
 export type LiveAgent = {
   id: string; // segment id
   ticketId: string;
@@ -133,12 +133,12 @@ export function askIn(text: string): string | null {
 function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
   if (g.role === "vp" || g.role === "director" || g.role === "pm" || g.role === "manager") return g.role;
   if (w) return w.role;
-  return null;
+  if (g.worker_id) return null; // a worker whose crew record is gone
+  return "session";
 }
 
 /** Every agent session: open ones, plus each agent's last session if it closed today. */
-export function liveAgents(at = Date.now()): LiveAgent[] {
-  const open = openSurfaces();
+export function liveAgents(at = Date.now(), open = openSurfaces()): LiveAgent[] {
   const workers = new Map<string, { w: Worker; key: string }>();
   const crews = new Map<string, Worker[]>();
   const out: LiveAgent[] = [];
@@ -156,7 +156,7 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
   for (const t of tickets) for (const g of t.segments) {
     const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
     if (!kindOf(g, ag?.w)) continue;
-    const id = g.worker_id ?? (g.role === "manager" ? `m:${g.jira_key ?? t.id}` : `${g.role}:${g.chain_scope ?? "all"}`);
+    const id = g.worker_id ?? (g.role === "manager" ? `m:${g.jira_key ?? t.id}` : g.role ? `${g.role}:${g.chain_scope ?? "all"}` : `s:${t.id}:${g.session_id ?? g.id}`);
     const prev = newest.get(id);
     if (!prev || g.started_at > prev.g.started_at) newest.set(id, { t, g });
   }
@@ -180,10 +180,11 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
     const prompt = quiet && !tail?.waiting ? promptOn(screenOf(g.surface_id!)) : null;
     const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
-    const name = kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
+    const alias = g.jira_subtask ?? g.jira_key ?? t.aliases[0] ?? t.id;
+    const name = kind === "session" ? (g.seat_id ? g.seat_id.slice(5).replace(/:/g, " · ") : `${alias} session`) : kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
     out.push({
       id: g.id, ticketId: t.id, kind, name,
-      scope: kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
+      scope: kind === "session" ? alias : kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
       parent: kind === "worker" || kind === "reviewer" ? key : null,
       live, busy,
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
@@ -195,6 +196,6 @@ export function liveAgents(at = Date.now()): LiveAgent[] {
       ...(ag ? { workerState: ag.w.state, ...(ag.w.pr ? { pr: ag.w.pr } : {}) } : {}),
     });
   }
-  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, pm: 2, manager: 3, worker: 4, reviewer: 5 };
+  const RANK: Record<AgentKind, number> = { vp: 0, director: 1, pm: 2, manager: 3, worker: 4, reviewer: 5, session: 6 };
   return out.sort((a, b) => Number(b.live) - Number(a.live) || RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name));
 }

@@ -197,7 +197,7 @@ export type Ticket = {
 
 export type OpsEvent = {
   ts: string;
-  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add" | "session.message" | "session.interrupt" | "window.close" | "request.start" | "request.ask" | "request.answer" | "request.done";
+  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.resume" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add" | "session.message" | "session.interrupt" | "window.close" | "request.start" | "request.ask" | "request.answer" | "request.done";
   ticket_id?: string;
   project_id?: string;
   data?: Record<string, unknown>;

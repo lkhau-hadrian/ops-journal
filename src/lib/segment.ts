@@ -2,14 +2,14 @@
 // the heartbeat ends one because the work stopped and nobody said anything. Both
 // need the same closing facts, so both call this.
 import fs from "node:fs";
-import { logEvent, now, saveTicket } from "./store.ts";
-import { commitsSince, gitInfo, usageBetween } from "./harvest.ts";
+import { logEvent, newId, now, saveTicket } from "./store.ts";
+import { commitsSince, gitInfo, transcriptTurns, usageBetween } from "./harvest.ts";
 import { addChange, harvestRepo } from "./repo.ts";
 import { summarizeSegment } from "./summarize.ts";
 import { savePastedImages } from "./attachments.ts";
 import { lastActivityAt } from "./bind.ts";
-import { isTmuxSurface, isWezSurface, listSurfaces, tmuxSurface, vanishedSegments, wezPanes } from "./surface.ts";
-import { listSessions } from "./tmux.ts";
+import { isPaneSurface, isTmuxSurface, isWezSurface, listSurfaces, tmuxSurface, vanishedSegments, wezPanes } from "./surface.ts";
+import { labelSession, listSessions } from "./tmux.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 // `at` lets a caller close a segment in the past — idle expiry ends it at the last
@@ -32,20 +32,71 @@ export function finalizeSegment(t: Ticket, seg: Segment, reason: Segment["stop_r
   addChange(t, { ts: seg.ended_at, kind: reason === "close" ? "close" : "stop", text: `${label} · ${seg.usage?.turns ?? 0} turns · ${seg.commits.length} commits`, ref: `${seg.id}:end`, segment_id: seg.id });
 }
 
+/** Whether a pane surface's window is open now: true, false, or null when its terminal couldn't be asked. */
+export type IsOpen = (surface: string) => boolean | null;
+export function windowIsOpen(): IsOpen {
+  const tmux = listSessions(), wez = wezPanes();
+  const tmuxIds = tmux && new Set(tmux.map((s) => tmuxSurface(s.name))), wezIds = new Set((wez ?? []).map((p) => p.surface));
+  return (surface) => (isTmuxSurface(surface) ? (tmuxIds ? tmuxIds.has(surface) : null) : isWezSurface(surface) ? wezIds.has(surface) : false);
+}
+
 // Close any running segment whose work stopped more than `idleMinutes` ago, dating
-// the end to the last thing that actually happened. Returns what it closed.
-export function expireIdle(tickets: Ticket[], idleMinutes: number, nowIso = now()): { ticket_id: string; segment_id: string; ended_at: string; idle_minutes: number }[] {
+// the end to the last thing that actually happened. Returns what it closed. A segment whose
+// window is still open (a WezTerm pane, a tmux session) is never closed for idle: someone can
+// still be talking to it (gh#194). Idle closes one whose window is gone, or has no surface record.
+export function expireIdle(tickets: Ticket[], idleMinutes: number, nowIso = now(), isOpen: IsOpen = windowIsOpen()): { ticket_id: string; segment_id: string; ended_at: string; idle_minutes: number }[] {
   const closed: { ticket_id: string; segment_id: string; ended_at: string; idle_minutes: number }[] = [];
   for (const t of tickets) for (const seg of t.segments.filter((s) => s.ended_at === null)) {
     const last = lastActivityAt(seg);
     const idle = (+new Date(nowIso) - +new Date(last)) / 60000;
     if (idle < idleMinutes) continue;
+    if (isPaneSurface(seg.surface_id) && isOpen(seg.surface_id) !== false) continue; // open, or tmux couldn't say
     finalizeSegment(t, seg, "idle", last);
     saveTicket(t);
     logEvent({ ts: last, type: "ticket.stop", ticket_id: t.id, data: { segment_id: seg.id, reason: "idle", idle_minutes: Math.round(idle) } });
     closed.push({ ticket_id: t.id, segment_id: seg.id, ended_at: last, idle_minutes: Math.round(idle) });
   }
   return closed;
+}
+
+// The repair for gh#194: idle expiry used to close segments whose tmux session was still open,
+// and a closed segment never reopens, so the map read "not running" (237's s_y1ci4mt5, 24 Nov).
+// For one idle closed whose tmux session is alive and whose conversation took a real turn there
+// after the close, a new segment starts on the same window and conversation at that turn. The old
+// one stays closed where idle dated it, so the gap is never billed. Once the new one exists it
+// holds the window, so a second beat finds nothing to do. `label` puts the new segment on the
+// tmux session's labels, as ops bind does, so the app's terminal still attaches to it.
+export function reopenIdleClosed(tickets: Ticket[], nowIso = now(), isOpen: IsOpen = windowIsOpen(), label: (name: string, ticket: string, segment: string) => unknown = labelSession): { ticket_id: string; segment_id: string; resumed_from: string; closed_at: string; started_at: string }[] {
+  const all = tickets.flatMap((t) => t.segments);
+  const out: { ticket_id: string; segment_id: string; resumed_from: string; closed_at: string; started_at: string }[] = [];
+  for (const t of tickets) {
+    if (t.status !== "open") continue;
+    for (const seg of t.segments.slice()) {
+      if (seg.ended_at === null || seg.stop_reason !== "idle" || !isTmuxSurface(seg.surface_id) || isOpen(seg.surface_id) !== true) continue;
+      if (all.some((x) => x !== seg && x.started_at > seg.started_at && (x.surface_id === seg.surface_id || (!!seg.session_id && x.session_id === seg.session_id)))) continue;
+      const closedAt = seg.ended_at;
+      const first = seg.session_ref && fs.existsSync(seg.session_ref) ? transcriptTurns(seg.session_ref, closedAt, null, closedAt).find((x) => x.ts > closedAt)?.ts : undefined;
+      if (!first) continue; // Claude exited there, or nobody has spoken since: it stays closed
+      const next: Segment = {
+        id: newId("s_"), started_at: first, ended_at: null,
+        session_id: seg.session_id, term_id: seg.term_id, surface_id: seg.surface_id, session_ref: seg.session_ref,
+        cwd: seg.cwd, git_branch: seg.git_branch, git_start_sha: seg.git_end_sha, git_end_sha: null, commits: [], usage: null, stop_reason: null,
+        ...(seg.jira_key ? { jira_key: seg.jira_key } : null), ...(seg.jira_subtask ? { jira_subtask: seg.jira_subtask } : null),
+        ...(seg.worker_id ? { worker_id: seg.worker_id } : null), ...(seg.seat_id ? { seat_id: seg.seat_id } : null),
+        ...(seg.role ? { role: seg.role } : null), ...(seg.chain_scope ? { chain_scope: seg.chain_scope } : null),
+        ...(seg.no_transcript ? { no_transcript: true } : null),
+      };
+      t.segments.push(next);
+      all.push(next);
+      const why = `idle expiry closed ${seg.id} while its tmux session was open (gh#194)`;
+      addChange(t, { ts: first, kind: "start", text: `picked up again in the same window: ${why}`, ref: `${next.id}:start`, segment_id: next.id });
+      saveTicket(t);
+      try { label(seg.surface_id.slice(5), t.id, next.id); } catch { /* the labels follow on its next bind */ }
+      logEvent({ ts: nowIso, type: "ticket.resume", ticket_id: t.id, data: { segment_id: next.id, resumed_from: seg.id, reason: why, closed_at: closedAt, started_at: first, surface_id: seg.surface_id } });
+      out.push({ ticket_id: t.id, segment_id: next.id, resumed_from: seg.id, closed_at: closedAt, started_at: first });
+    }
+  }
+  return out;
 }
 
 // Close any running segment whose terminal window (Ghostty or WezTerm) or tmux session no longer exists. A closed window is the

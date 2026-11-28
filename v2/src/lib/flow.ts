@@ -503,7 +503,10 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     for (const i of gh.issues) {
       const t = mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.context.resources.some((r) => r.includes(`/issues/${i.number}`)))
         ?? mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.project_id && x.context.resources.length === 0);
-      const last = t?.segments.slice().sort((x, y) => y.started_at.localeCompare(x.started_at))[0];
+      // Its window open now (any of its sessions, a plain launched one too: gh#194), else its newest session.
+      const segs = t?.segments.slice().sort((x, y) => y.started_at.localeCompare(x.started_at)) ?? [];
+      const on = segs.find((g) => agentBySeg.get(g.id)?.live);
+      const last = on ?? segs[0];
       const live = last ? agentBySeg.get(last.id) : undefined;
       add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
         live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "", report: null,
