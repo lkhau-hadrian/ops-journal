@@ -4,6 +4,8 @@
 // doc units: the column is DOC_W wide). So a
 // section added above moves the section and its ink together, and an arrow whose ends sit on
 // two sections links them. Pure and client-safe: the reader draws it, the store saves it.
+// Since gh#190 a mark also hooks on the block it was drawn over (`at`, lib/ink-anchor.ts), so it
+// follows its words when the page reflows; the section anchor stays, as the fallback.
 
 export const DOC_W = 1040; // the doc column's width in doc units; narrower screens scale it
 
@@ -11,6 +13,12 @@ export type Pt = { x: number; y: number };
 export type Box = { x: number; y: number; w: number; h: number };
 /** A point on a section: which one, and where on it. */
 export type Anchor = { s: string; x: number; y: number };
+/** Where a mark hooks on (gh#190): a block on its section's page as drawn, its box in the mark's own space, and the words under it. */
+export type BlockAt = {
+  k: string; t: string; q: string;
+  bx: number; by: number; bw: number; bh: number;
+  r?: [number, number]; w?: string; rx?: Box;
+};
 
 export const INKS = ["ink", "blue", "red", "green", "orange", "yellow", "pink"] as const;
 export type InkColor = (typeof INKS)[number];
@@ -20,10 +28,12 @@ export const STICKY: Record<InkColor, string> = { ink: "#e9ecf1", blue: "#d7e6ff
 
 /** [x, y, pressure 0..1] relative to the stroke's section. */
 export type StrokePt = [number, number, number];
+/** `at`: its block; `end`: the last block it spans (a bracket, a box round several); `lw`: the page's width when drawn (absent: PAGE_W). */
+type Hooked = { at?: BlockAt; end?: BlockAt; lw?: number };
 export type Ink =
-  | { id: string; kind: "pen" | "hl"; s: string; pts: StrokePt[]; color: InkColor; w: number; z: number }
-  | { id: string; kind: "sticky" | "rect" | "ellipse"; s: string; box: Box; text: string; color: InkColor; z: number }
-  | { id: string; kind: "arrow"; from: Anchor; to: Anchor; text: string; color: InkColor; z: number };
+  | ({ id: string; kind: "pen" | "hl"; s: string; pts: StrokePt[]; color: InkColor; w: number; z: number } & Hooked)
+  | ({ id: string; kind: "sticky" | "rect" | "ellipse"; s: string; box: Box; text: string; color: InkColor; z: number } & Hooked)
+  | { id: string; kind: "arrow"; from: Anchor & { at?: BlockAt }; to: Anchor & { at?: BlockAt }; text: string; color: InkColor; z: number; lw?: number };
 
 export const newInkId = () => `i_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -139,6 +149,25 @@ export function inkDiff(before: Ink[], after: Ink[]): { added: Ink[]; changed: I
   };
 }
 
+/** A mark's block, checked: a bad one is dropped (the mark keeps its section anchor), never the mark. */
+export function cleanAt(raw: unknown): BlockAt | undefined {
+  const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const a = raw as Record<string, unknown> | null;
+  if (!a || typeof a !== "object") return undefined;
+  if (typeof a.k !== "string" || !/^[\w#:>./@-]{1,200}$/.test(a.k) || typeof a.t !== "string" || !/^[0-9a-f]{8}$/.test(a.t)) return undefined;
+  if (!num(a.bx) || !num(a.by) || !num(a.bw) || !num(a.bh) || a.bw <= 0 || a.bh <= 0) return undefined;
+  const out: BlockAt = { k: a.k, t: a.t, q: typeof a.q === "string" ? a.q.slice(0, 80) : "", bx: r1(a.bx), by: r1(a.by), bw: r1(a.bw), bh: r1(a.bh) };
+  const r = a.r as unknown[], rx = a.rx as Box;
+  if (Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && Number.isInteger(r[1]) && (r[0] as number) >= 0 && (r[0] as number) < (r[1] as number)
+    && rx && num(rx.x) && num(rx.y) && num(rx.w) && num(rx.h) && rx.w > 0 && rx.h > 0) {
+    out.r = [r[0] as number, r[1] as number];
+    out.w = typeof a.w === "string" ? a.w.slice(0, 60) : "";
+    out.rx = { x: r1(rx.x), y: r1(rx.y), w: r1(rx.w), h: r1(rx.h) };
+  }
+  return out;
+}
+
 /** A doc's ink as the store keeps it, checked so a bad file or request never breaks the reader. */
 export function cleanInk(raw: unknown): Ink[] {
   if (!Array.isArray(raw)) return [];
@@ -150,16 +179,22 @@ export function cleanInk(raw: unknown): Ink[] {
     if (!r || typeof r !== "object") return [];
     const o = r as Record<string, unknown>;
     const id = typeof o.id === "string" ? o.id.slice(0, 40) : newInkId(), z = num(o.z) ? o.z : 0, text = typeof o.text === "string" ? o.text.slice(0, 8000) : "";
+    // Its block, the last block it spans and the page's width when drawn: each only when it checks out.
+    const at = cleanAt(o.at), end = at && cleanAt(o.end), lw = num(o.lw) && o.lw > 0 ? Math.round(o.lw) : undefined;
+    const hooked = { ...(at ? { at } : {}), ...(end ? { end } : {}), ...(lw ? { lw } : {}) };
     if ((o.kind === "pen" || o.kind === "hl") && sid(o.s) && Array.isArray(o.pts)) {
       const pts = (o.pts as unknown[]).filter((p): p is StrokePt => Array.isArray(p) && num(p[0]) && num(p[1])).map(([x, y, p]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, num(p) ? Math.round(p * 100) / 100 : 0.5] as StrokePt).slice(0, 6000);
-      return pts.length ? [{ id, kind: o.kind, s: o.s, pts, color: color(o.color), w: num(o.w) ? Math.min(60, Math.max(1, o.w)) : 3, z }] : [];
+      return pts.length ? [{ id, kind: o.kind, s: o.s, pts, color: color(o.color), w: num(o.w) ? Math.min(60, Math.max(1, o.w)) : 3, z, ...hooked }] : [];
     }
     if ((o.kind === "sticky" || o.kind === "rect" || o.kind === "ellipse") && sid(o.s)) {
       const b = o.box as Box;
       if (!b || !num(b.x) || !num(b.y) || !num(b.w) || !num(b.h)) return [];
-      return [{ id, kind: o.kind, s: o.s, box: { x: b.x, y: b.y, w: Math.max(24, b.w), h: Math.max(24, b.h) }, text, color: color(o.color), z }];
+      return [{ id, kind: o.kind, s: o.s, box: { x: b.x, y: b.y, w: Math.max(24, b.w), h: Math.max(24, b.h) }, text, color: color(o.color), z, ...hooked }];
     }
-    if (o.kind === "arrow" && anchor(o.from) && anchor(o.to)) return [{ id, kind: "arrow", from: o.from, to: o.to, text, color: color(o.color), z }];
+    if (o.kind === "arrow" && anchor(o.from) && anchor(o.to)) {
+      const end = (a: Anchor & { at?: unknown }) => { const ba = cleanAt(a.at); return { s: a.s, x: a.x, y: a.y, ...(ba ? { at: ba } : {}) }; };
+      return [{ id, kind: "arrow", from: end(o.from), to: end(o.to), text, color: color(o.color), z, ...(lw ? { lw } : {}) }];
+    }
     return [];
   }).slice(0, 5000);
 }
