@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3010",
+    "dev": "next dev -p 3075",
     "build": "next build",
-    "start": "next start -p 3010",
+    "start": "node --no-warnings ../src/cli/app-serve.ts",
     "typecheck": "tsc --noEmit"
   }
 }

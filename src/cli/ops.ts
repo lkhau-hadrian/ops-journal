@@ -56,6 +56,7 @@ import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
 import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
 import { prHold, restackDue } from "../lib/plan-stack.ts";
+import { APP_PATHS, aheadOf, appRepo, buildRelease, listReleases, readState, readUpdate, updateApp } from "../lib/app-release.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -2849,6 +2850,32 @@ const cmds: Record<string, (a: Args) => void> = {
       }).catch((e) => die((e as Error).message));
     }
     die("usage: ops digest week [--week <thu>] [--content <file>] [--force] [--no-doc] | ops digest post --to entapps|test --go \"…\"");
+  },
+  // Mission Control's app as a production build (gh#189): the page on :3010 changes only when he updates.
+  //   ops app update      build what main holds beside the running version, then swap it in
+  //   ops app status      which version serves, and how far main is ahead of it
+  //   ops app build       build a version without swapping (the first start then serves it at once)
+  app(a) {
+    const sub = a._.shift() ?? "status";
+    const repo = appRepo(path.join(import.meta.dirname, "../.."));
+    if (sub === "status") {
+      const s = readState(), cur = s?.current ?? null;
+      return out({ serving: cur, main_ahead: cur ? aheadOf(repo, cur.sha)?.ahead ?? null : null, counts: APP_PATHS, last_update: readUpdate(), built: listReleases(repo).map((r) => r.id) });
+    }
+    if (sub === "build") {
+      void buildRelease(repo, { onLine: a.quiet === true ? undefined : (l) => process.stderr.write(l) }).then((b) => {
+        if (!b.ok) { console.error(`\nops: the build failed.\n${b.why}${b.log ? `\nfull log: ${b.log}` : ""}`); process.exitCode = 1; return; }
+        out({ ok: true, built: b.id, built_in_s: Math.round(b.ms / 1000), note: "not serving yet: the app's next start serves it, or `ops app update` builds again and swaps" });
+      });
+      return;
+    }
+    if (sub !== "update") die("usage: ops app update|status|build");
+    const quiet = a.quiet === true;
+    console.error(`ops: building Mission Control from ${repo} beside the running version…`);
+    void updateApp(repo, { from: str(a.from) ?? "ops app update", onLine: quiet ? undefined : (l) => process.stderr.write(l) }).then((r) => {
+      if (!r.ok) { console.error(`\nops: not updated, the running version keeps serving.\n${r.why}${r.log ? `\nfull log: ${r.log}` : ""}`); process.exitCode = 1; return; }
+      out({ ok: true, serving: r.id, sha: r.sha, built_in_s: Math.round(r.ms / 1000), ...(r.dirty.length ? { note: `built with uncommitted changes in: ${r.dirty.join(", ")}` } : {}) });
+    });
   },
   doctor() {
     // everything a fresh machine needs, checked in one place

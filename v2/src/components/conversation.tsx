@@ -13,6 +13,7 @@ import { Markdown } from "@/components/markdown";
 import { mergeTail } from "@v2/lib/chat-slice";
 import { seenIn, type ChatStatus } from "@/lib/chat-status";
 import { PlanCard } from "./plan-view";
+import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; summary: string | null; tools: string[]; images?: string[] };
 type Session = { ticket: { id: string; title: string }; live: boolean; started: string; ended: string | null; cwd: string | null; branch: string | null; noTranscript: boolean; count: number; journal: { ts: string; headline: string; body: string }[]; window: boolean; role: string | null };
@@ -145,8 +146,17 @@ const StatusLine = memo(function StatusLine({ live, pending, focus }: { live: Li
 // The text box, its screenshots and Send. Its own component, so typing redraws only this.
 // The chat hands dropped screenshots in through add(); onSend resolves true once it's sent.
 type ComposerApi = { add: (files: Iterable<File>) => number };
-const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; msg: string | undefined; onSend: (text: string, files: File[]) => Promise<boolean>; onDoc?: (text: string, files: File[]) => Promise<boolean>; sendLabel?: string }>(function Composer({ placeholder, busy, msg, onSend, onDoc, sendLabel = "Send" }, ref) {
-  const [draft, setDraft] = useState("");
+const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; msg: string | undefined; onSend: (text: string, files: File[]) => Promise<boolean>; onDoc?: (text: string, files: File[]) => Promise<boolean>; sendLabel?: string; keepAs?: string }>(function Composer({ placeholder, busy, msg, onSend, onDoc, sendLabel = "Send", keepAs }, ref) {
+  // What he'd typed comes back after an update's reload (gh#189); screenshots don't, they're files.
+  const [draft, setDraft] = useState(() => (keepAs && typeof window !== "undefined" ? take<string>(`draft:${keepAs}`, location.pathname) ?? "" : ""));
+  const typed = useRef(draft);
+  useEffect(() => { typed.current = draft; }, [draft]);
+  useEffect(() => {
+    if (!keepAs) return;
+    const save = () => { if (typed.current.trim()) keep(`draft:${keepAs}`, location.pathname, typed.current); };
+    window.addEventListener(BEFORE_RELOAD, save);
+    return () => window.removeEventListener(BEFORE_RELOAD, save);
+  }, [keepAs]);
   // Screenshots to go with the next message: dropped on the chat, pasted into the box, or picked.
   const [shots, setShots] = useState<{ file: File; url: string }[]>([]);
   const addShots = (files: Iterable<File>) => {
@@ -384,7 +394,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
         <div ref={end} />
       </div>
       <footer className="cvs-f">
-        {talk && <Composer ref={composer} placeholder={`Message ${manager ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line, drop or paste screenshots)`} busy={!!sent?.busy} msg={sent?.msg} onSend={send} onDoc={toDoc ? docBox : undefined} />}
+        {talk && <Composer ref={composer} placeholder={`Message ${manager ? "the task lead" : label}… (Enter to send, Shift+Enter for a new line, drop or paste screenshots)`} busy={!!sent?.busy} msg={sent?.msg} onSend={send} onDoc={toDoc ? docBox : undefined} keepAs={`${ticketId}/${segmentId}`} />}
         {/* Not live, but a doc is open: the box still writes to the doc. */}
         {!talk && toDoc && <Composer ref={composer} placeholder="Write or paste something for the doc that's open… (you see it before it goes in)" busy={false} msg="Goes into the doc beside the chat, after you check it" onSend={docBox} sendLabel="Add to doc" />}
         {s && !s.noTranscript && s.count > 0 && !talk && (

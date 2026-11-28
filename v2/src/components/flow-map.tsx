@@ -37,6 +37,7 @@ import { DocPanel, type DocDraft } from "./doc-panel";
 import { PlanCard, PlanStrip } from "./plan-view";
 import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
+import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -62,9 +63,15 @@ const nameOf = (s: Seat | undefined) => {
   return s.title;
 };
 
+// What the map hands itself across an update's reload (gh#189).
+type Kept = { view: View; range: string; sel: string | null; chat: Chat | null; slot: "terminal" | "chat"; planKey: string | null; side: Side; ganttDept: string; docOpen: boolean };
+type Chat = { title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null };
+type Side = "inbox" | "feed" | "gantt" | "windows";
+
 export function FlowMap() {
+  const [kept] = useState(() => (typeof window === "undefined" ? null : take<Kept>("flow", "/flow")));
   const [flow, setFlow] = useState<Flow | null>(null);
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useState(kept?.range ?? "24h");
   const [err, setErr] = useState("");
   const [now, setNow] = useState(0);
   const [moved, setMoved] = useState<Record<string, Pt>>(() => { try { return JSON.parse(localStorage.getItem(STORE) ?? "{}"); } catch { return {}; } });
@@ -81,15 +88,15 @@ export function FlowMap() {
     const r = resized[id]; if (r) return { w: r.w, h: Math.max(r.h, measured[id] ?? 0) };
     return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
   }, [resized, measured]);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(kept?.sel ?? null);
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
-  const [chat, setChat] = useState<{ title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null } | null>(null);
+  const [chat, setChat] = useState<Chat | null>(kept?.chat ?? null);
   // The drawer's slot shows a seat's live terminal or its chat (gh#152): a seat running in tmux
   // opens on its terminal; Chat / Terminal switches, and the choice holds as you move between seats.
-  const [slot, setSlot] = useState<"terminal" | "chat">(() => { try { return localStorage.getItem("mc-v3-slot") === "chat" ? "chat" : "terminal"; } catch { return "terminal"; } });
+  const [slot, setSlot] = useState<"terminal" | "chat">(() => { if (kept) return kept.slot; try { return localStorage.getItem("mc-v3-slot") === "chat" ? "chat" : "terminal"; } catch { return "terminal"; } });
   // A big ticket's plan in the drawer's slot (gh#174): clicking its task lead or its Planner opens
   // the plan first, whatever the width; its chat and terminal are a click away, as for any seat.
-  const [planKey, setPlanKey] = useState<string | null>(null);
+  const [planKey, setPlanKey] = useState<string | null>(kept?.planKey ?? null);
   useEffect(() => { try { localStorage.setItem("mc-v3-slot", slot); } catch { /* storage blocked: the choice lasts this visit */ } }, [slot]);
   // Whether the open seat has a terminal to show, asked of the app (it reads the seat's record and
   // tmux): any seat, a director, a PM, a builder or an issue's leaf, the same way.
@@ -116,14 +123,14 @@ export function FlowMap() {
   const [folded, setFolded] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { return new Set(); } });
   useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* storage blocked */ } }, [folded]);
   const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const [side, setSide] = useState<"inbox" | "feed" | "gantt" | "windows">("inbox");
+  const [side, setSide] = useState<Side>(kept?.side ?? "inbox");
   // The running doc beside the chat (#108): open or not, kept per browser; what's waiting to go in.
-  const [docOpen, setDocOpen] = useState(() => { try { return localStorage.getItem("mc-v3-doc-open") === "1"; } catch { return false; } });
+  const [docOpen, setDocOpen] = useState(() => { if (kept) return kept.docOpen; try { return localStorage.getItem("mc-v3-doc-open") === "1"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("mc-v3-doc-open", docOpen ? "1" : "0"); } catch { /* storage blocked */ } }, [docOpen]);
   const [docDraft, setDocDraft] = useState<DocDraft | null>(null);
   const toDoc = useCallback((text: string, images: string[], from: string) => setDocDraft({ text, images, from }), []);
   const draftDone = useCallback(() => setDocDraft(null), []);
-  const [ganttDept, setGanttDept] = useState<string>("legal");
+  const [ganttDept, setGanttDept] = useState<string>(kept?.ganttDept ?? "legal");
   const [ask, setAsk] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setAsk((v) => !v); } };
@@ -228,7 +235,7 @@ export function FlowMap() {
 
   // ── pan and zoom ──────────────────────────────────────────────────────────
   const wrap = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.8 });
+  const [view, setView] = useState<View>(kept?.view ?? { x: 0, y: 0, k: 0.8 });
   const fit = useCallback(() => {
     const el = wrap.current; if (!el || !seats.length) return;
     const xs = seats.flatMap((s) => { const p = pos(s.id), c = sizeOf(s.id, s.kind); return [p.x - c.w / 2, p.x + c.w / 2]; });
@@ -241,8 +248,16 @@ export function FlowMap() {
     setView({ k, x: (el.clientWidth - (maxX - minX) * k) / 2 - minX * k, y: TOP + (H - (maxY - minY) * k) / 2 - minY * k });
   }, [seats, pos, sizeOf]);
   const closeDoc = useCallback(() => { setDocOpen(false); setDocDraft(null); }, []);
-  const fitted = useRef(false);
+  const fitted = useRef(!!kept); // a view handed over by an update stays as it was, not refitted
   useEffect(() => { if (!fitted.current && seats.length) { fitted.current = true; fit(); } }, [fit, seats.length]);
+  // An update's reload (gh#189): hand the view over, so the reloaded map opens where this one was.
+  const shown = useRef<Kept | null>(null);
+  useEffect(() => { shown.current = { view, range, sel, chat, slot, planKey, side, ganttDept, docOpen }; });
+  useEffect(() => {
+    const save = () => { if (shown.current) keep("flow", "/flow", shown.current); };
+    window.addEventListener(BEFORE_RELOAD, save);
+    return () => window.removeEventListener(BEFORE_RELOAD, save);
+  }, []);
   const zoomAt = (f: number, sx: number, sy: number) => setView((v) => { const k = clamp(v.k * f, 0.15, 2.5); return { k, x: sx - ((sx - v.x) * k) / v.k, y: sy - ((sy - v.y) * k) / v.k }; });
   useEffect(() => {
     const el = wrap.current; if (!el) return;

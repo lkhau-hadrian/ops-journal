@@ -31,6 +31,15 @@ npm run up            # Terminal A: app on :3002 + heartbeat every 10 min
 
 The heartbeat in A reads B's transcript and repo every 10 minutes and writes the journal. Nothing to do by hand.
 
+## Mission Control V2 on :3010: a build, updated when you say
+
+The V2 app runs as a login service (`scripts/service/app-v2.sh`, launchd `com.opsjournal.mc-v2-app`) from the main checkout, as a **production build** (gh#189). A `git pull` on main changes nothing on the open page.
+
+- **Update**: when main is ahead of what's serving, the header shows *New version ready · Update*. Pressing it, or `ops app update` in a terminal, builds the new version into `v2/.releases/<id>` beside the running one. Only once that build succeeds and the new version answers does the port move to it. A broken build leaves the running version serving and says why (log in `~/.ops/app/builds/`). The page reloads once, keeping the map's pan and zoom, the open seat, chat, side tab, doc and a half-typed message.
+- `ops app status` shows which version serves and how far main is ahead. `ops app build` builds without swapping.
+- **Never `launchctl kickstart` the app to pick up a merge.** The heartbeat still runs straight from main; restart it (`com.opsjournal.mc-v2-heartbeat`) for CLI and heartbeat changes.
+- **Previews** for builders: `cd v2 && npm run dev` (port 3075) or `npx next dev -p <spare port>`. Never 3010.
+
 ## Moving to a new laptop
 
 1. Push this repo to a private remote and clone it on the new machine.
