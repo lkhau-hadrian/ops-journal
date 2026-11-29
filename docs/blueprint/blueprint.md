@@ -6,7 +6,7 @@ The whole app's system design, read from the code on `main` at `2293f41` (2026-1
 - **blueprint.json**: the data. `design` is #174's design-picture shape (`parts`, `links`, `machines`) and passes `checkPlan`'s shape rules, so `plan-view.tsx`'s `DesignPicture` draws it like any plan. Beside it: every part's files, tests, rules and owned `~/.ops` files; each link's reason and the files that carry it; the epics; the hot files; `history`.
 - **blueprint.html**: the picture, clickable. Open it in a browser.
 
-**17 parts · 283 source files (43,480 lines) · 146 tests and fixtures · 68 links · 49 `ops` commands · 6 open epics · 8 of 50 sub-issues open.**
+**17 parts · 283 source files (43,466 lines) · 146 tests and fixtures · 68 links · 49 `ops` commands · 6 open epics · 8 of 50 sub-issues open.**
 
 ## In one paragraph
 
@@ -140,7 +140,7 @@ The issue named eleven parts. Four more came out of the code: the reporting chai
 | [Ticket page and stage map](#ticket) | screen | 13 | 2,251 | 3 | /t/<dept>/<KEY>: one ticket's life cycle. | `manager/<KEY>.json` |
 | [App server and shell](#app) | server | 13 | 3,224 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
 | [Workshops](#workshop) | screen | 17 | 1,670 | 3 | One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. | – |
-| [Blueprint](#blueprint) | module | 5 | 1,250 | 2 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
+| [Blueprint](#blueprint) | module | 5 | 1,236 | 2 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
 
 ### <a id="store"></a>Store and data model
 
@@ -1027,7 +1027,7 @@ This blueprint as code (#261): it reads the code at a commit (files, lines, impo
 
 - `src/lib/blueprint-cli.ts` (74)
 - `src/lib/blueprint-read.ts` (149)
-- `src/lib/blueprint-render.ts` (666)
+- `src/lib/blueprint-render.ts` (652)
 - `src/lib/blueprint.ts` (343)
 - `v2/src/app/blueprint/route.ts` (18)
 
@@ -1200,12 +1200,12 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 | File | Part | Open | All | Sub-issues | Epics | Commits, 30 days | Lines |
 |---|---|---:|---:|---|---|---:|---:|
-| `src/cli/ops.ts` | The ops CLI | 0 | 11 | #227 #230 #232 #206 #236 #237 #238 #239 #242 #259 #291 | #192 #193 #195 #257 #288 | 49 | 3,483 |
-| `v2/src/app/globals.css` | App server and shell | 0 | 5 | #214 #215 #207 #208 #243 | #190 #193 #195 | 58 | 2,238 |
+| `src/cli/ops.ts` | The ops CLI | 0 | 11 | #227 #230 #232 #206 #236 #237 #238 #239 #242 #259 #291 | #192 #193 #195 #257 #288 | 50 | 3,483 |
+| `v2/src/app/globals.css` | App server and shell | 0 | 5 | #214 #215 #207 #208 #243 | #190 #193 #195 | 59 | 2,238 |
 | `v2/src/app/t/[dept]/[key]/page.tsx` | Ticket page and stage map | 0 | 3 | #232 #208 #243 | #192 #193 #195 | 10 | 116 |
 | `v2/src/components/plan-view.tsx` | Plans | 0 | 3 | #216 #208 #244 | #190 #193 #195 | 9 | 245 |
-| `v2/src/components/flow-map.tsx` | Flow map | 1 | 6 | #207 #208 #236 #239 #243 **#245** | #193 #195 | 30 | 1,136 |
-| `v2/src/lib/flow.ts` | Flow map | 1 | 3 | #207 #238 **#245** | #193 #195 | 15 | 624 |
+| `v2/src/components/flow-map.tsx` | Flow map | 1 | 6 | #207 #208 #236 #239 #243 **#245** | #193 #195 | 31 | 1,136 |
+| `v2/src/lib/flow.ts` | Flow map | 1 | 3 | #207 #238 **#245** | #193 #195 | 16 | 624 |
 | `src/lib/docs.ts` | Docs and ink | 0 | 9 | #204 #213 #216 #205 #226 #227 #228 #229 #230 | #190 #192 | 20 | 1,011 |
 | `v2/src/components/docs-reader.tsx` | Docs and ink | 0 | 6 | #212 #213 #214 #205 #228 #229 | #190 #192 | 20 | 814 |
 | `src/lib/plan.ts` | Plans | 0 | 4 | #206 #207 #238 #291 | #193 #288 | 18 | 498 |
@@ -1224,7 +1224,7 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 How it grows (257-4): an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a `history` line, and the weekly report says what changed in the architecture.
 
-**Left out:** V1's own pages and components (`src/app`, `src/components`), the skills, `agents/*.md` and `scripts/` sit outside the three folders; they appear only as the outside boxes links land on. 75 smaller import pairs between parts (shared helpers and types) are in `blueprint.json` as `minor_links`, not drawn.
+**Left out:** V1's own pages and components (`src/app`, `src/components`), the skills, `agents/*.md` and `scripts/` sit outside the three folders; they appear only as the outside boxes links land on. 76 smaller import pairs between parts (shared helpers and types) are in `blueprint.json` as `minor_links`, not drawn.
 
 ## History
 
