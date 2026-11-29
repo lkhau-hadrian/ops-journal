@@ -4,19 +4,24 @@
 // and what still needs Lannon (less what he marked done, #163). The model writes 3 to 6 plain
 // lines per project from those, checked as ops digest week's are: keys against the sources,
 // weekdays against the calendar, rules.md's "never on the card" list rewritten or dropped. It is
-// built as a draft to preview; Add files it under Meetings and notes. Server only.
+// built as a draft to preview. A department's or a project's goes into its write-up (192-8,
+// docs/one-reporting-framework.md §6): the lines in stands, the other parts from the facts
+// (framework-facts.ts), a new version of the one living section. A person's, who is no subject,
+// is still filed as a dated section under Meetings and notes (Q5). Server only.
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { OPS_HOME, newId } from "./store.ts";
-import { addSection, deptIdFor, lineOf, listDocs, readDoc, sectionHtml } from "./docs.ts";
+import { addSection, deptIdFor, lineOf, listDocs, readDoc, sectionHtml, upsertWriteup, writeupPreview, type WriteupInput } from "./docs.ts";
 import { SUMMARY_ID, chapterOf, chip, esc, kitPage, openWaiting } from "./doc-kit.ts";
 import { DEPARTMENTS, deptOf } from "./departments.ts";
 import { jiraConfig } from "./jira.ts";
 import { extractJson } from "./claude.ts";
 import { ROWS, broken, checkKeys, dayLabel, fixWeekdays, keepRules, neverLine, ptDay, readRules, ruleBlock, rulesFile, standOf, textOf, type Ask, type Rules, type Week } from "./digest.ts";
 import type { DocMeta } from "./docs-types.ts";
+import { PARTS, renderWriteup, type PartId, type Writeup } from "./framework.ts";
+import type { FactReaders } from "./framework-facts.ts";
 
 export const draftsRoot = () => process.env.OPS_REPORTS_ON ?? path.join(OPS_HOME, "reports-on");
 const JIRA = "https://jira.atlassian.hadrian.co";
@@ -201,12 +206,16 @@ function maskGroup(g: Group, never: string[]): Group {
 // ---- the page ------------------------------------------------------------------------------
 
 const late = (t: { due: string; done?: boolean; status?: string }, today: string) => !!t.due && t.due < today && !t.done && !/^(done|closed|resolved)/i.test(t.status ?? "");
+const linkOf = (base: string) => (k: string, url?: string) => `<a href="${esc(url ?? `${base}/browse/${k}`)}">${esc(k)}</a>`;
+const keyedOf = (base: string) => (t: string) => esc(t).replace(/\b([A-Z][A-Z0-9]+-\d+)\b/g, (k) => `<a href="${esc(base)}/browse/${k}">${k}</a>`);
+/** A project's name and status, then its key, due date and owner. */
+const projectHead = (g: Group, today: string, base: string, h: "h2" | "h3") => `<${h}>${esc(g.title)} ${g.key ? chip(g.status || "No status") : ""}</${h}><p class="lede">${[g.key ? linkOf(base)(g.key, g.url) : "", g.key ? (g.due ? `${late(g, today) ? "<b>late</b>, " : ""}due ${dayLabel(g.due)}` : "no due date") : `${g.open.length} open`, g.owner ? esc(g.owner) : ""].filter(Boolean).join(" · ")}</p>`;
+const projectLines = (g: Group, base: string, none: string) => (g.lines.length ? `<div class="plain"><ul>${g.lines.map((l) => `<li>${keyedOf(base)(l)}</li>`).join("")}</ul></div>` : `<p class="none">${none}</p>`);
 function groupHtml(g: Group, since: string, today: string, base: string): string {
-  const link = (k: string, url?: string) => `<a href="${esc(url ?? `${base}/browse/${k}`)}">${esc(k)}</a>`;
-  const keyed = (t: string) => esc(t).replace(/\b([A-Z][A-Z0-9]+-\d+)\b/g, (k) => `<a href="${esc(base)}/browse/${k}">${k}</a>`);
+  const link = linkOf(base), keyed = keyedOf(base);
   const day = (iso: string) => dayLabel(ptDay(iso));
-  const head = `<h2>${esc(g.title)} ${g.key ? chip(g.status || "No status") : ""}</h2><p class="lede">${[g.key ? link(g.key, g.url) : "", g.key ? (g.due ? `${late(g, today) ? "<b>late</b>, " : ""}due ${dayLabel(g.due)}` : "no due date") : `${g.open.length} open`, g.owner ? esc(g.owner) : ""].filter(Boolean).join(" · ")}</p>`;
-  const lines = g.lines.length ? `<div class="plain"><ul>${g.lines.map((l) => `<li>${keyed(l)}</li>`).join("")}</ul></div>` : `<p class="none">No lines from the model for this one; the facts are below.</p>`;
+  const head = projectHead(g, today, base, "h2");
+  const lines = projectLines(g, base, "No lines from the model for this one; the facts are below.");
   const stand = g.stand || g.outlook ? `<h3>Where it stands</h3><p>${g.outlook ? `${chip(g.outlook === "on track" ? "Live" : g.outlook === "blocked" ? "Blocked" : "Waits")} ` : ""}${esc(g.stand || g.outlook!)}</p>` : "";
   const needs = g.needs.length ? `<h3>Needs you</h3><ul class="open">${g.needs.map((n) => `<li><strong>${keyed(n)}</strong><span class="chip c-warn">Waits on Lannon</span></li>`).join("")}</ul>` : "";
   const notes = `<h3>Latest notes</h3>${g.notes.length ? `<ol class="tl">${g.notes.map((n) => `<li${ptDay(n.at) >= since ? ' class="now"' : ""}><span class="d">${day(n.at)}</span><p>${esc(n.title)}${n.line && n.line !== n.title ? `<span class="k">${keyed(n.line)}</span>` : ""}</p></li>`).join("")}</ol>` : `<p class="none">No meeting or note entries in its doc yet.</p>`}`;
@@ -228,10 +237,32 @@ export function reportPage(s: Subject, title: string, since: string, today: stri
   });
 }
 
+// ---- the write-up (192-8) ------------------------------------------------------------------
+
+const partTitle = (id: PartId) => PARTS.find((p) => p.id === id)?.title ?? id;
+/** stands' blocks: each project's name, status and due date, and the model's checked lines under it. */
+export const standsHtml = (groups: Group[], today: string, base = JIRA) =>
+  groups.map((g) => `<div class="report-on"${g.key ? ` data-ink="proj:${esc(g.key)}"` : ""}>${projectHead(g, today, base, "h3")}${projectLines(g, base, "No lines from the model for this one.")}</div>`).join("");
+
+/** A part's words with rules.md's banned phrases taken out, in its text only (a link stays whole). */
+const maskPart = (d: Writeup["parts"][PartId], never: string[]) => d && { ...d, ...(d.line ? { line: masked(d.line, never) } : {}), ...(d.html ? { html: d.html.replace(/>([^<]+)</g, (_m, t: string) => `>${masked(t, never)}<`) } : {}) };
+const maskParts = (ps: Writeup["parts"], never: string[]): Writeup["parts"] => (never.length ? Object.fromEntries(Object.entries(ps).map(([id, d]) => [id, maskPart(d, never)])) : ps);
+
+/** The facts a report's own readers can give (a test hands in only these): the board, its PRs and the docs; no pings, plans, crews or decisions. */
+const factsFrom = (r: Readers): FactReaders => ({
+  depts: r.depts, board: r.board, prs: r.prs, doc: (dept, project) => (project ? projectDoc(dept, project) : null) ?? deptDoc(dept),
+  pings: () => [], plan: () => null, crew: () => ({ log: [] }), decisions: () => [], changelog: () => [], history: () => null,
+});
+
 // ---- the draft, and Add --------------------------------------------------------------------
 
 export type Target = { dept: string; doc: string; title: string };
-export type Draft = { id: string; subject: Subject; since: string; today: string; at: string; title: string; line: string; html: string; targets: Target[]; missing: string[]; warnings: string[]; groups: { id: string; key: string | null; title: string; status: string; due: string; lines: number; notes: number }[]; added?: { dept: string; doc: string; section: string }[] };
+export type Draft = {
+  id: string; subject: Subject; since: string; today: string; at: string; title: string; line: string; html: string; targets: Target[]; missing: string[]; warnings: string[];
+  groups: { id: string; key: string | null; title: string; status: string; due: string; lines: number; notes: number }[]; added?: { dept: string; doc: string; section: string }[];
+  /** A department's or project's: the write it makes (its preview is `html`), and whether it starts the write-up or adds a version. A person's has none. */
+  writeup?: WriteupInput & { dept: string }; into?: "new" | "version";
+};
 
 /** Where the report goes: a department's own doc; a project's own doc, else its department's; a person's, each department's doc they have work in. */
 function targetsOf(s: Subject, groups: Group[]): { targets: Target[]; missing: string[] } {
@@ -245,8 +276,8 @@ function targetsOf(s: Subject, groups: Group[]): { targets: Target[]; missing: s
 const draftFile = (id: string) => path.join(draftsRoot(), `${id.replace(/[^a-z0-9-]/gi, "")}.json`);
 export const readDraft = (id: string): Draft => { try { return readJson<Draft>(draftFile(id)); } catch { throw new Error(`no report draft ${id}: build it again`); } };
 
-/** Builds the report and saves it as a draft (its page beside it) to preview. No doc changes. */
-export async function buildReport(word: string, opts: { since?: string; today?: string; readers?: Readers; ask: Ask; rules?: Rules }): Promise<Draft> {
+/** Builds the report and saves it as a draft (its page beside it) to preview. No doc changes. `facts`: the write-up's readers (default: from `readers` when a test gives them, else the live ones). */
+export async function buildReport(word: string, opts: { since?: string; today?: string; readers?: Readers; facts?: FactReaders; ask: Ask; rules?: Rules }): Promise<Draft> {
   const today = opts.today ?? ptDay(new Date()), since = opts.since ?? lastTriage(today);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since))) throw new Error(`--since is a day as YYYY-MM-DD, not "${since}"`);
   if (since > today) throw new Error(`--since ${since} is after today`);
@@ -263,27 +294,52 @@ export async function buildReport(word: string, opts: { since?: string; today?: 
     if (!reply) throw new Error("the model gave no lines: nothing written");
     await linesOf(groups, reply, w, rules, opts.ask, warnings);
   }
-  const title = `Report on ${subject.name}, ${dayLabel(today)}`;
-  const html = reportPage(subject, title, since, today, groups, jiraConfig()?.url ?? JIRA);
-  const left = broken(textOf(html), rules.never);
-  if (left.length) throw new Error(`against the rules (${rulesFile()}): the page still has ${left.map((p) => `"${p}"`).join(", ")}. Nothing written.`);
-  const { targets, missing } = targetsOf(subject, groups);
-  for (const m of missing) warnings.push(`${m} has no running doc: start one from the Docs tab to add this there`);
+  const title = `Report on ${subject.name}, ${dayLabel(today)}`, base = jiraConfig()?.url ?? JIRA;
   const projects = groups.filter((g) => g.key);
   const line = `${projects.length} project${projects.length === 1 ? "" : "s"} since ${dayLabel(since)}: ${projects.map((g) => `${g.title} (${g.status || "no status"})`).join(" · ")}`.slice(0, 180);
+  const against = (text: string) => { const left = broken(text, rules.never); if (left.length) throw new Error(`against the rules (${rulesFile()}): the page still has ${left.map((p) => `"${p}"`).join(", ")}. Nothing written.`); };
+  let html: string, targets: Target[], missing: string[], writeup: Draft["writeup"], into: Draft["into"];
+  if (subject.kind === "person") {
+    html = reportPage(subject, title, since, today, groups, base);
+    against(textOf(html));
+    ({ targets, missing } = targetsOf(subject, groups));
+  } else {
+    // The subject's write-up: its facts as parts, and stands' blocks the lines (its owner's line stays, when there is one).
+    const ff = await import("./framework-facts.ts");
+    const fr = opts.facts ?? (opts.readers ? factsFrom(opts.readers) : await ff.liveFactReaders());
+    const { missing: left, ...w } = await ff.writeupOf(subject.id, fr, { by: BY, kind: subject.kind === "project" ? "project" : undefined, today });
+    const facts = maskParts(w.facts ?? {}, rules.never), stands = { html: standsHtml(groups, today, base), ...(facts.stands?.line ? {} : { line }) };
+    writeup = { ...w, facts, words: { stands } };
+    against(textOf(renderWriteup({ subject: { kind: subject.kind, id: subject.id }, title: w.title, parts: { ...facts, stands: { ...facts.stands, ...stands } } })));
+    for (const m of left) warnings.push(`Left out of the write-up: ${m.part}, ${m.why}`);
+    const pv = writeupPreview(w.dept, writeup);
+    html = pv.html; into = pv.section ? "version" : "new";
+    targets = pv.doc ? [{ dept: w.dept, doc: pv.doc, title: readDoc(w.dept, pv.doc)?.title ?? pv.doc }] : [];
+    missing = pv.doc ? [] : [deptOf(w.dept).name];
+    if (pv.warning) warnings.push(pv.warning);
+    // His parts keep his words; the report's text for them is suggested beside them (gh#228), unless it is already, or he dismissed it.
+    for (const id of pv.kept) warnings.push(pv.suggested.includes(id) ? `${partTitle(id)}: suggested beside your words. Update keeps yours; Accept or Dismiss it in the doc` : `${partTitle(id)}: your words stay, and this text is already suggested or you dismissed it`);
+    if (!pv.changed) warnings.push("Nothing new since the write-up's last version: Update adds none");
+  }
+  for (const m of missing) warnings.push(`${m} has no running doc: start one from the Docs tab to add this there`);
   const draft: Draft = { id: newId("rep-"), subject, since, today, at: new Date().toISOString(), title, line, html, targets, missing, warnings,
-    groups: groups.map((g) => ({ id: g.id, key: g.key, title: g.title, status: g.status, due: g.due, lines: g.lines.length, notes: g.notes.length })) };
+    groups: groups.map((g) => ({ id: g.id, key: g.key, title: g.title, status: g.status, due: g.due, lines: g.lines.length, notes: g.notes.length })), ...(writeup ? { writeup, into } : {}) };
   fs.mkdirSync(draftsRoot(), { recursive: true });
   writeJson(draftFile(draft.id), draft);
   writeFileAtomic(draftFile(draft.id).replace(/\.json$/, ".html"), html);
   return draft;
 }
 
-/** Add: the draft he previewed, as one Meetings-and-notes section in each of its docs. Once only. */
-export function addReport(id: string): { added: { dept: string; doc: string; section: string }[]; missing: string[] } {
+/** Add: the draft he previewed, once. A department's or project's updates its write-up (a new version, his own parts kept); a person's is one Meetings-and-notes section in each of its docs. */
+export function addReport(id: string): { added: { dept: string; doc: string; section: string }[]; missing: string[]; kept?: PartId[]; suggested?: PartId[]; wrote?: boolean } {
   const d = readDraft(id);
   if (d.added) throw new Error(`${d.title} was already added (${d.added.map((a) => `${a.dept}/${a.doc}`).join(", ")})`);
   if (!d.targets.length) throw new Error(`no running doc to add ${d.title} to${d.missing.length ? ` (${d.missing.join(", ")} has none)` : ""}`);
+  if (d.writeup) {
+    const r = upsertWriteup(d.writeup.dept, d.writeup), added = [{ dept: d.writeup.dept, doc: r.doc.id, section: r.section.id }];
+    writeJson(draftFile(id), { ...d, added });
+    return { added, missing: [], kept: r.kept, suggested: r.suggested, wrote: r.wrote };
+  }
   const added = d.targets.map((t) => ({ dept: t.dept, doc: t.doc, section: addSection(t.dept, t.doc, { title: d.title, html: d.html, chapter: "notes", by: BY, line: d.line, note: "Report on…" }).id }));
   writeJson(draftFile(id), { ...d, added });
   return { added, missing: d.missing };

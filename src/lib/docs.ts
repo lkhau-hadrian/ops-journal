@@ -347,20 +347,63 @@ export type WriteupResult = { doc: DocMeta; section: Section; made: boolean; wro
  * changed in place (withPart), so nothing outside them moves. A part that is his keeps his words
  * and is listed in `kept`. Nothing changed: no version. He deleted it: refused.
  */
-export function upsertWriteup(dept: string, input: WriteupInput): WriteupResult {
-  const subject = subjectOf(input.subject), title = input.title.trim().replace(/\s+/g, " ") || subject, by = input.by;
+/** Where a subject's write-up is: the oldest live one in the department's running docs (more than one: a warning). One he deleted is refused. */
+function writeupAt(dept: string, subject: string): { at?: { doc: string; s: Section }; warning?: string } {
   const found = listDocs(dept).filter((r) => r.status === "running").flatMap((r) => (readDoc(dept, r.id)?.sections ?? []).filter((x) => x.subject === subject).map((x) => ({ doc: r.id, s: x })));
   const live = found.filter((f) => !f.s.deleted).sort((x, y) => x.s.added.localeCompare(y.s.added));
   if (!live.length && found.length) throw new Error(`Lannon deleted the write-up for ${subject} (${dept}/${found[0].doc}): bring it back in the doc before writing to it`);
-  const warning = live.length > 1 ? `${live.length} write-ups for ${subject}: updating the oldest, ${dept}/${live[0].doc}#s=${live[0].s.id}` : undefined;
-  const docId = live[0]?.doc ?? (input.doc && readDoc(dept, input.doc)?.status === "running" ? input.doc : (runningDoc(dept) ?? newDoc(dept, { by }).doc).id);
-  const facts = input.facts ?? {}, words = input.words ?? {}, writer = (id: PartId) => (id in words ? ownerOf(by) : "facts");
+  return { at: live[0], ...(live.length > 1 ? { warning: `${live.length} write-ups for ${subject}: updating the oldest, ${dept}/${live[0].doc}#s=${live[0].s.id}` } : {}) };
+}
+/** A new write-up's page: the parts given, rendered whole. */
+function firstWriteup(subject: string, title: string, input: WriteupInput): { html: string; parts: Writeup["parts"] } {
+  const facts = input.facts ?? {}, words = input.words ?? {}, parts: Writeup["parts"] = {};
+  for (const { id } of PARTS) { const d = { ...facts[id], ...words[id] }; if (id in facts || id in words) parts[id] = d; }
+  return { html: renderWriteup({ subject: subjectParts(subject), title, parts }), parts };
+}
+/**
+ * A write-up after one write: only the parts given changed in place (withPart). A part that is his
+ * keeps his words (`kept`); different text is suggested beside it, one per part (gh#228), unless he
+ * dismissed that text or it is suggested already. `suggestions`: the section's after this write.
+ */
+function nextWriteup(was: string, owners: Record<string, PartOwner> | undefined, input: WriteupInput, s: Pick<Section, "suggested" | "dismissed">, at: string, writer: (id: PartId) => string): { html: string; kept: PartId[]; suggested: PartId[]; suggestions: Section["suggested"] } {
+  const facts = input.facts ?? {}, words = input.words ?? {}, cur = partsOf(was), kept: PartId[] = [], suggested: PartId[] = [];
+  let html = was, sugs = s.suggested ?? [];
+  for (const { id } of PARTS) {
+    if (!(id in facts) && !(id in words) && !input.read?.includes(id)) continue;
+    const d: PartData = id in facts || id in words ? { ...cur[id], ...facts[id], ...words[id] } : {};
+    if (id in facts && !(id in words)) { delete d.status; delete d.line; delete d.html; Object.assign(d, facts[id], id === "risks" ? { html: cur.risks?.html } : {}); }
+    if (isHis(owners?.[id]?.by)) {
+      const hash = partHash(d), others = sugs.filter((x) => x.part !== id);
+      if (hash === partHash(cur[id])) { sugs = others; continue; } // the same as his words: an old suggestion for it goes
+      kept.push(id);
+      if (s.dismissed?.[id] === hash || sugs.some((x) => x.part === id && x.hash === hash)) continue;
+      sugs = [...others, { part: id, ...d, text: partText(d), hash, at, by: writer(id) }];
+      suggested.push(id);
+      continue;
+    }
+    html = withPart(html, id, d);
+  }
+  return { html, kept, suggested, suggestions: sugs.length ? sugs : undefined };
+}
+/** What a write would leave (Report on…'s preview, 192-8), and where: the doc and section, or the doc a new one would go in (null: none running). Nothing is written. */
+/** `kept`: his parts, which keep his words; `suggested`: those of them this write would suggest new text beside (gh#228). */
+export function writeupPreview(dept: string, input: WriteupInput): { html: string; doc: string | null; section: string | null; kept: PartId[]; suggested: PartId[]; changed: boolean; warning?: string } {
+  const subject = subjectOf(input.subject), title = input.title.trim().replace(/\s+/g, " ") || subject, { at, warning } = writeupAt(dept, subject);
+  if (!at) return { html: firstWriteup(subject, title, input).html, doc: input.doc && readDoc(dept, input.doc)?.status === "running" ? input.doc : runningDoc(dept)?.id ?? null, section: null, kept: [], suggested: [], changed: true, ...(warning ? { warning } : {}) };
+  const last = at.s.versions.at(-1)!, was = sectionHtml(dept, at.doc, at.s.id, last.n) ?? "", words = input.words ?? {};
+  const { html, kept, suggested } = nextWriteup(was, last.parts, input, at.s, now(), (id) => (id in words ? ownerOf(input.by) : "facts"));
+  return { html, kept, suggested, doc: at.doc, section: at.s.id, changed: html !== was, ...(warning ? { warning } : {}) };
+}
+
+export function upsertWriteup(dept: string, input: WriteupInput): WriteupResult {
+  const subject = subjectOf(input.subject), title = input.title.trim().replace(/\s+/g, " ") || subject, by = input.by;
+  const { at: found, warning } = writeupAt(dept, subject);
+  const docId = found?.doc ?? (input.doc && readDoc(dept, input.doc)?.status === "running" ? input.doc : (runningDoc(dept) ?? newDoc(dept, { by }).doc).id);
+  const words = input.words ?? {}, writer = (id: PartId) => (id in words ? ownerOf(by) : "facts");
   const r = changeDoc(dept, docId, (m) => {
-    const at = now(), s = live[0] ? m.sections.find((x) => x.id === live[0].s.id) : undefined;
+    const at = now(), s = found ? m.sections.find((x) => x.id === found.s.id) : undefined;
     if (!s) {
-      const parts: Writeup["parts"] = {};
-      for (const { id } of PARTS) { const d = { ...facts[id], ...words[id] }; if (id in facts || id in words) parts[id] = d; }
-      const html = renderWriteup({ subject: subjectParts(subject), title, parts }), taken = new Set(m.sections.map((x) => x.id));
+      const { html, parts } = firstWriteup(subject, title, input), taken = new Set(m.sections.map((x) => x.id));
       let sid = writeupId(subject);
       while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
       writeVersion(dept, m.id, sid, 1, html);
@@ -369,25 +412,8 @@ export function upsertWriteup(dept: string, input: WriteupInput): WriteupResult 
       if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
       return { section, made: true, wrote: true, kept: [] as PartId[], suggested: [] as PartId[] };
     }
-    const last = s.versions.at(-1)!, was = sectionHtml(dept, m.id, s.id, last.n) ?? "", cur = partsOf(was), kept: PartId[] = [], suggested: PartId[] = [];
-    let html = was;
-    for (const { id } of PARTS) {
-      if (!(id in facts) && !(id in words) && !input.read?.includes(id)) continue;
-      const d: PartData = id in facts || id in words ? { ...cur[id], ...facts[id], ...words[id] } : {};
-      if (id in facts && !(id in words)) { delete d.status; delete d.line; delete d.html; Object.assign(d, facts[id], id === "risks" ? { html: cur.risks?.html } : {}); }
-      if (isHis(last.parts?.[id]?.by)) {
-        // His part keeps his words; different text is suggested beside it, one per part (gh#228).
-        const hash = partHash(d), others = (s.suggested ?? []).filter((x) => x.part !== id);
-        if (hash === partHash(cur[id])) { if (others.length !== (s.suggested ?? []).length) s.suggested = others; continue; }
-        kept.push(id);
-        if (s.dismissed?.[id] === hash || s.suggested?.some((x) => x.part === id && x.hash === hash)) continue;
-        s.suggested = [...others, { part: id, ...d, text: partText(d), hash, at, by: writer(id) }];
-        suggested.push(id);
-        continue;
-      }
-      html = withPart(html, id, d);
-    }
-    if (!s.suggested?.length) delete s.suggested;
+    const last = s.versions.at(-1)!, was = sectionHtml(dept, m.id, s.id, last.n) ?? "", { html, kept, suggested, suggestions } = nextWriteup(was, last.parts, input, s, at, writer);
+    if (suggestions) s.suggested = suggestions; else delete s.suggested;
     if (html === was) return { section: s, made: false, wrote: false, kept, suggested };
     const n = last.n + 1;
     writeVersion(dept, m.id, s.id, n, html);

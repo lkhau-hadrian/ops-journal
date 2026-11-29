@@ -1916,7 +1916,7 @@ const cmds: Record<string, (a: Args) => void> = {
   // ops report <task-lead|pm|director|vp> <KEY|epic|dept|all> --json '<report>' — write a status report.
   // A task lead's reports keep their folder (reports-chain/manager/), so old and new read as one.
   // ops report <dept|EPIC|"person"> [--since <YYYY-MM-DD>]   "Report on…" (#126 d): a draft to preview, no doc changes
-  // ops report add <draft-id>                                 Add: the draft into its docs, under Meetings and notes
+  // ops report add <draft-id>                                 Add: the draft into its docs (a dept's or project's write-up, a new version; a person's under Meetings and notes)
   report(a) {
     const levels = ["task-lead", "manager", "pm", "director", "vp"];
     if (a._[0] === "add") {
@@ -1928,7 +1928,8 @@ const cmds: Record<string, (a: Args) => void> = {
         const { askClaudeAsync } = await import("../lib/claude.ts");
         const d = await r.buildReport(a._.join(" "), { since: str(a.since), ask: (p) => askClaudeAsync(p, 240000) });
         out({ ok: true, draft: d.id, title: d.title, since: d.since, preview: path.join(r.draftsRoot(), `${d.id}.html`), goesTo: d.targets.map((t) => `${t.dept}/${t.doc}`), projects: d.groups, missing: d.missing, warnings: d.warnings,
-          note: d.targets.length ? `nothing added yet: ops report add ${d.id} puts it in ${d.targets.map((t) => t.title).join(", ")}` : "nothing added: no running doc to add it to" });
+          ...(d.into ? { into: d.into } : {}),
+          note: d.targets.length ? `nothing added yet: ops report add ${d.id} puts it in ${d.into ? `the write-up in ${d.targets[0].title} (${d.into === "new" ? "its first version" : "a new version"})` : d.targets.map((t) => t.title).join(", ")}` : "nothing added: no running doc to add it to" });
       }).catch((e) => die((e as Error).message));
     }
     if (a._[0] === "manager") oldName("ops report manager", "ops report task-lead");
