@@ -2354,8 +2354,8 @@ const cmds: Record<string, (a: Args) => void> = {
         saveCrew(x.crew);
         // A fail: the step's Builder hears it now, with the check's notes, in its own window (the loop's wake).
         if (v === "fail") {
-          const ch = checks.checkOf(p, id)!, after = ch.after, c2 = readCrew(x.key) as plan.Planned;
-          if (c2.plan.steps?.[after]) { const sv = stepView(c2, after); try { loop.wake(sv, "builder", sv.loop.items[0], loopIo(x.t, x.key, sv.loop), `${id}, the ${ch.word} after ${after}, failed your step: ${str(a.notes) ?? ""}. Fix it and run done again; ${id} looks again at your next approved head.`); saveCrew(c2); } catch (e) { console.error(`ops: ${after}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 160)}; the heartbeat tries again`); } }
+          const ch = checks.checkOf(p, id)!, after = ch.after && ch.after !== "end" ? ch.after : null, c2 = readCrew(x.key) as plan.Planned;
+          if (after && c2.plan.steps?.[after]) { const sv = stepView(c2, after); try { loop.wake(sv, "builder", sv.loop.items[0], loopIo(x.t, x.key, sv.loop), `${id}, the ${ch.word} after ${after}, failed your step: ${str(a.notes) ?? ""}. Fix it and run done again; ${id} looks again at your next approved head.`); saveCrew(c2); } catch (e) { console.error(`ops: ${after}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 160)}; the heartbeat tries again`); } }
         }
         // A pass may start what waits on the step; a rerun starts the check again: the scheduler, at once.
         if (v === "pass" || v === "rerun") { try { scheduleSteps(x.t, x.key); } catch (e) { console.error(`ops: the scheduler couldn't run: ${(e as Error).message.slice(0, 200)}; the heartbeat tries again`); } }

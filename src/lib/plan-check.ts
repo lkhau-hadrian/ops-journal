@@ -15,7 +15,7 @@
 import { approved, review, sentBack, type Item } from "./build-loop.ts";
 import { log } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
-import { agentsOf, checkWord, type Check, type CheckId } from "./plan-agents.ts";
+import { afterStep, agentsOf, checkWord, type Check, type CheckId } from "./plan-agents.ts";
 import type { CheckCrew, Plan, PlanCrew, StepId } from "./plan.ts";
 import type { Planned } from "./plan-cli.ts";
 import { quietStep } from "./quiet.ts";
@@ -34,7 +34,9 @@ export const approvedHead = (i: Item | undefined) => (i && (approved(i) || i.sta
 export function dueChecks(p: Pick<Plan, "key" | "steps" | "agents" | "status">, crew: Pick<PlanCrew, "steps" | "checks">): { check: Check; head: string }[] {
   if (p.status !== "approved") return [];
   return agentsOf(p).checks.flatMap((ch) => {
-    const head = approvedHead(crew.steps?.[ch.after]?.items[0]);
+    const step = afterStep(ch);
+    if (!step) return []; // before a step or at the end (gh#289): not run here yet
+    const head = approvedHead(crew.steps?.[step]?.items[0]);
     const run = crew.checks?.[ch.id];
     if (!head || run?.state === "running" || (run && run.state !== "rerun" && run.head === head)) return [];
     return [{ check: ch, head }];
@@ -106,7 +108,7 @@ export function checkVerdict(c: Planned, p: Plan, id: CheckId, v: Verdict, notes
   io.close?.(run.seat.surface); run.seat.surface = null;
   run.seat.history.push({ at, what: `${v} on ${run.head.slice(0, 7)}` });
   if (v === "pass") { log(c, `${id} passed ${ch.after} on ${run.head.slice(0, 7)}: ${notes.trim().slice(0, 200)}${ch.blocks ? `. What waits on ${ch.after} may start.` : "."}`); return run; }
-  const l = c.plan.steps?.[ch.after], i = l?.items[0];
+  const step = afterStep(ch), l = step ? c.plan.steps?.[step] : undefined, i = l?.items[0];
   const why = `Check ${id} (the ${checkWord(ch.kind)} after ${ch.after}): ${notes.trim()}`;
   if (l && i?.state === "pr-open" && i.pr) sentBack(l, i.key, { key: `check:${id}:${at}`, kind: "review", text: why }, at);
   else if (l && i && approved(i)) review(l, i.key, "changes", why, at);

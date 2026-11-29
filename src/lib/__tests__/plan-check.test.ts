@@ -156,3 +156,10 @@ test("a check's worktree on a temp repo: detached at the step's approved head, m
     assert.equal(execFileSync("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(), "HEAD", "detached: on no branch");
   } finally { process.env.HOME = was; fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test("a check before a step or at the end isn't run here yet (gh#289): only checks after a step start, on its approved head", () => {
+  const p = plan([c1(), c1({ id: "C2", kind: "tests", after: undefined, before: "S3" }), c1({ id: "C3", kind: "integrate", after: "end" })]);
+  const c = crew({ S3: loop("S3", "in review") });
+  c.plan.steps!.S3.items[0].rounds.push({ n: 1, at: T0, verdict: "approved", notes: "ok", head: "h3" });
+  assert.deepEqual(dueChecks(p, c.plan).map((x) => x.check.id), ["C1"]);
+});
