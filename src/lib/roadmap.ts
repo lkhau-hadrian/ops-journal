@@ -236,3 +236,25 @@ export function roadmapToVerify(r: Pick<Roadmap, "status" | "revision" | "writte
   const v = toVerify(r);
   return v && { ...v, words: "Roadmap to verify" };
 }
+
+// ── done tickets, kept (§6.1) ────────────────────────────────────────────────
+/** Each ticket under the epic the first time it's seen done: its real dates, and what the approved roadmap planned for it. */
+export type Kept = Record<string, { title: string; start: Day; end: Day; seen: string; planned?: { start: Day; end: Day }; reopened?: string }>;
+
+/** The kept record after a look at the board: newly done tickets added, reopened ones marked, done-again ones updated. */
+export function keepDone(kept: Kept, tickets: (BoardTicket & { title: string })[], approved: Pick<RoadmapRow, "key" | "start" | "end">[] | null, at: string): { kept: Kept; changed: boolean } {
+  const out: Kept = { ...kept };
+  let changed = false;
+  for (const t of tickets) {
+    const k = out[t.key], isDone = t.statusCategory === "done" && !!t.actualStart && !!t.actualEnd;
+    if (isDone && (!k || k.reopened || k.end !== t.actualEnd)) {
+      const row = approved?.find((r) => r.key === t.key);
+      out[t.key] = { title: t.title, start: t.actualStart, end: t.actualEnd, seen: k?.seen ?? at, ...(row ? { planned: { start: row.start, end: row.end } } : k?.planned ? { planned: k.planned } : {}) };
+      changed = true;
+    } else if (!isDone && t.statusCategory !== "done" && k && !k.reopened) {
+      out[t.key] = { ...k, reopened: at };
+      changed = true;
+    }
+  }
+  return { kept: out, changed };
+}

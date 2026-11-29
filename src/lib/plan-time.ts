@@ -5,8 +5,8 @@
 //
 //   estimate   a step's hours to approved: the median of similar rows (same size and repo, then
 //              same size, then all), p25…p75 as the whisker; with fewer than 5, a fixed fallback
-//   ticketEstimate  a whole ticket (gh#195): its plan's forecast when it has one, else its open
-//              sub-tasks one after another, as the build loop takes them
+//   ticketEstimate  a whole ticket (gh#195, docs/pm-workshop.md §3.2), in working days: its plan's
+//              forecast when it has one, else how long the department's past tickets of its size took
 //   forecast   the schedule simulated: critical path first, the plan's cap, one Reviewer (reviews
 //              never overlap), checks beside it (no slot), real times where a step has them; the
 //              PRs-ready mark, the merged mark at Lannon's usual pace, and the time to the due date
@@ -15,6 +15,7 @@
 import type { Item } from "./build-loop.ts";
 import { agentsOf, type CheckId } from "./plan-agents.ts";
 import { tailDepth, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
+import { workdays, type Day } from "./roadmap.ts";
 
 const H = 3_600_000;
 /** Fewer rows than this and the estimate widens its pool (then falls back). */
@@ -198,17 +199,51 @@ export function lateFinding(f: Pick<Forecast, "ready" | "due">): Finding | null 
   return { rule: "O-LATE", level: "warn", text: `PRs ready ${when(f.ready)}, after the due date (${when(f.due.at).replace(/ \d\d:\d\d$/, "")})` };
 }
 
-export type TicketEstimate = { hours: number | null; p25: number | null; p75: number | null; text: string; from: "plan" | "subtasks"; history: boolean };
+/** A done ticket as the ticket rule's pool: its department, epic, sub-task count, and working days from start to Done. */
+export type TicketRow = { dept: string; epic: string; subtasks: number; days: number };
+export type TicketEstimate = { days: number; p25: number; p75: number; n: number; text: string; from: "plan" | "tickets" | "fallback"; history: boolean };
+/** With no plan and no history (§3.2's last rung). */
+export const TICKET_FALLBACK = { days: 5, p25: 3, p75: 10 };
+
+/** The board's done tickets with a real start and end (a Task fits), as the pool; unmeasured ones are left out, never 0. */
+export function ticketPool(tasks: { statusCategory: string; actualStart: string; actualEnd: string; epic?: string; children: number }[], dept: string): TicketRow[] {
+  return tasks.filter((t) => t.statusCategory === "done" && t.actualStart && t.actualEnd && t.actualEnd >= t.actualStart)
+    .map((t) => ({ dept, epic: t.epic ?? "", subtasks: t.children, days: workdays(t.actualStart, t.actualEnd) }));
+}
+const sizeOf = (n: number) => (n <= 1 ? "0–1" : n <= 3 ? "2–3" : "4 or more");
+/** A time's day in Pacific, as Lannon and Jira's dates read it. */
+const dayOf = (t: number): Day => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+
 /**
- * A whole ticket's hours to its PRs being ready (gh#195): a planned one by its forecast (null while a
- * must-ask stops it), else its open sub-tasks one after another, as the build loop takes them.
+ * A whole ticket's working days (gh#195 §3.2, Lannon 29 Nov). With a plan: from its start (or today)
+ * to the plan's forecast, merged at his pace, else PRs ready. Without one: the median of the
+ * department's past tickets with as many sub-tasks (0–1, 2–3, 4 or more), the epic's own first, at
+ * least 5 rows a rung. Else 5 working days, labelled "no history".
  */
-export function ticketEstimate(t: { plan: Pick<Plan, "steps" | "agents"> & { key?: string }; actual?: Record<StepId, Actual> } | { subtasks: { open: boolean }[] }, o: { now: string; pool: PoolRow[]; repo: string | null }): TicketEstimate {
-  if ("plan" in t) {
-    const f = forecast(t.plan, { ...o, actual: t.actual }), hist = t.plan.steps.every((s) => estimate(s, o.pool, o.repo).history);
-    return { hours: f.ready === null ? null : round1((f.ready - Date.parse(o.now)) / H), p25: null, p75: null, from: "plan", history: hist,
-      text: f.ready === null ? "the plan waits on an answer from you: no finish yet" : `the plan's forecast: PRs ready ${when(f.ready)}${hist ? "" : " (some steps have no history)"}` };
+export function ticketEstimate(
+  t: { plan?: Pick<Plan, "steps" | "agents"> & { key?: string }; actual?: Record<StepId, Actual>; subtasks: number; epic: string; dept: string; deptName?: string; start?: Day | null },
+  pool: { steps: PoolRow[]; tickets: TicketRow[] },
+  o: { now: string; repo: string | null },
+): TicketEstimate {
+  const today = dayOf(Date.parse(o.now)), from = t.start && t.start < today ? t.start : today;
+  let waits = "";
+  if (t.plan) {
+    const f = forecast(t.plan, { now: o.now, pool: pool.steps, repo: o.repo, actual: t.actual }), at = f.merged ?? f.ready;
+    if (at !== null) {
+      const days = Math.max(1, workdays(from, dayOf(at)));
+      return { days, p25: days, p75: days, n: 0, from: "plan", history: t.plan.steps.every((s) => estimate(s, pool.steps, o.repo).history),
+        text: `the plan's forecast: ${f.merged !== null ? `merged ~${when(f.merged)} at your pace` : `PRs ready ${when(f.ready!)}`}` };
+    }
+    waits = "the plan waits on an answer from you, so: ";
   }
-  const n = t.subtasks.filter((x) => x.open).length, e = estimate({ size: { est: null } }, o.pool, o.repo);
-  return { hours: round1(n * e.hours), p25: round1(n * e.p25), p75: round1(n * e.p75), from: "subtasks", history: e.history, text: `${n} open sub-task${n === 1 ? "" : "s"}, one after another: ${e.text}` };
+  const size = sizeOf(t.subtasks), mine = pool.tickets.filter((r) => r.dept === t.dept), name = t.deptName ?? t.dept;
+  const rungs = [
+    { rows: mine.filter((r) => r.epic === t.epic && sizeOf(r.subtasks) === size), what: (n: number) => `${n} tickets in this epic with ${size} sub-tasks` },
+    { rows: mine.filter((r) => sizeOf(r.subtasks) === size), what: (n: number) => `${n} ${name} tickets with ${size} sub-tasks` },
+    { rows: mine, what: (n: number) => `${n} ${name} tickets` },
+  ];
+  const r = rungs.find((x) => x.rows.length >= MIN_ROWS);
+  if (!r) return { ...TICKET_FALLBACK, n: 0, from: "fallback", history: false, text: `${waits}no history: ${TICKET_FALLBACK.days} working days` };
+  const d = r.rows.map((x) => x.days), days = Math.max(1, Math.round(quantile(d, 0.5))), p25 = Math.round(quantile(d, 0.25)), p75 = Math.round(quantile(d, 0.75));
+  return { days, p25, p75, n: r.rows.length, from: "tickets", history: true, text: `${waits}median of ${r.what(r.rows.length)}, ${days} days (p25 ${p25} · p75 ${p75})` };
 }

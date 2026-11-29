@@ -178,7 +178,7 @@ export function ticketEstimate(
      p25 = p75 = days (a plan's forecast has no whisker; its steps do)
      text  = "plan r2's forecast: PRs ready Thu 3 Dec, merged ~Fri 4 Dec at your pace"
 2. else past tickets (the board's done ones in the department, ticketPool):
-     size class by open sub-tasks: 0–1 · 2–3 · 4 or more
+     size class by sub-tasks, all of them (a done ticket's are all closed): 0–1 · 2–3 · 4 or more
      similar = same epic and class, at least MIN_ROWS (5); else same department and class; else same department
      days  = median(similar.days); p25 … p75 the whisker
      text  = "median of 11 Legal tickets with 2–3 sub-tasks, 6 days (p25 4 · p75 9)"
