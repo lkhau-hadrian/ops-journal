@@ -60,7 +60,7 @@ import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
 import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
-import { HOT_FILES, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
+import { boardFiles, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { noteMerges, Refused as IssueRefused, startStep as startIssueStep, stepBrief as issueStepBrief, stepDone, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
@@ -2047,7 +2047,7 @@ const cmds: Record<string, (a: Args) => void> = {
       } catch (e) { return die((e as Error).message); }
     }
     const holds = holdsOf(mcPlans(leadHome())), b = readBoard();
-    return out({ files: HOT_FILES.map((f) => ({ file: f, heldBy: holds.filter((h) => h.file === f).map((h) => ({ key: h.key, step: h.step, since: h.since })) })), waits: b.waits, grants: b.grants });
+    return out({ files: boardFiles().map((f) => ({ file: f, heldBy: holds.filter((h) => h.file === f).map((h) => ({ key: h.key, step: h.step, since: h.since })) })), waits: b.waits, grants: b.grants });
   },
   async roadmap(a) {
     const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> | all [--file <draft>] [--because \"<his words>\"] [--revision <n>]";

@@ -757,6 +757,8 @@ function McCard({ s }: { s: Seat }) {
       <div className="fm-c-task one">{s.task}</div>
       {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
+      {/* The master blueprint (gh#261): its version, opened in a tab of its own. */}
+      {s.blueprint && <a className="fm-c-bp" href="/blueprint" target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} title={`Read at ${s.blueprint.commit}${s.blueprint.at ? `, ${s.blueprint.at}` : ""}`}>Blueprint v{s.blueprint.version} ↗</a>}
     </>
   );
 }

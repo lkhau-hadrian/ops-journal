@@ -3,7 +3,7 @@
 // pages it renders. A three-part app on made-up files.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeLine, checkBlueprint, checkChange, derive, fold, hotFiles, knownOf, mergesOf, suggestPart, whatOf, type Blueprint, type Facts } from "../blueprint.ts";
+import { changedParts, changeLine, checkBlueprint, checkChange, derive, fold, hotFiles, knownOf, mergesOf, suggestPart, weekLine, whatOf, type Blueprint, type Facts } from "../blueprint.ts";
 import { blueprintFindings } from "../plan-cli.ts";
 import { renderBlueprint } from "../blueprint-render.ts";
 
@@ -143,4 +143,31 @@ test("the history line and the plan card's line say what a change adds, in count
   assert.equal(whatOf(["gh#1"], { parts: [], files: [], links: [] }, { parts: [], files: [], links: [] }), "gh#1: nothing in the architecture changed.");
   assert.equal(changeLine({ parts: [{ id: "w", label: "Workshops", kind: "ui", layer: "screens", what: "", rules: [], owns: [] }], files: { a: "w", b: "w" }, links: { add: [{ from: "w", to: "x", label: "", why: "", via: [] }] } }), "Blueprint: +1 part (Workshops), 2 files, +1 link");
   assert.equal(changeLine({}), "Blueprint: no change");
+});
+
+test("each version's changed parts, the week's architecture line, and the board's files checked", () => {
+  const f = facts({ "src/lib/hub.ts": 'import "./loop.ts";' });
+  const r = fold(bp(), { facts: f, at: "2026-12-02", by: "gh#300", what: "The hub", changes: [{ parts: [{ id: "hub", label: "Hub", kind: "ui", layer: "screens", what: "h", rules: [], owns: [] }], files: { "src/lib/hub.ts": "hub" }, links: { add: [{ from: "hub", to: "loop", label: "reads", why: "", via: ["src/lib/hub.ts"] }] } }] });
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.deepEqual(changedParts(r.bp), { 1: [], 2: ["hub", "loop"] });
+  assert.deepEqual(weekLine(r.bp, "2026-11-29", "2026-12-05"), { head: "Architecture: v1 → v2. new part hub; 1 file placed; 1 link added.", versions: [{ version: 2, at: "2026-12-02", what: "The hub" }] });
+  assert.equal(weekLine(r.bp, "2026-12-06", "2026-12-12"), null);
+  const b = { ...bp(), board: ["src/cli/ops.ts", "src/lib/gone.ts"] };
+  assert.deepEqual(checkBlueprint(b, facts()), ["the hot-file board names src/lib/gone.ts, which is in no part"]);
+});
+
+test("the page has the History, newest first, and Changed since for every older version", () => {
+  const f = facts({ "src/lib/x.ts": "" });
+  const r = fold(bp(), { facts: f, at: "2026-11-30", by: ["gh#1", "gh#2"], prs: [41, 42], what: "Placed x", assign: { "src/lib/x.ts": "store" } });
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const { html, md } = renderBlueprint(derive({ ...r.bp, board: ["src/cli/ops.ts"] }, f));
+  assert.match(html, /<section id="history">/);
+  assert.ok(html.indexOf('<li id="v2">') < html.indexOf('<li id="v1">'), "newest first");
+  assert.match(html, /<span>gh#1, gh#2<\/span><span>2 PRs: <a href="https:\/\/github.com\/lkhau-hadrian\/ops-journal\/pull\/41">#41<\/a>/);
+  assert.match(html, /<span class="add">\+ 1 file<\/span>/);
+  assert.match(html, /data-since="1"/);
+  assert.ok(!html.includes('data-since="2"'), "no button for the newest");
+  assert.match(md, /## History\n\nNewest first[^\n]*\n\n- \*\*v2\*\* · 2026-11-30 · gh#1, gh#2 · `abc1234` · PRs #41 #42: Placed x/);
 });

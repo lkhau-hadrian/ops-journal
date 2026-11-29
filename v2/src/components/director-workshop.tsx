@@ -98,6 +98,7 @@ export function DirectorWorkshop({ size, seats, color, onClose, onChat, onTicket
     <Sec h="The blueprint" note={d.blueprint ? `${d.blueprintNote} · lit: the parts ${working.length ? `the ${working.length} issue${working.length === 1 ? "" : "s"} at work touch` : "no issue at work touches"}${row ? `, and ${row.key.replace(/^gh/, "")}'s` : ""}` : undefined}>
       {/* #258's blueprint.json, drawn as #174's design picture: hover a part for the issues touching it. */}
       {d.blueprint ? <DesignPicture design={d.blueprint} lit={picked} also={working} onLight={setLit} wrap={cols === 1 ? 3 : undefined} /> : <p className="wk-small quiet dw-bp-none">{d.blueprintNote}</p>}
+      {d.blueprint && <a className="dw-bp-open" href="/blueprint" target="_blank" rel="noreferrer">The whole blueprint: every part, file, version and hot file ↗</a>}
     </Sec>
   );
   const detail = row ? <Sec h={row.key.replace(/^gh/, "")} note="picked" onClear={() => setPicked(null)}><RowDetail row={row} rows={rows} lane={lane} d={d} onTicket={onTicket} /></Sec> : waits;

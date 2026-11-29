@@ -3,7 +3,7 @@
 // HTML is one self-contained file in the look of docs/ticket-workshop-wireframes.html (#272's
 // shared bp-* styles replace its own block once they land). Pure: no fs, no network.
 import { layoutDesign } from "../../v2/src/lib/plan-layout.ts";
-import type { Blueprint, Machine, Part } from "./blueprint.ts";
+import { changedParts, type Blueprint, type Machine, type Part, type Version } from "./blueprint.ts";
 
 const esc = (s: unknown) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const code = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -33,6 +33,16 @@ function stripOf(m: Machine) {
     } else { const y = a.y + SH, low = y + ARC * k + 4; lowest = Math.max(lowest, low); moves.push({ ...v, d: `M${x1},${y} C${x1},${low} ${x2},${low} ${x2},${y}`, at: { x: (x1 + x2) / 2, y: low - ARC * 0.25 * k + 8 }, back: true }); }
   }
   return { states, moves, w: states[states.length - 1].x + SW + PAD, h: lowest + PAD + 6 };
+}
+
+const prLinks = (v: Version) => (v.prs ?? []).map((n) => `<a href="https://github.com/lkhau-hadrian/ops-journal/pull/${n}">#${n}</a>`).join(" ");
+const byOf = (v: Version) => (Array.isArray(v.by) ? v.by : [v.by]).join(", ");
+/** One version in the History: when, whose, which PRs, its line, and what it added and took away. */
+function histItem(v: Version): string {
+  const a = v.added, r = v.removed, chip = (t: string, add: boolean) => `<span${add ? ' class="add"' : ""}>${esc(t)}</span>`;
+  const chips = [...(a?.parts ?? []).map((p) => chip(`+ part ${p}`, true)), a?.files.length ? chip(`+ ${pl(a.files.length, "file")}`, true) : "", a?.links.length ? chip(`+ ${pl(a.links.length, "link")}`, true) : "",
+    ...(r?.parts ?? []).map((p) => chip(`− part ${p}`, false)), r?.files.length ? chip(`− ${pl(r.files.length, "file")}`, false) : "", r?.links.length ? chip(`− ${pl(r.links.length, "link")}`, false) : ""].join("");
+  return `<li id="v${v.version}"><div class="hist-h"><b>v${v.version}</b><span>${esc(v.at)}</span><code>${esc(v.commit)}</code><span>${esc(byOf(v))}</span>${v.prs?.length ? `<span>${pl(v.prs.length, "PR")}: ${prLinks(v)}</span>` : ""}</div><p>${code(v.what)}</p>${chips ? `<p class="hist-k">${chips}</p>` : ""}</li>`;
 }
 
 /** blueprint.html and blueprint.md for one version. */
@@ -93,7 +103,8 @@ ${e.subs.map((s) => `<tr class="${s.state}"><th scope="row" class="mx-n"><a href
 <tfoot><tr><th scope="row" class="mx-n">Open sub-issues on each part</th>${partOrder.map((p) => `<td><span class="heat" style="--h:${(openCount[p] / maxOpen).toFixed(2)}">${openCount[p]}</span></td>`).join("")}</tr></tfoot>
 </table>`;
 
-const hotRows = bp.hot_files.map((h) => `<tr><td><code>${esc(h.path)}</code>${h.new ? ' <em class="new">planned</em>' : ""}</td><td>${esc(nameOf(h.part))}</td><td class="num">${h.open.length}</td><td class="num">${h.subs.length}</td><td>${h.subs.map((x) => `<a href="https://github.com/lkhau-hadrian/ops-journal/issues/${x}">${h.open.includes(x) ? `<b>#${x}</b>` : `#${x}`}</a>`).join(" ")}</td><td>${h.epics.map((x) => `#${x}`).join(" ")}</td><td class="num">${h.commits_30d}</td><td class="num">${h.loc == null ? "–" : n(h.loc)}</td></tr>`).join("\n");
+const board = new Set(bp.board ?? []);
+const hotRows = bp.hot_files.map((h) => `<tr><td><code>${esc(h.path)}</code>${h.new ? ' <em class="new">planned</em>' : ""}${board.has(h.path) ? ' <em class="board">on the board</em>' : ""}</td><td>${esc(nameOf(h.part))}</td><td class="num">${h.open.length}</td><td class="num">${h.subs.length}</td><td>${h.subs.map((x) => `<a href="https://github.com/lkhau-hadrian/ops-journal/issues/${x}">${h.open.includes(x) ? `<b>#${x}</b>` : `#${x}`}</a>`).join(" ")}</td><td>${h.epics.map((x) => `#${x}`).join(" ")}</td><td class="num">${h.commits_30d}</td><td class="num">${h.loc == null ? "–" : n(h.loc)}</td></tr>`).join("\n");
 
 const partSection = (p: Part) => {
   const out = bp.links.filter((l) => l.from === p.id), inn = bp.links.filter((l) => l.to === p.id);
@@ -120,6 +131,8 @@ const data = {
   links: bp.links.map(({ from, to, label, why }) => ({ from, to, label, why })),
   epics: bp.epics.map((e) => ({ n: e.n, short: e.short, what: e.what, on_main: e.on_main, subs: e.subs.map(({ n, code, title, state, parts }) => ({ n, code, title, state, parts })) })),
   pos: Object.fromEntries(Object.keys(POS).map((id) => [id, box(id)])),
+  changed: changedParts(bp),
+  versions: bp.history.map(({ version, at, what }) => ({ version, at, what })),
 };
 
 const html = `<!doctype html>
@@ -243,6 +256,16 @@ svg text { font-family: var(--f-body); }
 .bp-part.sel .bp-box { stroke: var(--ink); stroke-width: 2.5; }
 .bp-part.nb .bp-box { stroke: var(--ink); stroke-width: 1.5; }
 .bp-part.dim .bp-box { stroke: var(--rule); } .bp-part.dim .bp-t, .bp-part.dim .bp-k, .bp-part.dim .bp-id { fill: var(--ink-3); opacity: .55; } .bp-part.dim .bp-ui, .bp-part.dim .bp-store { stroke: var(--rule); }
+.bp-part.since .bp-box { stroke: var(--bar); stroke-width: 1.5; stroke-dasharray: 5 3; } /* changed since the version picked: #272's "new" */
+.hist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.hist li { background: var(--sheet); border: 1px solid var(--rule); border-top: 0; padding: 12px 16px; display: grid; gap: 6px; }
+.hist-h { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; color: var(--ink-2); }
+.hist-h b { font: 650 15px var(--f-mono); color: var(--ink); }
+.hist li > p { max-width: 90ch; }
+.hist-k { display: flex; flex-wrap: wrap; gap: 6px; }
+.hist-k span { font: 11.5px var(--f-mono); border: 1px solid var(--rule); padding: 1px 6px; color: var(--ink-2); }
+.hist-k span.add { border-color: var(--bar); color: var(--ink); }
+em.board { font-style: normal; font-size: 11px; color: var(--bar); border: 1px solid currentColor; padding: 0 4px; }
 .bp-part.lit1 .bp-box { fill: var(--bar-soft); stroke: var(--bar); }
 .bp-part.lit2 .bp-box { fill: var(--bar-soft); stroke: var(--bar); stroke-width: 2; }
 .bp-part.lit1 .bp-badge, .bp-part.lit2 .bp-badge { display: inline; }
@@ -372,6 +395,7 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
     <a href="#machines">How things move <span>${bp.machines.length}</span></a>
     <a href="#epics">Epics on the parts <span>${S.sub_issues}</span></a>
     <a href="#hot">Hot files <span>${bp.hot_files.length}</span></a>
+    <a href="#history">History <span>v${bp.version}</span></a>
     <a href="#files">Every file <span>${S.files}</span></a>
     <a href="#current">Keeping it true</a>
   </nav>
@@ -402,6 +426,7 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
       <div class="map">
         <div class="bp-sec-h"><h4>System map</h4><span class="quiet">${S.parts} parts · ${S.links} links · 5 outside systems</span><span class="src">main @ ${bp.read_from.commit}</span></div>
         <div class="seg-row chips"><span>Light an epic</span><div class="seg" role="group" aria-label="Light an epic's parts">${bp.epics.map((e) => `<button type="button" data-epic="${e.n}" aria-pressed="false" title="${esc(e.title)}"><b>#${e.n}</b>${esc(e.short)}</button>`).join("")}<button type="button" data-clear aria-pressed="false">Clear</button></div></div>
+        ${bp.history.length > 1 ? `<div class="seg-row"><span>Changed since</span><div class="seg" role="group" aria-label="Outline the parts changed since a version">${bp.history.slice(0, -1).map((v) => `<button type="button" data-since="${v.version}" aria-pressed="false" title="${esc(`v${v.version}, ${v.at}`)}"><b>v${v.version}</b>${esc(v.at)}</button>`).join("")}</div></div>` : ""}
         <div class="stage bp-ground">
           <svg id="mapsvg" viewBox="0 0 960 480" role="group" aria-label="Mission Control's parts in four layers, with the outside systems on the right">
             <defs><marker id="mk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead"/></marker><marker id="mk-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead lit"/></marker></defs>
@@ -445,6 +470,11 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
     <div class="scroll"><table class="tbl"><thead><tr><th>File</th><th>Part</th><th class="num">Open</th><th class="num">All</th><th>Sub-issues (open in bold)</th><th>Epics</th><th class="num">Commits, 30 days</th><th class="num">Lines</th></tr></thead><tbody>${hotRows}</tbody></table></div>
   </section>
 
+  <section id="history">
+    <header><h2>History</h2><p>Each version is the blueprint read again from the code after PRs merged, by <code>ops blueprint fold</code>: what each one added and took away, newest first. On the map, <b>Changed since</b> outlines the parts changed after a version.</p></header>
+    <ol class="hist">${[...bp.history].reverse().map(histItem).join("")}</ol>
+  </section>
+
   <section id="files">
     <header><h2>Every file</h2><p>All ${S.files} files under <code>src/lib</code>, <code>src/cli</code> and <code>v2/src</code> on main, each in exactly one part: ${S.source_files} source files on the left, with their line counts, and ${S.test_files} tests and fixtures on the right, filed with the part they test.</p></header>
     <div class="fis">${fileIndex}</div>
@@ -461,8 +491,7 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
         <p><b>How it grows (257-4):</b> an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a <code>history</code> line, and the weekly report says what changed in the architecture.</p>
       </div>
       <div class="prose">
-        <p><b>History</b></p>
-        <ul>${bp.history.map((h) => `<li><b>v${h.version}</b> · ${esc(h.at)} · ${esc(h.by)} · <code>${esc(h.commit)}</code><br>${esc(h.what)}</li>`).join("")}</ul>
+        <p><b>Its versions</b> are under <a href="#history">History</a>: v${bp.version} is the newest, read at <code>${esc(bp.read_from.commit)}</code> on ${esc(bp.read_from.date)}.</p>
         <p><b>What it leaves out:</b> V1's own pages and components (<code>src/app</code>, <code>src/components</code>), the skills, <code>agents/*.md</code> and <code>scripts/</code> sit outside the three folders. They appear only as the outside boxes the links land on.</p>
       </div>
     </div>
@@ -521,7 +550,7 @@ function label(path, text) {
     if (!hits && !clash) { placed.push(r); const g = document.createElementNS(NS, "g"); g.setAttribute("class", "bp-wl-g"); g.innerHTML = '<text class="bp-wl lit" x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle">' + esc(text) + "</text>"; labG.appendChild(g); return; }
   }
 }
-function reset() { placed = []; labG.innerHTML = ""; edgeEls.forEach((e) => { e.setAttribute("class", "bp-wire"); e.setAttribute("marker-end", "url(#mk)"); }); partEls.forEach((p) => { p.classList.remove("sel", "nb", "dim", "lit1", "lit2"); p.querySelector(".bp-badge text").textContent = ""; }); }
+function reset() { placed = []; labG.innerHTML = ""; pressSince(null); edgeEls.forEach((e) => { e.setAttribute("class", "bp-wire"); e.setAttribute("marker-end", "url(#mk)"); }); partEls.forEach((p) => { p.classList.remove("sel", "nb", "dim", "lit1", "lit2", "since"); p.querySelector(".bp-badge text").textContent = ""; }); }
 const linkLine = (l, out) => '<li>' + (out ? "<b>" + esc(l.label) + '</b> <button type="button" data-go="' + l.to + '">' + esc(D.parts[l.to].label) + "</button>" : '<button type="button" data-go="' + l.from + '">' + esc(D.parts[l.from].label) + "</button> <b>" + esc(l.label) + "</b> it") + (out ? '<br><span class="quiet">' + code(l.why) + "</span>" : "") + "</li>";
 function showPart(id) {
   reset(); pressEpic(null);
@@ -547,6 +576,15 @@ function showEpic(n) {
   panel.innerHTML = '<span class="kind">epic · ' + E.subs.filter((s) => s.state === "open").length + " open of " + E.subs.length + '</span><h3><a href="https://github.com/lkhau-hadrian/ops-journal/issues/' + n + '">#' + n + "</a> " + esc(E.short) + "</h3><p>" + esc(E.what) + "</p><h4>On main already</h4><p>" + code(E.on_main) + "</p><h4>Sub-issues and their parts</h4>"
     + E.subs.map((s) => '<div class="sub ' + s.state + '"><b>' + esc(s.code) + "</b><span>" + esc(s.title) + '<br><span class="quiet">' + (s.parts.length ? s.parts.map((p) => esc(D.parts[p].label)).join(" · ") : "docs only") + (s.state === "closed" ? " · closed" : "") + "</span></span></div>").join("");
 }
+function pressSince(n) { document.querySelectorAll("[data-since]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.since) === n))); }
+function showSince(n) {
+  reset(); pressEpic(null); pressSince(n);
+  const vs = D.versions.filter((v) => v.version > n), changed = new Set(vs.flatMap((v) => D.changed[v.version] || []));
+  partEls.forEach((p) => { p.classList.toggle("since", changed.has(p.dataset.id)); p.classList.toggle("dim", !changed.has(p.dataset.id)); });
+  panel.innerHTML = '<span class="kind">since v' + n + " · " + changed.size + " part" + (changed.size === 1 ? "" : "s") + ' changed</span><h3>What changed after v' + n + "</h3>"
+    + vs.slice().reverse().map((v) => '<div class="sub"><b>v' + v.version + "</b><span>" + code(v.what) + '<br><span class="quiet">' + esc(v.at) + " · " + ((D.changed[v.version] || []).map((p) => esc(D.parts[p].label)).join(" · ") || "no part changed") + "</span></span></div>").join("")
+    + '<p><a href="#history">The whole history</a></p>';
+}
 function intro() {
   reset(); pressEpic(null);
   panel.innerHTML = '<h3>Pick a part</h3><p class="hint">Click a box, or tab to it and press Enter. Its links light up with their verbs, and this panel says what it does, the rules it keeps and the open work on it.</p><h4>Reading the layers</h4><ul><li><b>Runs it:</b> the heartbeat and the ops CLI change the files; the app server serves the pages.</li><li><b>Screens:</b> what Lannon looks at.</li><li><b>The work:</b> the loop, plans, chain, docs, inbox and terminals.</li><li><b>Keeps it:</b> ~/.ops, and the helpers the V1 desk uses.</li></ul><h4>Two things to know</h4><ul><li>The app never writes a crew, loop or plan file itself: its buttons run this checkout\\'s <code>ops</code>.</li><li>Facts come from transcripts, git and gh; the model writes narrative only.</li></ul>';
@@ -555,6 +593,7 @@ partEls.forEach((p) => { p.addEventListener("click", () => showPart(p.dataset.id
 panel.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) { showPart(b.dataset.go); svg.querySelector('[data-id="' + b.dataset.go + '"]').focus(); } });
 document.querySelectorAll(".chips [data-epic]").forEach((b) => b.addEventListener("click", () => b.getAttribute("aria-pressed") === "true" ? intro() : showEpic(Number(b.dataset.epic))));
 document.querySelector(".chips [data-clear]").addEventListener("click", intro);
+document.querySelectorAll("[data-since]").forEach((b) => b.addEventListener("click", () => b.getAttribute("aria-pressed") === "true" ? intro() : showSince(Number(b.dataset.since))));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") intro(); });
 intro();
 // theme
@@ -621,6 +660,7 @@ md.push(`## Hot files`, ``, `Files that many epics share: named by three or more
 md.push(`## Keeping it true`, ``, `\`ops blueprint check\` says \`"ok": true\` while every file under \`src/lib\`, \`src/cli\` and \`v2/src\` is in exactly one part, every link's parts and files are there, and every machine's states are still in its source; otherwise it names each mismatch. \`ops blueprint fold --by gh#N --what "…" --change <file> --assign <file>=<part>\` makes the next version, refusing while any new file has no part. \`ops blueprint show --since <n>\` says what each version since then added.`, ``,
   `How it grows (257-4): an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a \`history\` line, and the weekly report says what changed in the architecture.`, ``,
   `**Left out:** V1's own pages and components (\`src/app\`, \`src/components\`), the skills, \`agents/*.md\` and \`scripts/\` sit outside the three folders; they appear only as the outside boxes links land on. ${bp.minor_links.length} smaller import pairs between parts (shared helpers and types) are in \`blueprint.json\` as \`minor_links\`, not drawn.`, ``,
-  `### History`, ``, ...bp.history.map((h) => `- **v${h.version}** · ${h.at} · ${h.by} · \`${h.commit}\`: ${h.what}`), ``);
+  `## History`, ``, `Newest first. Each version is the blueprint read again from the code after PRs merged (\`ops blueprint fold\`).`, ``,
+  ...[...bp.history].reverse().map((h) => `- **v${h.version}** · ${h.at} · ${byOf(h)} · \`${h.commit}\`${h.prs?.length ? ` · PRs ${h.prs.map((x) => `#${x}`).join(" ")}` : ""}: ${h.what}${h.added?.parts.length ? ` New part${h.added.parts.length === 1 ? "" : "s"}: ${h.added.parts.join(", ")}.` : ""}`), ``);
   return { html, md: md.join("\n") };
 }
