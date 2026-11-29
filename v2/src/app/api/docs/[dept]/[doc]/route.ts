@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isChapter, unfoldBoard } from "@/lib/doc-kit";
+import { docStamp } from "@/lib/doc-stamp";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
 import { liveStamp } from "@/lib/plan-live";
 import { addSection, clearWaiting, deleteSection, docBrief, drawnOn, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
@@ -10,8 +11,13 @@ type Ctx = { params: Promise<{ dept: string; doc: string }> };
 // height, and its brief (#150): what needs him, what's new since he last looked, what's at risk;
 // and for each section with a live picture, a token that changes when its plan moves (#192).
 // and for ink from before blocks, the page each mark was drawn on (drawnOn, gh#213), to convert it.
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
+  // ?stamp=1 → only the doc's stamp (#205): the reader's 4 s poll, read from doc.json and the ink file.
+  if (new URL(req.url).searchParams.has("stamp")) {
+    const st = (() => { try { return docStamp(dept, doc); } catch { return null; } })();
+    return st ? NextResponse.json(st, { headers: { "Cache-Control": "no-store" } }) : NextResponse.json({ error: "no such doc" }, { status: 404 });
+  }
   const m = (() => { try { return readDoc(dept, doc); } catch { return null; } })();
   if (!m) return NextResponse.json({ error: "no such doc" }, { status: 404 });
   // A navy doc: which sections can go navy (the rest stay light), so the ink on them shows light.
