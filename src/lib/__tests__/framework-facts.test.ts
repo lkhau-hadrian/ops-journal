@@ -18,12 +18,12 @@ import type { Decision } from "../decisions.ts";
 import type { Plan } from "../plan.ts";
 
 const TODAY = "2026-11-30"; // a Monday: the last triage was Thu 26 Nov
-const T = (key: string, o: Partial<Ticket> = {}): Ticket => ({ key, title: key, status: "In Progress", done: false, owner: "", epic: "", isEpic: false, due: "", created: "2026-11-01T00:00:00Z", updated: "2026-11-20T00:00:00Z", ...o });
+const T_ = (key: string, o: Partial<Ticket> = {}): Ticket => ({ key, title: key, status: "In Progress", done: false, owner: "", epic: "", isEpic: false, due: "", created: "2026-11-01T00:00:00Z", updated: "2026-11-20T00:00:00Z", ...o });
 const BOARD: Ticket[] = [
-  T("ENTAPPS-292", { title: "My Legal Requests", isEpic: true, due: "2026-12-18" }),
-  T("ENTAPPS-310", { title: "Intake form", epic: "ENTAPPS-292", due: "2026-11-25" }),
-  T("ENTAPPS-311", { title: "Status emails", epic: "ENTAPPS-292", due: "2026-12-04" }),
-  T("ENTAPPS-312", { title: "Old export", epic: "ENTAPPS-292", status: "Done", done: true, due: "2026-11-01" }),
+  T_("ENTAPPS-292", { title: "My Legal Requests", isEpic: true, due: "2026-12-18" }),
+  T_("ENTAPPS-310", { title: "Intake form", epic: "ENTAPPS-292", due: "2026-11-25" }),
+  T_("ENTAPPS-311", { title: "Status emails", epic: "ENTAPPS-292", due: "2026-12-04" }),
+  T_("ENTAPPS-312", { title: "Old export", epic: "ENTAPPS-292", status: "Done", done: true, due: "2026-11-01" }),
 ];
 const PR = (key: string, number: number, state: PrLine["state"], at: string): PrLine => ({ key, repo: "Hadrian-MTV/litt", number, title: `${key} change ${number}`, url: `https://github.com/Hadrian-MTV/litt/pull/${number}`, state, at });
 const PRS: PrLine[] = [PR("ENTAPPS-310", 401, "merged", "2026-11-20T18:00:00Z"), PR("ENTAPPS-310", 412, "open", "2026-11-28T18:00:00Z"), PR("ENTAPPS-310", 399, "closed", "2026-11-10T18:00:00Z"), PR("ENTAPPS-311", 415, "merged", "2026-11-27T18:00:00Z"), PR("ENTAPPS-311", 380, "merged", "2026-11-12T18:00:00Z")];
@@ -191,4 +191,39 @@ test("score: an unplanned ticket's build loop gives the scoreboard line and one 
 
 test("score: a ticket with nothing through the loop has no score part", async () => {
   assert.equal((await f.factsFor({ kind: "ticket", id: "ENTAPPS-311" }, readers(), TODAY)).score, undefined);
+});
+
+test("score: an approved, running plan gives the plan's scoreboard, a row per step, not the build loop's", async () => {
+  const bl = await import("../build-loop.ts");
+  const T = (h: number) => new Date(Date.parse("2026-11-25T09:00:00.000Z") + h * 3600_000).toISOString();
+  const step = (id: string) => ({ id, title: `Step ${id}`, subtask: `ENTAPPS-31${id.slice(1)}`, changes: [], depends_on: [], criteria: ["ok"], do_not_touch: [], size: { est: "M" as const, loc: 300 } });
+  const plan: Plan = { ...PLAN, key: "ENTAPPS-320", steps: [step("S1"), step("S2")] as Plan["steps"] };
+  const l = bl.newLoop("ENTAPPS-320", { repo: "/r", worktree: "/w-S1", base: "b" }, "S1");
+  l.items.push({ key: "ENTAPPS-311", state: "merged", queued: T(0), updated: T(9), started: T(0), rounds: [{ n: 1, at: T(3), verdict: "approved" }], pr: { number: 81, url: "https://github.com/o/r/pull/81", merged: T(9) } } as never);
+  const hist = { created: T(5), merged: T(9), size: { add: 340, del: 20, files: 4, generated: 0, over: false }, heads: [{ oid: "h1", at: T(5), ci: "success" as const }], labelled: 0 };
+  const r = readers({ plan: (k) => (k === "ENTAPPS-320" ? plan : null), crew: () => ({ log: [], plan: { since: T(0), because: "go", steps: { S1: l } } }), history: () => hist, board: async () => [...BOARD, T_("ENTAPPS-320")] });
+  const x = await f.factsFor({ kind: "ticket", id: "ENTAPPS-320" }, r, TODAY);
+  assert.deepEqual(x.score!.rows.map((row) => [row.key, row.state]), [["ENTAPPS-311", "merged"], ["ENTAPPS-312", "queued"]], "S2 not started yet");
+  assert.match(x.score!.line, /^1 of 2 steps started/);
+  assert.match(f.factParts(x).score!.html!, /<tr data-ink="row:ENTAPPS-311"><td><a href="https:\/\/github.com\/o\/r\/pull\/81">ENTAPPS-311<\/a><\/td><td>merged<\/td>/);
+});
+
+test("writeupOf: an epic is a project, a key under it a ticket filed under it, a name a department, gh#N an issue in mc", async () => {
+  const p = await f.writeupOf("entapps-292", readers(), { by: "pm", today: TODAY });
+  assert.deepEqual([p.subject, p.dept, p.title, p.project, p.key, p.facts!.stands!.status], ["project:ENTAPPS-292", "legal", "My Legal Requests", "ENTAPPS-292", "ENTAPPS-292", "at risk"]);
+  const t = await f.writeupOf("ENTAPPS-310", readers(), { by: "task-lead", words: { stands: { status: "on track", line: "PR 412 in review" } }, today: TODAY });
+  assert.deepEqual([t.subject, t.title, t.project], ["ticket:ENTAPPS-310", "ENTAPPS-310 Intake form", "ENTAPPS-292"]);
+  assert.equal(t.facts!.stands, undefined, "a ticket's stands is its task lead's words");
+  assert.deepEqual(t.words, { stands: { status: "on track", line: "PR 412 in review" } });
+  assert.deepEqual(t.read, ["needs", "plan", "design", "changes", "decisions", "score"]);
+  const d = await f.writeupOf("Legal", readers(), { by: "director", today: TODAY });
+  assert.deepEqual([d.subject, d.title, d.key], ["dept:legal", "Legal", undefined]);
+  const i = await f.writeupOf("GH#227", readers({ plan: () => null }), { by: "pm", issueTitle: async (n) => `One living write-up (${n})`, today: TODAY });
+  assert.deepEqual([i.subject, i.dept, i.title], ["ticket:gh#227", "mc", "gh#227 One living write-up (227)"]);
+});
+
+test("writeupOf: a source that didn't answer isn't read, so its part keeps what it had; an unknown key needs --ticket or --project", async () => {
+  const w = await f.writeupOf("ENTAPPS-310", readers({ prs: async () => { throw new Error("rate limited"); } }), { by: "task-lead", today: TODAY });
+  assert.equal(w.read!.includes("changes"), false);
+  await assert.rejects(f.writeupOf("ENTAPPS-999", readers(), { by: "x", today: TODAY }), /isn't on any department's board: say --ticket or --project/);
 });

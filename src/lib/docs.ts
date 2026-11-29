@@ -25,9 +25,11 @@ import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
 import { cleanInk, inkDiff, mergeInk, type Ink, type SinceBase } from "./doc-ink.ts";
 import { briefOf } from "./doc-brief.ts";
+import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, type Subject, type Writeup } from "./framework.ts";
+import { fingerprint } from "./ink-anchor.ts";
 import { SUMMARY_ID, WAITING_ID, chapterOf, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
 import { keyOf, post, seatOf } from "./inbox.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type SearchHit, type Section } from "./docs-types.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section } from "./docs-types.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -259,12 +261,107 @@ export function editSection(dept: string, doc: string, sid: string, html: string
   return changeDoc(dept, doc, (m) => {
     if (sid === SUMMARY_ID && !m.summary) syncSummary(m); // his first edit of a summary that was only shown so far
     const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
-    const n = (s.versions.at(-1)?.n ?? 0) + 1;
+    const last = s.versions.at(-1), n = (last?.n ?? 0) + 1;
+    // A write-up: each part whose words he changed is his from now on (gh#227); the rest keep their owner.
+    const parts = s.subject && last ? ownersOf(sectionHtml(dept, doc, sid, last.n), html, last.parts, () => ownerOf(by), last.by) : undefined;
     writeVersion(dept, doc, sid, n, html);
-    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(html) });
+    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(html), ...(parts ? { parts } : {}) });
     logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${dept}/${doc}`, what: `${s.title}${note ? ` (${note})` : ""}` });
     return s;
   });
+}
+
+// ---- write-ups (gh#227, docs/one-reporting-framework.md §4, §6): one living section per subject --
+
+/** A subject in its one form: ticket:<KEY>, project:<EPIC>, dept:<id>; Jira keys upper-cased, gh#N and departments lower-cased. */
+export function subjectOf(raw: string): string {
+  const m = /^(ticket|project|dept):(\S+)$/i.exec(raw.trim().replace(/\s+/g, ""));
+  if (!m) throw new Error(`a write-up's subject is ticket:<KEY>, project:<EPIC> or dept:<id>, not "${raw}"`);
+  const kind = m[1].toLowerCase(), id = kind === "dept" || /^gh#\d+$/i.test(m[2]) ? m[2].toLowerCase() : m[2].toUpperCase();
+  return `${kind}:${id}`;
+}
+const subjectParts = (subject: string): Subject => { const i = subject.indexOf(":"); return { kind: subject.slice(0, i) as Subject["kind"], id: subject.slice(i + 1) }; };
+/** A write-up's section id, set by its subject: wu-ticket-entapps-310, wu-dept-legal, wu-ticket-gh-223. */
+export const writeupId = (subject: string) => `wu-${slugOf(subject.replace(":", "-"))}`.slice(0, 80);
+
+/** A part is his when he wrote it, in the app or on his word through a seat; no agent or facts refresh replaces it. */
+export const isHis = (by?: string) => by === "lannon" || by === "lannon-word";
+const ownerOf = (by: string) => (/ on Lannon's word$/.test(by) ? "lannon-word" : by);
+/** A part's visible text, fingerprinted: markup the browser re-serializes, and a live picture drawn into it, don't count as a change. */
+export const partHash = (d?: PartData) => fingerprint(d ? textOf(`<p>${d.status ?? ""}</p><p>${d.line ?? ""}</p>${(d.html ?? "").replace(/(<div\b[^>]*\bdata-mc-live=[^>]*>)[\s\S]*?(<\/div>)/g, "$1$2")}`) : "");
+
+/** Each part's owner after a write: a part whose visible text changed is `writer`'s, the rest keep theirs (or `fallback`, when none was kept). */
+function ownersOf(before: string | null, after: string, prev: Record<string, PartOwner> | undefined, writer: (id: PartId) => string, fallback: string): Record<string, PartOwner> {
+  const a = before === null ? {} : partsOf(before), b = partsOf(after), out: Record<string, PartOwner> = {};
+  for (const { id } of PARTS) {
+    const had = prev?.[id];
+    if (!(id in a) && !(id in b)) { if (had) out[id] = had; continue; }
+    const hash = partHash(b[id]);
+    out[id] = before !== null && hash === partHash(a[id]) ? had ?? { hash, by: fallback } : { hash, by: writer(id) };
+  }
+  return out;
+}
+
+export type WriteupInput = {
+  subject: string; title: string; by: string;
+  /** Parts read from the facts (framework-facts.ts), each by "facts". */
+  facts?: Writeup["parts"];
+  /** Facts parts whose source answered: one of these with no facts now is removed. A part whose source didn't answer keeps what it had. */
+  read?: PartId[];
+  /** Words parts a seat wrote (stands, risks' lines), by `by`. Fields not given keep the part's current ones. */
+  words?: Writeup["parts"];
+  /** Where a new one goes: a running doc's id in the department (else its own running doc), and the project it's filed under. */
+  doc?: string; project?: string; key?: string;
+};
+export type WriteupResult = { doc: DocMeta; section: Section; made: boolean; wrote: boolean; kept: PartId[]; warning?: string };
+
+/**
+ * Writes a subject's write-up: the first time, a living section in chapter stand; after that a new
+ * version of the same section, found by its subject (never its title), with only the parts given
+ * changed in place (withPart), so nothing outside them moves. A part that is his keeps his words
+ * and is listed in `kept`. Nothing changed: no version. He deleted it: refused.
+ */
+export function upsertWriteup(dept: string, input: WriteupInput): WriteupResult {
+  const subject = subjectOf(input.subject), title = input.title.trim().replace(/\s+/g, " ") || subject, by = input.by;
+  const found = listDocs(dept).filter((r) => r.status === "running").flatMap((r) => (readDoc(dept, r.id)?.sections ?? []).filter((x) => x.subject === subject).map((x) => ({ doc: r.id, s: x })));
+  const live = found.filter((f) => !f.s.deleted).sort((x, y) => x.s.added.localeCompare(y.s.added));
+  if (!live.length && found.length) throw new Error(`Lannon deleted the write-up for ${subject} (${dept}/${found[0].doc}): bring it back in the doc before writing to it`);
+  const warning = live.length > 1 ? `${live.length} write-ups for ${subject}: updating the oldest, ${dept}/${live[0].doc}#s=${live[0].s.id}` : undefined;
+  const docId = live[0]?.doc ?? (input.doc && readDoc(dept, input.doc)?.status === "running" ? input.doc : (runningDoc(dept) ?? newDoc(dept, { by }).doc).id);
+  const facts = input.facts ?? {}, words = input.words ?? {}, writer = (id: PartId) => (id in words ? ownerOf(by) : "facts");
+  const r = changeDoc(dept, docId, (m) => {
+    const at = now(), s = live[0] ? m.sections.find((x) => x.id === live[0].s.id) : undefined;
+    if (!s) {
+      const parts: Writeup["parts"] = {};
+      for (const { id } of PARTS) { const d = { ...facts[id], ...words[id] }; if (id in facts || id in words) parts[id] = d; }
+      const html = renderWriteup({ subject: subjectParts(subject), title, parts }), taken = new Set(m.sections.map((x) => x.id));
+      let sid = writeupId(subject);
+      while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
+      writeVersion(dept, m.id, sid, 1, html);
+      const section: Section = { id: sid, title, kind: "living", chapter: "stand", project: input.project, added: at, by, key: input.key, line: parts.stands?.line || lineOfHtml(html) || undefined, subject,
+        versions: [{ n: 1, at, by, bytes: Buffer.byteLength(html), parts: ownersOf(null, html, undefined, writer, by) }] };
+      if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
+      return { section, made: true, wrote: true, kept: [] as PartId[] };
+    }
+    const last = s.versions.at(-1)!, was = sectionHtml(dept, m.id, s.id, last.n) ?? "", cur = partsOf(was), kept: PartId[] = [];
+    let html = was;
+    for (const { id } of PARTS) {
+      if (!(id in facts) && !(id in words) && !input.read?.includes(id)) continue;
+      const d: PartData = id in facts || id in words ? { ...cur[id], ...facts[id], ...words[id] } : {};
+      if (id in facts && !(id in words)) { delete d.status; delete d.line; delete d.html; Object.assign(d, facts[id], id === "risks" ? { html: cur.risks?.html } : {}); }
+      if (isHis(last.parts?.[id]?.by) && partHash(d) !== partHash(cur[id])) { kept.push(id); continue; }
+      html = withPart(html, id, d);
+    }
+    if (html === was) return { section: s, made: false, wrote: false, kept };
+    const n = last.n + 1;
+    writeVersion(dept, m.id, s.id, n, html);
+    s.versions.push({ n, at, by, bytes: Buffer.byteLength(html), parts: ownersOf(was, html, last.parts, writer, last.by) });
+    s.line = partsOf(html).stands?.line || s.line;
+    return { section: s, made: false, wrote: true, kept };
+  });
+  const doc = readDoc(dept, docId)!;
+  if (r.wrote) logDid({ by, did: r.made ? "added" : "edited", doc: `${dept}/${docId}`, what: `Where things stand: ${r.section.title}${r.kept.length ? ` (kept Lannon's ${r.kept.join(", ")})` : ""}` });
+  return { doc, ...r, ...(warning ? { warning } : {}) };
 }
 
 /** Brings an earlier text back, as a new version on top (the history only ever grows). */
