@@ -17,7 +17,7 @@ import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Decision } from "./decisions.ts";
 import type { Msg } from "./inbox.ts";
-import { BIG_AT, checkPlan, emptyPlan, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
+import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
 import { subtasksOnApprove } from "./plan-run.ts";
 
 export class Refused extends Error {}
@@ -176,7 +176,7 @@ export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">
 /** The steps that have started, as they were when they did (plan-run.ts records them): what a Change can't rewrite. */
 const startedOf = (c: Crew): PlanStep[] => Object.values(c.plan?.started ?? {}).map((x) => x.step);
 /** The check's context: the ticket's sub-tasks, and the steps that have started (P-LAUNCHED). */
-const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}) }; };
+const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}) }; };
 
 /**
  * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any
@@ -250,8 +250,10 @@ export function approve(c: Planned, revision: number, b: { lead: boolean; becaus
   const why = refusal(checkPlan(cur, ctxOf(io, c)));
   if (why) refuse(`r${cur.revision} no longer passes the check: ${why.replace(/^the plan is refused /, "")}`);
   // Each step with no sub-task gets one in Jira (Q2 (a)); what was made is kept even when Jira stops part-way.
+  // An issue's steps have none and never get one (gh#191): Jira isn't asked.
   let withKeys = cur;
-  if (cur.steps.some((s) => !s.subtask)) {
+  const issue = isIssueKey(c.key);
+  if (!issue && cur.steps.some((s) => !s.subtask)) {
     if (!io.makeSubtask) refuse(`${cur.steps.filter((s) => !s.subtask).map((s) => s.id).join(", ")} ${cur.steps.filter((s) => !s.subtask).length === 1 ? "has" : "have"} no Jira sub-task, and Jira can't be written from here`);
     const r = subtasksOnApprove(cur, io.makeSubtask!);
     if (r.made.length) { io.save(r.plan); log(c, `Jira sub-tasks made for ${c.key}'s plan r${cur.revision}: ${r.made.map((m) => `${m.step} is ${m.key}`).join(", ")}.`); }
@@ -268,7 +270,7 @@ export function approve(c: Planned, revision: number, b: { lead: boolean; becaus
     io.dropWorktree?.(seat.worktree);
     seat.history.push({ at, what: `plan r${cur.revision} approved: the window closed, its conversation kept` });
   }
-  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). Its steps start by themselves, one at a time, each once what it waits on has merged.`);
+  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). ${issue ? "Its steps are the issue's own: their Builder starts from the issue, one step at a time." : "Its steps start by themselves, one at a time, each once what it waits on has merged."}`);
   io.lead(`[From Mission Control · not Lannon] Lannon approved ${c.key}'s plan r${cur.revision}. Its steps start by themselves, one at a time, each once what it waits on has merged; you don't hand them out. Each step's PR still opens and merges on his word.`, `plan-approved:${c.key}:r${cur.revision}`);
   return next;
 }
@@ -291,7 +293,8 @@ export function render(p: Plan | null, c: Crew): string {
   if (!p) return `${c.key}: no plan.`;
   const L = [`${c.key} · plan r${p.revision} · ${p.status}${p.approved ? ` (approved ${p.approved.at.slice(0, 16).replace("T", " ")})` : ""}`];
   if (p.summary) L.push(`  ${p.summary}`);
-  for (const s of p.steps) L.push(`  ${s.id} ${s.title}${s.subtask ? ` (${s.subtask})` : " (sub-task made on approve)"}${s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""} · ${s.size.est}${s.size.loc ? ` ~${s.size.loc} lines` : ""}`);
+  const issue = isIssueKey(c.key); // an issue's steps never get a Jira sub-task (gh#191)
+  for (const s of p.steps) L.push(`  ${s.id} ${s.title}${s.subtask ? ` (${s.subtask})` : issue ? "" : " (sub-task made on approve)"}${s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""} · ${s.size.est}${s.size.loc ? ` ~${s.size.loc} lines` : ""}`);
   for (const w of p.warnings ?? []) L.push(`  ⚠ ${w.text}`);
   if (p.refused) L.push(`  last draft refused: ${p.refused.findings.map((f) => f.text).join("; ")}`);
   if (c.plan?.ask) L.push(`  the Planner asks: ${c.plan.ask.question}`);

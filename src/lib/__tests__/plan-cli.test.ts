@@ -281,3 +281,22 @@ test("beat: a closed Planner window while drawing is logged and forgotten; the t
   beatPlan(c, beatIo(w, later(6), { lead: () => "tmux:lead", tell: (s, text) => { if (s === "tmux:lead") { leadTold.push(text); return true; } return false; } }).io);
   assert.equal(leadTold.length, 1, "nothing new: nothing told");
 });
+
+// ── an issue's plan (gh#191): no Jira sub-tasks, and approve never asks Jira ─────
+
+test("gh#191: an issue's plan is refused with a sub-task, r1 with none, and approved with no Jira at all", () => {
+  let asked = 0;
+  const w = world({ subtasks: () => { asked++; return null; }, makeSubtask: undefined });
+  const c: Crew = { key: "gh#191", workers: [], log: [] };
+  start(c, Lannon, w.io);
+  const nul = (o: object = {}) => ({ ...DRAFT, steps: DRAFT.steps.map((s) => ({ ...s, subtask: null, ...o })) });
+  assert.throws(() => propose(c as Planned, { ...DRAFT, steps: [{ ...DRAFT.steps[0], subtask: "ENTAPPS-1" }, ...nul().steps.slice(1)] }, w.io),
+    (e: Error) => e instanceof Refused && /S1 names ENTAPPS-1, but an issue's steps have no Jira sub-task/.test(e.message));
+  const r = propose(c as Planned, nul(), w.io);
+  assert.deepEqual([r.plan.revision, r.plan.status], [1, "proposed"]);
+  const p = approve(c as Planned, 1, Lannon, w.io);
+  assert.equal(p.status, "approved");
+  assert.deepEqual(p.steps.map((s) => s.subtask), [null, null, null], "no sub-task was made for any step");
+  assert.ok(asked > 0, "the sub-tasks were asked of the io, which says none");
+  assert.match(c.log.at(-1)!.text, /Its steps are the issue's own/);
+});

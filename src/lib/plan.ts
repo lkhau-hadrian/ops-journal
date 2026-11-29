@@ -28,6 +28,15 @@ export const DEFAULT_CAP = 3;
 /** The bar (§2): a ticket with this many open sub-tasks or more starts with a Planner. */
 export const BIG_AT = 3;
 
+/** One of Mission Control's own GitHub issues as a plan's key (gh#191): gh#<n>. Never GH-<n> or MC-<n>, which are Jira-shaped and would be looked up in Jira. */
+const ISSUE_REF = /^gh#([1-9]\d*)$/i;
+export const isIssueKey = (key: string) => ISSUE_REF.test(key.trim());
+/** A plan's key in its one form: gh#<n> for an issue (any case in), else the Jira key upper-cased. Its files are GH_<n>.json (plan-store.ts, crew.ts). */
+export function planKeyOf(ref: string): string {
+  const m = ISSUE_REF.exec(ref.trim());
+  return m ? `gh#${m[1]}` : ref.trim().toUpperCase();
+}
+
 export type PlanStep = {
   id: StepId;
   title: string; // what it delivers, in words Lannon would use
@@ -93,8 +102,8 @@ export type PlanCrew = {
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
 export type Stack = { base: string; on: { step: StepId; head: string }[]; at: string; restacks?: { at: string; from: string; to: string; why: string; tag: string; same: boolean }[] };
 
-/** What the check knows beyond the plan: the ticket's sub-tasks, and the steps already started (as approved). */
-export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[] };
+/** What the check knows beyond the plan: the ticket's sub-tasks, the steps already started (as approved), and whether it's an issue's plan (no Jira sub-tasks). */
+export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[]; issue?: boolean };
 
 const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
 const warn = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "warn", text, ...(step ? { step } : {}) });
@@ -182,6 +191,8 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
   const owner = new Map<string, StepId>();
   for (const s of steps) {
     if (!s.subtask) continue;
+    // An issue's steps are its own, not Jira's: each one's subtask is null.
+    if (ctx.issue) { out.push(err("P-SUBTASK", `${s.id} names ${s.subtask}, but an issue's steps have no Jira sub-task: its subtask is null`, s.id)); continue; }
     const k = s.subtask.toUpperCase();
     if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${s.subtask} isn't a Jira key`, s.id));
     else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of this ticket's sub-tasks`, s.id));

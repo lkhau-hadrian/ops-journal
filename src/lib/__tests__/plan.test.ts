@@ -249,3 +249,21 @@ test("AC-2: the red dot shows while a revision is proposed, in his words after h
   for (const status of ["approved", "changes", "drafting"] as const) assert.equal(toVerify({ ...p, status }), null);
   assert.equal(toVerify(null), null);
 });
+
+// ── a plan's key can be one of Mission Control's own issues (gh#191) ────────────
+
+test("gh#191: an issue's key is gh#N in one form; Jira keys stay as they are", async () => {
+  const { isIssueKey, planKeyOf } = await import("../plan.ts");
+  assert.deepEqual(["gh#191", "GH#191", " Gh#7 "].map(planKeyOf), ["gh#191", "gh#191", "gh#7"]);
+  assert.equal(planKeyOf("entapps-221"), "ENTAPPS-221");
+  assert.ok(isIssueKey("gh#191") && isIssueKey("GH#191"));
+  // Jira-shaped names are Jira's: never an issue key.
+  assert.ok(!isIssueKey("GH-191") && !isIssueKey("MC-191") && !isIssueKey("gh#0") && !isIssueKey("gh#") && !isIssueKey("ENTAPPS-221"));
+});
+
+test("gh#191: an issue's plan names no Jira sub-task: every step's subtask is null", () => {
+  const ps = [step("S1", [], { subtask: "ENTAPPS-1" }), step("S2", ["S1"])];
+  assert.deepEqual(texts(checkPlan(raw(ps), { issue: true }), "P-SUBTASK"), ["S1 names ENTAPPS-1, but an issue's steps have no Jira sub-task: its subtask is null"]);
+  assert.deepEqual(checkPlan(raw([step("S1"), step("S2", ["S1"])]), { issue: true }), []);
+  assert.deepEqual(rules(checkPlan(raw(ps))), [], "a Jira ticket's plan may name its sub-task, as today");
+});

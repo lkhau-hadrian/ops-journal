@@ -9,6 +9,7 @@ import type { Plan } from "./plan.ts";
 import { OPS_HOME } from "./store.ts";
 
 const DIR = () => path.join(OPS_HOME, "plans");
+/** A key as a file name: a Jira key as it is, an issue's gh#191 as GH_191 (crew.ts names its file the same way). */
 const safe = (key: string) => key.toUpperCase().replace(/[^A-Z0-9_-]/g, "_");
 export const planFile = (key: string) => path.join(DIR(), `${safe(key)}.json`);
 export const revisionFile = (key: string, n: number) => path.join(DIR(), `${safe(key)}.r${n}.json`);
