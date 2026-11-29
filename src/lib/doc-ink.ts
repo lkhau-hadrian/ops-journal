@@ -149,13 +149,15 @@ export function inkDiff(before: Ink[], after: Ink[]): { added: Ink[]; changed: I
   };
 }
 
+/** What a block's key may be (lib/ink-blocks.ts): its data-ink, its #id, or its path as tag:index steps. */
+export const INK_KEY = /^[\w#:>./@-]{1,200}$/;
 /** A mark's block, checked: a bad one is dropped (the mark keeps its section anchor), never the mark. */
 export function cleanAt(raw: unknown): BlockAt | undefined {
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const a = raw as Record<string, unknown> | null;
   if (!a || typeof a !== "object") return undefined;
-  if (typeof a.k !== "string" || !/^[\w#:>./@-]{1,200}$/.test(a.k) || typeof a.t !== "string" || !/^[0-9a-f]{8}$/.test(a.t)) return undefined;
+  if (typeof a.k !== "string" || !INK_KEY.test(a.k) || typeof a.t !== "string" || !/^[0-9a-f]{8}$/.test(a.t)) return undefined;
   if (!num(a.bx) || !num(a.by) || !num(a.bw) || !num(a.bh) || a.bw <= 0 || a.bh <= 0) return undefined;
   const out: BlockAt = { k: a.k, t: a.t, q: typeof a.q === "string" ? a.q.slice(0, 80) : "", bx: r1(a.bx), by: r1(a.by), bw: r1(a.bw), bh: r1(a.bh) };
   const r = a.r as unknown[], rx = a.rx as Box;
