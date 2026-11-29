@@ -4,7 +4,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { FOLDERS, ownerOf, type Blueprint, type Epic, type Facts, type Sub } from "./blueprint.ts";
+import { FOLDERS, foldedOf, knownOf, mergesOf, ownerOf, type Blueprint, type Change, type Epic, type Facts, type Known, type Sub } from "./blueprint.ts";
+import { readPlanFile } from "./plan-store.ts";
+import { readRoadmapFile } from "./roadmap-store.ts";
 
 export const BLUEPRINT_DIR = "docs/blueprint";
 const git = (repo: string, args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 << 20 });
@@ -106,4 +108,42 @@ export function writeBlueprint(repo: string, bp: Blueprint, md: string, html: st
   fs.writeFileSync(path.join(dir, "blueprint.json"), JSON.stringify(bp, null, 2) + "\n");
   fs.writeFileSync(path.join(dir, "blueprint.md"), md);
   fs.writeFileSync(path.join(dir, "blueprint.html"), html);
+}
+
+// ── what merged since a version, and what it proposed (§2.3) ────────────────────────────────────
+
+/** The PRs merged into `ref` since `commit`, oldest first, each with the issue its branch names. */
+export const mergedSince = (repo: string, commit: string, ref = "HEAD") =>
+  mergesOf(git(repo, ["log", "--first-parent", "--merges", "--format=%H%x09%s", `${commit}..${ref}`]));
+
+export type Proposal = { ref: string; by: string; change: Change };
+/** The blueprint changes the merged issues proposed and no version has taken in yet: each issue's plan, and its epic's roadmap. */
+export function proposalsFor(issues: number[], parentOf: (n: number) => number | null, folded: Set<string>): Proposal[] {
+  const out: Proposal[] = [], seen = new Set<string>();
+  const take = (ref: string, by: string, change: Change | undefined) => { if (change && !folded.has(ref) && !seen.has(ref)) { seen.add(ref); out.push({ ref, by, change }); } };
+  for (const n of issues) {
+    const p = readPlanFile(`gh#${n}`);
+    if (p?.blueprint) take(`plan:gh#${n}:r${p.revision}`, `gh#${n}`, p.blueprint);
+    const e = parentOf(n), r = e ? readRoadmapFile(`gh#${e}`) : null;
+    if (e && r?.blueprint) take(`roadmap:gh#${e}:r${r.revision}`, `gh#${e}`, r.blueprint);
+  }
+  return out;
+}
+
+/** The Director's line on a beat (§2.3): main moved past the version main itself holds. Null when there's nothing to fold. */
+export function blueprintNews(repo: string, ref = "origin/main"): { sha: string; line: string } | null {
+  const bp = JSON.parse(git(repo, ["show", `${ref}:${BLUEPRINT_DIR}/blueprint.json`])) as Blueprint, sha = git(repo, ["rev-parse", "--short", ref]).trim();
+  const merges = mergedSince(repo, bp.read_from.commit, ref);
+  if (!merges.length) return null;
+  const owner = ownerOf(bp), files = git(repo, ["ls-tree", "-r", "--name-only", ref, "--", ...FOLDERS]).split("\n").filter(Boolean);
+  const unplaced = files.filter((f) => !owner.has(f)).length;
+  const props = proposalsFor(merges.flatMap((m) => (m.issue ? [m.issue] : [])), () => null, foldedOf(bp));
+  const parts = props.flatMap((p) => p.change.parts ?? []).length;
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+  return { sha, line: `Blueprint: ${n(merges.length, "PR")} merged since v${bp.version} (${merges.map((m) => `#${m.pr}`).join(", ")}): ${n(unplaced, "file")} to place${parts ? `, ${n(parts, "new part")} proposed` : ""}. Fold them in from a fresh worktree on main: ops blueprint fold, then ask Lannon before opening the PR.` };
+}
+
+/** The blueprint's parts and placed files in this checkout, for checking a proposed change; null when it can't be read. */
+export function knownBlueprint(repo = path.resolve(import.meta.dirname, "../..")): Known | null {
+  try { return knownOf(readBlueprint(repo)); } catch { return null; }
 }

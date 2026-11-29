@@ -31,6 +31,7 @@ export type Hot = { path: string; part: string; new: boolean; subs: number[]; op
 export type Version = {
   version: number; at: string; by: string | string[]; commit: string; what: string; prs?: number[];
   added?: { parts: string[]; files: string[]; links: string[] }; removed?: { parts: string[]; files: string[]; links: string[] };
+  folded?: string[]; // the proposals this version took in (plan:gh#N:r3, roadmap:gh#257:r2), so none is folded twice
 };
 export type Blueprint = {
   name: string; about: string; version: number;
@@ -137,8 +138,8 @@ export type Change = {
   links?: { add?: Link[]; drop?: { from: string; to: string }[] };
   moves?: Record<string, string>;
 };
-export type FoldInput = { facts: Facts; at: string; by: string | string[]; what: string; prs?: number[]; assign?: Record<string, string>; changes?: Change[] };
-export type Folded = { ok: true; bp: Blueprint; added: Version["added"]; removed: Version["removed"] } | { ok: false; unplaced: { file: string; suggest: { part: string; why: string } | null }[]; problems: string[] };
+export type FoldInput = { facts: Facts; at: string; by: string | string[]; what: string; prs?: number[]; assign?: Record<string, string>; changes?: Change[]; folded?: string[] };
+export type Folded = { ok: true; bp: Blueprint; added: NonNullable<Version["added"]>; removed: NonNullable<Version["removed"]>; skipped: string[] } | { ok: false; unplaced: { file: string; suggest: { part: string; why: string } | null }[]; problems: string[] };
 
 /** The next version: files placed and dropped, the history line written. Derived fields are redone by derive(). */
 export function fold(bp: Blueprint, input: FoldInput): Folded {
@@ -160,7 +161,9 @@ export function fold(bp: Blueprint, input: FoldInput): Folded {
       if (next.links.length === had) problems.push(`the link ${d.from} → ${d.to} to drop isn't there`); else removed.links.push(`${d.from} → ${d.to}`);
     }
   }
-  const placing = Object.assign({}, ...(input.changes ?? []).map((c) => ({ ...c.files, ...c.moves })), input.assign ?? {}) as Record<string, string>;
+  const proposed = Object.assign({}, ...(input.changes ?? []).map((c) => ({ ...c.files, ...c.moves }))) as Record<string, string>;
+  const skipped = Object.keys(proposed).filter((f) => !have.has(f) && !(input.assign ?? {})[f]); // a plan named it, but it was never made
+  const placing = { ...Object.fromEntries(Object.entries(proposed).filter(([f]) => have.has(f))), ...input.assign } as Record<string, string>;
   for (const [f, p] of Object.entries(placing)) {
     if (!ids.has(p)) { problems.push(`${f} is assigned to ${p}, which isn't a part`); continue; }
     if (!have.has(f)) { problems.push(`${f} is assigned, but it isn't on main`); continue; }
@@ -188,8 +191,9 @@ export function fold(bp: Blueprint, input: FoldInput): Folded {
   for (const l of next.links) l.via = l.via.filter((v) => have.has(v) || !removed.files.includes(v));
   next.version = bp.version + 1;
   next.read_from = { ...next.read_from, commit: facts.commit, date: facts.date };
-  next.history = [...bp.history, { version: next.version, at: input.at, by: input.by, commit: facts.commit, what: input.what, ...(input.prs?.length ? { prs: input.prs } : {}), added, removed }];
-  return { ok: true, bp: next, added, removed };
+  const by = Array.isArray(input.by) ? input.by : [input.by];
+  next.history = [...bp.history, { version: next.version, at: input.at, by: input.by, commit: facts.commit, what: input.what.trim() || whatOf(by, added, removed), ...(input.prs?.length ? { prs: input.prs } : {}), added, removed, ...(input.folded?.length ? { folded: input.folded } : {}) }];
+  return { ok: true, bp: next, added, removed, skipped };
 }
 
 /** Lines, stats, the design and the smaller import pairs, from the facts; epics and hot files come from blueprint-read. */
@@ -228,4 +232,86 @@ export function hotFiles(bp: Blueprint, facts: Facts): Hot[] {
 /** What changed from one version to the next, in one line each: for a brief or the weekly report. */
 export function since(bp: Pick<Blueprint, "history">, from: number): Version[] {
   return bp.history.filter((v) => v.version > from);
+}
+
+// ── a proposed change (§2.2): checked when a plan or roadmap is proposed ─────────────────────────
+
+/** What a change is checked against: the blueprint's part ids (outside ones too) and its placed files. */
+export type Known = { parts: string[]; files: string[] };
+export const knownOf = (bp: Pick<Blueprint, "parts" | "outside">): Known => ({ parts: [...bp.parts, ...bp.outside].map((p) => p.id), files: [...ownerOf(bp).keys()] });
+const LAYERS: Layer[] = ["runs", "screens", "work", "keeps"];
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const isText = (x: unknown): x is string => typeof x === "string";
+const texts = (x: unknown) => Array.isArray(x) && x.every(isText);
+const inFolders = (f: string) => FOLDERS.some((d) => f.startsWith(`${d}/`));
+
+/**
+ * Every reason a proposed change can't be folded, as one line each (B-SHAPE: not a change; B-PART: a
+ * new part that's already one, or a file sent to a part that isn't; B-LINK: a link naming one; B-FILE:
+ * a path outside the three folders, or a "new" file that already has a part). With no blueprint to
+ * check against (known null), only the shape is checked. Files that don't exist yet are fine.
+ */
+export function checkChange(raw: unknown, known: Known | null): string[] {
+  if (raw === undefined) return [];
+  if (!isObj(raw)) return ["B-SHAPE: the blueprint change isn't an object { why, parts, files, links, moves }"];
+  const out: string[] = [];
+  if (raw.why !== undefined && !isText(raw.why)) out.push("B-SHAPE: why isn't text");
+  const parts = raw.parts === undefined ? [] : raw.parts;
+  if (!Array.isArray(parts) || !parts.every((p) => isObj(p) && isText(p.id) && /^[a-z][a-z0-9-]*$/.test(p.id) && isText(p.label) && PART_KINDS.includes(p.kind as Part["kind"]) && LAYERS.includes(p.layer as Layer) && isText(p.what) && texts(p.rules) && texts(p.owns)))
+    out.push(`B-SHAPE: parts isn't a list of { id (lower-case), label, kind: ${PART_KINDS.join(" | ")}, layer: ${LAYERS.join(" | ")}, what, rules, owns }`);
+  const maps = (k: "files" | "moves") => raw[k] === undefined ? {} : isObj(raw[k]) && Object.values(raw[k] as object).every(isText) ? (raw[k] as Record<string, string>) : (out.push(`B-SHAPE: ${k} isn't { "<file>": "<part>" }`), {});
+  const files = maps("files"), moves = maps("moves");
+  const l = raw.links === undefined ? {} : raw.links;
+  const link = (x: unknown) => isObj(x) && isText(x.from) && isText(x.to) && isText(x.label) && isText(x.why) && texts(x.via);
+  const add = isObj(l) && Array.isArray(l.add ?? []) && ((l.add ?? []) as unknown[]).every(link) ? ((l.add ?? []) as Link[]) : (out.push("B-SHAPE: links.add isn't a list of { from, to, label, why, via }"), []);
+  const drop = isObj(l) && Array.isArray(l.drop ?? []) && ((l.drop ?? []) as unknown[]).every((x) => isObj(x) && isText(x.from) && isText(x.to)) ? ((l.drop ?? []) as { from: string; to: string }[]) : (out.push("B-SHAPE: links.drop isn't a list of { from, to }"), []);
+  if (out.length || !known) return out;
+  const fresh = new Set((parts as Part[]).map((p) => p.id)), all = new Set([...known.parts, ...fresh]), placed = new Set(known.files);
+  for (const p of fresh) if (known.parts.includes(p)) out.push(`B-PART: the new part ${p} is already a part`);
+  for (const [f, p] of Object.entries(files)) {
+    if (!inFolders(f)) out.push(`B-FILE: ${f} isn't under ${FOLDERS.join(", ")}`);
+    else if (placed.has(f)) out.push(`B-FILE: ${f} already has a part: move it with moves, not files`);
+    if (!all.has(p)) out.push(`B-PART: ${f} goes to ${p}, which isn't a part`);
+  }
+  for (const [f, p] of Object.entries(moves)) {
+    if (!placed.has(f)) out.push(`B-FILE: ${f} has no part to move from: place it with files`);
+    if (!all.has(p)) out.push(`B-PART: ${f} moves to ${p}, which isn't a part`);
+  }
+  for (const x of [...add, ...drop]) if (!all.has(x.from) || !all.has(x.to)) out.push(`B-LINK: the link ${x.from} → ${x.to} names a part that isn't one`);
+  return out;
+}
+
+/** The history line a fold writes when it's given none: who, and what the changes added. */
+export function whatOf(by: string[], added: NonNullable<Version["added"]>, removed: NonNullable<Version["removed"]>): string {
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+  const bits = [
+    added.parts.length ? `new part${added.parts.length === 1 ? "" : "s"} ${added.parts.join(", ")}` : "",
+    added.files.length ? `${n(added.files.length, "file")} placed` : "",
+    added.links.length ? `${n(added.links.length, "link")} added` : "",
+    removed.files.length ? `${n(removed.files.length, "file")} gone` : "",
+    removed.links.length ? `${n(removed.links.length, "link")} dropped` : "",
+  ].filter(Boolean);
+  return `${by.join(", ")}: ${bits.length ? bits.join("; ") : "nothing in the architecture changed"}.`;
+}
+
+/** The merged PRs a fold takes in, from `git log --first-parent --merges --format=%H%x09%s`: each with the issue its branch names. */
+export function mergesOf(log: string): { sha: string; pr: number; issue: number | null }[] {
+  return log.split("\n").map((l) => /^([0-9a-f]+)\tMerge pull request #(\d+) from [^/\s]+\/(\S+)/.exec(l)).filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ sha: m[1].slice(0, 7), pr: Number(m[2]), issue: Number(/^issue\/(\d+)/.exec(m[3])?.[1]) || null })).reverse();
+}
+
+/** The proposals a fold has already taken in, across every version. */
+export const foldedOf = (bp: Pick<Blueprint, "history">) => new Set(bp.history.flatMap((v) => v.folded ?? []));
+
+/** A proposed change in one line, for the plan card and the Workshop: "Blueprint: +1 part (Workshops), 6 files, +2 links". */
+export function changeLine(c: Change): string {
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`, parts = c.parts ?? [];
+  const bits = [
+    parts.length ? `+${n(parts.length, "part")} (${parts.map((p) => p.label).join(", ")})` : "",
+    Object.keys(c.files ?? {}).length ? n(Object.keys(c.files ?? {}).length, "file") : "",
+    Object.keys(c.moves ?? {}).length ? `${n(Object.keys(c.moves ?? {}).length, "file")} moved` : "",
+    c.links?.add?.length ? `+${n(c.links.add.length, "link")}` : "",
+    c.links?.drop?.length ? `−${n(c.links.drop.length, "link")}` : "",
+  ].filter(Boolean);
+  return `Blueprint: ${bits.length ? bits.join(", ") : "no change"}`;
 }

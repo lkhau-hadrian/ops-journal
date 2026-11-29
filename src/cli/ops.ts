@@ -39,6 +39,7 @@ import { historyNow } from "../lib/prs.ts";
 import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../lib/scoreboard.ts";
 import { PARTS, isPart, partsOf, type PartData, type PartId } from "../lib/framework.ts";
 import * as loop from "../lib/loop-cli.ts";
+import { knownBlueprint } from "../lib/blueprint-read.ts";
 import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } from "../lib/criteria.ts";
 import { baseOnMain, checkWorktree, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
@@ -1297,8 +1298,12 @@ function planShape(draft: string, issue: boolean): string[] {
     '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
     `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
     '                "links": [ { "from": "list", "to": "api", "label": "reads" } ],',
-    `                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] }${issue ? " }" : ","}`,
-    ...(issue ? [] : [
+    `                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] },`,
+    ...(issue ? [
+      '    "blueprint": { "why": "<one line>", "files": { "<each new file under src/lib, src/cli or v2/src>": "<its part in docs/blueprint/blueprint.json>" },',
+      '                   "parts": [ <only for a new part: { "id", "label", "kind", "layer": "runs" | "screens" | "work" | "keeps", "what", "rules": [], "owns": [] }> ],',
+      '                   "links": { "add": [ { "from", "to", "label", "why", "via": ["<the file that does it>"] } ], "drop": [ { "from", "to" } ] }, "moves": { "<file>": "<new part>" } } }',
+    ] : [
       '    "agents": { "runner": "steps", "cap": 2, "why": "<one line: why this many Builders at once>",',
       '                "checks": [ { "id": "C1", "kind": "verify" | "review", "after": "S2", "brief": "<what it does>", "criteria": ["<what it passes on>"], "blocks": true } ] } }',
     ]),
@@ -1313,6 +1318,7 @@ function planShape(draft: string, issue: boolean): string[] {
     ]),
     `- Every step has criteria, each a command or a check with the result expected; the Reviewer scores the step against them. Keep each step under ${LOC_BUDGET} lines.`,
     "- The design: the parts the work touches and how they connect (a verb on each link), and a machine for anything that moves through states. About twenty parts at most.",
+    ...(issue ? ["- The blueprint change (gh#261): Mission Control's master blueprint (docs/blueprint/blueprint.md) puts every file in one part. Say which part each new file goes in; add a part or a link only when the work really adds one. It's checked against the blueprint when you propose, and folded in once the PRs merge."] : []),
     ...(issue ? [] : ["- The agents (who runs it): cap is how many Builders build at once, 1 to 3: no more than the steps that can really run side by side. A check is a seat that runs once its step is approved by the Reviewer: a verifier with its own brief (the screens at 1512 and 1920, light and dark, after a UI step), or a second reviewer on a step that touches money, people's data or production. Each check needs a brief and criteria; with blocks, the steps waiting on its step wait for it to pass. No check is the usual answer; leave agents out and it runs at cap 3 with none."]),
     "",
     issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, or the design names a part or state it doesn't draw. Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
@@ -1502,6 +1508,7 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
   return {
     read: () => readPlanFile(key),
     save: (p) => savePlan(p),
+    blueprint: () => knownBlueprint(),
     subtasks: () => (issue ? null : subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null),
     worktree,
     spawn: (brief) => spawnClaude(t, cwd(), brief, title, env()),

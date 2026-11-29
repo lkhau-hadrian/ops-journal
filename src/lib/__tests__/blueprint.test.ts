@@ -3,7 +3,8 @@
 // pages it renders. A three-part app on made-up files.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkBlueprint, derive, fold, hotFiles, suggestPart, type Blueprint, type Facts } from "../blueprint.ts";
+import { changeLine, checkBlueprint, checkChange, derive, fold, hotFiles, knownOf, mergesOf, suggestPart, whatOf, type Blueprint, type Facts } from "../blueprint.ts";
+import { blueprintFindings } from "../plan-cli.ts";
 import { renderBlueprint } from "../blueprint-render.ts";
 
 const SRC: Record<string, string> = {
@@ -107,4 +108,39 @@ test("the pages carry the version, its history and every part", () => {
   assert.match(html, /Placed x/);
   for (const p of ["Store", "Loop", "Cli"]) assert.ok(html.includes(`aria-label="${p}"`), p);
   assert.match(md, /- \*\*v2\*\* · 2026-11-29 · gh#261 · `abc1234`: Placed x/);
+});
+
+test("a proposed change is checked against the blueprint: parts, files and links that don't fit are named, by rule", () => {
+  const known = knownOf(bp());
+  assert.deepEqual(checkChange(undefined, known), []);
+  assert.deepEqual(checkChange({ files: { "src/lib/hub.ts": "loop" }, links: { add: [{ from: "loop", to: "github", label: "reads", why: "", via: [] }] } }, known), []);
+  assert.deepEqual(checkChange({ parts: [{ id: "loop", label: "L", kind: "ui", layer: "work", what: "", rules: [], owns: [] }], files: { "src/lib/loop.ts": "loop", "docs/x.md": "loop", "src/lib/a.ts": "ghost" }, moves: { "src/lib/b.ts": "loop" }, links: { drop: [{ from: "ghost", to: "loop" }] } }, known), [
+    "B-PART: the new part loop is already a part",
+    "B-FILE: src/lib/loop.ts already has a part: move it with moves, not files",
+    "B-FILE: docs/x.md isn't under src/lib, src/cli, v2/src",
+    "B-PART: src/lib/a.ts goes to ghost, which isn't a part",
+    "B-FILE: src/lib/b.ts has no part to move from: place it with files",
+    "B-LINK: the link ghost → loop names a part that isn't one",
+  ]);
+  assert.match(checkChange({ parts: [{ id: "Hub" }] }, known)[0], /^B-SHAPE: parts isn't a list/);
+  assert.match(checkChange("x", null)[0], /^B-SHAPE/);
+});
+
+test("only Mission Control's issues change its blueprint; a gh#N plan's change is checked when proposed", () => {
+  const io = { blueprint: () => knownOf(bp()) };
+  assert.deepEqual(blueprintFindings("ENTAPPS-9", { files: {} }, io).map((f) => f.rule), ["B-REPO"]);
+  assert.deepEqual(blueprintFindings("gh#42", { files: { "src/lib/x.ts": "ghost" } }, io), [{ rule: "B-PART", level: "error", text: "src/lib/x.ts goes to ghost, which isn't a part" }]);
+  assert.deepEqual(blueprintFindings("gh#42", undefined, io), []);
+});
+
+test("merges are read from git's first-parent merge log, oldest first, each with the issue its branch names", () => {
+  const log = "bbbbbbb1\tMerge pull request #332 from me/issue/310-map-header\naaaaaaa1\tMerge pull request #313 from me/issue/193-auto\ncccc\tMerge branch 'x'\ndddd\tMerge pull request #9 from me/fix/thing";
+  assert.deepEqual(mergesOf(log), [{ sha: "dddd", pr: 9, issue: null }, { sha: "aaaaaaa", pr: 313, issue: 193 }, { sha: "bbbbbbb", pr: 332, issue: 310 }]);
+});
+
+test("the history line and the plan card's line say what a change adds, in counts", () => {
+  assert.equal(whatOf(["gh#243", "gh#248"], { parts: ["workshop"], files: ["a", "b"], links: ["x"] }, { parts: [], files: ["c"], links: [] }), "gh#243, gh#248: new part workshop; 2 files placed; 1 link added; 1 file gone.");
+  assert.equal(whatOf(["gh#1"], { parts: [], files: [], links: [] }, { parts: [], files: [], links: [] }), "gh#1: nothing in the architecture changed.");
+  assert.equal(changeLine({ parts: [{ id: "w", label: "Workshops", kind: "ui", layer: "screens", what: "", rules: [], owns: [] }], files: { a: "w", b: "w" }, links: { add: [{ from: "w", to: "x", label: "", why: "", via: [] }] } }), "Blueprint: +1 part (Workshops), 2 files, +1 link");
+  assert.equal(changeLine({}), "Blueprint: no change");
 });

@@ -10,6 +10,7 @@
 //
 // Dates are Jira's YYYY-MM-DD days; spans are working days (Monday to Friday), the end inclusive.
 import { findCycle, toVerify, type Finding, type Plan } from "./plan.ts";
+import type { Change } from "./blueprint.ts";
 
 export type Day = string;
 /** What the date rule said for a row, in working days; propose fills it from ticketEstimate (F8). */
@@ -42,6 +43,7 @@ export type Roadmap = {
   approved: { at: string; revision: number; words: string } | null;
   changes: { at: string; revision: number; note: string; because?: string }[];
   jira?: Record<string, { start: Day; end: Day; revision: number; at: string; how: "fields" | "line" }>; // what Approve wrote (§4.2)
+  blueprint?: Change; // a Mission Control epic's: what it changes in the master blueprint (gh#261)
   warnings?: Finding[];
   refused?: { at: string; findings: Finding[] };
 };

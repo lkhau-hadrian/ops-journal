@@ -3,16 +3,17 @@
 //   check   what no longer matches the code at HEAD; refused, with each mismatch, when anything doesn't
 //   show    what each version added: the last one, or every one since --since <n>
 //   render  redoes the derived parts (lines, epics, hot files) and the two pages, no new version
-//   fold    the next version: --change <file.json> (a plan's blueprint change, §2.2) and --assign
-//           <file>=<part> for each new file, --by <gh#N…>, --what "<line>", --pr <n…>; refused, with a
-//           suggested part for each file still in no part
+//   fold    the next version from what merged since this one: each merged issue's plan and its epic's
+//           roadmap give their blueprint change (§2.2), never twice; --assign <file>=<part> places what
+//           they didn't, --change <file.json> adds one by hand. --by, --pr and --what override what the
+//           merges say. Refused, with a suggested part for each file still in no part
 //
 // --repo is the checkout to read (default: the one you're in when it has a blueprint, else this
 // one); --offline keeps the last version's epics instead of asking gh; --dry writes nothing.
 import fs from "node:fs";
 import path from "node:path";
-import { checkBlueprint, derive, fold, hotFiles, since, type Blueprint, type Change, type Facts } from "./blueprint.ts";
-import { BLUEPRINT_DIR, readBlueprint, readFacts, readIssues, refreshEpics, writeBlueprint } from "./blueprint-read.ts";
+import { checkBlueprint, derive, fold, foldedOf, hotFiles, since, type Blueprint, type Change, type Facts } from "./blueprint.ts";
+import { BLUEPRINT_DIR, mergedSince, proposalsFor, readBlueprint, readFacts, readIssues, refreshEpics, writeBlueprint } from "./blueprint-read.ts";
 import { renderBlueprint } from "./blueprint-render.ts";
 
 export class Refused extends Error {}
@@ -21,9 +22,10 @@ export type Opts = { repo?: string; by: string[]; what?: string; prs: number[]; 
 export const repoOf = (given: string | undefined, home: string) =>
   given ?? (fs.existsSync(path.join(process.cwd(), BLUEPRINT_DIR, "blueprint.json")) ? process.cwd() : home);
 
+type Issues = ReturnType<typeof readIssues>;
 /** Epics from gh (unless offline), hot files and every derived field, ready to write. */
-function finish(bp: Blueprint, facts: Facts, repo: string, offline: boolean): Blueprint {
-  const withEpics = offline ? bp : { ...bp, ...refreshEpics(bp, readIssues(repo), facts.files) };
+function finish(bp: Blueprint, facts: Facts, repo: string, offline: boolean, issues?: Issues): Blueprint {
+  const withEpics = offline ? bp : { ...bp, ...refreshEpics(bp, issues ?? readIssues(repo), facts.files) };
   const d = derive(withEpics, facts);
   return { ...d, hot_files: hotFiles(d, facts) };
 }
@@ -48,21 +50,25 @@ export function run(sub: string | undefined, o: Opts, home: string): unknown {
     return { ok: true, version: next.version, rendered: !o.dry, problems: checkBlueprint(next, facts) };
   }
   if (sub === "fold") {
-    if (!o.what?.trim()) throw new Refused('say what this version adds: --what "<one line>"');
-    if (!o.by.length) throw new Refused("say whose change it is: --by gh#<N> (or several)");
+    // What merged since this version, and what those issues' plans and their epics' roadmaps proposed (§2.3).
+    const merges = mergedSince(repo, bp.read_from.commit), issues = o.offline ? [] : readIssues(repo);
+    const parentOf = (n: number) => issues.find((i) => i.number === n)?.parent?.number ?? null;
+    const props = proposalsFor(merges.flatMap((m) => (m.issue ? [m.issue] : [])), parentOf, foldedOf(bp));
+    const by = o.by.length ? o.by : [...new Set([...merges.flatMap((m) => (m.issue ? [`gh#${m.issue}`] : [])), ...props.map((p) => p.by)])];
+    if (!by.length) throw new Refused(`nothing has merged since v${bp.version} (${bp.read_from.commit}): say whose change this is with --by gh#<N>`);
     const assign: Record<string, string> = {};
     for (const x of o.assign) { const i = x.lastIndexOf("="); if (i < 1) throw new Refused(`--assign ${x}: write it <file>=<part>`); assign[x.slice(0, i)] = x.slice(i + 1); }
     const changes = o.change.map((f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")) as Change; } catch (e) { throw new Refused(`--change ${f}: ${(e as Error).message}`); } });
-    const r = fold(bp, { facts, at: o.at ?? new Date().toISOString().slice(0, 10), by: o.by.length === 1 ? o.by[0] : o.by, what: o.what.trim(), prs: o.prs, assign, changes });
+    const r = fold(bp, { facts, at: o.at ?? new Date().toISOString().slice(0, 10), by: by.length === 1 ? by[0] : by, what: o.what?.trim() ?? "", prs: o.prs.length ? o.prs : merges.map((m) => m.pr), assign, changes: [...props.map((p) => p.change), ...changes], folded: props.map((p) => p.ref) });
     if (!r.ok) throw new Refused([
       ...r.problems,
       ...r.unplaced.map((u) => `${u.file} is in no part${u.suggest ? `: most likely ${u.suggest.part} (${u.suggest.why}); --assign ${u.file}=${u.suggest.part}` : ": nothing in the blueprint imports it or is imported by it; --assign it"}`),
     ].join("\n"));
-    const next = finish(r.bp, facts, repo, o.offline);
+    const next = finish(r.bp, facts, repo, o.offline, issues);
     const problems = checkBlueprint(next, facts);
     if (problems.length) throw new Refused(`v${next.version} still doesn't match the code:\n- ${problems.join("\n- ")}`);
     if (!o.dry) { const { html, md } = renderBlueprint(next); writeBlueprint(repo, next, md, html); }
-    return { ok: true, version: next.version, commit: facts.commit, written: !o.dry, ...(facts.dirty.length ? { dirty: facts.dirty } : {}), added: r.added, removed: r.removed };
+    return { ok: true, version: next.version, commit: facts.commit, written: !o.dry, what: next.history.at(-1)!.what, prs: next.history.at(-1)!.prs ?? [], took: props.map((p) => p.ref), ...(r.skipped.length ? { skipped: r.skipped } : {}), ...(facts.dirty.length ? { dirty: facts.dirty } : {}), added: r.added, removed: r.removed };
   }
-  throw new Refused("usage: ops blueprint check | show [--since <n>] | render | fold --by gh#<N> --what \"<line>\" [--assign <file>=<part>…] [--pr <n>…]");
+  throw new Refused("usage: ops blueprint check | show [--since <n>] | render | fold [--assign <file>=<part>…] [--change <file.json>] [--by gh#<N>…] [--pr <n>…] [--what \"<line>\"]");
 }

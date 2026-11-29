@@ -21,6 +21,7 @@ import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import { log, type Crew } from "./crew.ts";
 import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
 import type { Decision } from "./decisions.ts";
+import { checkChange, type Known } from "./blueprint.ts";
 import type { Msg } from "./inbox.ts";
 import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
 import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
@@ -36,6 +37,8 @@ export type PlanIo = {
   /** The ticket's plan file, and saving it (plan-store.ts). */
   read: () => Plan | null;
   save: (p: Plan) => void;
+  /** The master blueprint's parts and placed files, to check a plan's blueprint change against (gh#261); null when it can't be read. */
+  blueprint?: () => Known | null;
   /** The ticket's sub-tasks, for the check and the bar; null when Jira can't say. */
   subtasks: () => { key: string; open: boolean }[] | null;
   /** The Planner's read-only worktree, made if it isn't there. */
@@ -242,8 +245,9 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   const cur = io.read() ?? emptyPlan(c.key, at);
   if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved: a Change from Lannon comes first`);
   if (c.plan.ask?.mustAsk) refuse(`your question "${c.plan.ask.question.slice(0, 80)}" is a must-ask and Lannon hasn't answered: wait for him before proposing`);
-  const { plan: read, findings } = readPlan(raw, ctxOf(io, c));
-  if (!read) {
+  const { plan: read, findings: planFindings } = readPlan(raw, ctxOf(io, c));
+  const findings = [...planFindings, ...(read ? blueprintFindings(c.key, read.blueprint, io) : [])];
+  if (!read || refusal(findings)) {
     io.save({ ...cur, refused: { at, findings: findings.filter((f) => f.level === "error") } });
     c.plan.quiet = { lastMove: at };
     log(c, `The Planner's draft for ${c.key} was refused: ${findings.filter((f) => f.level === "error").map((f) => f.text).join("; ").slice(0, 300)}`);
@@ -260,6 +264,13 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   io.ping({ kind: "manager", title: `The plan for ${c.key} waits on you: r${next.revision}, ${line}`, body: next.summary.slice(0, 600) });
   io.lead(`[From the Planner · via Mission Control, not Lannon] The plan for ${c.key} is proposed (r${next.revision}: ${line}). It's on the map and in Needs you. Tell Lannon in one line; nothing is built until he approves it.`, `plan-proposed:${c.key}:r${next.revision}`);
   return { plan: next, warnings };
+}
+
+/** B-*: a plan's blueprint change (gh#261), checked against the blueprint; only Mission Control's own issues change it. */
+export function blueprintFindings(key: string, change: unknown, io: Pick<PlanIo, "blueprint">): Finding[] {
+  if (change === undefined) return [];
+  if (!isIssueKey(key)) return [{ rule: "B-REPO", level: "error", text: `${key} isn't one of Mission Control's issues: only gh#N plans change Mission Control's blueprint` }];
+  return checkChange(change, io.blueprint?.() ?? null).map((t) => ({ rule: t.split(":")[0], level: "error" as const, text: t.slice(t.indexOf(":") + 2) }));
 }
 
 /** `ops plan change <KEY> "<note>"` (Lannon, AC-4): the note goes to the Planner, which resumes and proposes the next revision. */

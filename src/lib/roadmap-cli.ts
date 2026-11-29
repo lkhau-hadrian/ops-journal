@@ -15,6 +15,8 @@
 import type { Decision } from "./decisions.ts";
 import { ticketEstimate, ticketPool, type TicketRow } from "./plan-time.ts";
 import { isIssueKey, issueOf, planKeyOf, type Finding } from "./plan.ts";
+import { blueprintFindings } from "./plan-cli.ts";
+import type { Known } from "./blueprint.ts";
 import { checkRoadmap, diffRoadmap, isDay, keepDone, layoutRoadmap, type BoardTicket, type Day, type DraftRow, type Kept, type Roadmap, type RowEstimate } from "./roadmap.ts";
 
 export class Refused extends Error {}
@@ -29,6 +31,8 @@ export type RoadmapIo = {
   now: () => string;
   /** The current revision, one kept revision, and saving (roadmap-store.ts). */
   read: () => Roadmap | null;
+  /** The master blueprint's parts and placed files, for a Mission Control epic's blueprint change (gh#261). */
+  blueprint?: () => Known | null;
   revision: (n: number) => Roadmap | null;
   save: (r: Roadmap) => void;
   kept: () => Kept;
@@ -101,7 +105,8 @@ export async function propose(epic: string, raw: unknown, io: RoadmapIo): Promis
     rows: [1, 2, 3].includes(wip) && (w.start === null || isDay(w.start)) ? layoutRoadmap(rows, { today: todayOf(at), wip, window: w, tickets: b.tickets }) : (rows as Roadmap["rows"]),
     dropped: (d.dropped ?? cur?.dropped ?? []) as Roadmap["dropped"], approved: cur?.approved ?? null, changes: cur?.changes ?? [], ...(cur?.jira ? { jira: cur.jira } : {}),
   };
-  const findings = checkRoadmap(next, { tickets: b.tickets });
+  if (d.blueprint !== undefined) next.blueprint = d.blueprint as Roadmap["blueprint"];
+  const findings = [...checkRoadmap(next, { tickets: b.tickets }), ...blueprintFindings(epic, d.blueprint, io)];
   if (findings.some((f) => f.level === "error")) refuse(`the roadmap is refused:\n${errorsOf(findings)}`);
   const warnings = findings.filter((f) => f.level === "warn");
   io.save({ ...next, ...(warnings.length ? { warnings } : {}) });
@@ -220,11 +225,13 @@ export async function liveRoadmapIo(epic: string, o: { repo?: string } = {}): Pr
   const gh = await import("./gh-issues.ts");
   const { mcEpicBoard } = await import("../../v2/src/lib/mc-epics.ts");
   const { listTickets } = await import("./store.ts");
+  const { knownBlueprint } = await import("./blueprint-read.ts");
   const svc = (dept: string) => service(dept) ?? refuse("Jira isn't configured: write your PAT to ~/.ops/jira.token");
   const now = () => new Date().toISOString();
   return {
     now,
     read: () => store.readRoadmapFile(epic),
+    blueprint: () => knownBlueprint(),
     revision: (n) => store.readRoadmapRevision(epic, n),
     save: (r) => store.saveRoadmap(r),
     kept: () => store.readKept(epic),
