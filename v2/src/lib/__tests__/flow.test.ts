@@ -375,3 +375,23 @@ test("gh#220: a Planner's leaf says what it's doing, an issue's as a Jira ticket
   assert.deepEqual(planRunOf(undefined), { steps: {}, stuck: undefined });
   assert.deepEqual(planRunOf({ since: "t", because: "b", desk: { on: "S1", since: "t", line: [{ step: "S2", at: "t" }] } }).desk, { on: "S1", line: [{ step: "S2", at: "t" }] });
 });
+
+// Plan to verify (gh#207): readFlow sets a seat's verify from toVerify(readPlanFile(key)), on the task
+// lead and on a gh#N issue leaf, and a Gantt row joins it through its seat. Checked on those parts.
+test("plan to verify: a proposed plan marks its task lead, issue leaf and Gantt row; approving clears all of them", async () => {
+  const { toVerify } = await import("../../../../src/lib/plan.ts");
+  const { rowVerify } = await import("../flow-parse.ts");
+  for (const [key, seat] of [["ENTAPPS-536", "mgr:ENTAPPS-536"], ["gh#220", "issue:220"]] as const) {
+    const plan = { key, revision: 1, status: "proposed" as const, written: "2026-11-29T09:00:00Z", changes: [] };
+    const seats = new Map<string, { verify?: ReturnType<typeof toVerify> & object }>([[seat, { verify: toVerify(plan) ?? undefined }]]);
+    assert.equal(seats.get(seat)!.verify?.revision, 1, key);
+    assert.equal(seats.get(seat)!.verify?.words, "Plan to verify");
+    assert.equal(rowVerify({ seat }, seats)?.revision, 1, `${key}: its Gantt row has the mark`);
+    // Approved: the next read has neither, and nothing was kept anywhere.
+    const after = new Map([[seat, { verify: toVerify({ ...plan, status: "approved" }) ?? undefined }]]);
+    assert.equal(after.get(seat)!.verify, undefined, key);
+    assert.equal(rowVerify({ seat }, after), null, `${key}: its Gantt row is clear`);
+    for (const status of ["drafting", "changes"] as const) assert.equal(toVerify({ ...plan, status }), null, `${key} ${status}`);
+  }
+  assert.equal(rowVerify({ seat: null }, new Map()), null, "a row with no task lead");
+});

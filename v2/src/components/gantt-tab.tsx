@@ -5,7 +5,9 @@
 // that manager on the map. Built for the sidebar's width: names on the left, bars on the
 // right, nothing that needs a wide screen.
 import { useEffect, useMemo, useRef } from "react";
-import type { DeptGantt, GanttRow } from "@v2/lib/flow";
+import type { DeptGantt, GanttRow, Seat } from "@v2/lib/flow";
+import { rowVerify } from "@v2/lib/flow-parse";
+import { VerifyMark } from "./verify-mark";
 import { deptColor, deptName } from "@v2/lib/depts";
 import { colorsFor, initials, personColor } from "@v2/lib/people";
 
@@ -26,7 +28,8 @@ export function timing(r: GanttRow, today: string): string {
 }
 
 // focusKey is a ticket key, or a project seat id (proj:…): a project lights up every row in it.
-export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: DeptGantt[]; dept: string; focusKey: string | null; onDept: (d: string) => void; onPick: (seat: string) => void }) {
+// seats: the map's, so a row whose task lead has a plan to verify shows the mark before its key (gh#207).
+export function GanttTab({ gantts, seats, dept, focusKey, onDept, onPick }: { gantts: DeptGantt[]; seats?: Map<string, Seat>; dept: string; focusKey: string | null; onDept: (d: string) => void; onPick: (seat: string) => void }) {
   const g = gantts.find((x) => x.dept === dept) ?? gantts[0];
   // The same colours as the map's cards: everyone's, across every department, most tickets first.
   const colors = useMemo(() => colorsFor(gantts.flatMap((x) => x.rows.filter((r) => !r.done).map((r) => r.owner))), [gantts]);
@@ -79,11 +82,13 @@ export function GanttTab({ gantts, dept, focusKey, onDept, onPick }: { gantts: D
         {g.rows.map((r, i) => {
           const me = r.key === focusKey || r.project === focusKey;
           const sep = i === open.length && done.length > 0;
+          const v = seats ? rowVerify(r, seats) : null;
           return (
             <li key={r.key} data-key={r.key} data-project={r.project} className={`gt-row${me ? " me" : ""}${r.done ? " done" : ""}${r.lateDays > 0 ? " late" : ""}`} onClick={() => r.seat && onPick(r.seat)}>
               {sep && <div className="gt-sep">Finished in the last two weeks</div>}
               <div className="gt-name">
                 <b>{r.owner ? <i className="fm-who s" style={{ "--who": personColor(r.owner, colors) } as React.CSSProperties} title={`${r.owner}'s ticket`}>{initials(r.owner)}</i> : <i className="fm-who s none" title="No one owns this ticket in Jira yet">?</i>}{r.title}</b>
+                {v && <VerifyMark v={v} compact />}
                 <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
                 <em>{timing(r, g.today)}</em>
               </div>
