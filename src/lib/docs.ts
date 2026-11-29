@@ -29,7 +29,7 @@ import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, ty
 import { fingerprint } from "./ink-anchor.ts";
 import { SUMMARY_ID, WAITING_ID, chapterOf, collapseLive, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
 import { keyOf, post, seatOf } from "./inbox.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type DrawnOn, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section } from "./docs-types.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type DrawnOn, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section, type Suggestion } from "./docs-types.ts";
 import { planKeyOf } from "./plan.ts";
 import { readPlanFile } from "./plan-store.ts";
 export type * from "./docs-types.ts";
@@ -55,7 +55,7 @@ const deptLabel = (id: string) => DEPARTMENTS.find((d) => d.id === id)?.name ?? 
 // ---- the log: who did what to which doc (#137) ------------------------------------------------
 
 /** One thing done to a doc. `by` is whoever did it: a seat, "lannon", or "mission-control" for the app itself. */
-export type LogLine = { at: string; by: string; did: "started" | "archived" | "renamed" | "look" | "added" | "edited" | "restored" | "deleted" | "brought back" | "stood" | "cleared" | "uncleared"; doc: string; what?: string };
+export type LogLine = { at: string; by: string; did: "started" | "archived" | "renamed" | "look" | "added" | "edited" | "restored" | "deleted" | "brought back" | "stood" | "cleared" | "uncleared" | "suggested" | "dismissed"; doc: string; what?: string };
 const logFile = () => path.join(docsRoot(), "log.jsonl");
 /** Writes one line. A log that can't be written never stops the change it records. */
 function logDid(line: Omit<LogLine, "at">) {
@@ -272,10 +272,10 @@ export function editSection(dept: string, doc: string, sid: string, html: string
 }
 
 /** A new version of a section, under its doc's lock. A write-up: each part whose words changed is the writer's from now on (gh#227); the rest keep their owner. */
-function addVersion(m: DocMeta, sid: string, html: string, by: string, note?: string): Section {
+function addVersion(m: DocMeta, sid: string, html: string, by: string, note?: string, owner = (_id: PartId) => ownerOf(by)): Section {
   const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
   const last = s.versions.at(-1), n = (last?.n ?? 0) + 1;
-  const parts = s.subject && last ? ownersOf(sectionHtml(m.dept, m.id, sid, last.n), html, last.parts, () => ownerOf(by), last.by) : undefined;
+  const parts = s.subject && last ? ownersOf(sectionHtml(m.dept, m.id, sid, last.n), html, last.parts, owner, last.by) : undefined;
   const kept = writeVersion(m.dept, m.id, sid, n, html);
   s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(kept), ...(parts ? { parts } : {}) });
   logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${m.dept}/${m.id}`, what: `${s.title}${note ? ` (${note})` : ""}` });
@@ -339,7 +339,7 @@ export type WriteupInput = {
   /** Where a new one goes: a running doc's id in the department (else its own running doc), and the project it's filed under. */
   doc?: string; project?: string; key?: string;
 };
-export type WriteupResult = { doc: DocMeta; section: Section; made: boolean; wrote: boolean; kept: PartId[]; warning?: string };
+export type WriteupResult = { doc: DocMeta; section: Section; made: boolean; wrote: boolean; kept: PartId[]; /** his parts that got a new suggestion */ suggested: PartId[]; warning?: string };
 
 /**
  * Writes a subject's write-up: the first time, a living section in chapter stand; after that a new
@@ -367,27 +367,67 @@ export function upsertWriteup(dept: string, input: WriteupInput): WriteupResult 
       const section: Section = { id: sid, title, kind: "living", chapter: "stand", project: input.project, added: at, by, key: input.key, line: parts.stands?.line || lineOfHtml(html) || undefined, subject,
         versions: [{ n: 1, at, by, bytes: Buffer.byteLength(html), parts: ownersOf(null, html, undefined, writer, by) }] };
       if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
-      return { section, made: true, wrote: true, kept: [] as PartId[] };
+      return { section, made: true, wrote: true, kept: [] as PartId[], suggested: [] as PartId[] };
     }
-    const last = s.versions.at(-1)!, was = sectionHtml(dept, m.id, s.id, last.n) ?? "", cur = partsOf(was), kept: PartId[] = [];
+    const last = s.versions.at(-1)!, was = sectionHtml(dept, m.id, s.id, last.n) ?? "", cur = partsOf(was), kept: PartId[] = [], suggested: PartId[] = [];
     let html = was;
     for (const { id } of PARTS) {
       if (!(id in facts) && !(id in words) && !input.read?.includes(id)) continue;
       const d: PartData = id in facts || id in words ? { ...cur[id], ...facts[id], ...words[id] } : {};
       if (id in facts && !(id in words)) { delete d.status; delete d.line; delete d.html; Object.assign(d, facts[id], id === "risks" ? { html: cur.risks?.html } : {}); }
-      if (isHis(last.parts?.[id]?.by) && partHash(d) !== partHash(cur[id])) { kept.push(id); continue; }
+      if (isHis(last.parts?.[id]?.by)) {
+        // His part keeps his words; different text is suggested beside it, one per part (gh#228).
+        const hash = partHash(d), others = (s.suggested ?? []).filter((x) => x.part !== id);
+        if (hash === partHash(cur[id])) { if (others.length !== (s.suggested ?? []).length) s.suggested = others; continue; }
+        kept.push(id);
+        if (s.dismissed?.[id] === hash || s.suggested?.some((x) => x.part === id && x.hash === hash)) continue;
+        s.suggested = [...others, { part: id, ...d, text: partText(d), hash, at, by: writer(id) }];
+        suggested.push(id);
+        continue;
+      }
       html = withPart(html, id, d);
     }
-    if (html === was) return { section: s, made: false, wrote: false, kept };
+    if (!s.suggested?.length) delete s.suggested;
+    if (html === was) return { section: s, made: false, wrote: false, kept, suggested };
     const n = last.n + 1;
     writeVersion(dept, m.id, s.id, n, html);
     s.versions.push({ n, at, by, bytes: Buffer.byteLength(html), parts: ownersOf(was, html, last.parts, writer, last.by) });
     s.line = partsOf(html).stands?.line || s.line;
-    return { section: s, made: false, wrote: true, kept };
+    return { section: s, made: false, wrote: true, kept, suggested };
   });
   const doc = readDoc(dept, docId)!;
   if (r.wrote) logDid({ by, did: r.made ? "added" : "edited", doc: `${dept}/${docId}`, what: `Where things stand: ${r.section.title}${r.kept.length ? ` (kept Lannon's ${r.kept.join(", ")})` : ""}` });
+  if (r.suggested.length) logDid({ by, did: "suggested", doc: `${dept}/${docId}`, what: `${r.section.title}: ${r.suggested.join(", ")}` });
   return { doc, ...r, ...(warning ? { warning } : {}) };
+}
+
+/**
+ * Lannon takes a suggested update (gh#228): its text goes into the part as a new version by him,
+ * and the part goes back to whoever suggested it, so their later updates flow again (note §4.2, Q1).
+ */
+export function acceptSuggestion(dept: string, doc: string, sid: string, part: string, by = "lannon"): Section {
+  return changeDoc(dept, doc, (m) => {
+    const s = m.sections.find((x) => x.id === sid) ?? (() => { throw new Error(`no section ${sid}`); })();
+    const sug = s.suggested?.find((x) => x.part === part) ?? (() => { throw new Error(`no suggested update for ${part} in ${sid}`); })();
+    const { status, line, html: blocks } = sug, was = sectionHtml(dept, doc, sid) ?? "", html = withPart(was, part as PartId, { ...(status ? { status } : {}), ...(line ? { line } : {}), ...(blocks ? { html: blocks } : {}) });
+    s.suggested = s.suggested!.filter((x) => x.part !== part);
+    if (!s.suggested.length) delete s.suggested;
+    if (s.dismissed?.[part]) delete s.dismissed[part];
+    return html === was ? s : addVersion(m, sid, html, by, `accepted ${sug.by}'s update to ${part}`, () => sug.by);
+  });
+}
+
+/** Lannon says no to a suggested update: it goes, and the same text isn't suggested again. His words stay as they are. */
+export function dismissSuggestion(dept: string, doc: string, sid: string, part: string, by = "lannon"): Section {
+  return changeDoc(dept, doc, (m) => {
+    const s = m.sections.find((x) => x.id === sid) ?? (() => { throw new Error(`no section ${sid}`); })();
+    const sug = s.suggested?.find((x) => x.part === part) ?? (() => { throw new Error(`no suggested update for ${part} in ${sid}`); })();
+    s.suggested = s.suggested!.filter((x) => x.part !== part);
+    if (!s.suggested.length) delete s.suggested;
+    s.dismissed = { ...s.dismissed, [part]: sug.hash };
+    logDid({ by, did: "dismissed", doc: `${dept}/${doc}`, what: `${s.title}: ${sug.by}'s update to ${part}` });
+    return s;
+  });
 }
 
 /** Brings an earlier text back, as a new version on top (the history only ever grows). */

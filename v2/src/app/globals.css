@@ -1524,6 +1524,11 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-hist li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; font-size: 12.5px; color: var(--ink-2); border-bottom: 1px solid var(--rule-soft); }
 .dx-hist li span { flex: 1; } .dx-hist li.on span { color: var(--ink); font-weight: 600; }
 .dx-hist button { height: 26px; padding: 0 8px; font-size: 11.5px; }
+/* A write-up's suggested updates (gh#228): an amber button in the band, the list in History's dropdown. */
+.dx-sec-a .dx-sug, .dx-sec-a .dx-sug:hover:not(:disabled) { color: var(--warn); border-color: var(--warn); }
+.dx-sec-t em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* a crowded band cuts its line, never wraps it onto the page */
+.dx-sug-list li { align-items: flex-start; } .dx-sug-list b { color: var(--ink); }
+.dx-sug-list q { margin-top: 3px; color: var(--ink); quotes: "\201C" "\201D"; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dx-viewing { position: absolute; left: 12px; top: calc(100% + 8px); z-index: 5; white-space: nowrap; margin: 0; padding: 6px 10px; font-size: 12.5px; background: var(--plan); color: #1b2333; border: 1px solid var(--plan-edge); }
 .dx-viewing button { height: 24px; margin-left: 6px; font-size: 11.5px; }
 /* Ink on a doc (#108): the tools above it, and the strokes and notes over its pages. */

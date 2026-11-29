@@ -14,6 +14,8 @@ export const CHAPTERS = Object.freeze([
 ] as const);
 export type ChapterId = (typeof CHAPTERS)[number]["id"];
 
+/** New text for a part of a write-up that is his (gh#228): the part's word, line and blocks, its text for a preview, who wrote it and when. */
+export type Suggestion = { part: string; status?: string; line?: string; html?: string; text: string; hash: string; at: string; by: string };
 /** Who last changed a write-up part's text (gh#227): "lannon", "lannon-word" (a seat on his word), a seat, or "facts". `hash` is its visible text's fingerprint. */
 export type PartOwner = { hash: string; by: string };
 /** One saved text of a section. Every save is kept; restoring one adds a new version. A write-up's version says who owns each part. */
@@ -36,6 +38,10 @@ export type Section = {
   line?: string;
   /** A write-up (gh#227): whom it is about, "ticket:<KEY>", "project:<EPIC>" or "dept:<id>". One living section per subject, in chapter stand. */
   subject?: string;
+  /** A write-up's suggested updates (gh#228): an agent's or the facts' new text for a part that is Lannon's, one per part, the newest kept. Accept or Dismiss is his. */
+  suggested?: Suggestion[];
+  /** The text he dismissed, by part (its hash), so the same suggestion isn't made again. */
+  dismissed?: Record<string, string>;
   versions: SectionVersion[];
   /** Lannon deleted it: hidden from the doc, kept on disk with every version. */
   deleted?: string;

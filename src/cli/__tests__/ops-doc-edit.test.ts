@@ -50,10 +50,11 @@ test('with --because "change it to X": one new version of the same section, stan
   assert.ok(docs.readLog("legal").some((l) => l.did === "edited" && l.by === "pm on Lannon's word" && l.what === "My Legal Requests (change it to X)"));
 });
 
-test("a later agent update keeps his stands and still updates the facts around it", () => {
+test("a later agent update suggests and doesn't overwrite: his stands stays, the agent's text waits beside it, the facts around it update", () => {
   const r = docs.upsertWriteup("legal", { subject: "project:ENTAPPS-292", title: "My Legal Requests", by: "pm:ENTAPPS-292",
     facts: { changes: { line: "2 PRs, 2 merged", html: "<ul><li>PR 401</li><li>PR 405</li></ul>" } }, read: ["changes"], words: { stands: { status: "on track", line: "All merged", html: "" } } });
-  assert.deepEqual(r.kept, ["stands"]);
+  assert.deepEqual([r.kept, r.suggested], [["stands"], ["stands"]]);
+  assert.deepEqual(docs.readDoc("legal", "legal")!.sections.find((s) => s.id === sid)!.suggested!.map((x) => [x.part, x.line, x.by]), [["stands", "All merged", "pm:ENTAPPS-292"]]);
   const p = fw.partsOf(docs.sectionHtml("legal", "legal", sid)!);
   assert.equal(p.stands!.html, "<p>X: the intake form is live for Legal.</p>");
   assert.match(p.changes!.html!, /PR 405/);
