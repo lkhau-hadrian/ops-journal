@@ -2,10 +2,11 @@
 // Ink on a running doc (#108): pen (pressure from pointer events, so an Apple Pencil draws thin
 // to thick), highlighter, sticky notes, boxes, ovals and arrows, over the doc's column. Every
 // mark is anchored to the section under it (lib/doc-ink.ts), so it moves with that section, and
-// an arrow from one section to another links them. Saved whole about 400 ms after the pen lifts;
-// a failed save says so and tries again, and leaving the page sends what's unsaved.
+// an arrow from one section to another links them. Saved about 400 ms after the pen lifts, merged
+// by mark with what's drawn elsewhere (#204: the doc may be open in two places); a failed save
+// says so and tries again, and leaving the page sends what's unsaved.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DOC_W, HEX, INKS, STICKY, addPt, anchorAt, arrowCurve, inkHit, linePath, newInkId, placed, sectionAt, shifted, strokeOutline, type Ink, type InkColor, type Layout, type Pt, type StrokePt } from "@/lib/doc-ink";
+import { DOC_W, HEX, INKS, STICKY, addPt, anchorAt, arrowCurve, inkHit, linePath, newInkId, placed, sectionAt, shifted, strokeOutline, takeMerged, withForeign, type Ink, type InkColor, type Layout, type Pt, type StrokePt } from "@/lib/doc-ink";
 
 export type Tool = "read" | "pen" | "hl" | "sticky" | "rect" | "ellipse" | "arrow" | "erase";
 type Status = "saved" | "saving" | "unsaved" | "failed";
@@ -18,12 +19,17 @@ export type InkStore = {
   flush: () => Promise<void>;
 };
 
-/** A doc's ink, its undo stack, and the save: debounced, retried, and sent on the way out. */
-export function useInk(base: string, initial: Ink[] | null): InkStore {
+/**
+ * A doc's ink, its undo stack, and the save: debounced, retried, and sent on the way out. Each
+ * save says the rev it last had and what it erased since; the server merges it with marks drawn
+ * elsewhere and sends the set back, which is taken in without touching what's been drawn since.
+ * A mark from elsewhere can't be undone here, and one erased elsewhere doesn't come back on undo.
+ */
+export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | null): InkStore {
   const [shapes, setShapes] = useState<Ink[]>([]);
   const [ready, setReady] = useState(false);
   // The doc's ink arrives once, after the doc loads: taken in as it arrives, then the reader's own.
-  if (initial && !ready) { setShapes(initial); setReady(true); }
+  if (initial && !ready) { setShapes(initial.shapes); setReady(true); }
   const [status, setStatus] = useState<Status>("saved");
   const [color, setColor] = useState<InkColor>("ink");
   const past = useRef<Ink[][]>([]), future = useRef<Ink[][]>([]);
@@ -31,17 +37,34 @@ export function useInk(base: string, initial: Ink[] | null): InkStore {
   // Whether undo and redo have anything: state, so the toolbar redraws when they change.
   const [hist, setHist] = useState({ undo: false, redo: false });
   const stacks = () => setHist({ undo: past.current.length > 0, redo: future.current.length > 0 });
+  // What the server last said the file holds, and its rev; marks taken from elsewhere, and those erased elsewhere.
+  const acked = useRef<Ink[]>([]), rev = useRef(0), foreign = useRef(new Set<string>()), gone = useRef(new Set<string>());
   const seeded = useRef(false);
-  useEffect(() => { if (ready && !seeded.current) { seeded.current = true; cur.current = shapes; } }, [ready, shapes]);
+  useEffect(() => { if (ready && !seeded.current && initial) { seeded.current = true; cur.current = shapes; acked.current = initial.shapes; rev.current = initial.rev; } }, [ready, shapes, initial]);
+  const body = () => { const now = new Set(cur.current.map((i) => i.id)); return JSON.stringify({ shapes: cur.current, base: rev.current, removed: acked.current.filter((i) => !now.has(i.id)).map((i) => i.id) }); };
+  // The merged set, taken in: what was drawn here since the save went out stays on top.
+  const take = (merged: Ink[], r: number, sent: Ink[]) => {
+    rev.current = r; acked.current = merged;
+    const was = new Set(sent.map((i) => i.id)), now = new Set(merged.map((i) => i.id));
+    for (const i of merged) if (!was.has(i.id)) foreign.current.add(i.id);
+    for (const i of sent) if (!now.has(i.id)) gone.current.add(i.id);
+    const next = takeMerged(merged, sent, cur.current);
+    if (JSON.stringify(next) !== JSON.stringify(cur.current)) { cur.current = next; setShapes(next); }
+  };
 
   const retry = useRef<() => void>(() => {});
   const save = useCallback(async (): Promise<void> => {
     if (inflight.current) { await inflight.current; if (!dirty.current) return; }
     dirty.current = false;
     setStatus("saving");
-    const body = JSON.stringify({ shapes: cur.current });
-    inflight.current = fetch(`${base}/ink`, { method: "PUT", headers: { "Content-Type": "application/json" }, body })
-      .then((r) => { if (!r.ok) throw new Error(String(r.status)); setStatus(dirty.current ? "unsaved" : "saved"); })
+    const sent = cur.current;
+    inflight.current = fetch(`${base}/ink`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: body() })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const j = (await r.json()) as { rev?: number; shapes?: Ink[] };
+        if (Array.isArray(j.shapes) && typeof j.rev === "number") take(j.shapes, j.rev, sent);
+        setStatus(dirty.current ? "unsaved" : "saved");
+      })
       .catch(() => { dirty.current = true; setStatus("failed"); clearTimeout(timer.current); timer.current = setTimeout(() => retry.current(), 2000); })
       .finally(() => { inflight.current = null; });
     await inflight.current;
@@ -56,13 +79,13 @@ export function useInk(base: string, initial: Ink[] | null): InkStore {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => { void save(); }, 400);
   }, [save]);
-  const undo = useCallback(() => { const p = past.current.pop(); if (!p) return; future.current.push(cur.current); set(p, false); stacks(); }, [set]);
-  const redo = useCallback(() => { const f = future.current.pop(); if (!f) return; past.current.push(cur.current); set(f, false); stacks(); }, [set]);
+  const undo = useCallback(() => { const p = past.current.pop(); if (!p) return; future.current.push(cur.current); set(withForeign(p, cur.current, foreign.current, gone.current), false); stacks(); }, [set]);
+  const redo = useCallback(() => { const f = future.current.pop(); if (!f) return; past.current.push(cur.current); set(withForeign(f, cur.current, foreign.current, gone.current), false); stacks(); }, [set]);
   const flush = useCallback(async () => { clearTimeout(timer.current); if (dirty.current) await save(); else if (inflight.current) await inflight.current; }, [save]);
 
   // Leaving or hiding the page: whatever is unsaved goes in one beacon.
   useEffect(() => {
-    const out = () => { if (dirty.current) { navigator.sendBeacon(`${base}/ink`, new Blob([JSON.stringify({ shapes: cur.current })], { type: "application/json" })); dirty.current = false; } };
+    const out = () => { if (dirty.current) { navigator.sendBeacon(`${base}/ink`, new Blob([body()], { type: "application/json" })); dirty.current = false; } };
     const vis = () => { if (document.visibilityState === "hidden") out(); };
     window.addEventListener("pagehide", out);
     document.addEventListener("visibilitychange", vis);
