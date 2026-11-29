@@ -37,13 +37,16 @@ import { DocPanel, type DocDraft } from "./doc-panel";
 import { PlanCard, PlanStrip } from "./plan-view";
 import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
+import { StatusDot } from "./status-dot";
+import { dotWord, prReady } from "@v2/lib/status-dot";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
 
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
-const STATE_WORD: Record<Seat["state"], string> = { working: "→ working", waiting: "⧗ waiting for you", idle: "idle", off: "○ not running" };
+// A seat's state on its card or panel: its LED and the word beside it (gh#200). none: no session yet, an empty slot.
+const St = ({ s, none }: { s: Seat; none?: boolean }) => <><StatusDot state={none ? null : s.state} stuck={s.stuck} ready={prReady(s.pr)} />{dotWord(none ? null : s.state, s.stuck, prReady(s.pr))}</>;
 // What a leaf's state word means, on hover (gh#194).
 const STATE_TIP: Record<Seat["state"] | "none", string> = {
   working: "Its window is open and it wrote in the last 90 seconds",
@@ -481,9 +484,9 @@ export function FlowMap() {
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
             <b>{counts.live} running</b>
-            <span className="@max-6xl:hidden">{counts.working ? `→ ${counts.working} working` : "none working"}</span>
-            <span>⧗ {counts.waiting} asking you</span>
-            {counts.stuck > 0 && <span className="fm-stuck">⚠ {counts.stuck} stuck</span>}
+            <span className="@max-6xl:hidden">{counts.working ? <><StatusDot dot="working" />{counts.working} working</> : "none working"}</span>
+            <span><StatusDot dot="waiting" />{counts.waiting} asking you</span>
+            {counts.stuck > 0 && <span className="fm-stuck"><StatusDot dot="stuck" />{counts.stuck} stuck</span>}
             <span className="quiet @max-7xl:hidden">{messages.length} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
           </div>
           <div className="fm-ctl">
@@ -542,7 +545,7 @@ export function FlowMap() {
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
         chat={planKey ? <PlanSlot ticketKey={planKey} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
           ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
-          : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} />)}
+          : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
         side={<>
           <nav className="fm-tabs" aria-label="Side panel">
             <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
@@ -631,7 +634,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind !== "you" && <St s={s} />}</span>
       </div>
       {s.kind === "manager" ? (
         <>
@@ -675,7 +678,7 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{p.epic ? "Project manager" : "No project"}</span>
-        {p.epic && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>}
+        {p.epic && <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} /></span>}
         {folded && <span className="fm-c-fold">folded</span>}
       </div>
       <div className="fm-c-name wrap">{p.epic ? s.title : s.task}</div>
@@ -703,7 +706,7 @@ function McCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Project manager · GitHub</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}><St s={s} /></span>
       </div>
       <div className="fm-c-name">{s.title}</div>
       <div className="fm-c-task one">{s.task}</div>
@@ -721,7 +724,7 @@ function IssueCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Issue #{i.number}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "no session yet"}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}><St s={s} none={!s.chat} /></span>
       </div>
       <div className="fm-c-name wrap">{i.assignee ? <Owner name={i.assignee} /> : null}{i.title}</div>
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.slice(0, 3).map((l) => <span key={l}>{l}</span>)}</div>}
@@ -789,7 +792,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
       <p className="fm-p-task">{p.epic ? <span className="mono">{p.epic}</span> : s.task}{p.planEnd ? ` · ${p.planStart ? `${shortDay(p.planStart)} – ` : "due "}${shortDay(p.planEnd)}` : ""}</p>
       <p className="fm-p-st">{p.open} open{p.blocked ? ` · ${p.blocked} blocked` : ""}{p.late ? ` · ${p.late} late` : ""}{p.waiting ? ` · ${p.waiting} waiting` : ""}</p>
       {p.epic && p.open > 0 && <p className={`fm-p-order${p.orderBy === "dates" ? " guess" : ""}`}>{p.orderBy === "links" ? "In order: from the tickets' Blocks links in Jira" : "In planned-date order: no Blocks links between its tickets in Jira yet"}{p.loops?.length ? ` · ⚠ links go in a circle: ${p.loops.join(", ")}` : ""}</p>}
-      {p.epic && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{!s.live && !sess ? " · start it to talk to this project" : ""}</p>}
+      {p.epic && <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} />{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{!s.live && !sess ? " · start it to talk to this project" : ""}</p>}
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       <div className="fm-p-acts">
         {p.epic && sess && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
@@ -819,7 +822,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
           {mgrs.map((m) => (
             <li key={m.id}><button type="button" onClick={() => onPick(m.id)}>
               <b>{m.order && <Step o={m.order} />}{m.ticket && <Owner name={m.ticket.owner} size="s" />}{m.task}</b>
-              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""}{m.order?.waitsOn.length ? ` · after ${m.order.waitsOn.join(", ")}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : STATE_WORD[m.state]}</span>
+              <span>{m.title}{m.ticket ? ` · ${m.ticket.owner || "unassigned"}` : ""}{m.order?.waitsOn.length ? ` · after ${m.order.waitsOn.join(", ")}` : ""} · {m.report?.health === "blocked" ? "blocked" : m.state === "waiting" ? "asking you" : m.ticket && m.ticket.lateDays > 0 ? `${m.ticket.lateDays}d late` : (m.report?.blocked?.length ?? 0) > 0 ? `waiting on ${m.report!.blocked[0].on}` : dotWord(m.state, null, prReady(m.pr))}</span>
             </button></li>
           ))}
           {!mgrs.length && <li className="quiet">No open tickets in it.</li>}
@@ -832,7 +835,6 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
 // A seat, a leaf under its task lead: BUILDER or REVIEWER, its state (from its window and
 // session, never from the card), the item it's on with its stage, who fills it, and for how
 // long. Click → its chat (the card's pick opens it, like any card).
-const SEAT_WORD: Record<NonNullable<Seat["seat"]>["state"], string> = { live: "● working", waiting: "◐ asking you", idle: "○ idle", "dead-auth": "⚠ logged out", off: "○ off" };
 function SeatCard({ s }: { s: Seat }) {
   const v = s.seat!;
   const since = v.since ? agoShort(v.since) : null;
@@ -841,7 +843,7 @@ function SeatCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${v.state === "dead-auth" ? "stuck" : s.state}`}>{SEAT_WORD[v.state]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} none={v.state === "off" && !v.session} /></span>
       </div>
       <div className="fm-c-item">{s.subtask ? <><span className="mono">{key}</span>{rest.length > 0 && <span className="fm-c-stage">{rest.join(" · ")}</span>}</> : <span className="fm-c-free">{s.task}</span>}</div>
       <div className="fm-c-who">{v.agent ?? (v.session ? "its session" : "no session yet")}{since ? ` · ${since}` : ""}</div>
@@ -870,7 +872,7 @@ function PlannerCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Planner</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} /></span>
       </div>
       <div className="fm-c-item"><span className="fm-c-free">{s.task}</span></div>
       {s.plan && s.plan.revision > 0 && <div className="fm-c-who">{s.plan.steps.length} step{s.plan.steps.length === 1 ? "" : "s"}{s.plan.warnings ? ` · ${s.plan.warnings} warning${s.plan.warnings === 1 ? "" : "s"}` : ""}</div>}
@@ -926,7 +928,7 @@ function IssuePanel({ s, onClose, talking, onTalk, toast, onLand }: { s: Seat; o
       <h2>{i.title}</h2>
       <p className="fm-p-task"><span className="mono">#{i.number}</span>{i.assignee ? ` · ${i.assignee}` : " · unassigned"}{i.milestone ? ` · ${i.milestone}` : ""} · opened {new Date(i.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</p>
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.map((l) => <span key={l}>{l}</span>)}</div>}
-      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.stuck ? `⚠ ${s.stuck}` : s.chat ? STATE_WORD[s.state] : "No session has worked on it yet"}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>
+      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.chat || s.stuck ? <St s={s} /> : <><StatusDot state={null} />No session has worked on it yet</>}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}</p>
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       {s.question && <AskOptions ask={s.question.ask} ticketKey={s.question.key} subtask={s.question.subtask} agent={s.question.agent} onToast={toast} />}
       {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
@@ -963,7 +965,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
       {s.kind === "manager" ? <><h2>{s.task}</h2><p className="fm-p-task mono">{s.title}</p></>
         : s.subtask ? <><h2>{s.subtask.title}</h2><p className="fm-p-task">{s.title} · <span className="mono">{s.subtask.key}</span>{s.kind === "reviewer" ? " · reviewing" : ""}</p></>
         : <><h2>{s.title}</h2><p className="fm-p-task">{s.task}</p></>}
-      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind === "you" ? "" : s.stuck ? `⚠ ${s.stuck}` : STATE_WORD[s.state]}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{s.workerState ? ` · ${s.workerState.replace("-", " ")}` : ""}{s.window ? ` · window ${s.window.split(":")[1]}` : ""}</p>
+      <p className={`fm-p-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind !== "you" && <St s={s} />}{s.state === "working" && !s.stuck ? ` · ${s.doing}` : ""}{s.workerState ? ` · ${s.workerState.replace("-", " ")}` : ""}{s.window ? ` · window ${s.window.split(":")[1]}` : ""}</p>
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       {s.question && <AskOptions ask={s.question.ask} ticketKey={s.question.key} subtask={s.question.subtask} agent={s.question.agent} onToast={toast} />}
       {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}

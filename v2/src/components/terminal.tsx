@@ -25,6 +25,8 @@ import type { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { GIVE_UP, LINK_RE, afterClose, backoff, osc52Text, shortPath, stateWord, viewId, webLink } from "@v2/lib/term-pane";
 import { refuseShots, typedPaths } from "@/lib/shot-rules";
+import { StatusDot } from "./status-dot";
+import { dotWord, prReady, type PrLike, type SeatState } from "@v2/lib/status-dot";
 
 type Target =
   | { kind: "tmux"; name: string; ticketId: string; segmentId: string; cwd: string; title: string; port: number; token: string }
@@ -49,7 +51,7 @@ function themeFor(el: HTMLElement, seat: string) {
 export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, onClose, onPlan }: {
   label: string; ticketId: string; segmentId: string; color?: string | null;
   /** The seat as the map reads it, for the header's live state. */
-  seat?: { state: string; stuck: string | null } | null;
+  seat?: { state: SeatState; stuck: string | null; pr?: PrLike | null } | null;
   onChat: () => void; onClose: () => void;
   /** Back to the plan in the drawer, on a planned ticket's seat (gh#174). */
   onPlan?: () => void;
@@ -234,7 +236,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
           <div className="trm-k">
             <span className="trm-dot" aria-hidden="true" />
             <b className="trm-name">{label}</b>
-            {st && <span className={`trm-st ${st.cls}`}>{st.word}</span>}
+            {st && <span className={`trm-st ${st.cls}`} title={seat?.stuck ?? undefined}><StatusDot state={seat?.state} stuck={seat?.stuck} ready={prReady(seat?.pr)} />{dotWord(seat?.state, seat?.stuck, prReady(seat?.pr))}</span>}
             {phase === "retrying" && <span className="trm-st retry">Reconnecting…</span>}
             {said && <span className={`trm-said${said.ok ? "" : " no"}`} role="status">{said.ok ? said.text : said.head ?? "Not attached"}</span>}
           </div>
