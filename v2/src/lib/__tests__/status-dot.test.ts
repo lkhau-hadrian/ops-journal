@@ -2,7 +2,7 @@
 // it, when an open PR reads as done, and the chat's line as a seat.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chatDot, dotOf, dotWord, prReady, type PrLike } from "../status-dot.ts";
+import { chatDot, dotOf, dotWord, headerCounts, prReady, seatLit, type PrLike } from "../status-dot.ts";
 
 const ready: PrLike = { draft: false, ci: "success", review: "approved", waits: { on: "you" } };
 
@@ -49,4 +49,23 @@ test("the chat's status line as a seat: a step under way works, done and quiet a
   assert.equal(chatDot("done"), "idle");
   assert.equal(chatDot("quiet"), "idle");
   assert.equal(chatDot("stuck"), "stuck");
+});
+
+test("the map header counts open windows by their LED (gh#310): never you, and the buckets add up", () => {
+  const seat = (state: "working" | "waiting" | "idle" | "off", extra: { kind?: string; live?: boolean; stuck?: string | null; pr?: PrLike | null } = {}) => ({ kind: "manager", live: true, state, stuck: null, ...extra });
+  const seats = [
+    seat("working"),
+    ...Array.from({ length: 4 }, () => seat("waiting")),
+    ...Array.from({ length: 18 }, () => seat("idle")),
+    seat("working", { stuck: "Echo loop" }),
+    seat("idle", { kind: "you" }),
+    seat("off", { live: false }),
+  ];
+  const n = headerCounts(seats);
+  assert.deepEqual(n, { working: 1, waiting: 4, idle: 18, stuck: 1, done: 0 });
+  const open = seats.filter((s) => s.live && s.kind !== "you").length;
+  assert.equal(Object.values(n).reduce((a, b) => a + b, 0), open);
+  assert.equal(seatLit(seat("idle", { kind: "you" })), null);
+  assert.equal(seatLit(seat("idle", { pr: ready })), "done");
+  assert.equal(seatLit(seat("off")), "idle", "a window closing between polls still counts");
 });
