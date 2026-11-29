@@ -257,7 +257,7 @@ export function agentStates(
         : st(after) === "approved" || st(after) === "done" ? { state: "ready", word: "starts now" } : { state: "waiting", word: `waits for ${after}` };
     } else {
       const prs = p.steps.filter((s) => st(s.id) === "approved" && boxes[s.id].pr).length;
-      out[n.id] = prs ? { state: "waiting", word: `${prs} PR${prs === 1 ? "" : "s"} to merge` } : { state: "idle", word: "merge each PR: always your word" };
+      out[n.id] = prs ? { state: "waiting", word: `${prs} PR${prs === 1 ? "" : "s"} to merge` } : { state: "idle", word: "each merge is your word" };
     }
   }
   return out;

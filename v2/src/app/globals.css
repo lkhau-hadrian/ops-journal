@@ -1872,10 +1872,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .fm-panel .pc { margin-top: 4px; }
 .cvs-plan { padding: 2px 0; flex: none; }
 .ib-plan { margin-top: 8px; border: 1px solid var(--rule-soft); background: var(--sheet); padding: 4px; }
-.tc-plan { flex: 1; overflow: auto; padding: 18px 20px; background: var(--paper); }
-.tc-plan .pc { max-width: 1400px; padding: 16px 18px; }
-.ps-slot .cvs-body { gap: 10px; } .ps-slot .cvs-body > .pc { flex: none; }
-.ps-slot .pc { border: 0; padding: 0; }
 .fm-p-plan { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
 /* "Report on…" (#126 d): the preview over the whole page, the same box as End meeting's. */
 .ro-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(16 23 37 / .28); }
@@ -1890,7 +1886,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 @media (max-width: 760px) { .ro-end { inset: 12px; } }
 
 /* ── the plan's scoreboard (gh#174 piece 7): a row per step, numbers in tabular figures, 1px rules ── */
-.tc-plan { display: flex; flex-direction: column; gap: 16px; }
 .sc { max-width: 1400px; border: 1px solid var(--rule); background: var(--sheet); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
 .sc-h h3 { font: 700 14px var(--f-display); }
 .sc-h p { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; max-width: 110ch; }
@@ -1993,6 +1988,67 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .pk-f button.pri { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
 .fm-card:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
 
+/* ── the ticket Workshop (gh#193): agents, steps and design, the inspector; Console: 1px rules, square boxes ── */
+.wk-page { flex: 1; overflow: auto; background: var(--paper); }
+.wk { display: flex; flex-direction: column; min-width: 0; }
+.wk-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--sheet); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.wk-line { color: var(--ink-2); font-weight: 600; } .wk-h.s-proposed .wk-line { color: var(--ink); }
+.wk-bad { color: var(--late); font-weight: 600; }
+.wk-sp { flex: 1; }
+.wk-h button, .wk-detail button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 11px; font: 600 12.5px var(--f-body); cursor: pointer; }
+.wk-h button.pri, .wk-detail button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.wk-h button:disabled { opacity: .55; cursor: default; }
+.wk-link { font-size: 12.5px; color: var(--now); white-space: nowrap; text-decoration: none; } .wk-link:hover { text-decoration: underline; }
+.wk-h .pc-note { flex-basis: 100%; }
+/* The red dot (gh#193 §7): a revision waits on his word; red with its words, never colour alone. */
+.wk-verify { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--late); white-space: nowrap; }
+.wk-verify i { width: 9px; height: 9px; border-radius: 50%; background: var(--late); }
+.wk-two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.wk-col { min-width: 0; background: var(--sheet); border-right: 1px solid var(--rule); } .wk-col:last-child { border-right: 0; }
+.wk-sec { padding: 12px 20px 16px; border-bottom: 1px solid var(--rule); background: var(--sheet); min-width: 0; }
+.wk-sec-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+.wk-sec-h h4 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin: 0; }
+.wk-sec-h span { font-size: 12px; color: var(--ink-3); }
+.wk-x { margin-left: auto; border: 0; background: none; color: var(--ink-3); font-size: 18px; line-height: 1; cursor: pointer; }
+.wk-insp { min-width: 0; }
+.wk-detail { padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.wk-sec .wk-detail { padding: 0; }
+.wk-detail p { margin: 0; }
+.wk-detail h5 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 6px 0 0; }
+.wk-detail button.pri { align-self: flex-start; }
+.wk-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px; }
+.wk-small, .wk-why { font-size: 12.5px; color: var(--ink-2); }
+.wk-score { padding: 16px 20px 24px; }
+/* In the map's middle panel: the slot's own padding, no inner rules down the sides. */
+.wk-slot .wk-body { padding-top: 0; gap: 0; }
+.wk-slot .wk-h { padding: 10px 0 12px; background: none; }
+.wk-slot .wk-sec { padding: 12px 0 14px; }
+.wk-three { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 560px; }
+.wk-tabs { display: flex; border-bottom: 1px solid var(--rule); }
+.wk-tabs button { border: 0; border-right: 1px solid var(--rule); border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; padding: 9px 14px; font: 600 13px var(--f-body); color: var(--ink-2); cursor: pointer; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-tabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
+.wk-seat { position: relative; height: calc(100vh - 170px); min-height: 520px; }
+.wk-seat > :is(.cvs, .trm) { width: 100%; z-index: 1; box-shadow: none; border-left: 0; }
+/* The agent graph: SVG wires under HTML nodes, scaled to fit the frame's width. */
+.wk-g { position: relative; overflow: hidden; background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; } /* the blueprint ground (#272's bp-* once it lands) */
+.wk-g-in { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.wk-g-svg { position: absolute; inset: 0; overflow: visible; }
+.wk-node { position: absolute; display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 8px 10px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 500 12px/1.3 var(--f-body); cursor: pointer; overflow: hidden; }
+.wk-n-h { display: flex; align-items: center; min-width: 0; }
+.wk-n-h b { flex: 1; min-width: 0; font: 700 12.5px var(--f-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-n-term { flex: none; margin-left: 6px; font: 600 9.5px var(--f-body); font-style: normal; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); }
+.wk-n-term.live { color: var(--ok); }
+.wk-n-w { font-size: 11.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wk-node:hover, .wk-node:focus-visible, .wk-node.lit { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); outline: none; }
+.wk-node.sel { box-shadow: inset 0 0 0 2px var(--ink); }
+.wk-node.st-building { background: var(--bar-soft); border-color: var(--bar); }
+.wk-node.st-in-review { background: var(--sess-soft); border-color: var(--sess); }
+.wk-node.st-stuck { background: var(--late-soft); border-color: var(--late); }
+.wk-node.st-done, .wk-node.st-approved { border-color: var(--ok); }
+.wk-node.st-idle, .wk-node.st-waiting:not(.k-planner):not(.k-you) { border-style: dashed; }
+.wk-node.k-planner.st-waiting { border-color: var(--plan-edge); }
+.wk-node.k-you { border: 1.5px solid var(--ink); border-style: solid; }
+.wk-node.k-check { border-style: dashed; border-color: var(--bar); }
 /* Plan to verify (gh#207, verify-mark.tsx): the needs-you LED, blinking blue, with its words. A line
    on the task lead's card and the issue leaf; before the key on its Gantt row (.s). */
 .vfy { display: inline-flex; align-items: center; align-self: flex-start; max-width: 100%; padding-left: 3px; font: 700 10.5px/1.5 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--now); white-space: nowrap; }

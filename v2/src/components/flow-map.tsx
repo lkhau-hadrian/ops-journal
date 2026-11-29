@@ -34,7 +34,8 @@ import type { Tag, TieCard } from "@v2/lib/sketch";
 import { GanttTab, timing } from "./gantt-tab";
 import { Drawer } from "./drawer";
 import { DocPanel, type DocDraft } from "./doc-panel";
-import { PlanCard, PlanStrip } from "./plan-view";
+import { PlanStrip } from "./plan-view";
+import { Workshop } from "./workshop";
 import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
 import { StatusDot } from "./status-dot";
@@ -550,7 +551,7 @@ export function FlowMap() {
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={planKey ? <PlanSlot ticketKey={planKey} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
+        chat={planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
           ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
           : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
         side={<>
@@ -860,20 +861,9 @@ function SeatCard({ s }: { s: Seat }) {
     </>
   );
 }
-// The plan in the drawer's slot (gh#174): the card with both pictures, Approve and Change, and the way to the seat's chat.
-function PlanSlot({ ticketKey, onToast, onChat, onClose }: { ticketKey: string; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
-  return (
-    <aside className="cvs ps-slot" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-      <header className="cvs-h">
-        <div className="cvs-h-l"><div className="cvs-k">The plan · <span className="mono">{ticketKey}</span></div><h3>Nothing is built until you approve it</h3></div>
-        <div className="cvs-h-r">
-          {onChat && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Plan</button><button type="button" onClick={onChat}>Chat</button></div>}
-          <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
-        </div>
-      </header>
-      <div className="cvs-body"><PlanCard ticketKey={ticketKey} onToast={onToast} /></div>
-    </aside>
-  );
+// A planned ticket's Workshop in the drawer's slot (gh#193; it replaced gh#174's plan card): the agents, steps and design, Approve and Change, and the way to the seat's chat.
+function WorkshopSlot({ ticketKey, lead, onToast, onChat, onClose }: { ticketKey: string; lead?: Seat; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
+  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
 }
 
 // A big ticket's Planner (gh#174): it draws the plan; Lannon approves it before any Builder exists.
