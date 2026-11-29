@@ -21,7 +21,7 @@ const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); r
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" });
 const big = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 /** Seats with a peek: every agent on the map; not you, and not a "No project" group. */
-const peeks = (s: Seat | undefined) => !!s && s.kind !== "you" && !(s.kind === "project" && !s.project?.epic);
+const peeks = (s: Seat | undefined) => !!s && s.kind !== "you" && !(s.kind === "project" && !s.project?.epic && !s.epic); // a Mission Control epic's PM peeks too (gh#248)
 
 export function usePeek({ wrap, byId, onOpen, onToast }: { wrap: React.RefObject<HTMLDivElement | null>; byId: Map<string, Seat>; onOpen: (id: string, slot: Slot) => void; onToast: (t: string) => void }) {
   const [id, setId] = useState<string | null>(null);
@@ -103,7 +103,7 @@ function Peek({ s, wrap, onEnter, onLeave, onClose, onOpen, onToast }: { s: Seat
     : s.state === "waiting" && d?.lastAt ? `asked ${span(now - Date.parse(d.lastAt))} ago`
     : s.state === "idle" && d?.lastAt ? `quiet for ${span(now - Date.parse(d.lastAt))}` : null;
   const on = d?.on || s.lastSaid || s.task;
-  const name = s.kind === "project" && s.project?.epic ? `${s.project.epic} project manager` : s.subtask?.title ?? (s.kind === "manager" ? s.task : s.title);
+  const name = s.kind === "project" && s.project?.epic ? `${s.project.epic} project manager` : s.epic ? `${s.task} project manager` : s.subtask?.title ?? (s.kind === "manager" ? s.task : s.title);
   return (
     <div ref={box} className="pk" role="dialog" aria-label={`${name}: at a glance`} style={{ width: W }}
       onPointerEnter={onEnter} onPointerLeave={(e) => { if (e.pointerType === "mouse") onLeave(); }} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}

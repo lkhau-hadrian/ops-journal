@@ -15,6 +15,7 @@ const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
 function parse(level: string, scope: string): { level: "pm" | "director" | "vp"; scope: string } | null {
   if (level === "vp") return { level, scope: "all" };
   if (level === "director" && DEPT.test(scope)) return { level, scope };
+  if (level === "pm" && /^gh#\d+$/i.test(scope)) return { level, scope: scope.toLowerCase() }; // a Mission Control epic's (gh#248)
   if (level === "pm" && JIRA.test(scope.toUpperCase())) return { level, scope: scope.toUpperCase() }; // a project manager, by its epic
   return null;
 }

@@ -2185,3 +2185,13 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .rg-svg .due-l { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
 .rg-st { text-transform: capitalize; } .rg-st.st-done { color: var(--ok); } .rg-st.st-blocked { color: var(--late); }
 .rg-acts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+
+/* Mission Control's epics (gh#248): the strip of sub-issue states, the "+N more" chip; the state LED is #200's .sdot. */
+.fm-epic-subs { flex-wrap: wrap; }
+.fm-epic-subs i.s-working { background: color-mix(in srgb, var(--c) 35%, var(--sheet)); border-color: var(--c); }
+.fm-epic-subs i.s-waiting { background: var(--sheet); border-color: var(--ink); }
+.fm-epic-subs i.s-stuck { background: var(--ink); border-color: var(--ink); }
+.fm-epic-more { margin-left: 4px; padding: 0 6px; font: 600 11px var(--f-mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--rule); cursor: pointer; }
+.fm-epic-more:hover { color: var(--ink); border-color: var(--c); }
+.fm-p-mgrs a { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; text-decoration: none; }
+.fm-p-mgrs a:hover b { color: var(--c); }
