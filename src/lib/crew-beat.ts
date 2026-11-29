@@ -27,6 +27,8 @@ import { addDecision, type Decision } from "./decisions.ts";
 import { beatPlan } from "./plan-beat.ts";
 import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
+import { isIssueKey } from "./plan.ts";
+import { prsByBranch } from "./plan-issue.ts";
 import { dueSteps, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
 import { restackDue } from "./plan-stack.ts";
@@ -350,8 +352,11 @@ export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat |
 
 /** One crew's beat with the real world wired in, saved; null when there was nothing to do. */
 /** A planned ticket's beat (gh#174), before its steps run: the Planner's clocks, its question's default, the approval raised daily. */
-function beatPlanFor(c: Planned, open: Set<string>): Beat {
+function beatPlanFor(c: Planned, open: Set<string>): Beat & { next?: boolean } {
   const seat = c.plan.planner;
+  // An issue's step at work (gh#221): its repo's PRs, once a beat, so its merge is seen.
+  const at = Object.values(c.plan.issue ?? {}).find((x) => x.pr?.merged === undefined && !x.pr?.closed);
+  const slug = isIssueKey(c.key) && at ? repoSlug(at.worktree) : "", prs = slug ? prsIn(slug) : null;
   const r = beatPlan(c, {
     read: () => readPlanFile(c.key),
     alive: (s) => !!s && open.has(s),
@@ -365,8 +370,9 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat {
     decide: (d) => { addDecision({ ...d, key: c.key }); },
     answered: (kind) => { markSeenWhere({ key: c.key, subtask: "plan", kind }); },
     lead: () => managerWindow(c.key),
+    ...(prs ? { prOf: prsByBranch(prs) } : {}),
   });
-  return { key: c.key, lines: r.lines, told: r.told, closed: [] };
+  return { key: c.key, lines: r.lines, told: r.told, closed: [], ...(r.next ? { next: true } : {}) };
 }
 
 function beatOne(c: Crew, open: Set<string>): Beat | null {
@@ -386,8 +392,9 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     const p = readPlanFile(c.key);
     // Only call ops when a stacked step's base moved, a step may start, or the Reviewer may move on (it runs git, makes worktrees, opens windows).
     const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
-    if (p && (restackDueNow || dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
-    return { ...r, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
+    // An issue's next step: only once the one at work has merged (plan-beat.ts said so).
+    if (p && (isIssueKey(c.key) ? r.next : restackDueNow || dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
+    return { key: r.key, lines: r.lines, told: r.told, closed: r.closed, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
   if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {

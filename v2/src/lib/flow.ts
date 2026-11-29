@@ -25,6 +25,7 @@ import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
 import { readPrs, type Pr } from "@/lib/prs";
+import { issueSummary, prsByBranch } from "@/lib/plan-issue";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
@@ -514,7 +515,14 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const key = `gh#${i.number}`, p = planned.has(key) ? readPlanFile(key) : null;
       if (!p) continue;
       const c = readCrew(key), pid = `seat:${key}:planner`;
-      leaf.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
+      // Its steps (gh#221): one at a time, each box from its PR as gh has it now; the step at work's Builder as a leaf beside the Planner.
+      leaf.plan = issueSummary(p, c.plan, !!c.plan?.ask, prsByBranch(readPrs(MC_REPO, at).prs));
+      for (const [sid, r] of Object.entries(c.plan?.issue ?? {})) {
+        const box = leaf.plan.steps.find((x) => x.id === sid)?.box;
+        if (!box || !["building", "approved"].includes(box.state)) continue;
+        const bid = `seat:${key}:${sid}:builder`, a = liveOf(bid);
+        fill(bid, "builder", leaf.id, MC.id, `Builder · ${sid}`, `${sid} · ${box.word}`, null, { ...(a ? {} : { live: false, state: "off" as const }), ...(r.done ? { lastSaid: r.done.summary } : {}) });
+      }
       if (p.status !== "approved" || liveOf(pid)?.live) fill(pid, "planner", leaf.id, MC.id, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: leaf.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
     }
   }

@@ -49,9 +49,10 @@ import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
-import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf } from "../lib/plan.ts";
+import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
+import { noteMerges, Refused as IssueRefused, startStep as startIssueStep, stepBrief as issueStepBrief, stepDone, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
 import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
@@ -523,6 +524,11 @@ function launchIssue(n: number, dry: boolean, o: { plan?: boolean } = {}) {
   const worktree = issueWorktreePath(n);
   if (o.plan !== false) {
     const key = planKeyOf(alias), c = readCrew(key);
+    // Approved (gh#221): its steps run one at a time, each its own Builder; launching brings the one at work back.
+    if (plan.onPlan(c) && readPlanFile(key)?.status === "approved") {
+      if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, key, would: "start the next step, or open the Builder of the one at work" });
+      return out({ ok: true, issue: n, ticket_id: t!.id, key, ...scheduleIssue(t!, n, { rewake: true }) });
+    }
     const drawing = plan.onPlan(c) && readPlanFile(key)?.status !== "approved";
     const big = bigIssue(is.body, is.labels.map((l) => l.name));
     const started = () => fs.existsSync(worktree) || (!!t && runningSegments(t).some((x) => isPaneSurface(x.surface_id) && openSurfaces().has(x.surface_id)));
@@ -1329,6 +1335,72 @@ function issuePlannerBrief(t: Ticket | undefined, is: GhIssue, wt: string, note?
   return L.join("\n");
 }
 
+// ── a GitHub issue's steps (gh#221): one Builder at a time, a branch and a PR each ─
+
+/** A step's PR, from gh by its branch: open, merged or closed; null when it has none yet. */
+function prOfBranch(branch: string): BranchPr | null {
+  try {
+    const r = JSON.parse(execFileSync("gh", ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,mergedAt"], { cwd: leadHome(), encoding: "utf8", timeout: 30_000 })) as { number: number; url: string; state: string; mergedAt: string | null }[];
+    return r[0] ? { number: r[0].number, url: r[0].url, state: r[0].state === "MERGED" ? "merged" : r[0].state === "CLOSED" ? "closed" : "open", merged: r[0].mergedAt } : null;
+  } catch { return null; } // gh unreachable: nothing merged as far as we know
+}
+
+/** Where an issue's steps run: each on its own branch from origin/main in the issue's worktree (launchIssue's), its Builder in a seat window. */
+function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
+  const key = `gh#${n}`, wt = issueWorktreePath(n);
+  // Git through the issue's ticket's repo (Mission Control's own), else the checkout this ops runs from.
+  const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
+  const top = git(projRepo && fs.existsSync(projRepo) ? projRepo : leadHome(), "rev-parse", "--show-toplevel");
+  return {
+    branch: (_s, branch) => {
+      try { git(top, "fetch", "--quiet", "origin", "main"); } catch { /* offline: from what's here */ }
+      const base = (() => { try { git(top, "rev-parse", "--verify", "--quiet", "origin/main"); return "origin/main"; } catch { return "main"; } })();
+      const has = (() => { try { git(top, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`); return true; } catch { return false; } })();
+      if (!fs.existsSync(wt)) git(top, "worktree", "add", ...(has ? [wt, branch] : ["-b", branch, wt, base]));
+      else {
+        if (git(wt, "status", "--porcelain")) throw new Error(`${wt} has uncommitted changes: commit or set them aside, then ops plan next ${key}`);
+        git(wt, "switch", ...(has ? [branch] : ["-c", branch, base]));
+      }
+      return { worktree: wt, base: git(wt, "rev-parse", "HEAD") };
+    },
+    wake: (s, r) => {
+      // gh unreachable: the brief still goes, with the issue's number for its title.
+      const is = (() => { try { return JSON.parse(execFileSync("gh", ["issue", "view", String(n), "--json", "title,url"], { cwd: top, encoding: "utf8", timeout: 30_000 })) as { title: string; url: string }; } catch { return { title: `#${n}`, url: `https://github.com/${repoSlug(top)}/issues/${n}` }; } })();
+      const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath() }));
+      const title = `${t.id} · #${n} · ${s.id} builder`;
+      const env = launchEnv(t.id, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: `seat:${key}:${s.id}:builder` });
+      // A new worktree gets its own packages before Claude starts (gh#87), as launchIssue's does.
+      const npm = needsInstall(r.worktree) ? `echo "Mission Control · installing this worktree's own packages (npm ci)…"; npm ci --no-audit --no-fund || echo "npm ci failed; carrying on without it"; ` : "";
+      const script = `printf '\\033]0;${title}\\007'; cd ${sh(r.worktree)} && { ${npm}${envVars(env)} claude "$(cat ${sh(file)})"${seatDeny()}; }; exec $SHELL -l`;
+      return openTerminal(t.id, r.worktree, script, title).surface;
+    },
+    close: (surface) => closeAgentWindow(surface),
+  };
+}
+
+/** An issue's runner, once: each step's PR from gh, then the next step if everything before it merged; with rewake, the Builder at work reopens if its window closed. */
+function scheduleIssue(t: Ticket, n: number, o: { rewake?: boolean } = {}): { started: string | null; branch?: string; woke?: string; why?: string } {
+  const key = `gh#${n}`, c = readCrew(key), p = readPlanFile(key);
+  if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: null, why: `${key}'s plan isn't approved` };
+  noteMerges(c, prOfBranch);
+  const io = issueStepIo(t, n, p);
+  const started = startIssueStep(c, p, io);
+  let woke: string | undefined;
+  const at = Object.entries(c.plan.issue ?? {}).find(([, r]) => r.pr?.merged === undefined && !r.pr?.closed);
+  if (!started && o.rewake && at && !(at[1].surface && openSurfaces().has(at[1].surface))) {
+    const s = p.steps.find((x) => x.id === at[0]);
+    if (s) { at[1].surface = io.wake(s, at[1]); woke = at[0]; log(c, `${at[0]}'s Builder window opened again, in its own worktree.`); }
+  }
+  saveCrew(c);
+  // Why nothing started: the step at work hasn't merged, one is stuck, or they all have.
+  const why = started || woke ? undefined
+    : at ? `${at[0]} is ${at[1].done ? "ready for Lannon's review" : "being built"}: the next step starts once it merges`
+    : Object.values(c.plan.stuck ?? {})[0] ?? "every step has merged";
+  return { started, ...(started ? { branch: c.plan.issue![started].branch } : {}), ...(woke ? { woke } : {}), ...(why ? { why } : {}) };
+}
+
 /** The real world for plan-cli on one ticket: the Planner's window, Jira, the plan file, Lannon's bell and the task lead. An issue (gh#N) has no Jira and no task lead. */
 function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
   const issue = isIssueKey(key), n = issueOf(key)!;
@@ -1688,17 +1760,27 @@ const cmds: Record<string, (a: Args) => void> = {
         if (!Number.isInteger(n) || n < 1) die(`say which revision you approve: --revision <n> (the one on the map; ops plan show ${key})`);
         const r = run(() => plan.approve(p, n, b, io())); saveCrew(c);
         // An issue's steps aren't started by the Jira scheduler (gh#191): the issue's own runner takes them.
-        if (issue) return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: [], note: `Approved. ${key}'s steps are the issue's own: nothing in Jira was made or started.` });
+        if (issue) { const s = scheduleIssue(t!, issueOf(key)!); return out({ ok: true, key, approved: r.revision, steps: r.steps.length, ...s, note: s.started ? `Approved. ${s.started}'s Builder starts on ${s.branch}, from origin/main; the steps after it start one at a time, each once the one before has merged.` : `Approved, but no step could start: ${s.why ?? "see ops plan show"}` }); }
         const s = scheduleSteps(t!, key);
         return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
       }
       case "next": {
-        if (issue) return out({ ok: true, key, restacked: [], started: [], ready: [], note: "an issue's steps aren't run by the Jira scheduler" });
+        if (issue) return out({ ok: true, key, ...scheduleIssue(t!, issueOf(key)!) }); // its own runner, one step at a time (gh#221)
         // By hand or from the heartbeat: stacked steps whose base moved are restacked, the Reviewer moves on, then what may start starts.
         const moved = restackSteps(t!, key);
         drainDesk(t!, key);
         const r = scheduleSteps(t!, key);
         return out({ ok: true, key, restacked: moved, started: r.started, ready: r.ready });
+      }
+      case "step": {
+        // ops plan step gh#N S1 done --summary "…": an issue's step Builder says its step is built (gh#221).
+        const id = (a._[1] ?? "").toUpperCase(), verb = a._[2];
+        if (!issue || verb !== "done" || !/^S[1-9]\d*$/.test(id)) die(`usage: ops plan step gh#<N> <S1> done --summary "<what you built>"`);
+        const p = planned();
+        run(() => { try { return stepDone(p, id, str(a.summary) ?? ""); } catch (e) { if (e instanceof IssueRefused) die(e.message); throw e; } });
+        saveCrew(c);
+        addPing({ kind: "complete", key, dept: "mc", subtask: id, title: `${key} ${id} is ready for your review`, body: str(a.summary) });
+        return out({ ok: true, key, step: id, note: `${id} is ready for Lannon's review on the map. Tell him in a few lines, with each criterion and what shows it met; the next step starts once its PR merges.` });
       }
       case "skip": {
         lannons();

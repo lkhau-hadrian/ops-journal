@@ -103,7 +103,12 @@ export type PlanCrew = {
   stacks?: Record<StepId, Stack>;
   /** Milliseconds each step waited in line for the one Reviewer, all rounds together (plan-desk.ts drain). */
   deskWaits?: Record<StepId, number>;
+  /** An issue's steps (gh#221): one at a time, each once the step before it has merged; never in `steps`, which the Jira loops beat. */
+  issue?: Record<StepId, IssueStep>;
 };
+
+/** An issue's step at work (gh#221, plan-issue.ts): its own branch from origin/main in the issue's worktree, the Builder's window, its word that it's built, and its PR. */
+export type IssueStep = { branch: string; worktree: string; at: string; base?: string; surface?: string | null; done?: { at: string; summary: string }; pr?: { number: number; url: string; merged?: string; closed?: boolean } };
 
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
 export type Stack = { base: string; on: { step: StepId; head: string }[]; at: string; restacks?: { at: string; from: string; to: string; why: string; tag: string; same: boolean }[] };
@@ -424,9 +429,16 @@ export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = fa
 }
 
 /** The plan's state in a few words, for a card or a Needs-you line. */
-export function planLine(p: Pick<PlanSummary, "revision" | "status" | "steps" | "asking">): string {
+export function planLine(p: Pick<PlanSummary, "revision" | "status" | "steps" | "asking"> & { key?: string }): string {
   const n = p.steps.length, ready = p.steps.filter((s) => !s.depends_on.length).length;
   const steps = `${n} step${n === 1 ? "" : "s"}`;
+  // An issue's steps go one at a time, each once the step before it has merged (gh#221).
+  if (p.key && isIssueKey(p.key) && p.status === "approved") {
+    const by = (st: BoxState) => p.steps.filter((s) => s.box.state === st);
+    const parts = [...by("building").map((s) => `${s.id} building`), by("approved").length && `${by("approved").map((s) => s.id).join(", ")} ready for your review`, `${by("done").length} of ${n} merged`, by("stuck").length && `${by("stuck").length} stuck`].filter(Boolean);
+    return `plan r${p.revision} approved · ${parts.join(" · ")}`;
+  }
+  if (p.key && isIssueKey(p.key) && p.status === "proposed") return `plan r${p.revision} · ${steps}, one at a time · waits on you`;
   if (p.status === "approved") {
     const by = (st: BoxState) => p.steps.filter((s) => s.box.state === st).length;
     const parts = [by("building") && `${by("building")} building`, by("in review") && `${by("in review")} in review`, by("approved") + by("done") && `${by("approved") + by("done")} of ${n} approved`, by("stuck") && `${by("stuck")} stuck`].filter(Boolean);

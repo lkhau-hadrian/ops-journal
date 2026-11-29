@@ -260,11 +260,18 @@ test("gh#191: ops plan on an issue: show, a refused sub-task, r1, approve and ne
   assert.deepEqual([r.key, r.revision, r.status, r.steps], ["gh#191", 1, "proposed", 3]);
   assert.match(raw(["plan", "show", "gh#191"]), /^gh#191 · plan r1 · proposed\n[^\n]*\n {2}S1 Step S1 · S ~80 lines\n/);
   assert.match(pings().at(-1)!.title, /^The plan for gh#191 waits on you: r1/);
+  // Approve (gh#221): S1 alone starts, on its own branch from main in the issue's worktree; S2 and S3 wait for it to merge.
   const a = ops("plan", "approve", "gh#191", "--revision", "1", "--because", "Lannon pressed Approve");
-  assert.deepEqual([a.approved, a.started], [1, []]);
+  assert.deepEqual([a.approved, a.started, a.branch], [1, "S1", "issue/191-s1-step-s1"]);
   const p = JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "GH_191.json"), "utf8"));
   assert.deepEqual([p.key, p.status, p.steps.map((x: { subtask: string | null }) => x.subtask)], ["gh#191", "approved", [null, null, null]]);
-  assert.deepEqual(ops("plan", "next", "gh#191").started, [], "the Jira scheduler starts nothing on an issue");
-  assert.equal(crew("GH_191").plan.steps, undefined, "no step loops, worktrees or Builders");
+  const wt = path.join(HOME, "repos", `${path.basename(path.resolve(import.meta.dirname, "../../.."))}-191`); // launchIssue's name for the issue's worktree
+  assert.equal(execFileSync("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(), "issue/191-s1-step-s1", "its worktree is on S1's branch");
+  assert.equal(ops("plan", "next", "gh#191").started, null, "one at a time: nothing else starts while S1 is unmerged");
+  assert.equal(crew("GH_191").plan.steps, undefined, "no Jira step loops: the issue's steps are its own");
+  assert.match(refused(["plan", "step", "gh#191", "S2", "done", "--summary", "x"]), /S2 hasn't started/);
+  assert.equal(ops("plan", "step", "gh#191", "S1", "done", "--summary", "the key rules").step, "S1");
+  assert.ok(crew("GH_191").plan.issue.S1.done, "S1 is ready for Lannon's review");
+  assert.match(pings().at(-1)!.title, /^gh#191 S1 is ready for your review$/);
   assert.deepEqual(jiraCalls().slice(before), [], "no gh#N reached Jira: not resolveJira, not sub-tasks, not the check");
 });

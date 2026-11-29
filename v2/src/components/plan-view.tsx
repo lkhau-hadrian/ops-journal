@@ -187,7 +187,7 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
   if (!got) return err ? <div className="pc pc-err">{err}</div> : <div className="pc pc-wait">Reading the plan…</div>;
   const p = got.plan;
   const steps: Step[] = p.steps.map((s) => ({ ...s, box: got.states[s.id] }));
-  const line = planLine({ revision: p.revision, status: p.status, steps: steps.map((s) => ({ ...s, box: s.box! })), asking: !!got.planner?.ask });
+  const line = planLine({ key: p.key, revision: p.revision, status: p.status, steps: steps.map((s) => ({ ...s, box: s.box! })), asking: !!got.planner?.ask });
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
     try { await fn(); onToast?.(label); await reload(); } catch (e) { onToast?.(`Couldn't: ${(e as Error).message}`); }
