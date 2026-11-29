@@ -16,6 +16,7 @@ import { DEPARTMENTS } from "./departments.ts";
 import { DOC_W, HEX, STICKY, arrowCurve, linePath, strokeOutline, type Ink } from "./doc-ink.ts";
 import { LIBRARY_ROOT } from "./library.ts";
 import { lookOf, withSkin } from "./doc-skin.ts";
+import { expandLive } from "./plan-live.ts";
 import { SUMMARY_ID, esc, forReading, outline, pagesOf, withKit, withOpenWaiting, type Chapter } from "./doc-kit.ts";
 
 /** A section's rule in the reader, in doc units: ink is anchored to the page, x from the rule's outer edge. */
@@ -235,7 +236,7 @@ export async function docPdf(dept: string, doc: string, opts: { sections?: strin
   // Printed in the doc's look; a navy doc prints light, for paper and e-ink.
   const look = lookOf(m.look) === "hadrian-navy" ? "hadrian" : lookOf(m.look);
   // Each page as the reader shows it (#150), so the ink lands where it was drawn; the summary's tickets print open unless ink was drawn on it folded.
-  const shown = (sid: string) => { const raw = sectionHtml(dept, doc, sid) ?? "", html = withKit(sid === SUMMARY_ID ? withOpenWaiting(raw, m) : raw); return asWritten(dept, doc, sid) ? html : forReading(html, sid === SUMMARY_ID, !ink.some((i) => (i.kind === "arrow" ? i.from.s === sid : i.s === sid))); };
+  const shown = (sid: string) => { const raw = expandLive(sectionHtml(dept, doc, sid) ?? ""), html = withKit(sid === SUMMARY_ID ? withOpenWaiting(raw, m) : raw); return asWritten(dept, doc, sid) ? html : forReading(html, sid === SUMMARY_ID, !ink.some((i) => (i.kind === "arrow" ? i.from.s === sid : i.s === sid))); };
   const items: Item[] = secs.map((s) => ({ id: s.id, title: s.title, label: [day(s.added), s.project, s.key, s.by].filter(Boolean).join(" · "), html: withSkin(shown(s.id), look) + AS_READ, h: 0, gaps: [] }));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mc-doc-pdf-"));

@@ -3,12 +3,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { readCrew } from "@/lib/crew";
-import { checkPlan, DEFAULT_CAP, isIssueKey, planKeyOf, stepState } from "@/lib/plan";
-import { STARTS_ON, startedSteps } from "@/lib/plan-run";
+import { checkPlan, isIssueKey, planKeyOf } from "@/lib/plan";
+import { planBoxes } from "@/lib/plan-live";
+import { startedSteps } from "@/lib/plan-run";
 import { planScore } from "@/lib/plan-score";
-import { readHistory, readPrs } from "@/lib/prs";
-import { issueBoxes, prsByBranch } from "@/lib/plan-issue";
-import { MC_REPO } from "@/lib/gh-issues";
+import { readHistory } from "@/lib/prs";
 import { planHistory, readPlanFile } from "@/lib/plan-store";
 export const dynamic = "force-dynamic";
 
@@ -28,10 +27,8 @@ export async function GET(_req: Request, ctx: Ctx) {
   const plan = readPlanFile(key);
   if (!plan) return NextResponse.json({ error: `${key} has no plan` }, { status: 404 });
   const c = readCrew(key);
-  const desk = c.plan?.desk;
-  const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
   const started = c.plan && !c.plan.skipped ? startedSteps(c as Parameters<typeof startedSteps>[0]) : [];
-  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: isIssueKey(key) ? issueBoxes(plan, c.plan, prsByBranch(readPrs(MC_REPO).prs)) : stepState(plan, run, DEFAULT_CAP, STARTS_ON), findings: plan.revision ? checkPlan(plan, { ...(started.length ? { started } : {}), ...(isIssueKey(key) ? { issue: true } : {}) }) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
+  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: planBoxes(key, plan), findings: plan.revision ? checkPlan(plan, { ...(started.length ? { started } : {}), ...(isIssueKey(key) ? { issue: true } : {}) }) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     planner: c.plan ? { ask: c.plan.ask ?? null, skipped: !!c.plan.skipped, surface: c.plan.planner?.surface ?? null, session: c.plan.planner?.session ?? null } : null,
     // The per-step scoreboard (plan-score.ts): PR histories from the cache /prs keeps (one gh read per open PR every two minutes, in the background).
     score: plan.status === "approved" && c.plan ? planScore(plan, c.plan, c.log, (url) => readHistory(url)) : null }, { headers: { "Cache-Control": "no-store" } });

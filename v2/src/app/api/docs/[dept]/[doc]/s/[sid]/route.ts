@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { asWritten, readDoc, sectionHtml } from "@/lib/docs";
 import { SUMMARY_ID, forReading, pagesOf, withKit, withOpenWaiting } from "@/lib/doc-kit";
 import { lookOf, withSkin } from "@/lib/doc-skin";
+import { expandLive } from "@/lib/plan-live";
 import { FRAME_CSP, withHelper } from "@v2/lib/doc-frame";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string; sid: string }> };
@@ -19,6 +20,8 @@ export async function GET(req: Request, ctx: Ctx) {
   if (html == null) return new NextResponse("not found", { status: 404 });
   // The summary's "Waiting on Lannon" box drops what he marked done, as shown (#179).
   if (sid === SUMMARY_ID && n === newest && m) html = withOpenWaiting(html, m);
+  // A live picture is drawn now (#192): the plan as it is for the newest version, as it was for an older one.
+  html = expandLive(html, n === newest);
   // The doc's look goes on after the page's own styles; the stored page stays as written.
   // A page in the running-doc look wears that look as it is today, and is shown for reading (#150)
   // unless ink drawn on it as written holds it there. An older version shows as it was.
