@@ -2,7 +2,7 @@
 
 One page per ticket where Lannon puts his attention. It has a formal **kick-off** that starts the
 Planner with everything the project manager knows, an **agent graph** of who will do the work,
-the **steps**, and a **timeline** against the due date. A **red dot** on the task lead marks a
+the **steps**, and a **timeline** against the due date. A **Plan to verify** mark on the task lead (#207: the blinking-blue needs-you LED, since red now means stuck) marks a
 plan waiting for him to verify. He can **edit the orchestration** before he approves, and an
 **auto mode** runs an approved plan to "PRs ready" without stopping for him.
 
@@ -173,7 +173,7 @@ contains the PM's doc lines, the waiting items, the decisions and the PRs.
 > sub-tasks and your context for it: your doc's sections on it, what's waiting, the decisions,
 > its PRs, and your latest report's lines. Then it starts the Planner. Put anything you know that
 > isn't in your doc there first (`{ops} doc append`). Tell him in one line that the Planner is
-> drawing, and that a red dot will show on the task lead when the plan is ready for him.
+> drawing, and that a Plan to verify mark will show on the task lead when the plan is ready for him.
 
 `agents/task-lead.md` gets the same paragraph for its own ticket. Its "A big ticket starts with
 a plan" paragraph learns that `ops kickoff` is how a plan starts from now on. `ops plan start`
@@ -453,7 +453,7 @@ still the Planner's: to change one, he sends a Change, as today.
   5. Tells the Planner, through its inbox (`plan-change` kind): "Lannon edited r2 into r3: <his
      note>. Start from r3 if he sends a Change." The Planner's window stays closed if it is
      closed.
-- **His edit isn't his approval.** After saving r3 he still presses Approve r3. The red dot stays
+- **His edit isn't his approval.** After saving r3 he still presses Approve r3. The Plan to verify mark stays
   on until then, with the words "Your r3 · approve to start" (DNT-2).
 - **After approval,** edits go through Change, as today. That includes the cap and checks on
   steps that haven't started (Q9).
@@ -481,7 +481,7 @@ each save is refused with its reason and that nothing is written.
 
 | From | Opens |
 |---|---|
-| A task lead's card on the flow map, or its red dot | the Workshop in the drawer's middle slot, where `PlanSlot` opens today (it replaces `PlanSlot`) |
+| A task lead's card on the flow map, or its Plan to verify mark | the Workshop in the drawer's middle slot, where `PlanSlot` opens today (it replaces `PlanSlot`) |
 | "Open full ↗" in the middle panel | `/t/<dept>/<KEY>` |
 | The Gantt (a ticket's row), a Needs-you plan line, or a link | `/t/<dept>/<KEY>` |
 
@@ -537,7 +537,7 @@ The wireframe page has every state at every size, at the real pixel width.
 
 | | Middle panel (the drawer's slot: 400 to 900 px, 560 by default) | 1512 (a 15" MacBook, the page) | 1920 (a monitor, the page) |
 |---|---|---|---|
-| Header | Key and title on one line, then the red dot and status; actions on a second line (Approve · Change · Edit); Auto on the right; "Open full ↗" | One line: ← Gantt, key, title, plan r2, status, dot, due date, PRs; actions and Auto at the right | The same as 1512 |
+| Header | Key and title on one line, then the Plan to verify mark and status; actions on a second line (Approve · Change · Edit); Auto on the right; "Open full ↗" | One line: ← Gantt, key, title, plan r2, status, dot, due date, PRs; actions and Auto at the right | The same as 1512 |
 | Body | One column that scrolls: agent graph (top to bottom), then steps, then design (folded), then timeline | Two columns: agent graph \| steps and design; the timeline full width under both | Three columns: agent graph \| steps and design \| inspector (560 px, the middle panel's width); the timeline under the first two |
 | Clicking a node | Its terminal takes the whole slot, with "← Workshop" (the Chat/Terminal toggle as today) | The right column is tabbed (Steps and design · the thing picked): its terminal opens in a tab there, and the agent graph stays in view | Its terminal opens in the inspector column; nothing else moves |
 | Edit mode | The handles; the check form opens under the agent graph; the change note and Save as a bar pinned to the bottom of the slot | The handles; the check form in the right column's tab; the change note and Save in a bar under the header | The same as 1512; the check form in the inspector |
@@ -545,7 +545,7 @@ The wireframe page has every state at every size, at the real pixel width.
 - **No page scroll sideways.** Each picture has a `viewBox`. One that is wider than its box
   scrolls inside its own frame (`.pv-frame`, as #174 does).
 - **The look is Console:** square boxes, 1px rules, system fonts, and the `:root` tokens that
-  `globals.css` already redefines for dark mode. The red dot is `--late`, and it always has its
+  `globals.css` already redefines for dark mode. Plan to verify is #207's `VerifyMark`, the blinking-blue needs-you LED (red now means stuck), and it always has its
   words, "Plan to verify". Auto mode on is `--ok`, with the word "Auto".
 
 ### 6.4 A terminal in place (#152)
@@ -565,16 +565,16 @@ seats start from the plan, not by hand (#174 §2).
 
 ---
 
-## 7. The red dot
+## 7. The red dot (now #207's Plan to verify mark)
 
 - **When.** The plan is `proposed`, so a revision waits on his approval. `plan.ts` gets one pure
   helper, `toVerify(p) → { revision, since, words } | null`. The words are "Plan to verify" for
   the Planner's revision, and "Your r3 · approve to start" after his own edit.
 - **Where.** `flow.ts` puts it on the task lead's seat as `verify`, a few bytes from the plan
   summary it already reads. It is drawn:
-  - on the task lead's **card on the flow map**: a red dot at the card's corner with "Plan to
+  - on the task lead's **card on the flow map**: the mark at the card's corner with "Plan to
     verify", beside the plan strip;
-  - on the ticket's **row in the side panel's Gantt tab** (`GanttRow` has its `seat`): a red dot
+  - on the ticket's **row in the side panel's Gantt tab** (`GanttRow` has its `seat`): the mark
     before the key;
   - on the ticket's line in the **Control room**, if Lannon wants it there too (Q1);
   - in the Workshop's header.
@@ -721,7 +721,7 @@ dark.
 | 1 | **The rules, pure.** `Orchestration`, `Check`, `Edit`; `checkAgents` and its rules; `applyEdits`; `agentGraph`, `agentStates`, `linked`; `forecast` with the estimate rule and fallbacks; `toVerify`; `autoGate`; the `Kickoff` type and its hash. No wiring. | `plan-agents.ts`, `plan-time.ts`, `auto.ts`, `kickoff.ts`, `plan.ts`, tests | AC-4's refusals and AC-2's rule by unit test | about 550 |
 | 2 | **The Workshop, read-only.** `/api/workshop/<KEY>`, `pool-read.ts`; `Workshop` with the agent graph (`layoutAgents`), #174's steps and design, the inspector, hover linking, a terminal in place; it replaces `PlanSlot` and the ticket page's tabs (stages behind a link). | `workshop.tsx`, `workshop-graph.tsx`, `plan-layout.ts`, the route, the page, `flow-map.tsx`, `globals.css` | AC-3 (graph, steps, terminal), AC-6 at 3 sizes × 2 themes | about 580 |
 | 3 | **The timeline.** `workshop-time.tsx` from `forecast`: bars, whiskers, actuals, the PRs-ready and merge marks, the due date, the tooltips that name their rows; linked to the other two views. | `workshop-time.tsx`, `pool-read.ts`, tests | AC-3 (timeline, hover), AC-6 | about 350 |
-| 4 | **The red dot.** `verify` on the task lead's seat; the dot on the card, the Gantt-tab row and the Workshop header; clicking opens the Workshop; it clears on Approve and Change. | `flow.ts`, `flow-map.tsx`, `gantt-tab.tsx`, tests | AC-2 | about 200 |
+| 4 | **Plan to verify.** `verify` on the task lead's seat; the dot on the card, the Gantt-tab row and the Workshop header; clicking opens the Workshop; it clears on Approve and Change. | `flow.ts`, `flow-map.tsx`, `gantt-tab.tsx`, tests | AC-2 | about 200 |
 | 5 | **The kick-off** (after #191 merges). `kickoff-read.ts`; `ops kickoff` with its scope rules; the payload file; `start(…, kickoff)`; the brief's two sections; the task lead's inbox; the log line on the map; `/api/kickoff/<KEY>` and the Workshop's kick-off view; the three agents' paragraphs. | `kickoff-read.ts`, `ops.ts`, `plan-cli.ts`, `flow-parse.ts`, `workshop.tsx`, the route, `agents/*.md`, tests | AC-1 | about 500 |
 | 6 | **Editing.** Edit mode (the handles, the cap, dragging a dependency, the check form, the change note, refusals inline); `ops plan edit`; the revision with its note; the Planner told. | `workshop*.tsx`, `plan-cli.ts`, `ops.ts`, `/api/plan`, tests | AC-4 (refused with reasons; saved as r+1) | about 550 |
 | 7 | **Checks that run.** The check seat and worktree; `ops agent check`; `doneForDependents` with blocking checks; starting a check on approval; its quiet clock and triage; check leaves on the map; check rounds on the scoreboard; the cap from the plan. | `plan-run.ts`, `plan-beat.ts`, `plan.ts`, `plan-score.ts`, `ops.ts`, `loop-git.ts` (a check worktree), `flow.ts`, tests on a temp repo | AC-4 (a verifier after a step starts when it finishes) | about 550 |
@@ -761,7 +761,7 @@ Pieces 1 to 4 can be built while #191 is still open.
 
 ## 13. Open questions, each with a default (#171 style)
 
-1. **"The tree": where does the red dot show?**
+1. **"The tree": where does the Plan to verify mark show?**
    - (a) **the task lead's card on the flow map, the ticket's row in the side panel's Gantt tab, and
      the Workshop header** (recommended: the map is the tree he watches)
    - (b) (a), and the Control room's line for the ticket

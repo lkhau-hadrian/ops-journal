@@ -863,7 +863,7 @@ function SeatCard({ s }: { s: Seat }) {
 }
 // A planned ticket's Workshop in the drawer's slot (gh#193; it replaced gh#174's plan card): the agents, steps and design, Approve and Change, and the way to the seat's chat.
 function WorkshopSlot({ ticketKey, lead, onToast, onChat, onClose }: { ticketKey: string; lead?: Seat; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
-  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
+  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title} due={lead?.ticket?.planEnd ?? null} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
 }
 
 // A big ticket's Planner (gh#174): it draws the plan; Lannon approves it before any Builder exists.

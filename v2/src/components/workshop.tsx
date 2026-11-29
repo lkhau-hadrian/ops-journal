@@ -21,6 +21,8 @@ import { PlanScoreboard } from "./plan-score";
 import { planProposal, ProposalActions } from "./proposal";
 import { TerminalPane } from "./terminal";
 import { AgentGraph } from "./workshop-graph";
+import { Timeline } from "./workshop-time";
+import { VerifyMark } from "./verify-mark";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -70,7 +72,7 @@ function useLinked(d: WorkshopData | null) {
  * ticket page's header. `title` and `href` come from whoever opens it (the map's seat, the page);
  * `auto` is the slot auto mode's switch takes (gh#193 §8).
  */
-export function Workshop({ ticketKey, title, href, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
+export function Workshop({ ticketKey, title, href, due, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
   const { d, err, reload } = useWorkshop(ticketKey);
   const [ref, cols] = useCols();
   const { focus, setFocus, lit } = useLinked(d);
@@ -102,7 +104,7 @@ export function Workshop({ ticketKey, title, href, size, color, auto, onClose, o
   const inspector = seatPane || detail;
   const head = (
     <div className={`wk-h s-${p.status}`}>
-      {verify && <span className="wk-verify" title={`Since ${verify.since.slice(0, 16).replace("T", " ")}`}><i aria-hidden="true" />{verify.words}</span>}
+      {verify && <VerifyMark v={verify} />}
       <span className="wk-line">{line}</span>
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
@@ -111,19 +113,20 @@ export function Workshop({ ticketKey, title, href, size, color, auto, onClose, o
       {size === "page" && href && <Link href={`${href}?view=stages`} className="wk-link">Jira stages ↗</Link>}
     </div>
   );
+  const time = <Sec h="Timeline" note={`hatched: estimated · solid: what happened${due ? "" : " · no due date in Jira"}`}><Timeline d={d} due={due} lit={lit.rows} onHover={(id) => setFocus(id ? { kind: "row", id } : null)} /></Sec>;
   const score = size === "page" && p.status === "approved" && <div className="wk-score"><PlanScoreboard ticketKey={ticketKey} /></div>;
   return (
     <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}>
       <div ref={ref} className={`wk c${cols}`}>
         {head}
         {cols === 1 ? (
-          <div className="wk-one">{graph}{picked && <Sec h={label} onClear={() => setPicked(null)}>{detail}</Sec>}{stepsAndDesign}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
+          <div className="wk-one">{graph}{picked && <Sec h={label} onClear={() => setPicked(null)}>{detail}</Sec>}{stepsAndDesign}{time}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
         ) : cols === 2 ? (
-          <div className="wk-two"><div className="wk-col">{graph}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
+          <><div className="wk-two"><div className="wk-col">{graph}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
             <div className="wk-col"><div className="wk-tabs" role="tablist"><button type="button" role="tab" aria-selected={tab === "steps" || !picked} className={tab === "steps" || !picked ? "on" : ""} onClick={() => setTab("steps")}>Steps and design</button>{picked && <button type="button" role="tab" aria-selected={tab === "pick"} className={tab === "pick" ? "on" : ""} onClick={() => setTab("pick")}>{label}</button>}</div>
-              {tab === "steps" || !picked ? stepsAndDesign : <div className="wk-insp">{inspector}</div>}</div></div>
+              {tab === "steps" || !picked ? stepsAndDesign : <div className="wk-insp">{inspector}</div>}</div></div><div className="wk-full">{time}</div></>
         ) : (
-          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp">{inspector}</div></div>
+          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp wk-tall">{inspector}</div><div className="wk-col wk-span">{time}</div></div>
         )}
         {score}
       </div>

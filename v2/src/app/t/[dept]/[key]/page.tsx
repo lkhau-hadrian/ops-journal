@@ -63,7 +63,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         </nav>
       )}
       {view === "workshop"
-        ? <Workshop size="page" ticketKey={t.key} title={t.title} href={base} color={d.color} />
+        ? <Workshop size="page" ticketKey={t.key} title={t.title} href={base} due={t.planEnd || null} color={d.color} />
         : view === "loop"
         ? <LoopWorkspace dept={d.id} ticketKey={t.key} subtasks={steps.map((s) => ({ key: s.key, title: s.title, status: s.status }))} />
         : <LiveMap ticket={ticket} dept={d.id} proposals={proposals} managerSession={managerSession} />}
