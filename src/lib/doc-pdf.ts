@@ -13,7 +13,9 @@ import os from "node:os";
 import path from "node:path";
 import { addPdf, asWritten, readDoc, readInk, sectionHtml, slugOf } from "./docs.ts";
 import { DEPARTMENTS } from "./departments.ts";
-import { DOC_W, HEX, STICKY, arrowCurve, linePath, strokeOutline, type Ink } from "./doc-ink.ts";
+import { DOC_W, HEX, STICKY, arrowCurve, linePath, strokeOutline, type Ink, type StrokePt } from "./doc-ink.ts";
+import { findBlock, fingerprint, placeOn, refind, type BlockBox, type View } from "./ink-anchor.ts";
+import { inkKit, type RangeRects } from "./ink-blocks.ts";
 import { LIBRARY_ROOT } from "./library.ts";
 import { lookOf, withSkin } from "./doc-skin.ts";
 import { expandLive } from "./plan-live.ts";
@@ -42,33 +44,64 @@ export function deptFolder(dept: string, root = LIBRARY_ROOT): string {
   return (d?.name ?? dept).replace(/[^A-Za-z0-9]+/g, "");
 }
 
-/** One section's ink as an overlay on its own page: marks moved from section space to page space. */
-export function inkOverlay(marks: Ink[], sid: string, height: number): string {
-  const dy = 0, dx = -BORDER;
+/**
+ * One section's ink as an overlay on its own page. With `view` (gh#218: the page's blocks, as this
+ * PDF lays it out, in section space) each mark is placed by its block, as the reader places it: on
+ * the same words as the screen at 1038 px, wherever this page's layout puts them, and a mark drawn
+ * in the middle panel too. One whose words are gone, or with no room beside them, isn't printed over
+ * other words. Without a view (its blocks couldn't be read) a mark goes where it was drawn.
+ */
+export function inkOverlay(marks: Ink[], sid: string, height: number, view?: View): string {
+  const dx = -BORDER;
   const svg: string[] = [], notes: string[] = [];
-  for (const m of [...marks].sort((a, b) => a.z - b.z)) {
-    if (m.kind === "arrow") {
-      if (m.from.s !== sid && m.to.s !== sid) continue;
+  const at = (s: string) => (s === sid && view ? view : null);
+  const place = (m: Ink): (Ink & { bands?: StrokePt[][] }) | null => {
+    if (!view) return m;
+    const r = placeOn(m, at);
+    return r?.at === "mark" ? (r.bands ? { ...r.mark, bands: r.bands } : r.mark) : null;
+  };
+  const pts = (ps: StrokePt[]) => ps.map(([x, y, p]) => [x + dx, y, p] as StrokePt);
+  for (const m0 of [...marks].sort((a, b) => a.z - b.z)) {
+    if (m0.kind === "arrow") {
+      if (m0.from.s !== sid) continue;
       // An arrow to another section is drawn on the page it starts from, pointing off the page edge.
-      const p = { x: m.from.x + dx, y: m.from.y + dy }, q = m.to.s === m.from.s ? { x: m.to.x + dx, y: m.to.y + dy } : null;
-      if (m.from.s !== sid) continue;
-      const end = q ?? { x: p.x + 40, y: height - 4 };
+      const both = m0.to.s === sid, m = place(both ? m0 : { ...m0, to: { ...m0.from } });
+      if (!m || m.kind !== "arrow") continue;
+      const p = { x: m.from.x + dx, y: m.from.y }, end = both ? { x: m.to.x + dx, y: m.to.y } : { x: p.x + 40, y: height - 4 };
       const c = arrowCurve(p, end);
       svg.push(`<g stroke="${HEX[m.color]}" stroke-width="2.6" fill="none" stroke-linecap="round"><path d="${c.d}"/><path d="${c.head}"/></g>`);
       continue;
     }
-    if (m.s !== sid) continue;
-    if (m.kind === "pen") svg.push(`<path d="${strokeOutline(m.pts.map(([x, y, p]) => [x + dx, y + dy, p]), m.w)}" fill="${HEX[m.color]}"/>`);
-    else if (m.kind === "hl") svg.push(`<path d="${linePath(m.pts.map(([x, y, p]) => [x + dx, y + dy, p]))}" stroke="${HEX[m.color]}" stroke-width="${m.w}" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".38"/>`);
+    if (m0.s !== sid) continue;
+    const m = place(m0);
+    if (!m || m.kind === "arrow") continue;
+    if (m.kind === "pen") for (const b of m.bands ?? [m.pts]) svg.push(`<path d="${strokeOutline(pts(b), m.w)}" fill="${HEX[m.color]}"/>`);
+    else if (m.kind === "hl") for (const b of m.bands ?? [m.pts]) svg.push(`<path d="${linePath(pts(b))}" stroke="${HEX[m.color]}" stroke-width="${m.w}" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".38"/>`);
     if (!("box" in m)) continue;
-    if (m.kind === "rect") svg.push(`<rect x="${m.box.x + dx}" y="${m.box.y + dy}" width="${m.box.w}" height="${m.box.h}" stroke="${HEX[m.color]}" stroke-width="2.6" fill="none"/>`);
-    else if (m.kind === "ellipse") svg.push(`<ellipse cx="${m.box.x + dx + m.box.w / 2}" cy="${m.box.y + dy + m.box.h / 2}" rx="${m.box.w / 2}" ry="${m.box.h / 2}" stroke="${HEX[m.color]}" stroke-width="2.6" fill="none"/>`);
-    else notes.push(`<div style="position:absolute;left:${m.box.x + dx}px;top:${m.box.y + dy}px;width:${m.box.w}px;height:${m.box.h}px;box-sizing:border-box;padding:12px 14px;background:${STICKY[m.color]};color:#1b2333;font:15px/1.4 -apple-system,system-ui,sans-serif;white-space:pre-wrap;overflow:hidden;border:1px solid rgba(16,23,37,.25);z-index:2147483647">${esc(m.text)}</div>`);
+    if (m.kind === "rect") svg.push(`<rect x="${m.box.x + dx}" y="${m.box.y}" width="${m.box.w}" height="${m.box.h}" stroke="${HEX[m.color]}" stroke-width="2.6" fill="none"/>`);
+    else if (m.kind === "ellipse") svg.push(`<ellipse cx="${m.box.x + dx + m.box.w / 2}" cy="${m.box.y + m.box.h / 2}" rx="${m.box.w / 2}" ry="${m.box.h / 2}" stroke="${HEX[m.color]}" stroke-width="2.6" fill="none"/>`);
+    else {
+      const f = m.box.w / 240; // a note's words scale with its box, as on screen
+      notes.push(`<div style="position:absolute;left:${m.box.x + dx}px;top:${m.box.y}px;width:${m.box.w}px;height:${m.box.h}px;box-sizing:border-box;padding:${12 * f}px ${14 * f}px;background:${STICKY[m.color]};color:#1b2333;font:${15 * f}px/1.4 -apple-system,system-ui,sans-serif;white-space:pre-wrap;overflow:hidden;border:1px solid rgba(16,23,37,.25);z-index:2147483647">${esc(m.text)}</div>`);
+    }
   }
   if (!svg.length && !notes.length) return "";
   return `<div data-mc-ink style="position:absolute;left:0;top:0;width:${PAGE_W}px;height:${height}px;pointer-events:none;z-index:2147483646">`
     + `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${height}" viewBox="0 0 ${PAGE_W} ${height}" style="position:absolute;left:0;top:0;overflow:visible">${svg.join("")}</svg>${notes.join("")}</div>`;
 }
+
+/** The ink kit's own source, run in the PDF's page, as the reader's frames run it (lib/ink-blocks.ts). */
+const KIT = `(${inkKit.toString()})(${fingerprint.toString()},${refind.toString()})`;
+/** A section's page as this PDF lays it out: its blocks, and its word-marks' words, in section space (past the rule). */
+async function pageView(page: import("playwright").Page, marks: Ink[], sid: string, h: number): Promise<View | undefined> {
+  const raw = await page.evaluate(`${KIT}.blocks(document.body, 2000)`).catch(() => null) as BlockBox[] | null;
+  if (!Array.isArray(raw)) return undefined;
+  const blocks = raw.map((b) => ({ ...b, x: b.x + BORDER }));
+  const asks = marks.flatMap((i) => (i.kind !== "arrow" && i.s === sid && i.at?.r ? [{ id: i.id, k: findBlock(i.at, blocks)?.b.k ?? i.at.k, r: i.at.r, w: i.at.w }] : []));
+  const got = asks.length ? (await page.evaluate(`${KIT}.rects(document.body, ${JSON.stringify(asks)})`).catch(() => []) as RangeRects[]) : [];
+  return { top: 0, w: PAGE_W, h, u: 1, f: 1, x0: BORDER, blocks, rects: Object.fromEntries(got.map((g) => [g.id, g.rects.map((b) => ({ ...b, x: b.x + BORDER }))])) };
+}
+
 
 // ---- the ribbon, cut into pages --------------------------------------------------------------
 
@@ -235,8 +268,8 @@ export async function docPdf(dept: string, doc: string, opts: { sections?: strin
 
   // Printed in the doc's look; a navy doc prints light, for paper and e-ink.
   const look = lookOf(m.look) === "hadrian-navy" ? "hadrian" : lookOf(m.look);
-  // Each page as the reader shows it (#150), so the ink lands where it was drawn; the summary's tickets print open unless ink was drawn on it folded.
-  const shown = (sid: string) => { const raw = expandLive(sectionHtml(dept, doc, sid) ?? ""), html = withKit(sid === SUMMARY_ID ? withOpenWaiting(raw, m) : raw); return asWritten(dept, doc, sid) ? html : forReading(html, sid === SUMMARY_ID, !ink.some((i) => (i.kind === "arrow" ? i.from.s === sid : i.s === sid))); };
+  // Each page as the reader shows it (#150); the summary's tickets print open, and the ink is placed on its blocks (gh#218).
+  const shown = (sid: string) => { const raw = expandLive(sectionHtml(dept, doc, sid) ?? ""), html = withKit(sid === SUMMARY_ID ? withOpenWaiting(raw, m) : raw); return asWritten(dept, doc, sid) ? html : forReading(html, sid === SUMMARY_ID, true); }; // tickets open: ink on its rows is placed by block (gh#218)
   const items: Item[] = secs.map((s) => ({ id: s.id, title: s.title, label: [day(s.added), s.project, s.key, s.by].filter(Boolean).join(" · "), html: withSkin(shown(s.id), look) + AS_READ, h: 0, gaps: [] }));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mc-doc-pdf-"));
@@ -252,9 +285,11 @@ export async function docPdf(dept: string, doc: string, opts: { sections?: strin
       // Measured in a window as tall as the page itself, which is what its frame will be on the sheet.
       await page.setViewportSize({ width: PAGE_W, height: Math.max(200, (await page.evaluate(measure)).h) });
       Object.assign(it, await page.evaluate(measure));
+      // Where this page's blocks are, laid out as it prints: each mark is placed on its own (gh#218).
+      const view = ink.length ? await pageView(page, ink, it.id, it.h) : undefined;
       await page.setViewportSize({ width: PAGE_W, height: PAGE_H });
       // The ink goes on top, anchored to the page's own corner whatever the body is.
-      const over = inkOverlay(ink, it.id, it.h);
+      const over = inkOverlay(ink, it.id, it.h, view);
       if (over) it.html += `${over}<script>document.documentElement.appendChild(document.currentScript.previousElementSibling)</script>`;
     }
     const { pieces, lines } = ribbon(m, items, !want);
