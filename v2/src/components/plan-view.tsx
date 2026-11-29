@@ -14,6 +14,7 @@ import { AskOptions } from "./ask-options";
 import { planProposal, ProposalActions } from "./proposal";
 import { Inked, planInk } from "./ink-layer";
 import { BpDefs, bpId, bpRefs } from "./blueprint";
+import { changeLine, type Change } from "@/lib/blueprint";
 
 const WORD: Record<BoxState, string> = { waiting: "Waiting", ready: "Ready", building: "Building", "in review": "In review", approved: "Approved", done: "Done", stuck: "Stuck" };
 const KIND: Record<string, string> = { file: "file", module: "module", route: "route", ui: "screen", store: "store", cli: "command", seat: "seat", external: "outside" };
@@ -172,6 +173,22 @@ export function usePlan(key: string | null, every = 5000) {
  * card is narrow), the check's warnings, the Planner's open question with its options, and
  * Approve / Change while it's proposed. `compact` folds an approved plan to one line that opens.
  */
+/** What the plan changes in Mission Control's blueprint (gh#261): one line, opening to the parts, files and links. */
+export function BlueprintChange({ change: c }: { change: Change }) {
+  const files = Object.entries({ ...c.files, ...c.moves });
+  return (
+    <details className="pc-bp">
+      <summary>{changeLine(c)}{c.why ? <span className="bp-note"> · {c.why}</span> : null}</summary>
+      <ul>
+        {(c.parts ?? []).map((p) => <li key={p.id}><b>New part</b> {p.label} <code>{p.id}</code> · {p.layer}</li>)}
+        {files.map(([f, p]) => <li key={f}><code>{f}</code> → <code>{p}</code>{c.moves?.[f] ? " (moved)" : ""}</li>)}
+        {(c.links?.add ?? []).map((l) => <li key={`+${l.from}>${l.to}`}><code>{l.from}</code> {l.label} <code>{l.to}</code></li>)}
+        {(c.links?.drop ?? []).map((l) => <li key={`-${l.from}>${l.to}`}><s><code>{l.from}</code> → <code>{l.to}</code></s> dropped</li>)}
+      </ul>
+    </details>
+  );
+}
+
 export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: string; compact?: boolean; onToast?: (t: string) => void; onStep?: (s: Step) => void }) {
   const { got, err, reload } = usePlan(ticketKey);
   const [lit, setLit] = useState<string | null>(null);
@@ -217,6 +234,7 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
             </div>
           </Inked>
           {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
+          {p.blueprint && <BlueprintChange change={p.blueprint} />}
           {p.changes.length > 0 && <p className="pc-changes">Your changes so far: {p.changes.map((c) => `r${c.revision}: “${c.note}”`).join(" · ")}</p>}
           {got.planner?.ask && <AskOptions ask={got.planner.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={() => void reload()} />}
         </>

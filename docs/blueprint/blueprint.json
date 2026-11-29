@@ -1,11 +1,11 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 2,
+  "version": 3,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "500a95d",
+    "commit": "9f7cc5e",
     "date": "2026-11-29"
   },
   "history": [
@@ -123,18 +123,91 @@
         ],
         "links": []
       }
+    },
+    {
+      "version": 3,
+      "at": "2026-11-29",
+      "by": [
+        "gh#193",
+        "gh#218",
+        "gh#263",
+        "gh#300",
+        "gh#291",
+        "gh#289",
+        "gh#272",
+        "gh#311",
+        "gh#244",
+        "gh#260",
+        "gh#261",
+        "gh#310"
+      ],
+      "commit": "9f7cc5e",
+      "what": "gh#193, gh#218, gh#263, gh#300, gh#291, gh#289, gh#272, gh#311, gh#244, gh#260, gh#261, gh#310: 24 files placed; 1 link added. The Workshops part takes in the Director's Workshop (#260) and auto mode's switch (#239), auto mode's gate is wired, and #272's shared blueprint look sits in the app shell.",
+      "prs": [
+        299,
+        307,
+        309,
+        312,
+        314,
+        315,
+        316,
+        318,
+        319,
+        321,
+        322,
+        313,
+        323,
+        332
+      ],
+      "added": {
+        "parts": [],
+        "files": [
+          "src/lib/auto-held.ts",
+          "src/lib/plan-check.ts",
+          "src/lib/ticket-context.ts",
+          "src/lib/writeup-beat.ts",
+          "v2/src/app/api/auto/[key]/route.ts",
+          "v2/src/app/api/director/route.ts",
+          "v2/src/components/blueprint.tsx",
+          "v2/src/lib/blueprint.ts",
+          "v2/src/components/director-workshop.tsx",
+          "v2/src/lib/director-workshop.ts",
+          "v2/src/lib/director-read.ts",
+          "v2/src/components/workshop-auto.tsx",
+          "v2/src/components/workshop-edit.tsx",
+          "v2/src/lib/ticket-view.ts",
+          "v2/src/lib/workshop-doors.ts",
+          "src/cli/__tests__/ops-blueprint.test.ts",
+          "src/lib/__tests__/auto-gate.test.ts",
+          "src/lib/__tests__/pdf-ink.test.ts",
+          "src/lib/__tests__/plan-check.test.ts",
+          "src/lib/__tests__/ticket-context.test.ts",
+          "src/lib/__tests__/writeup-beat.test.ts",
+          "v2/src/lib/__tests__/director-workshop.test.ts",
+          "v2/src/lib/__tests__/ticket-view.test.ts",
+          "v2/src/lib/__tests__/workshop-doors.test.ts"
+        ],
+        "links": [
+          "workshop → github"
+        ]
+      },
+      "removed": {
+        "parts": [],
+        "files": [],
+        "links": []
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 264,
-    "test_files": 135,
-    "files": 399,
-    "lines": 40891,
-    "links": 67,
+    "source_files": 279,
+    "test_files": 144,
+    "files": 423,
+    "lines": 42784,
+    "links": 68,
     "epics": 6,
     "sub_issues": 50,
-    "open_sub_issues": 9,
+    "open_sub_issues": 8,
     "ops_commands": 49
   },
   "design": {
@@ -585,6 +658,11 @@
         "from": "blueprint",
         "to": "plans",
         "label": "reads"
+      },
+      {
+        "from": "workshop",
+        "to": "github",
+        "label": "reads"
       }
     ],
     "machines": [
@@ -856,7 +934,7 @@
       "files": [
         {
           "path": "src/cli/ops.ts",
-          "loc": 3308
+          "loc": 3394
         }
       ],
       "tests": [
@@ -927,7 +1005,7 @@
           "epic": 288,
           "n": 290,
           "code": "288-2",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
@@ -959,7 +1037,7 @@
       "files": [
         {
           "path": "src/cli/heartbeat.ts",
-          "loc": 302
+          "loc": 320
         },
         {
           "path": "src/lib/attachments.ts",
@@ -1111,11 +1189,11 @@
         },
         {
           "path": "src/lib/crew-beat.ts",
-          "loc": 424
+          "loc": 438
         },
         {
           "path": "src/lib/crew.ts",
-          "loc": 227
+          "loc": 230
         },
         {
           "path": "src/lib/criteria.ts",
@@ -1131,7 +1209,7 @@
         },
         {
           "path": "src/lib/loop-git.ts",
-          "loc": 129
+          "loc": 140
         },
         {
           "path": "src/lib/loop-io.ts",
@@ -1203,7 +1281,7 @@
           "epic": 288,
           "n": 290,
           "code": "288-2",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
@@ -1245,7 +1323,7 @@
       "rules": [
         "checkPlan refuses a cycle, a missing depends_on, or a step with no criteria.",
         "A step over 600 lines is split before it starts (LOC_BUDGET).",
-        "`auto.ts` (auto mode's gate, #239) is on main and tested, but nothing calls it yet."
+        "Auto mode's gate (`auto.ts`) is wired through `auto-held.ts` (#239): with auto mode on, a ping is held on the Workshop or let through to Needs you. It never approves a plan or merges."
       ],
       "owns": [
         "~/.ops/plans/<KEY>.json (and <KEY>.r<N>.json history)",
@@ -1253,8 +1331,12 @@
       ],
       "files": [
         {
+          "path": "src/lib/auto-held.ts",
+          "loc": 19
+        },
+        {
           "path": "src/lib/auto.ts",
-          "loc": 58
+          "loc": 93
         },
         {
           "path": "src/lib/hot-files.ts",
@@ -1274,15 +1356,19 @@
         },
         {
           "path": "src/lib/plan-agents.ts",
-          "loc": 287
+          "loc": 346
         },
         {
           "path": "src/lib/plan-beat.ts",
           "loc": 100
         },
         {
+          "path": "src/lib/plan-check.ts",
+          "loc": 145
+        },
+        {
           "path": "src/lib/plan-cli.ts",
-          "loc": 352
+          "loc": 401
         },
         {
           "path": "src/lib/plan-desk.ts",
@@ -1294,7 +1380,7 @@
         },
         {
           "path": "src/lib/plan-issue.ts",
-          "loc": 169
+          "loc": 173
         },
         {
           "path": "src/lib/plan-restack.ts",
@@ -1302,11 +1388,11 @@
         },
         {
           "path": "src/lib/plan-run.ts",
-          "loc": 157
+          "loc": 169
         },
         {
           "path": "src/lib/plan-score.ts",
-          "loc": 93
+          "loc": 102
         },
         {
           "path": "src/lib/plan-stack.ts",
@@ -1322,7 +1408,7 @@
         },
         {
           "path": "src/lib/plan.ts",
-          "loc": 462
+          "loc": 497
         },
         {
           "path": "src/lib/pool-read.ts",
@@ -1330,7 +1416,7 @@
         },
         {
           "path": "src/lib/roadmap-cli.ts",
-          "loc": 234
+          "loc": 248
         },
         {
           "path": "src/lib/roadmap-store.ts",
@@ -1338,19 +1424,23 @@
         },
         {
           "path": "src/lib/roadmap.ts",
-          "loc": 260
+          "loc": 262
+        },
+        {
+          "path": "src/lib/ticket-context.ts",
+          "loc": 73
         },
         {
           "path": "v2/src/app/api/kickoff/[key]/route.ts",
-          "loc": 38
+          "loc": 40
         },
         {
           "path": "v2/src/app/api/plan/[key]/route.ts",
-          "loc": 58
+          "loc": 60
         },
         {
           "path": "v2/src/app/api/roadmap/[epic]/route.ts",
-          "loc": 36
+          "loc": 68
         },
         {
           "path": "v2/src/components/plan-score.tsx",
@@ -1358,31 +1448,33 @@
         },
         {
           "path": "v2/src/components/plan-view.tsx",
-          "loc": 221
+          "loc": 245
         },
         {
           "path": "v2/src/components/proposal.tsx",
-          "loc": 50
+          "loc": 57
         },
         {
           "path": "v2/src/lib/plan-layout.ts",
-          "loc": 231
+          "loc": 238
         },
         {
           "path": "v2/src/lib/plan-svg.ts",
-          "loc": 88
+          "loc": 80
         }
       ],
       "tests": [
         "src/cli/__tests__/ops-hot.test.ts",
         "src/cli/__tests__/ops-plan.test.ts",
         "src/cli/__tests__/ops-stack.test.ts",
+        "src/lib/__tests__/auto-gate.test.ts",
         "src/lib/__tests__/auto.test.ts",
         "src/lib/__tests__/hot-files.test.ts",
         "src/lib/__tests__/kickoff-read.test.ts",
         "src/lib/__tests__/kickoff.test.ts",
         "src/lib/__tests__/peers.test.ts",
         "src/lib/__tests__/plan-agents.test.ts",
+        "src/lib/__tests__/plan-check.test.ts",
         "src/lib/__tests__/plan-cli.test.ts",
         "src/lib/__tests__/plan-desk.test.ts",
         "src/lib/__tests__/plan-git.test.ts",
@@ -1395,6 +1487,7 @@
         "src/lib/__tests__/pool-read.test.ts",
         "src/lib/__tests__/roadmap-cli.test.ts",
         "src/lib/__tests__/roadmap.test.ts",
+        "src/lib/__tests__/ticket-context.test.ts",
         "v2/src/lib/__tests__/plan-layout.test.ts",
         "v2/src/lib/__tests__/plan-svg.test.ts",
         "v2/src/lib/__tests__/roadmap-gantt.test.ts",
@@ -1600,7 +1693,7 @@
         },
         {
           "path": "src/lib/prs.ts",
-          "loc": 255
+          "loc": 261
         },
         {
           "path": "src/lib/scoreboard.ts",
@@ -1612,7 +1705,7 @@
         },
         {
           "path": "v2/src/app/api/prs/route.ts",
-          "loc": 48
+          "loc": 53
         },
         {
           "path": "v2/src/app/prs/page.tsx",
@@ -1672,11 +1765,11 @@
         },
         {
           "path": "src/lib/doc-kit.ts",
-          "loc": 367
+          "loc": 368
         },
         {
           "path": "src/lib/doc-pdf.ts",
-          "loc": 280
+          "loc": 315
         },
         {
           "path": "src/lib/doc-skin.ts",
@@ -1692,11 +1785,11 @@
         },
         {
           "path": "src/lib/docs.ts",
-          "loc": 991
+          "loc": 1011
         },
         {
           "path": "src/lib/framework-facts.ts",
-          "loc": 259
+          "loc": 269
         },
         {
           "path": "src/lib/framework.ts",
@@ -1717,6 +1810,10 @@
         {
           "path": "src/lib/plan-live.ts",
           "loc": 73
+        },
+        {
+          "path": "src/lib/writeup-beat.ts",
+          "loc": 150
         },
         {
           "path": "v2/src/app/api/docs/[dept]/[doc]/ink/route.ts",
@@ -1829,7 +1926,9 @@
         "src/lib/__tests__/ink-reflow.test.ts",
         "src/lib/__tests__/ink-store.test.ts",
         "src/lib/__tests__/ink-ticks.test.ts",
+        "src/lib/__tests__/pdf-ink.test.ts",
         "src/lib/__tests__/plan-live.test.ts",
+        "src/lib/__tests__/writeup-beat.test.ts",
         "src/lib/__tests__/writeup-views.test.ts",
         "v2/src/lib/__tests__/doc-add.test.ts",
         "v2/src/lib/__tests__/doc-frame.test.ts",
@@ -2415,7 +2514,7 @@
         },
         {
           "path": "v2/src/components/flow-map.tsx",
-          "loc": 1117
+          "loc": 1134
         },
         {
           "path": "v2/src/components/gantt-tab.tsx",
@@ -2423,7 +2522,7 @@
         },
         {
           "path": "v2/src/components/mc-epic.tsx",
-          "loc": 86
+          "loc": 88
         },
         {
           "path": "v2/src/components/meeting-end.tsx",
@@ -2455,7 +2554,7 @@
         },
         {
           "path": "v2/src/lib/flow.ts",
-          "loc": 597
+          "loc": 611
         },
         {
           "path": "v2/src/lib/mc-epics.ts",
@@ -2706,7 +2805,7 @@
         },
         {
           "path": "v2/src/app/t/[dept]/[key]/page.tsx",
-          "loc": 115
+          "loc": 116
         },
         {
           "path": "v2/src/components/canvas.tsx",
@@ -2739,11 +2838,16 @@
         {
           "path": "v2/src/lib/map-ticket.ts",
           "loc": 141
+        },
+        {
+          "path": "v2/src/lib/ticket-view.ts",
+          "loc": 10
         }
       ],
       "tests": [
         "src/lib/__tests__/manager.test.ts",
-        "v2/src/lib/__tests__/canvas.test.ts"
+        "v2/src/lib/__tests__/canvas.test.ts",
+        "v2/src/lib/__tests__/ticket-view.test.ts"
       ],
       "touched_by": [
         {
@@ -2839,7 +2943,8 @@
       "what": "How V2 is served and framed. app-serve.ts holds :3010 and hands requests to one `next start` of a built release in v2/.releases/<id>; `ops app update` builds the next one beside it and swaps only when it answers, so a pull on main changes nothing Lannon sees. The shell is the layout, the one top bar, the stylesheet, the status LED table and the hand-over that keeps his place across the one reload an update needs.",
       "rules": [
         "The live app on :3010 updates only on Lannon's word, from the header's chip; nothing here watches the checkout.",
-        "CLAUDE.md asks for \"Console\": graphite bar, white workspace, 1px rules, system fonts, no radii. globals.css on main disagrees in two ways: it loads DM Sans and Manrope from Google Fonts, and it rounds corners in many places."
+        "CLAUDE.md asks for \"Console\": graphite bar, white workspace, 1px rules, system fonts, no radii. globals.css on main disagrees in two ways: it loads DM Sans and Manrope from Google Fonts, and it rounds corners in many places.",
+        "Every diagram and Workshop takes its look from `lib/blueprint.ts` and `components/blueprint.tsx` (#272), never from styles of its own."
       ],
       "owns": [
         "~/.ops/app/ (release state, update state)"
@@ -2859,11 +2964,15 @@
         },
         {
           "path": "v2/src/app/globals.css",
-          "loc": 2202
+          "loc": 2231
         },
         {
           "path": "v2/src/app/layout.tsx",
-          "loc": 19
+          "loc": 22
+        },
+        {
+          "path": "v2/src/components/blueprint.tsx",
+          "loc": 18
         },
         {
           "path": "v2/src/components/nav.tsx",
@@ -2878,12 +2987,16 @@
           "loc": 36
         },
         {
+          "path": "v2/src/lib/blueprint.ts",
+          "loc": 143
+        },
+        {
           "path": "v2/src/lib/shared.ts",
           "loc": 50
         },
         {
           "path": "v2/src/lib/status-dot.ts",
-          "loc": 26
+          "loc": 44
         },
         {
           "path": "v2/src/lib/view-keep.ts",
@@ -2947,7 +3060,7 @@
         126
       ],
       "abbr": "Wkshop",
-      "what": "One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. An epic's Workshop is its roadmap as a Gantt, with done tickets kept green. It opens from the ticket page and from the map; 257-3's Director's Workshop joins it.",
+      "what": "One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. An epic's Workshop is its roadmap as a Gantt, with done tickets kept green. It opens from the ticket page and from the map; The Director's Workshop (#260) sits one level up: every Mission Control epic as a lane on one Gantt, the links across lanes, and a light on each PM whose roadmap waits on Lannon.",
       "rules": [
         "One read per Workshop (`api/workshop/<KEY>`, `lib/workshop.ts`), so the page asks once and draws everything from that answer.",
         "Drawn in the blueprint look of `docs/ticket-workshop-wireframes.html`; #272 makes those styles shared."
@@ -2955,12 +3068,32 @@
       "owns": [],
       "files": [
         {
+          "path": "v2/src/app/api/auto/[key]/route.ts",
+          "loc": 32
+        },
+        {
+          "path": "v2/src/app/api/director/route.ts",
+          "loc": 12
+        },
+        {
           "path": "v2/src/app/api/workshop/[key]/route.ts",
-          "loc": 61
+          "loc": 63
+        },
+        {
+          "path": "v2/src/components/director-workshop.tsx",
+          "loc": 133
         },
         {
           "path": "v2/src/components/roadmap-gantt.tsx",
-          "loc": 176
+          "loc": 192
+        },
+        {
+          "path": "v2/src/components/workshop-auto.tsx",
+          "loc": 43
+        },
+        {
+          "path": "v2/src/components/workshop-edit.tsx",
+          "loc": 97
         },
         {
           "path": "v2/src/components/workshop-graph.tsx",
@@ -2968,31 +3101,45 @@
         },
         {
           "path": "v2/src/components/workshop-kickoff.tsx",
-          "loc": 65
+          "loc": 83
         },
         {
           "path": "v2/src/components/workshop-time.tsx",
-          "loc": 64
+          "loc": 65
         },
         {
           "path": "v2/src/components/workshop.tsx",
-          "loc": 238
+          "loc": 271
+        },
+        {
+          "path": "v2/src/lib/director-read.ts",
+          "loc": 73
+        },
+        {
+          "path": "v2/src/lib/director-workshop.ts",
+          "loc": 101
         },
         {
           "path": "v2/src/lib/roadmap-gantt.ts",
-          "loc": 166
+          "loc": 211
         },
         {
           "path": "v2/src/lib/timeline.ts",
           "loc": 86
         },
         {
+          "path": "v2/src/lib/workshop-doors.ts",
+          "loc": 15
+        },
+        {
           "path": "v2/src/lib/workshop.ts",
-          "loc": 94
+          "loc": 98
         }
       ],
       "tests": [
-        "v2/src/lib/__tests__/timeline.test.ts"
+        "v2/src/lib/__tests__/director-workshop.test.ts",
+        "v2/src/lib/__tests__/timeline.test.ts",
+        "v2/src/lib/__tests__/workshop-doors.test.ts"
       ],
       "touched_by": []
     },
@@ -3017,11 +3164,11 @@
       "files": [
         {
           "path": "src/lib/blueprint-cli.ts",
-          "loc": 68
+          "loc": 74
         },
         {
           "path": "src/lib/blueprint-read.ts",
-          "loc": 109
+          "loc": 149
         },
         {
           "path": "src/lib/blueprint-render.ts",
@@ -3029,10 +3176,11 @@
         },
         {
           "path": "src/lib/blueprint.ts",
-          "loc": 231
+          "loc": 317
         }
       ],
       "tests": [
+        "src/cli/__tests__/ops-blueprint.test.ts",
         "src/lib/__tests__/blueprint.test.ts"
       ],
       "touched_by": []
@@ -3731,6 +3879,15 @@
         "src/lib/blueprint.ts",
         "src/lib/blueprint-render.ts"
       ]
+    },
+    {
+      "from": "workshop",
+      "to": "github",
+      "label": "reads",
+      "why": "The Director's Workshop: every open epic and its sub-issues, open and closed, from one gh issue list.",
+      "via": [
+        "v2/src/lib/director-read.ts"
+      ]
     }
   ],
   "minor_links": [
@@ -3812,6 +3969,28 @@
       ]
     },
     {
+      "from": "workshop",
+      "to": "app",
+      "imports": 7,
+      "via": [
+        "v2/src/app/api/director/route.ts → v2/src/lib/shared.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/lib/status-dot.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/components/status-dot.tsx",
+        "v2/src/components/workshop-graph.tsx → v2/src/components/status-dot.tsx"
+      ]
+    },
+    {
+      "from": "plans",
+      "to": "blueprint",
+      "imports": 6,
+      "via": [
+        "src/lib/plan-cli.ts → src/lib/blueprint.ts",
+        "src/lib/plan.ts → src/lib/blueprint.ts",
+        "src/lib/roadmap-cli.ts → src/lib/blueprint.ts",
+        "src/lib/roadmap-cli.ts → src/lib/blueprint-read.ts"
+      ]
+    },
+    {
       "from": "plans",
       "to": "docs",
       "imports": 6,
@@ -3831,6 +4010,17 @@
         "src/lib/revive-beat.ts → src/lib/build-loop.ts",
         "src/lib/revive-beat.ts → src/lib/crew.ts",
         "src/lib/revive-beat.ts → src/lib/loop-cli.ts"
+      ]
+    },
+    {
+      "from": "workshop",
+      "to": "flowmap",
+      "imports": 6,
+      "via": [
+        "v2/src/app/api/workshop/[key]/route.ts → src/lib/gh-issues.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/lib/flow.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/components/verify-mark.tsx",
+        "v2/src/components/roadmap-gantt.tsx → v2/src/components/verify-mark.tsx"
       ]
     },
     {
@@ -3878,6 +4068,28 @@
       ]
     },
     {
+      "from": "docs",
+      "to": "chain",
+      "imports": 4,
+      "via": [
+        "src/lib/framework-facts.ts → src/lib/digest.ts",
+        "src/lib/framework-facts.ts → src/lib/report-on.ts",
+        "src/lib/writeup-beat.ts → src/lib/digest.ts",
+        "src/lib/writeup-beat.ts → src/lib/report-on.ts"
+      ]
+    },
+    {
+      "from": "docs",
+      "to": "prs",
+      "imports": 4,
+      "via": [
+        "src/lib/framework-facts.ts → src/lib/scoreboard.ts",
+        "src/lib/framework-facts.ts → src/lib/prs.ts",
+        "src/lib/plan-live.ts → src/lib/prs.ts",
+        "src/lib/writeup-beat.ts → src/lib/prs.ts"
+      ]
+    },
+    {
       "from": "inbox",
       "to": "plans",
       "imports": 4,
@@ -3906,16 +4118,6 @@
         "src/lib/framework-facts.ts → src/lib/build-loop.ts",
         "src/lib/framework-facts.ts → src/lib/crew.ts",
         "src/lib/plan-live.ts → src/lib/crew.ts"
-      ]
-    },
-    {
-      "from": "docs",
-      "to": "prs",
-      "imports": 3,
-      "via": [
-        "src/lib/framework-facts.ts → src/lib/scoreboard.ts",
-        "src/lib/framework-facts.ts → src/lib/prs.ts",
-        "src/lib/plan-live.ts → src/lib/prs.ts"
       ]
     },
     {
@@ -3989,26 +4191,6 @@
       ]
     },
     {
-      "from": "workshop",
-      "to": "app",
-      "imports": 3,
-      "via": [
-        "v2/src/components/workshop-graph.tsx → v2/src/components/status-dot.tsx",
-        "v2/src/components/workshop.tsx → v2/src/lib/status-dot.ts",
-        "v2/src/lib/workshop.ts → v2/src/lib/status-dot.ts"
-      ]
-    },
-    {
-      "from": "workshop",
-      "to": "flowmap",
-      "imports": 3,
-      "via": [
-        "v2/src/app/api/workshop/[key]/route.ts → src/lib/gh-issues.ts",
-        "v2/src/components/roadmap-gantt.tsx → v2/src/components/verify-mark.tsx",
-        "v2/src/components/workshop.tsx → v2/src/components/verify-mark.tsx"
-      ]
-    },
-    {
       "from": "app",
       "to": "tracker",
       "imports": 2,
@@ -4042,15 +4224,6 @@
       "via": [
         "v2/src/components/doc-panel.tsx → v2/src/lib/view-keep.ts",
         "v2/src/components/docs-reader.tsx → v2/src/lib/view-keep.ts"
-      ]
-    },
-    {
-      "from": "docs",
-      "to": "chain",
-      "imports": 2,
-      "via": [
-        "src/lib/framework-facts.ts → src/lib/digest.ts",
-        "src/lib/framework-facts.ts → src/lib/report-on.ts"
       ]
     },
     {
@@ -4091,11 +4264,29 @@
     },
     {
       "from": "plans",
+      "to": "app",
+      "imports": 2,
+      "via": [
+        "v2/src/components/plan-view.tsx → v2/src/components/blueprint.tsx",
+        "v2/src/lib/plan-svg.ts → v2/src/lib/blueprint.ts"
+      ]
+    },
+    {
+      "from": "plans",
       "to": "tracker",
       "imports": 2,
       "via": [
         "src/lib/kickoff-read.ts → src/lib/jira.ts",
         "src/lib/roadmap-cli.ts → src/lib/pm/service.ts"
+      ]
+    },
+    {
+      "from": "plans",
+      "to": "workshop",
+      "imports": 2,
+      "via": [
+        "v2/src/app/api/kickoff/[key]/route.ts → v2/src/lib/workshop-doors.ts",
+        "v2/src/app/api/roadmap/[epic]/route.ts → v2/src/lib/roadmap-gantt.ts"
       ]
     },
     {
@@ -4132,6 +4323,15 @@
       "via": [
         "v2/src/components/workshop.tsx → v2/src/components/ask-options.tsx",
         "v2/src/lib/workshop.ts → src/lib/ask.ts"
+      ]
+    },
+    {
+      "from": "workshop",
+      "to": "store",
+      "imports": 2,
+      "via": [
+        "v2/src/app/api/workshop/[key]/route.ts → src/lib/store.ts",
+        "v2/src/lib/director-read.ts → src/lib/store.ts"
       ]
     },
     {
@@ -4208,6 +4408,14 @@
     },
     {
       "from": "heartbeat",
+      "to": "blueprint",
+      "imports": 1,
+      "via": [
+        "src/cli/heartbeat.ts → src/lib/blueprint-read.ts"
+      ]
+    },
+    {
+      "from": "heartbeat",
       "to": "tracker",
       "imports": 1,
       "via": [
@@ -4256,10 +4464,10 @@
     },
     {
       "from": "plans",
-      "to": "workshop",
+      "to": "terminal",
       "imports": 1,
       "via": [
-        "v2/src/app/api/roadmap/[epic]/route.ts → v2/src/lib/roadmap-gantt.ts"
+        "v2/src/app/api/roadmap/[epic]/route.ts → v2/src/lib/local-only.ts"
       ]
     },
     {
@@ -4340,14 +4548,6 @@
       "imports": 1,
       "via": [
         "v2/src/app/api/workshop/[key]/route.ts → src/lib/agents-live.ts"
-      ]
-    },
-    {
-      "from": "workshop",
-      "to": "store",
-      "imports": 1,
-      "via": [
-        "v2/src/app/api/workshop/[key]/route.ts → src/lib/store.ts"
       ]
     }
   ],
@@ -5350,7 +5550,7 @@
           "n": 290,
           "code": "288-2",
           "title": "A strict verifier: a pass needs evidence per criterion",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "loop",
             "cli"
@@ -5441,35 +5641,10 @@
           "note": "mapped from its title: its body names no files"
         }
       ],
-      "on_main": "Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-3 One context file per ticket, in every brief."
+      "on_main": "Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief."
     }
   ],
-  "loose_issues": [
-    {
-      "n": 317,
-      "title": "The PM's Workshop for Mission Control's own epics (gh#N): the epic card's Its Workshop door",
-      "parts": [
-        "flowmap",
-        "plans",
-        "chain"
-      ],
-      "files": [
-        "v2/src/components/mc-epic.tsx",
-        "v2/src/app/api/roadmap/[epic]/route.ts",
-        "src/lib/roadmap-cli.ts"
-      ]
-    },
-    {
-      "n": 310,
-      "title": "Map header: \"22 running\" counts open sessions, not working ones",
-      "parts": [
-        "flowmap"
-      ],
-      "files": [
-        "v2/src/components/flow-map.tsx"
-      ]
-    }
-  ],
+  "loose_issues": [],
   "hot_files": [
     {
       "path": "src/cli/ops.ts",
@@ -5496,8 +5671,8 @@
         257,
         288
       ],
-      "commits_30d": 38,
-      "loc": 3308
+      "commits_30d": 45,
+      "loc": 3394
     },
     {
       "path": "v2/src/app/globals.css",
@@ -5516,8 +5691,8 @@
         193,
         195
       ],
-      "commits_30d": 49,
-      "loc": 2202
+      "commits_30d": 56,
+      "loc": 2231
     },
     {
       "path": "v2/src/app/t/[dept]/[key]/page.tsx",
@@ -5534,8 +5709,8 @@
         193,
         195
       ],
-      "commits_30d": 9,
-      "loc": 115
+      "commits_30d": 10,
+      "loc": 116
     },
     {
       "path": "v2/src/components/plan-view.tsx",
@@ -5552,8 +5727,8 @@
         193,
         195
       ],
-      "commits_30d": 5,
-      "loc": 221
+      "commits_30d": 8,
+      "loc": 245
     },
     {
       "path": "v2/src/components/flow-map.tsx",
@@ -5574,8 +5749,8 @@
         193,
         195
       ],
-      "commits_30d": 24,
-      "loc": 1117
+      "commits_30d": 29,
+      "loc": 1134
     },
     {
       "path": "v2/src/lib/flow.ts",
@@ -5593,8 +5768,8 @@
         193,
         195
       ],
-      "commits_30d": 12,
-      "loc": 597
+      "commits_30d": 15,
+      "loc": 611
     },
     {
       "path": "src/lib/docs.ts",
@@ -5616,8 +5791,8 @@
         190,
         192
       ],
-      "commits_30d": 19,
-      "loc": 991
+      "commits_30d": 20,
+      "loc": 1011
     },
     {
       "path": "v2/src/components/docs-reader.tsx",
@@ -5654,8 +5829,24 @@
         193,
         288
       ],
-      "commits_30d": 14,
-      "loc": 462
+      "commits_30d": 16,
+      "loc": 497
+    },
+    {
+      "path": "v2/src/components/workshop.tsx",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        232,
+        208
+      ],
+      "open": [],
+      "epics": [
+        192,
+        193
+      ],
+      "commits_30d": 9,
+      "loc": 271
     },
     {
       "path": "v2/src/app/api/docs/[dept]/[doc]/s/[sid]/route.ts",
@@ -5674,20 +5865,20 @@
       "loc": 35
     },
     {
-      "path": "v2/src/components/workshop.tsx",
-      "part": "workshop",
+      "path": "src/lib/plan-agents.ts",
+      "part": "plans",
       "new": false,
       "subs": [
-        232,
-        208
+        206,
+        289
       ],
       "open": [],
       "epics": [
-        192,
-        193
+        193,
+        288
       ],
-      "commits_30d": 7,
-      "loc": 238
+      "commits_30d": 6,
+      "loc": 346
     },
     {
       "path": "src/lib/plan-run.ts",
@@ -5702,24 +5893,8 @@
         193,
         288
       ],
-      "commits_30d": 4,
-      "loc": 157
-    },
-    {
-      "path": "src/lib/plan-agents.ts",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        206,
-        289
-      ],
-      "open": [],
-      "epics": [
-        193,
-        288
-      ],
-      "commits_30d": 3,
-      "loc": 287
+      "commits_30d": 6,
+      "loc": 169
     },
     {
       "path": "src/lib/report-on.ts",
@@ -5767,8 +5942,8 @@
       "epics": [
         193
       ],
-      "commits_30d": 6,
-      "loc": 352
+      "commits_30d": 7,
+      "loc": 401
     },
     {
       "path": "src/lib/docs-types.ts",

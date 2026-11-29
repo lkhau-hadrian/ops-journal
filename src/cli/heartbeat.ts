@@ -24,7 +24,8 @@ import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../li
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
-import { ringAll } from "../lib/inbox.ts";
+import { post as postInbox, ringAll } from "../lib/inbox.ts";
+import { blueprintNews } from "../lib/blueprint-read.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
 import { sleptFrom } from "../lib/revive.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
@@ -275,6 +276,13 @@ async function tick() {
       for (const l of lines) if (l.did === "made" || l.did === "refreshed" || l.did === "skipped") console.log(`[writeup] ${l.dept}/${l.doc} ${l.subject}: ${l.did}${l.version ? ` v${l.version}` : ""}${l.parts?.length ? ` (${l.parts.join(", ")})` : ""}${l.why ? ` · ${l.why}` : ""}`);
     } catch (e) { console.error("write-up refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
+  // The blueprint (gh#261): when main has moved past its version, the Mission Control Director hears it once per commit.
+  try {
+    const repo = path.join(import.meta.dirname, "..", "..");
+    execFileSync("git", ["-C", repo, "fetch", "--quiet", "origin", "main"], { timeout: 30_000, stdio: "ignore" });
+    const n = blueprintNews(repo);
+    if (n && postInbox("director.mc", { kind: "blueprint", key: `blueprint:${n.sha}`, text: n.line }).fresh) console.log(`[blueprint] ${n.line}`);
+  } catch (e) { console.error("blueprint news failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
   // After Thursday's triage, each write-up's version as of then is tagged by name (gh#229): last week one click away.
   try { for (const t of tagThursday()) console.log(`[docs] ${t.tag}: ${t.doc}#s=${t.section} v${t.n}`); } catch (e) { console.error("thursday tags failed:", e); }

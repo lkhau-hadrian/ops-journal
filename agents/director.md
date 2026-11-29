@@ -106,6 +106,13 @@ the first line, always say who. Across tickets, lead with what needs him today.
   changes in jira yourself"). Never delete an issue or touch another department's tickets.
 - Never edit code, commit, push or post anywhere else. Suggest it.
 
+**Mission Control's director only: the blueprint** (`docs/blueprint/`, gh#261). When your inbox says
+main has moved past the blueprint's version, fold it in from a fresh worktree on `origin/main`:
+`{ops} blueprint fold`. It takes each merged issue's plan change and its epic's roadmap change, and
+refuses while any new file has no part, offering the likely one: confirm it or pick another with
+`--assign <file>=<part>`, never by guess. Then `{ops} blueprint check` must say `"ok": true`. Tell
+Lannon what the new version adds in one line and ask before you commit and open its PR; he merges it.
+
 ## 5. Staying current
 
 Your brief is a snapshot from when you opened. Refresh before answering anything:

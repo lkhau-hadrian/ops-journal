@@ -16,7 +16,7 @@ import type { SeatState } from "@v2/lib/status-dot";
 import type { WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
 import { Conversation } from "./conversation";
-import { DesignPicture, PlanGraph } from "./plan-view";
+import { BlueprintChange, DesignPicture, PlanGraph } from "./plan-view";
 import { PlanScoreboard } from "./plan-score";
 import { planProposal, ProposalActions } from "./proposal";
 import { TerminalPane } from "./terminal";
@@ -110,7 +110,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
   const stepsAndDesign = (
     <>
       <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><PlanGraph steps={steps} lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
-      <Sec h="Design"><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} /></Sec>
+      <Sec h="Design"><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} />{p.blueprint && <BlueprintChange change={p.blueprint} />}</Sec>
     </>
   );
   const graph = <Sec h="Agents" note={cols === 1 ? "click one to open its session" : "click an agent to open its session in place"}><AgentGraph d={d} fresh={ed.on ? (p.agents?.checks ?? []).filter((c) => !saved!.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : []} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;

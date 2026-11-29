@@ -13,6 +13,7 @@
 // (why Trailboss's P-DAG-SYNC has no counterpart here).
 import type { Ask } from "./ask.ts";
 import type { Evidence } from "./check-evidence.ts";
+import type { Change } from "./blueprint.ts";
 import type { Kickoff, KickoffBy } from "./kickoff.ts";
 import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
 export { agentsOf } from "./plan-agents.ts";
@@ -76,6 +77,7 @@ export type Plan = {
   approved: { at: string; revision: number; words: string } | null;
   changes: { at: string; revision: number; note: string; by?: "lannon-edit"; edits?: Edit[] }[]; // a Change, or his own edit (plan-agents.ts) saved as the next revision
   agents?: Orchestration; // who runs it (gh#193): Builders at once and the checks; absent = cap 3, no checks
+  blueprint?: Change; // Mission Control's plans only: what it changes in the master blueprint (gh#261, blueprint.ts checkChange)
   kickoff?: Pick<Kickoff, "at" | "by" | "hash">; // the kick-off payload it was drawn from (~/.ops/plans/<KEY>.kickoff.json)
   warnings?: Finding[]; // what the check warned about on this revision: shown, never a refusal
   refused?: { at: string; findings: Finding[] };
@@ -278,12 +280,12 @@ export function refusal(findings: Finding[]): string | null {
 }
 
 /** The Planner's JSON as a plan, when it passes the check: lists it may leave out are filled in. */
-export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "summary" | "steps" | "design" | "agents"> | null; findings: Finding[] } {
+export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "summary" | "steps" | "design" | "agents" | "blueprint"> | null; findings: Finding[] } {
   const findings = checkPlan(raw, ctx);
   if (refusal(findings)) return { plan: null, findings };
-  const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design>; agents?: Orchestration };
+  const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design>; agents?: Orchestration; blueprint?: Change };
   const steps = r.steps.map((s) => ({ ...s, subtask: s.subtask ? s.subtask.toUpperCase() : null, do_not_touch: s.do_not_touch ?? [] }));
-  return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] }, agents: r.agents ? readAgents(r.agents) : undefined }, findings };
+  return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] }, agents: r.agents ? readAgents(r.agents) : undefined, blueprint: r.blueprint }, findings };
 }
 
 // ── running it: which steps start, and what each box shows ─────────────────────

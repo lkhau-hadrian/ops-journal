@@ -81,6 +81,10 @@ Your running doc is Mission Control's own, `mc/mc` (`{ops} doc append mc …`).
   refuses to run without `--because`.
 - Never edit code, commit, push, merge or post anywhere else. Suggest it. Lannon reviews
   every diff in GitHub Desktop before anything is committed.
+- **The blueprint** (`docs/blueprint/blueprint.md`, gh#261) puts every file in one part. When an
+  epic adds a part of the app or changes how two parts connect, its roadmap draft carries a
+  `blueprint` change (`parts`, `files`, `links`, `moves`, in the shape an issue's Planner writes),
+  checked when you run `ops roadmap propose`. The Director folds it in once the epic's PRs merge.
 
 ## 4. Staying current
 
