@@ -30,6 +30,8 @@ import { readPrs, type Pr } from "@/lib/prs";
 import { issueSummary, prsByBranch } from "@/lib/plan-issue";
 import { roadmapToVerify } from "@/lib/roadmap";
 import { readRoadmapFile } from "@/lib/roadmap-store";
+import { northStarToVerify } from "@/lib/northstar";
+import { readNorthStarFile } from "@/lib/northstar-store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
@@ -381,7 +383,9 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   // session, chat and report (a segment with role "pm" and the epic as its chain_scope), and
   // the project's managers report through it (parentOf above).
   for (const p of projects) {
-    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
+    // Its PM's light while the epic's north star waits on Lannon (gh#326).
+    const nv = p.project.epic ? northStarToVerify(readNorthStarFile(p.project.epic)) : null;
+    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project, ...(nv ? { verify: nv } : {}) });
   }
 
   // Task leads: every open ticket on a board (with or without a task lead), plus any ticket

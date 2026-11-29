@@ -18,6 +18,7 @@
 //   Timeline   .bp-tl and its parts       hatched estimates, solid actuals, whiskers, the red now, finish marks
 //   States     step boxes: st-waiting st-ready st-building st-in-review st-approved st-done st-stuck
 //              agents:     st-off st-work st-review st-ok st-new st-you st-verify (the same tints)
+//              a design:   st-gone, a part a proposal drops (struck through); .bp-wire.gone, a link it drops
 //   Lit        .lit on a part, row or wire: the hover link between views
 // Pure and client-safe: it is only text.
 
@@ -75,6 +76,9 @@ export const BP_DRAW_CSS = `
 .bp-part.st-stuck > rect { fill: var(--late-soft); stroke: var(--late); stroke-width: 1.5; }
 .bp-part.st-new > rect { stroke: var(--bar); stroke-dasharray: 5 3; stroke-width: 1.5; }
 .bp-part.st-you > rect { stroke: var(--ink); stroke-width: 1.5; }
+/* A part a proposed design drops (gh#326): faint, struck through. */
+.bp-part.st-gone > rect { stroke-dasharray: 2 3; }
+.bp-part.st-gone text { fill: var(--ink-3); text-decoration: line-through; }
 /* Plan to verify carries #207's needs-you blue. */
 .bp-part.st-verify > rect { stroke: var(--now); stroke-width: 1.5; }
 .bp-part.st-building .bp-st, .bp-part.st-work .bp-st { fill: var(--bar); }
@@ -88,6 +92,7 @@ export const BP_DRAW_CSS = `
 .bp-wire { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
 .bp-wire.back { stroke-dasharray: 4 3; }
 .bp-wire.new { stroke: var(--bar); stroke-dasharray: 5 3; }
+.bp-wire.gone { stroke-dasharray: 2 3; opacity: .5; }
 .bp-head { fill: var(--ink-3); }
 /* Edge labels: small italic annotations with a sheet halo, so they sit cleanly on the wires and the grid. */
 .bp-wl { font-size: 10px; font-style: italic; fill: var(--ink-3); paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; }

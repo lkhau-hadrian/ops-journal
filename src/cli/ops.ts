@@ -2091,6 +2091,43 @@ const cmds: Record<string, (a: Args) => void> = {
       }
     } catch (e) { if (e instanceof r.Refused) die(e.message); throw e; }
   },
+  // ops northstar propose|approve|refuse|show <EPIC> (gh#326, docs/task-lead-workshop.md §1.3): an epic's
+  // system design, kept beside its roadmap. The PM proposes it; only Lannon approves, pinned to the version
+  // he saw. A gh#N epic's north star is the master blueprint: shown here, changed by a fold.
+  async northstar(a) {
+    const sub = a._.shift(), usage = "usage: ops northstar propose|approve|refuse|show <EPIC> [--file <draft>] [--from \"<KEY> r<n>, S<n>\"] [--version <n>] [--because \"<his words>\"]";
+    if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a north star is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
+    const epic = planKeyOf(a._[0] ?? die(usage));
+    if (!JIRA_KEY.test(epic) && !GH_EPIC.test(epic)) die(`${epic} isn't a Jira key or a Mission Control epic (gh#N)`);
+    if (GH_EPIC.test(epic) && sub !== "show") die((await import("../lib/northstar.ts")).MC_POINTER);
+    const n = await import("../lib/northstar-cli.ts"), store = await import("../lib/roadmap-store.ts");
+    const version = () => { const v = Number(str(a.version) ?? NaN); return Number.isInteger(v) && v > 0 ? v : die(`say which version: --version <n> (ops northstar show ${epic})`); };
+    try {
+      const io = await n.liveNorthStarIo(epic, { repo: leadHome() });
+      switch (sub) {
+        case "propose": {
+          const file = str(a.file) ?? store.northStarDraftFile(epic);
+          let raw: unknown;
+          try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return die(`can't read the draft ${file}: ${(e as Error).message}`); }
+          const x = n.propose(epic, raw, io, str(a.from));
+          return out({ ok: true, epic, version: x.northStar.version, status: x.northStar.status, parts: x.northStar.design.parts.length, warnings: x.warnings.map((w) => w.text), note: `v${x.northStar.version} is proposed and waits on Lannon's word; plans keep ${x.base ? `v${x.base.version}` : "no north star"} until he approves. Tell him in one line.` });
+        }
+        case "approve": {
+          const v = version(), x = n.approve(epic, v, str(a.because)?.trim() || `Lannon approved north star v${v}`, io);
+          return out({ ok: true, epic, approved: x.northStar.version, ...(x.already ? { note: `v${v} was already approved` } : { note: "One line is in the decision log; the version before stays on disk." }) });
+        }
+        case "refuse": {
+          const x = n.refuseVersion(epic, version(), str(a.because), io, a.by === "lannon" ? "lannon" : "pm");
+          return out({ ok: true, epic, version: x.version, status: x.status, note: `The proposal is dropped and its line kept in the history; ${x.status === "approved" ? `v${x.version} stays the north star` : "there is no approved north star yet"}.` });
+        }
+        case "show": {
+          const x = n.show(epic, io);
+          return a.json === true ? out(x) : console.log(x.text);
+        }
+        default: die(usage);
+      }
+    } catch (e) { if (e instanceof n.Refused) die(e.message); throw e; }
+  },
   // ops decisions <JIRA-KEY> [--json]: the ticket's decision log, oldest first (decisions.ts).
   decisions(a) {
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die("usage: ops decisions <JIRA-KEY|gh#N> [--json]"));

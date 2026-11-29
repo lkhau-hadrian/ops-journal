@@ -12,7 +12,7 @@ export type Laid = { boxes: LBox[]; edges: LEdge[]; w: number; h: number };
 export const STEP_BOX = { w: 164, h: 64 }, PART_BOX = { w: 136, h: 42 };
 const GAP_X = 56, GAP_Y = 18, PAD = 12;
 /** Box size and spacing: the full picture's by default; the map card's strip passes its own (tiny boxes, tight gaps). */
-export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number; maxRows?: number };
+export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number; maxRows?: number; pull?: boolean }; // pull: a source sits just before what it feeds
 
 type Node = { id: string; after: string[] }; // after: the nodes it comes after (a step's depends_on; a link's from)
 
@@ -49,6 +49,11 @@ function place(nodes: Node[], box: Spacing): { boxes: LBox[]; back: Set<string> 
     return c;
   };
   nodes.forEach((n) => colOf(n.id));
+  // pull (a north star, gh#326): a node that comes after nothing moves right, to the column before the first node it feeds, so its wire doesn't run behind the boxes between.
+  if (box.pull) for (const n of nodes) {
+    const feeds = nodes.filter((m) => after.get(m.id)!.includes(n.id)).map((m) => col.get(m.id)!);
+    if (!after.get(n.id)!.length && feeds.length) col.set(n.id, Math.max(col.get(n.id)!, Math.min(...feeds) - 1));
+  }
   const order = new Map(nodes.map((n, i) => [n.id, i]));
   const cols: string[][] = [];
   for (const n of nodes) (cols[col.get(n.id)!] ??= []).push(n.id);
@@ -110,10 +115,10 @@ export function layoutSteps(steps: { id: string; depends_on: string[] }[], box: 
 }
 
 /** The design's parts and links: columns by links (from → to), cycles as dashed return arcs, each link labelled at its middle. */
-export function layoutDesign(parts: { id: string }[], links: { from: string; to: string; label?: string }[], wrap?: number): Laid {
+export function layoutDesign(parts: { id: string }[], links: { from: string; to: string; label?: string }[], wrap?: number, box: { w: number; h: number; pull?: boolean } = PART_BOX): Laid {
   const into = new Map(parts.map((p) => [p.id, [] as string[]]));
   for (const l of links) into.get(l.to)?.push(l.from);
-  const { boxes, back } = place(parts.map((p) => ({ id: p.id, after: into.get(p.id)! })), { ...PART_BOX, gapX: 96, gapY: 26, ...(wrap ? { wrap } : {}) });
+  const { boxes, back } = place(parts.map((p) => ({ id: p.id, after: into.get(p.id)! })), { ...box, gapX: 96, gapY: 26, ...(wrap ? { wrap } : {}) });
   const at = new Map(boxes.map((b) => [b.id, b]));
   const edges: LEdge[] = [];
   let drop = 18;

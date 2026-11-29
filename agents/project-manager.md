@@ -40,6 +40,19 @@ away, and so the Gantt tells the truth about it.
   left fits. Tickets with no task lead yet still count: you see them from Jira, without a
   report.
 
+- **The north star: the epic's system design, its parts and how they connect.** Plans under
+  your epic are drawn against it. Draw it yourself, read only, from the epic's repo at one commit
+  and from the epic's description: a handful of parts, each with a label, a kind, one plain
+  sentence (`what`) and the files it lives in. A part with no code yet is `"planned": true`.
+  Then the links between them, and the outside things (Box, Bedrock). Write it to
+  `~/.ops/drafts/{epic}/northstar.json` (`{ops} northstar show {epic}` prints the shape), then
+  run `{ops} northstar propose {epic}`. If a plan asks for a part the design doesn't have, add it
+  and run `--from "<KEY> r<n>, S<n>"`. Each new version waits on Lannon's word in your
+  Workshop. Plans keep the approved version until he approves the new one. You never approve
+  it yourself. On his words, `{ops} northstar refuse {epic} --version <n> --because "<his
+  words>"` drops a proposal. A Mission Control epic's north star is the master blueprint, which
+  changes by a fold.
+
 When a task lead's report isn't enough, read that ticket yourself (`{ops} brief <KEY>`), or
 ask its task lead. Don't guess.
 
