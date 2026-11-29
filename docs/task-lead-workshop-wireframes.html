@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Lead Workshop wireframes</title>
+<meta name="description" content="Rough layouts for docs/task-lead-workshop.md (gh#324, 324-0): the epic's north star, the move from the loop onto a plan, the lower-deck Gantt, sub-tasks as balls on the agent graph, and the graph as an editable machine, drawn for ENTAPPS-536 at 1512 and 1920, light and dark.">
+<style>
+/* Mission Control's tokens (v2/src/app/globals.css), light and dark, with system fonts, so the frames read as Console. */
+:root {
+  --paper: #f4f6f9; --sheet: #ffffff; --sheet-2: #f7f8fa;
+  --ink: #172033; --ink-2: #536075; --ink-3: #8a94a4;
+  --rule: #dce1e9; --rule-soft: #e8ebf0;
+  --bar: #5b73dc; --bar-soft: #dfe6ff; --ok: #398d68; --ok-soft: #e7f6ef;
+  --late: #c84a3f; --late-soft: #fbe9e7; --warn: #b8860b; --now: #3456d1; --sess: #9b4dff; --sess-soft: #f2e9ff;
+  --nav: #101725; --nav-ink: #dce4f0; --nav-mut: #8a96aa;
+  --f-body: -apple-system, system-ui, "Segoe UI", sans-serif; --f-mono: ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --warn: #e8c04f; --now: #7b93f2; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --warn: #e8c04f; --now: #7b93f2; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+/* ── the blueprint look, verbatim from v2/src/lib/blueprint.ts (BP_PAGE_CSS + BP_DRAW_CSS, gh#272) ── */
+/*BP:BEGIN*/
+.bp-body { display: grid; gap: 0; min-width: 0; }
+.bp-col { display: grid; gap: 0; align-content: start; min-width: 0; }
+.bp-col + .bp-col, .bp-col + .bp-col > .bp-sec { border-left: 1px solid var(--rule); }
+.bp-sec { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 12px 16px 14px; min-width: 0; }
+.bp-sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.bp-note { font-size: 12px; color: var(--ink-3); }
+.bp-slot-h { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--sheet); border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--ink-2); }
+.bp-slot-h b { font-size: 13px; color: var(--ink); }
+.bp-tabs { display: flex; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.bp-tabs > * { padding: 7px 12px; border: 0; border-right: 1px solid var(--rule); background: none; font: 13px var(--f-body); color: var(--ink-2); text-decoration: none; cursor: pointer; }
+.bp-tabs > .on, .bp-tabs > [aria-selected="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.bp-mono, .bp-key { font-family: var(--f-mono); }
+.bp-key { font-size: 12px; color: var(--ink-2); }
+
+.bp-ground { background-color: var(--sheet); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+/* A drawing fits its frame and scrolls rather than shrink past what its labels can bear. */
+.bp-svgf { overflow-x: auto; max-width: 100%; }
+.bp-svgf > svg, .bp-svg { display: block; width: 100%; height: auto; }
+
+/* ── the drawing ─────────────────────────────────────────────────────────── */
+/* A section head, and a drawing's own caption (a state machine's name): small uppercase, letter-spaced. */
+.bp-sec-h h4, .bp-h { margin: 0; font: 650 12px/1.45 var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); }
+/* :where keeps this base at element weight, so a label class (mono ids) always wins. */
+:where(.bp-svg) text { font-family: var(--f-body); fill: var(--ink); }
+.bp-part > rect { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
+.bp-part:focus-visible { outline: none; }
+.bp-id { font: 10.5px var(--f-mono); fill: var(--ink-2); }
+.bp-t { font-size: 12px; font-weight: 650; }
+.bp-s { font-size: 11px; fill: var(--ink-2); }
+.bp-s2 { font-size: 10.5px; fill: var(--ink-3); }
+.bp-st { font-size: 10.5px; font-weight: 650; fill: var(--ink-2); }
+.bp-new { font-size: 10px; font-weight: 650; fill: var(--bar); }
+/* A design part: what kind of thing it is, small and uppercase, over its name. */
+.bp-part.is-thing > rect { fill: var(--sheet-2); }
+.bp-k { font-size: 9.5px; fill: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
+.bp-kind { font: 9.5px var(--f-mono); fill: var(--ink-3); letter-spacing: .04em; }
+.bp-l { font-size: 11px; }
+/* Not started is dashed (an agent not running is quiet too); ready is solid ink. */
+.bp-part.st-waiting > rect, .bp-part.st-off > rect { stroke-dasharray: 4 3; }
+.bp-part.st-off text { fill: var(--ink-3); }
+.bp-part.st-ready > rect { stroke: var(--ink); }
+.bp-part.st-building > rect, .bp-part.st-work > rect { fill: var(--bar-soft); stroke: var(--bar); }
+.bp-part.st-in-review > rect, .bp-part.st-review > rect { fill: var(--sess-soft); stroke: var(--sess); }
+.bp-part.st-ok > rect { stroke: var(--ok); }
+.bp-part.st-approved > rect { stroke: var(--ok); stroke-width: 1.5; }
+.bp-part.st-done > rect { fill: var(--ok-soft); stroke: var(--ok); }
+.bp-part.st-stuck > rect { fill: var(--late-soft); stroke: var(--late); stroke-width: 1.5; }
+.bp-part.st-new > rect { stroke: var(--bar); stroke-dasharray: 5 3; stroke-width: 1.5; }
+.bp-part.st-you > rect { stroke: var(--ink); stroke-width: 1.5; }
+/* Plan to verify carries #207's needs-you blue. */
+.bp-part.st-verify > rect { stroke: var(--now); stroke-width: 1.5; }
+.bp-part.st-building .bp-st, .bp-part.st-work .bp-st { fill: var(--bar); }
+.bp-part.st-in-review .bp-st, .bp-part.st-review .bp-st { fill: var(--sess); }
+.bp-part.st-approved .bp-st, .bp-part.st-done .bp-st, .bp-part.st-ok .bp-st { fill: var(--ok); }
+.bp-part.st-stuck .bp-st { fill: var(--late); }
+.bp-part.st-verify .bp-st { fill: var(--now); }
+/* A state machine's start state is drawn in ink. */
+.bp-part.is-start > rect { stroke: var(--ink); }
+
+.bp-wire { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
+.bp-wire.back { stroke-dasharray: 4 3; }
+.bp-wire.new { stroke: var(--bar); stroke-dasharray: 5 3; }
+.bp-head { fill: var(--ink-3); }
+/* Edge labels: small italic annotations with a sheet halo, so they sit cleanly on the wires and the grid. */
+.bp-wl { font-size: 10px; font-style: italic; fill: var(--ink-3); paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; }
+.bp-chk > rect { fill: var(--sheet); stroke: var(--bar); stroke-dasharray: 3 2; }
+.bp-chk text { font: 650 9.5px var(--f-mono); fill: var(--bar); }
+.bp-hatch { stroke: var(--ink-3); stroke-width: 1.2; }
+
+/* #200's LED in a drawing (status-dot.ts's states): blue works or needs you, yellow idle, red stuck, green only the merge left, a grey ring off. */
+.bp-led { fill: var(--ink-3); }
+.bp-led.working, .bp-led.waiting { fill: var(--now); }
+.bp-led.idle { fill: var(--warn); }
+.bp-led.stuck { fill: var(--late); }
+.bp-led.done { fill: var(--ok); }
+.bp-led.off { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1.5; }
+.bp-led.none { visibility: hidden; }
+
+/* Lit: the hover link between views; the part keeps its colour and draws heavier. */
+.bp-part.lit > rect, .bp-part:focus-visible > rect { stroke-width: 2.5; }
+.bp-wire.lit { stroke: var(--ink); stroke-width: 2; }
+
+/* ── the timeline ────────────────────────────────────────────────────────── */
+.bp-tl .grid { stroke: var(--rule-soft); }
+.bp-tl .tick { font-size: 10px; fill: var(--ink-3); }
+.bp-tl .rl { font-size: 11px; fill: var(--ink-2); }
+/* Estimates are hatched (fill the rect with <BpDefs>' hatch); what happened is solid. */
+.bp-tl .est { stroke: var(--ink-3); }
+.bp-tl .act { fill: var(--ink-3); }
+.bp-tl .act.work { fill: var(--bar); }
+.bp-tl .act.rev { fill: var(--sess); }
+.bp-tl .act.ok { fill: var(--ok); }
+.bp-tl .act.stuck { fill: var(--late); }
+.bp-tl .whisk { stroke: var(--ink-3); stroke-width: 1; }
+.bp-tl .chk-row .est { stroke: var(--bar); stroke-dasharray: 3 2; }
+.bp-tl .row-bg { fill: transparent; }
+.bp-tl .lit .row-bg { fill: var(--bar-soft); stroke-width: 2.5; }
+/* Finish marks are thin ink; "at your pace" is lighter and dashed; now is a thin red line. */
+.bp-tl .mark { stroke: var(--ink); stroke-width: 1.5; }
+.bp-tl .mark.lite { stroke: var(--ink-3); stroke-dasharray: 4 3; stroke-width: 1; }
+.bp-tl .mark.now { stroke: var(--late); stroke-width: 1; }
+.bp-tl .ml { font-size: 10.5px; font-weight: 650; }
+.bp-tl .ml.lite { fill: var(--ink-3); font-weight: 400; }
+.bp-tl .ml.now { fill: var(--late); }
+.bp-tl .due { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
+.bp-tl .due.late { fill: var(--late); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bp-part.st-building > rect, .bp-part.st-work > rect { animation: bp-breathe 2.4s ease-in-out infinite; }
+}
+@keyframes bp-breathe { 50% { fill-opacity: .55; } }
+/*BP:END*/
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 14px/1.45 var(--f-body); }
+:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+.mono { font-family: var(--f-mono); }
+.quiet { color: var(--ink-3); }
+
+/* ── the review page itself ─────────────────────────────────────────── */
+.top { background: var(--nav); color: var(--nav-ink); padding: 18px 16px 14px; }
+.top-in { max-width: 1240px; margin: 0 auto; display: grid; gap: 6px; }
+.top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
+.top p { margin: 0; color: var(--nav-mut); max-width: 80ch; }
+.top a { color: var(--nav-ink); }
+.ctl { position: sticky; top: 0; z-index: 10; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.ctl-in { max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+.jump { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.jump a { color: var(--ink-2); text-decoration: none; }
+.jump a:hover { color: var(--ink); text-decoration: underline; }
+.grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.grp > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); margin-right: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); }
+.seg button { border: 0; border-right: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 5px 10px; cursor: pointer; font: 13px var(--f-body); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid; gap: 30px; }
+.state { display: grid; gap: 12px; }
+.state-h { display: grid; gap: 6px; }
+.state-h h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.state-h p { margin: 0; max-width: 84ch; color: var(--ink-2); }
+.look { margin: 0; padding-left: 18px; color: var(--ink-2); max-width: 90ch; display: grid; gap: 3px; }
+.shots { display: grid; gap: 18px; }
+.shot { display: grid; gap: 6px; }
+.shot-h { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.shot-h b { font-weight: 650; }
+.port { overflow-x: auto; border: 1px solid var(--rule); background: var(--rule-soft); }
+.stage { position: relative; overflow: hidden; }
+.frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--paper); }
+.fold { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--late); pointer-events: none; z-index: 5; }
+.fold span { position: absolute; right: 6px; top: 2px; font-size: 11px; color: var(--late); background: var(--paper); padding: 0 4px; }
+
+/* ── inside a frame: the app ──────────────────────────────────────────── */
+.v2nav { height: 44px; background: var(--nav); color: var(--nav-ink); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 13px; }
+.v2nav .mk { background: var(--nav-ink); color: var(--nav); font-weight: 700; padding: 1px 5px; font-size: 11px; }
+.v2nav .on { border-bottom: 2px solid var(--nav-ink); padding-bottom: 2px; }
+.v2nav .mut { color: var(--nav-mut); }
+.sp { flex: 1; }
+.wh { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.wh .back { color: var(--ink-2); font-size: 13px; }
+.wh h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.fact { font-size: 12px; color: var(--ink-2); border-left: 1px solid var(--rule); padding-left: 10px; white-space: nowrap; }
+.btn { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 10px; font: 13px var(--f-body); white-space: nowrap; cursor: default; }
+.btn.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.btn.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+.btn.off { color: var(--ink-3); border-style: dashed; }
+/* #207's needs-you LED: blue, always with its words. */
+.vmark { color: var(--now); font-size: 12px; font-weight: 650; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.vmark i { width: 9px; height: 9px; border-radius: 50%; background: var(--now); display: inline-block; }
+.prog { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 7px 16px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; align-items: baseline; }
+.prog b { font-weight: 650; }
+.prog .late { color: var(--late); font-weight: 650; }
+.prog .ok { color: var(--ok); font-weight: 650; }
+.editbar { background: var(--sheet-2); border-bottom: 1px solid var(--rule); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 13px; }
+.editbar input { flex: 1 1 260px; min-width: 0; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 8px; font: 13px var(--f-body); }
+.refused { color: var(--late); font-size: 12px; border-left: 2px solid var(--late); padding-left: 8px; flex-basis: 100%; }
+.palette { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.palette > span:first-child { color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+.palette .role { border: 1px dashed var(--ink-3); padding: 2px 8px; font-family: var(--f-mono); font-size: 11.5px; background: var(--sheet); }
+.palette .role.used { border-style: solid; border-color: var(--bar); color: var(--bar); }
+
+/* inspector, tables, lists */
+.pl { display: grid; gap: 10px; font-size: 13px; }
+.pl h5 { margin: 0 0 3px; font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.pl p { margin: 0; }
+.pl ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
+.pl .src { font-size: 11px; color: var(--ink-3); font-family: var(--f-mono); overflow-wrap: anywhere; }
+.pl .warn { color: var(--late); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wt { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.wt th, .wt td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
+.wt th { color: var(--ink-3); font-weight: 600; font-size: 11px; }
+.wt .k { font-family: var(--f-mono); font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+.wt td.ok { color: var(--ok); font-weight: 600; }
+.wt td.late { color: var(--late); font-weight: 600; }
+.wt td.now { color: var(--now); font-weight: 600; }
+.wt tr.pick td { background: var(--bar-soft); }
+.chip { display: inline-block; font: 10.5px var(--f-mono); border: 1px solid var(--ink-3); padding: 0 5px; color: var(--ink-2); white-space: nowrap; }
+.chip.none { border-color: var(--late); color: var(--late); border-style: dashed; }
+.chip.new { border-color: var(--bar); color: var(--bar); border-style: dashed; }
+.words textarea { width: 100%; min-height: 52px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 6px 8px; resize: vertical; font: 13px var(--f-body); }
+.finding { border-left: 2px solid var(--warn); padding: 2px 8px; font-size: 12.5px; }
+.finding.err { border-left-color: var(--late); }
+.finding b { font-family: var(--f-mono); font-size: 11px; font-weight: 650; }
+.hist { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; }
+.hist li { border-left: 2px solid var(--rule); padding-left: 8px; }
+.hist li.now { border-left-color: var(--now); }
+
+/* SVG additions the blueprint has no class for yet: the frame band of the lower deck, and the balls. */
+.ld .wk { fill: var(--sheet-2); }
+.ld .frame-band { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.ld .frame-line { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 3; }
+.ld .over { fill: var(--late-soft); opacity: .55; }
+.ld .over-l { font-size: 10.5px; fill: var(--late); font-weight: 650; }
+.ld .dueb { fill: var(--sheet); stroke: var(--ink-2); stroke-width: 1.2; }
+.ld .dl { font-size: 10px; fill: var(--ink-3); }
+.ld .part { font: 10px var(--f-mono); fill: var(--ink-3); }
+.ld .part.none { fill: var(--late); }
+.ld .bl { font-size: 10.5px; fill: var(--ink-2); }
+.ld .bl.ok { fill: var(--ok); font-weight: 650; }
+.ld .bl.work { fill: var(--bar); font-weight: 650; }
+.ld .bl.late { fill: var(--late); font-weight: 650; }
+.ld .grp { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; fill: var(--ink-3); }
+.ball circle { stroke-width: 1.5; }
+.ball text { font: 650 9.5px var(--f-mono); text-anchor: middle; }
+.ball.b-wait circle { fill: var(--sheet); stroke: var(--ink-3); stroke-dasharray: 2 2; }
+.ball.b-wait text { fill: var(--ink-2); }
+.ball.b-work circle { fill: var(--bar); stroke: var(--bar); }
+.ball.b-rev circle { fill: var(--sess); stroke: var(--sess); }
+.ball.b-chk circle { fill: var(--sheet); stroke: var(--bar); }
+.ball.b-chk text { fill: var(--bar); }
+.ball.b-you circle { fill: var(--now); stroke: var(--now); }
+.ball.b-done circle { fill: var(--ok); stroke: var(--ok); }
+.ball.b-stuck circle { fill: var(--late-soft); stroke: var(--late); }
+.ball.b-stuck text { fill: var(--late); }
+.ball:is(.b-work, .b-rev, .b-you, .b-done) text { fill: #fff; }
+.ball { cursor: pointer; }
+.ball.pick circle { stroke: var(--ink); stroke-width: 3; }
+.trail { fill: none; stroke: var(--bar); stroke-width: 1.2; stroke-dasharray: 2 3; }
+.bp-wire.bad { stroke: var(--late); stroke-dasharray: 5 3; stroke-width: 1.6; }
+.bp-wl.bad { fill: var(--late); font-weight: 650; }
+.bp-wl.pass { fill: var(--ok); }
+.bp-wl.fail { fill: var(--late); }
+.bp-wl.rule { fill: var(--bar); font-style: normal; font-family: var(--f-mono); }
+.xh { font: 650 11px var(--f-body); fill: var(--ink-3); }
+.ns-out > rect { fill: none; stroke: var(--ink-3); stroke-dasharray: 2 3; }
+.landing { font: 10px var(--f-mono); fill: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) { .trail { display: none; } }
+@media (max-width: 640px) { .top h1 { font-size: 18px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <h1>The task lead's Workshop · wireframes (gh#324, 324-0)</h1>
+    <p>Rough layouts for <a href="task-lead-workshop.md">docs/task-lead-workshop.md</a>. Each state is drawn on a 15" MacBook (1512) and on a monitor (1920). Light and dark follow the switch. Click a ball on the agent graph to open its sub-task in the inspector; hover a Gantt row to light its ball.</p>
+    <p>The worked example is real: <b>ENTAPPS-536</b> (FAR/DFARS Tool: Phase 1, epic ENTAPPS-702) and its 12 sub-tasks as Jira and the loop had them on Sun 29 Nov 2026. The north-star parts are drawn from LITT's <span class="mono">clausereview</span> code on main at a85a04e. No north star is stored or approved yet, so state 1's versions, the plan's dates, its steps' order and everything from state 3 on are the example, not a forecast anyone ran or a word anyone gave.</p>
+  </div>
+</header>
+<div class="ctl">
+  <div class="ctl-in">
+    <nav class="jump" aria-label="States">
+      <a href="#northstar">1 · North star</a><a href="#onto">2 · From the loop</a><a href="#deck">3 · Lower deck</a><a href="#balls">4 · Balls</a><a href="#machine">5 · The machine</a>
+    </nav>
+    <div class="grp" role="group" aria-label="Size"><span>Size</span><div class="seg" id="g-size"></div></div>
+    <div class="grp" role="group" aria-label="Theme"><span>Theme</span><div class="seg" id="g-theme"></div></div>
+    <label class="chk"><input type="checkbox" id="fit" checked> Fit frames to the page</label>
+  </div>
+</div>
+<main>
+  <section class="state" id="northstar">
+    <div class="state-h">
+      <h2>1 · The epic's north star, in the PM's Workshop (piece 1)</h2>
+      <p>An example, after piece 1. The ENTAPPS-702 project manager has drawn the epic's system design from LITT's code and Phase 1's description, and Lannon has approved it as v1. It sits under the PM's roadmap. Approving 536's plan in state 3 proposes one change to it: a part for 570's Box classification. That change waits on his word, like any revision.</p>
+      <ul class="look">
+        <li>Parts in solid ink have code on main. Stage 5 is dashed: it's in the design, and no code exists for it yet (§1.2).</li>
+        <li>Under each part, the tickets and sub-tasks that build on it. That's the same mapping the master blueprint keeps for Mission Control's epics (§1.5).</li>
+        <li>The proposed part is dashed in the accent. Approve change makes v2; Refuse sends 570 back to the Planner (§2.3).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="northstar"></div>
+  </section>
+  <section class="state" id="onto">
+    <div class="state-h">
+      <h2>2 · From the loop onto a plan: the kick-off view (piece 6)</h2>
+      <p>Sun 29 Nov, as ENTAPPS-536 really is. It is on the old loop, one Builder on one branch. 701 merged (LITT #174, 21 Nov). 492 was closed without a merge on 25 Nov, and its commits are tagged. 843 is in review on PR #203. 839 is queued behind it. Eight sub-tasks were never handed to the loop. Kick off onto a plan shows what each sub-task becomes before anything moves.</p>
+      <ul class="look">
+        <li>Nothing restarts. 843 keeps its seat, its branch and PR #203 as step S1. Its rounds carry over (§6.3).</li>
+        <li>701 is kept as done because GitHub says it merged. Jira still says In Progress, and the row says so. Moving it to Done is the task lead's job (§6.2, Q11).</li>
+        <li>492's tag is kept as where its step starts from, not as done (§6.2).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="onto"></div>
+  </section>
+  <section class="state" id="deck">
+    <div class="state-h">
+      <h2>3 · Plan r1 to verify: the lower deck (pieces 2 and 3)</h2>
+      <p>Mon 30 Nov, 09:40. The Planner drew r1 from the kick-off. Each step builds one sub-task, and each step's design part names the north-star part it builds on. The Gantt has every sub-task on it, with the PM's row for ENTAPPS-536 as its frame. That row ended on 27 Nov, so the whole plan is past its frame, and the deck says so.</p>
+      <ul class="look">
+        <li>Done stays green: 701 at its real dates. 843 is solid to today and hatched after that. Planned steps are hatched. A ◇ marks the due date Legal asked for (§3.2).</li>
+        <li>570's part builds on no north-star part. The <span class="mono">P-NORTH</span> finding goes to the PM as a proposal (state 1), and its row waits on it (§2.3).</li>
+        <li>The inspector lists what Approve r1 writes: Target start and Target end on the open sub-tasks. Due date is never written (§3.4).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="deck"></div>
+  </section>
+  <section class="state" id="balls">
+    <div class="state-h">
+      <h2>4 · Running: each sub-task a ball on the agent graph (piece 4)</h2>
+      <p>Tue 1 Dec, 10:20, with r1 approved. Every sub-task is a ball at the node it's on now. 843 merged on Mon 30 Nov and reached done. 844 waits on his merge. 839 is with the verifier. A dotted trail shows the last move of each ball that moved in the past hour.</p>
+      <ul class="look">
+        <li>A ball's place comes from <span class="mono">stepState</span> and the run, the same as the step boxes, so the two can't disagree (§4.1).</li>
+        <li>Click a ball: the inspector opens its sub-task, with Open in Jira ↗ and its seat's terminal (§4.3).</li>
+        <li>The progress line counts balls at done. The ticket closes when all 12 are there (§4.4).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="balls"></div>
+  </section>
+  <section class="state" id="machine">
+    <div class="state-h">
+      <h2>5 · Edit mode: the graph as a machine (piece 5)</h2>
+      <p>Tue 1 Dec. He took a test writer and a security reviewer from the palette (#288's roles). He drew their transitions: pass goes on, fail goes back, and a #292 rule picks which balls go through security. One edge he drew is refused, with its reason, and Save stays off until he fixes it.</p>
+      <ul class="look">
+        <li>New nodes and wires are dashed in the accent until saved. Each edge carries what it fires on: <span class="mono">pass</span>, <span class="mono">fail</span> or a rule (§5.2).</li>
+        <li>The checks run as he draws: <span class="mono">G-YOU</span> refuses an edge that would reach done without his merge (§5.3).</li>
+        <li>Save as r2 is a revision like any edit (#193 §5.2). Balls already past a new node aren't sent back to it (§5.4).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="machine"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const DAY = 864e5, day = (iso) => Date.parse(iso + "T00:00:00Z");
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const fmt = (iso, wd) => { const d = new Date(day(iso)); return `${wd ? WD[d.getUTCDay()] + " " : ""}${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+let uid = 0;
+const defs = (id) => `<defs><marker id="${id}-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-head"/></marker><pattern id="${id}-h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="bp-hatch"/></pattern></defs>`;
+
+// ── ENTAPPS-536 and its 12 sub-tasks, as Jira had them on Sun 29 Nov 2026 ─────────────────
+const KEY = "ENTAPPS-536", TITLE = "[Legal] FAR/DFARS Tool: Phase 1", EPIC = "ENTAPPS-702";
+const SUB = {
+  701: { t: "A deal won't take a fourth file (Sean, 20 Nov)", jira: "In Progress", due: "2026-11-25", loop: "merged · LITT #174, 21 Nov" },
+  843: { t: "Sean's deal and decisions survive an API restart", jira: "In Progress", due: null, loop: "pr-open · PR #203 · 16 rounds" },
+  844: { t: "Stage 4 can never be cleared: hidden non-FAR rows count (bug)", jira: "To Do", due: null, loop: "—" },
+  839: { t: "Contract applicability explains itself: a short how-to", jira: "To Do", due: "2026-12-04", loop: "queued behind 843" },
+  840: { t: "Needs your reading shows what each choice does", jira: "To Do", due: "2026-12-04", loop: "—" },
+  841: { t: "Every flag in the Applicability register says what to do next", jira: "To Do", due: "2026-12-04", loop: "—" },
+  842: { t: "\"What Bedrock found\" reads as a reference; self-deletion a checklist", jira: "To Do", due: "2026-12-04", loop: "—" },
+  537: { t: "Authority flags, part 2: customer text vs official text, thresholds", jira: "To Do", due: null, loop: "—" },
+  492: { t: "Post-MVP upkeep: eCFR cross-check, scheduled refresh, quote check", jira: "To Do", due: null, loop: "closed without a merge, 25 Nov · tag kept" },
+  516: { t: "Past clause versions: the customer's text vs the version cited", jira: "To Do", due: null, loop: "—" },
+  570: { t: "Document classification (ITAR / CUI) detected via Box", jira: "To Do", due: null, loop: "—" },
+  493: { t: "Stage 5: compliance check and pushback builder", jira: "To Do", due: null, loop: "—" },
+};
+const ORDER = [701, 843, 844, 839, 840, 841, 842, 537, 492, 516, 570, 493];
+// The north star of ENTAPPS-702, drawn from LITT main a85a04e (backend/internal/clausereview, frontend/src/clausereview).
+const NS = [
+  { id: "documents", n: "Deal and documents", k: "route + ui", f: "api/clausereview.go · ClauseReviewApp · BoxPreview", lands: "135 · 701" },
+  { id: "extract", n: "Extraction (Bedrock)", k: "module", f: "processor.go · bedrock.go · analysis.go", lands: "842" },
+  { id: "corpus", n: "FAR/DFARS corpus", k: "data", f: "corpus.go · corpus/far.json · dfars.json", lands: "135 · 537 · 492 · 516" },
+  { id: "rules", n: "Legal's rules and facts", k: "data + ui", f: "rules.go · facts.go · RulesArea · FactsArea", lands: "135" },
+  { id: "determine", n: "Applicability and determination", k: "ui", f: "applicability.ts · determination.ts · Stage4Area", lands: "537 · 839–841 · 844" },
+  { id: "records", n: "Records", k: "store", f: "store.go: deals, documents, decisions", lands: "843 (→ Postgres)" },
+  { id: "pushback", n: "Stage 5: compliance and pushback", k: "ui · planned", f: "no code yet", lands: "493", planned: true },
+];
+const PART = { 701: "documents", 843: "records", 844: "determine", 839: "determine", 840: "determine", 841: "determine", 842: "extract", 537: "corpus", 492: "corpus", 516: "corpus", 570: null, 493: "pushback" };
+
+// ── the review page's frames ─────────────────────────────────────────────────────────────
+const NAV = (on) => `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span${on === "map" ? ' class="on"' : ""}>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 2</span></div>`;
+const sec = (h, note, inner, cls = "") => `<section class="bp-sec ${cls}"><div class="bp-sec-h"><h4>${h}</h4>${note ? `<span class="bp-note">${note}</span>` : ""}</div>${inner}</section>`;
+
+// State 1: the north star picture, #174's design-picture shape (parts, links), drawn in the blueprint look.
+function northStar(W, propose) {
+  const id = `ns${++uid}`, pw = 214, ph = 74, gx = (W - 40 - 4 * pw) / 3;
+  const X = (c) => 20 + c * (pw + gx), Y = (r) => 46 + r * 118;
+  const at = { documents: [0, 1], extract: [1, 0], corpus: [1, 2], rules: [2, 2], determine: [2, 0.6], records: [2, -0.25], pushback: [3, 0.6] };
+  const outside = [{ id: "box", n: "Box", x: X(0), y: 10 }, { id: "bedrock", n: "Bedrock", x: X(1) + pw - 80, y: 2 }, { id: "ecfr", n: "eCFR", x: X(1), y: Y(2) + ph + 26 }];
+  const top = 16;
+  const P = {}; for (const p of NS) { const [c, r] = at[p.id]; P[p.id] = { x: X(c), y: Y(r) }; }
+  if (propose) P.classify = { x: X(0), y: Y(2) + 6 };
+  const mid = (a, side, dy = 0) => { const p = P[a]; return side === "r" ? [p.x + pw, p.y + ph / 2 + dy] : side === "l" ? [p.x, p.y + ph / 2 + dy] : side === "t" ? [p.x + pw / 2, p.y] : [p.x + pw / 2, p.y + ph]; };
+  const wire = (a, as, b, bs, label, cls = "", o = {}) => { const [x1, y1] = mid(a, as, o.d1), [x2, y2] = mid(b, bs, o.d2), m = (x2 - x1) / 2;
+    const d = as === "b" || as === "t" ? `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}` : `M${x1},${y1} C${x1 + m},${y1} ${x2 - m},${y2} ${x2},${y2}`;
+    return `<path class="bp-wire ${cls}" d="${d}" marker-end="url(#${id}-a)"/><text class="bp-wl" x="${o.lx ?? (x1 + x2) / 2}" y="${o.ly ?? (y1 + y2) / 2 - 5}" text-anchor="middle">${esc(label)}</text>`; };
+  let w = "";
+  w += wire("documents", "r", "extract", "l", "the deal's PDFs");
+  w += wire("extract", "r", "determine", "l", "clauses found", "", { d2: -14, lx: X(1) + pw + 30, ly: Y(0) + ph / 2 + 30 });
+  w += wire("corpus", "r", "determine", "l", "official text, versions");
+  w += wire("rules", "t", "determine", "b", "thresholds, clause rules");
+  w += wire("determine", "r", "pushback", "l", "");
+    w += wire("determine", "t", "records", "b", "decisions, answers", "back", { lx: P.determine.x + pw / 2 + 56 });
+  if (propose) w += wire("classify", "t", "documents", "b", "ITAR / CUI label", "new");
+  const out = outside.map((o) => `<g class="ns-out"><rect x="${o.x}" y="${o.y}" width="80" height="24"/><text class="bp-s" x="${o.x + 40}" y="${o.y + 16}" text-anchor="middle">${o.n}</text></g>`).join("")
+    + `<path class="bp-wire back" d="M${X(0) + 40},34 L${X(0) + 40},${Y(1)}" marker-end="url(#${id}-a)"/>`
+    + `<path class="bp-wire back" d="M${X(1) + pw - 40},26 L${X(1) + pw - 40},${Y(0)}" marker-end="url(#${id}-a)"/>`
+    + `<path class="bp-wire back" d="M${X(1) + 40},${Y(2) + ph + 26} L${X(1) + 40},${Y(2) + ph}" marker-end="url(#${id}-a)"/>`
+    + (propose ? `<path class="bp-wire new" d="M${X(0) + 20},34 C${X(0) - 4},120 ${X(0) - 4},${Y(2) - 30} ${X(0) + 20},${Y(2) + 6}" marker-end="url(#${id}-a)"/>` : "");
+  const box = (p, extra = "") => { const { x, y } = P[p.id], st = p.isNew ? "st-new" : p.planned ? "st-waiting" : "";
+    return `<g class="bp-part is-thing ${st}" tabindex="0" data-link="${p.id}" transform="translate(${x} ${y})"><title>${esc(`${p.n} · ${p.f}`)}</title><rect width="${pw}" height="${ph}"/>
+      <text class="bp-k" x="8" y="14">${esc(p.k)}</text><text class="bp-kind" x="${pw - 8}" y="14" text-anchor="end">${p.id}</text>
+      <text class="bp-t" x="8" y="31">${esc(p.n)}</text><text class="bp-s2" x="8" y="47">${esc(p.f.length > 34 ? p.f.slice(0, 33) + "…" : p.f)}</text>
+      <text class="landing" x="8" y="64">${p.isNew ? "" : "on it: "}${esc(p.lands)}</text>${extra}</g>`; };
+  const parts = NS.map((p) => box(p)).join("") + (propose ? box({ id: "classify", n: "Classification from Box", k: "module · proposed", f: "Box's classification on the file", lands: "proposed by 536's plan r1, for 570", isNew: true }) : "");
+  const H = Y(2) + ph + 56;
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The north star of ENTAPPS-702: the FAR/DFARS tool's parts and how they connect">${defs(id)}${w}${out}${parts}</svg></div>`;
+}
+
+// States 3–4: the lower deck, every sub-task on a Gantt framed by the PM's row for ENTAPPS-536.
+const DECK = {
+  deck: { today: "2026-11-29", rows: {
+    701: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov · merged LITT #174" },
+    843: { st: "work", a: ["2026-11-25", "2026-11-29"], e: ["2026-11-30", "2026-11-30"], l: "in review · PR #203 · from the loop" },
+    844: { e: ["2026-11-30", "2026-12-01"] }, 839: { e: ["2026-11-30", "2026-12-01"] }, 840: { e: ["2026-12-01", "2026-12-02"] },
+    841: { e: ["2026-12-02", "2026-12-03"] }, 842: { e: ["2026-12-01", "2026-12-02"] }, 537: { e: ["2026-12-01", "2026-12-04"], l: "waits on Legal's 2nd batch" },
+    492: { e: ["2026-12-02", "2026-12-04"], l: "from tag …/ENTAPPS-492/20261125" }, 516: { e: ["2026-12-07", "2026-12-08"] },
+    570: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, 493: { e: ["2026-12-08", "2026-12-11"], l: "L · after 537, 841" } } },
+  balls: { today: "2026-12-01", rows: {
+    701: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov" }, 843: { st: "done", a: ["2026-11-25", "2026-11-30"], l: "done 30 Nov · merged #203" },
+    844: { st: "you", a: ["2026-11-30", "2026-12-01"], l: "PR to merge" }, 839: { st: "work", a: ["2026-11-30", "2026-12-01"], l: "with the verifier" },
+    840: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-02"] }, 841: { e: ["2026-12-02", "2026-12-03"] },
+    842: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-02"], l: "in review" }, 537: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-04"] },
+    492: { e: ["2026-12-02", "2026-12-04"] }, 516: { e: ["2026-12-07", "2026-12-08"] }, 570: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, 493: { e: ["2026-12-08", "2026-12-11"] } } },
+};
+const FRAME = { s: "2026-11-17", e: "2026-11-27" }, WIN = { s: "2026-11-16", e: "2026-12-15" };
+function lowerDeck(st, W) {
+  const D = DECK[st], id = `ld${++uid}`, L = 400, R = W - 18, top = 58, rh = 25;
+  const d0 = day(WIN.s), n = (day(WIN.e) - d0) / DAY + 1, dx = (R - L) / n;
+  const x = (iso) => L + ((day(iso) - d0) / DAY) * dx, xe = (iso) => x(iso) + dx;
+  const H = top + ORDER.length * rh + 40;
+  let bg = "";
+  for (let i = 0; i < n; i++) { const t = d0 + i * DAY, wd = new Date(t).getUTCDay(), xx = L + i * dx, iso = new Date(t).toISOString().slice(0, 10);
+    if (wd === 0 || wd === 6) bg += `<rect class="wk" x="${xx}" y="${top - 4}" width="${dx}" height="${H - top - 30}"/>`;
+    if (wd === 1) bg += `<line class="grid" x1="${xx}" x2="${xx}" y1="${top - 4}" y2="${H - 26}"/><text class="tick" x="${xx + 2}" y="${top - 8}">${fmt(iso, 1)}</text>`; }
+  // The frame: the PM's row for 536 across the top, its ends carried down every row, and what lies past it.
+  const fx1 = x(FRAME.s), fx2 = xe(FRAME.e);
+  const frame = `<rect class="over" x="${fx2}" y="${top - 4}" width="${R - fx2}" height="${H - top - 30}"/>
+    <rect class="frame-band" x="${fx1}" y="14" width="${fx2 - fx1}" height="14"/><text class="tick" x="${fx1 - 6}" y="25" text-anchor="end">the PM's row · ${KEY}</text>
+    <text class="bl" x="${fx1 + 6}" y="25">Target ${fmt(FRAME.s)} → ${fmt(FRAME.e)}</text>
+    <text class="over-l" x="${fx2 + 6}" y="25">past the PM's row: the plan ends Fri 11 Dec, 10 working days late · the PM is told</text>
+    <line class="frame-line" x1="${fx1}" x2="${fx1}" y1="28" y2="${H - 26}"/><line class="frame-line" x1="${fx2}" x2="${fx2}" y1="28" y2="${H - 26}"/>`;
+  const rows = ORDER.map((k, i) => { const r = D.rows[k] ?? {}, s = SUB[k], y = top + i * rh, by = y + 6, bh = rh - 12, part = PART[k];
+    let bars = "";
+    if (r.a) bars += `<rect class="act ${r.st === "done" ? "ok" : r.st === "you" ? "" : "work"}" x="${x(r.a[0])}" y="${by}" width="${xe(r.a[1]) - x(r.a[0])}" height="${bh}"${r.st === "you" ? ' style="fill:var(--now)"' : ""}/>`;
+    if (r.e) bars += `<rect class="est" x="${x(r.e[0])}" y="${by}" width="${xe(r.e[1]) - x(r.e[0])}" height="${bh}" fill="url(#${id}-h)"${r.late ? ' style="stroke:var(--late)"' : ""}/>`;
+    if (s.due) { const dxx = xe(s.due) - 1; bars += `<path class="dueb" d="M${dxx},${by - 3} l5,${bh / 2 + 3} l-5,${bh / 2 + 3} l-5,${-bh / 2 - 3} z"><title>asked for ${fmt(s.due, 1)} (Jira's Due date, Legal's)</title></path>`; }
+    const end = Math.max(r.e ? xe(r.e[1]) : 0, r.a ? xe(r.a[1]) : 0, s.due ? xe(s.due) + 4 : 0);
+    const lcls = r.st === "done" ? "ok" : r.late ? "late" : r.st ? "work" : "";
+    const lbl = r.l ? `<text class="bl ${lcls}" x="${end + 6}" y="${y + rh / 2 + 4}">${esc(r.l)}</text>` : "";
+    const tt = s.t.length > 44 ? s.t.slice(0, 43) + "…" : s.t;
+    return `<g class="${k === 570 && st === "deck" ? "lit" : ""}" data-link="${k}" tabindex="0"><title>${esc(`ENTAPPS-${k} · ${s.t} · builds on ${part ?? "no north-star part"}`)}</title><rect class="row-bg" x="0" y="${y}" width="${W}" height="${rh}"/>
+      <text class="bp-id" x="8" y="${y + rh / 2 + 4}">${k}</text><text class="rl" x="44" y="${y + rh / 2 + 4}">${esc(tt)}</text>
+      <text class="part ${part ? "" : "none"}" x="${L - 8}" y="${y + rh / 2 + 4}" text-anchor="end">${part ?? "none · P-NORTH"}</text>${bars}${lbl}</g>`; }).join("");
+  const tx = xe(D.today) - dx / 2;
+  const marks = `<line class="mark now" x1="${tx}" x2="${tx}" y1="${top - 4}" y2="${H - 26}"/><text class="ml now" x="${tx + 3}" y="${H - 12}">today ${fmt(D.today, 1)}</text>
+    <line class="mark" x1="${xe("2026-12-11")}" x2="${xe("2026-12-11")}" y1="${top - 4}" y2="${H - 26}"/><text class="ml" x="${xe("2026-12-11") - 3}" y="${H - 12}" text-anchor="end">PRs ready Fri 11 Dec</text>
+    <line class="mark lite" x1="${xe("2026-12-14")}" x2="${xe("2026-12-14")}" y1="${top - 4}" y2="${H - 26}"/><text class="ml lite" x="${xe("2026-12-14") - 3}" y="${top - 20}" text-anchor="end">merged ~14 Dec at your pace</text>`;
+  return `<div class="bp-svgf"><svg class="bp-svg bp-tl ld" viewBox="0 0 ${W} ${H}" role="img" aria-label="The lower deck: every sub-task of ENTAPPS-536 on a Gantt, framed by the PM's row">${defs(id)}
+    <text class="grp" x="8" y="${top - 8}">sub-task</text><text class="grp" x="${L - 8}" y="${top - 8}" text-anchor="end">north-star part</text>${bg}${frame}${rows}${marks}</svg></div>`;
+}
+
+// States 4–5: the agent graph, with each sub-task a ball at its node.
+const BALLS = {
+  balls: { wait: [841, 492, 516, 570, 493], b1: [840], b2: [537], rev: [842], c1: [839], you: [844], done: [701, 843] },
+  machine: { wait: [841, 516, 570, 493], tests: [492], b1: [840], b2: [537], rev: [842], c1: [839], you: [844], done: [701, 843] },
+};
+const BCLS = { wait: "b-wait", tests: "b-chk", b1: "b-work", b2: "b-work", rev: "b-rev", c1: "b-chk", sec: "b-chk", you: "b-you", done: "b-done" };
+function agentGraph(st, W) {
+  const edit = st === "machine", id = `ag${++uid}`, B = BALLS[st];
+  // Six columns, evenly spaced: waiting · the lanes (and the test writer) · the Reviewer · the checks · you · done.
+  const cw = [132, 132, 132, 132, 112, 112], gap = (W - 32 - cw.reduce((a, b) => a + b)) / 5;
+  const cx = cw.map((_, i) => 16 + cw.slice(0, i).reduce((a, b) => a + b, 0) + i * gap);
+  const hOf = (k) => 62 + Math.max(1, Math.ceil((B[k]?.length ?? 0) / 4)) * 28 - 4;
+  const N = {
+    wait: { c: 0, y: 40, role: "start", t: "Waiting", s: "not started", cls: "st-waiting is-start" },
+    b1: { c: 1, y: 20, role: "builder", t: "Builder · lane 1", s: "one seat per step", cls: "st-work" },
+    b2: { c: 1, y: 150, role: "builder", t: "Builder · lane 2", s: "cap 2", cls: "st-work" },
+    rev: { c: 2, y: 86, role: "reviewer", t: "Reviewer", s: "the shared desk", cls: "st-review" },
+    c1: { c: 3, y: 20, role: "verify", t: "C1 · verifier", s: "UI steps: 839–842", cls: "st-ok" },
+    you: { c: 4, y: 100, role: "you", t: "You: merge", s: "always his", cls: "st-you" },
+    done: { c: 5, y: 92, role: "end", t: "Done", s: "closes at 12 of 12", cls: "st-done" },
+  };
+  if (edit) {
+    N.tests = { c: 1, y: 282, role: "tests", t: "T1 · test writer", s: "before: M/L lib steps", cls: "st-new", isNew: 1 };
+    N.sec = { c: 3, y: 214, role: "security", t: "S1 · security", s: "by rule: api/, store", cls: "st-new", isNew: 1 };
+  }
+  for (const [k, q] of Object.entries(N)) { q.x = cx[q.c]; q.w = cw[q.c]; q.h = hOf(k); }
+  const H = edit ? 390 : 250;
+  const p = (n, side, d = 0) => { const q = N[n]; return side === "r" ? [q.x + q.w, q.y + q.h / 2 + d] : side === "l" ? [q.x, q.y + q.h / 2 + d] : side === "t" ? [q.x + q.w / 2 + d, q.y] : [q.x + q.w / 2 + d, q.y + q.h]; };
+  // A wire: a smooth curve leaving and entering each side square to it; a label at its middle unless placed.
+  const E = (a, as, b, bs, label, o = {}) => { const [x1, y1] = p(a, as, o.d1), [x2, y2] = p(b, bs, o.d2), k = o.k ?? 40;
+    const out = { r: [k, 0], l: [-k, 0], t: [0, -k], b: [0, k] };
+    const [ax, ay] = out[as], [bx, by] = out[bs];
+    const d = `M${x1},${y1} C${x1 + ax},${y1 + ay} ${x2 + bx},${y2 + by} ${x2},${y2}`;
+    const lx = o.lx ?? (x1 + x2) / 2, ly = o.ly ?? (y1 + y2) / 2 - 5;
+    return `<path class="bp-wire ${o.cls ?? ""}" d="${d}" marker-end="url(#${id}-a)"/>${label ? `<text class="bp-wl ${o.lc ?? ""}" x="${lx}" y="${ly}" text-anchor="middle">${esc(label)}</text>` : ""}`; };
+  let w = "";
+  w += E("wait", "r", "b1", "l", "brief", { d1: -16 });
+  w += E("wait", "r", "b2", "l", "", { d1: 16 });
+  w += E("b1", "r", "rev", "l", "diff", { d2: -14 });
+  w += E("b2", "r", "rev", "l", "diff", { d2: 14 });
+  w += E("rev", "t", "b1", "r", "fail: changes", { cls: "back", lc: "fail", d1: -30, d2: 14, lx: N.rev.x + 34, ly: N.rev.y - 22 });
+  w += E("rev", "r", "c1", "l", "pass · UI", { lc: "pass", d1: -16 });
+  w += E("rev", "r", "you", "l", "pass · PR ready", { lc: "pass", d1: 14, d2: -6 });
+  w += E("c1", "r", "you", "t", "pass", { lc: "pass" });
+  w += E("c1", "t", "b1", "t", "fail: back to its Builder", { cls: "back", lc: "fail", k: 18, ly: 10 });
+  w += E("you", "r", "done", "l", "merged");
+  if (edit) {
+    w += E("wait", "b", "tests", "l", "rule: M/L lib", { cls: "new", lc: "rule", lx: N.wait.x + 96, ly: (N.wait.y + N.wait.h + N.tests.y) / 2 + 36 });
+    w += E("tests", "t", "b2", "b", "pass: tests in", { cls: "new", lc: "pass", lx: N.tests.x + N.tests.w / 2 + 44, ly: (N.tests.y + N.b2.y + N.b2.h) / 2 });
+    w += E("rev", "b", "sec", "l", "rule: api/, store", { cls: "new", lc: "rule", lx: N.rev.x + N.rev.w / 2 + 6, ly: N.sec.y + N.sec.h / 2 + 22 });
+    w += E("sec", "r", "you", "b", "pass", { cls: "new", lc: "pass", d1: -10 });
+    w += E("sec", "b", "b2", "b", "fail: file:line → Builder", { cls: "new back", lc: "fail", d2: 30, k: 70, lx: (N.sec.x + N.b2.x + N.b2.w) / 2 + 40, ly: N.sec.y + N.sec.h + 58 });
+    w += E("sec", "r", "done", "b", "pass → done: refused (G-YOU)", { cls: "bad", lc: "bad", d1: 12, k: 60, lx: N.sec.x + N.sec.w + 110, ly: N.sec.y + N.sec.h + 10 });
+  }
+  // The balls: four to a row inside their node, under its words.
+  const nodes = Object.entries(N).map(([k, q]) => {
+    const balls = (B[k] ?? []).map((s, i) => { const bx = q.x + 20 + (i % 4) * 30, byy = q.y + 60 + Math.floor(i / 4) * 28;
+      return `<g class="ball ${BCLS[k]}" tabindex="0" role="button" aria-label="ENTAPPS-${s}" data-ball="${s}" data-link="${s}"><title>${esc(`ENTAPPS-${s} · ${SUB[s].t}`)}</title><circle cx="${bx}" cy="${byy}" r="12"/><text x="${bx}" y="${byy + 3.5}">${s}</text></g>`; }).join("");
+    const x = edit && !["wait", "done", "you"].includes(k) ? `<text class="xh" x="${q.x + q.w - 8}" y="${q.y + 14}" text-anchor="end">×</text>` : "";
+    return `<g class="bp-part ${q.cls}" data-node="${k}"><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}"/>
+      <text class="bp-kind" x="${q.x + 8}" y="${q.y + 13}">${q.role}</text>${q.isNew ? `<text class="bp-new" x="${q.x + q.w - 22}" y="${q.y + 13}" text-anchor="end">new</text>` : ""}
+      <text class="bp-t" x="${q.x + 8}" y="${q.y + 28}">${esc(q.t)}</text><text class="bp-s2" x="${q.x + 8}" y="${q.y + 41}">${esc(q.s)}</text>${x}${balls}</g>`; }).join("");
+  // A dotted trail for each ball that moved in the last hour: 839 Reviewer → C1, 844 Reviewer → You.
+  const tr = (a, b) => `<path class="trail" d="M${a[0]},${a[1]} C${a[0]},${a[1] - 40} ${b[0] - 30},${b[1] - 40} ${b[0] - 14},${b[1]}"/>`;
+  const trails = st === "balls" ? tr([N.rev.x + 50, N.rev.y + 60], [N.c1.x + 20, N.c1.y + 60]) + tr([N.rev.x + 80, N.rev.y + 60], [N.you.x + 20, N.you.y + 60]) : "";
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg ag" viewBox="0 0 ${W} ${H}" role="img" aria-label="The agent graph of ENTAPPS-536 with each sub-task as a ball at its node">${defs(id)}${w}${trails}${nodes}</svg></div>`;
+}
+
+// ── tables and inspectors ─────────────────────────────────────────────────────────────
+function ontoTable() {
+  const B = {
+    701: ["done", "kept as done: GitHub says LITT #174 merged", "ok", "Jira still In Progress: the task lead moves it to Done"],
+    843: ["step", "kept running: its seat, branch agent/entapps-536 and PR #203, round 17 next", "now", ""],
+    839: ["step", "a step; its place in the loop's queue is dropped, and the plan orders it", "", ""],
+    492: ["step", "a step that starts from tag ops/ENTAPPS-536/ENTAPPS-492/20261125", "", "closed without a merge isn't done"],
+  };
+  const rows = ORDER.map((k) => { const s = SUB[k], b = B[k] ?? ["step", "a step the Planner draws", "", ""];
+    return `<tr class="${k === 843 ? "pick" : ""}"><td class="k">${k}</td><td>${esc(s.t)}</td><td>${s.jira}</td><td class="k">${esc(s.loop)}</td><td class="${b[2]}">${b[0]}</td><td>${esc(b[1])}${b[3] ? `<br><span class="quiet">${esc(b[3])}</span>` : ""}</td></tr>`; }).join("");
+  return `<table class="wt"><thead><tr><th>Sub-task</th><th>Title</th><th>Jira</th><th>On the loop</th><th>Becomes</th><th>How</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function loopGraph(W) {
+  const id = `lg${++uid}`, H = 120, w = 160, h = 58, g = (W - 32 - 4 * w) / 3, X = (i) => 16 + i * (w + g);
+  const n = [["task lead", "Task lead", "mgr:ENTAPPS-536", "st-ok"], ["builder", "Builder", "843 · round 16", "st-work"], ["reviewer", "Reviewer", "843 · approved f12b1e5", "st-review"], ["you", "You: merge", "PR #203 waits", "st-you"]];
+  const boxes = n.map(([r, t, s, c], i) => `<g class="bp-part ${c}"><rect x="${X(i)}" y="30" width="${w}" height="${h}"/><text class="bp-kind" x="${X(i) + 8}" y="43">${r}</text><text class="bp-t" x="${X(i) + 8}" y="60">${t}</text><text class="bp-s2" x="${X(i) + 8}" y="78">${s}</text></g>`).join("");
+  const wires = [0, 1, 2].map((i) => `<path class="bp-wire" d="M${X(i) + w},59 L${X(i + 1)},59" marker-end="url(#${id}-a)"/>`).join("")
+    + `<text class="bp-wl" x="${X(1) + w / 2}" y="20" text-anchor="middle">queue: 839 next (one branch, in turn)</text>`;
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="ENTAPPS-536 on the old loop: one Builder in turn on one branch">${defs(id)}${wires}${boxes}</svg></div>`;
+}
+function stepsTable() {
+  const S = [["S1", 843, "records", "M", "—"], ["S2", 844, "determine", "S", "—"], ["S3", 839, "determine", "S", "—"], ["S4", 840, "determine", "S", "S3"], ["S5", 841, "determine", "S", "S4"], ["S6", 842, "extract", "S", "—"],
+    ["S7", 537, "corpus", "L", "S1"], ["S8", 492, "corpus", "M", "—"], ["S9", 516, "corpus", "M", "S8"], ["S10", 570, null, "M", "the PM"], ["S11", 493, "pushback", "L", "S5, S7"]];
+  return `<table class="wt"><thead><tr><th>Step</th><th>Sub-task</th><th>Design part → builds on</th><th>Size</th><th>Waits on</th></tr></thead><tbody>${S.map(([s, k, ns, z, wt]) =>
+    `<tr class="${k === 570 ? "pick" : ""}" data-link="${k}"><td class="k">${s}</td><td><span class="k">${k}</span> ${esc(SUB[k].t.length > 40 ? SUB[k].t.slice(0, 39) + "…" : SUB[k].t)}</td><td>${ns ? `<span class="chip">${ns}</span>` : `<span class="chip none">none</span> <span class="chip new">→ proposed: classification</span>`}</td><td>${z}</td><td class="k">${wt}</td></tr>`).join("")}</tbody></table>`;
+}
+const FIND = `<div class="pl"><div class="finding"><b>P-NORTH</b> warn · S10's part "Box classification reader" builds on no part of ENTAPPS-702's north star. Proposed to the PM as a change (v2): "Classification from Box". S10 waits on it.</div>
+  <div class="finding"><b>P-FRAME</b> warn · PRs ready Fri 11 Dec, after the PM's row for ${KEY} (Target end Fri 27 Nov). On Approve the task lead tells the PM, which decides whether to redraw its row; the deck never writes the parent's dates.</div>
+  <div class="finding"><b>O-LATE</b> warn · 839–842: PRs ready Thu 3 Dec, before the Due date Legal asked for (Fri 4 Dec). <span class="quiet">on time</span></div></div>`;
+function inspector(st, W) {
+  if (st === "northstar") return sec("North star · ENTAPPS-702", "v1 approved · a change to verify", `<div class="pl">
+    <div><h5>Change to verify · v2</h5><p>Add <b>Classification from Box</b>: reads the ITAR / CUI label Box puts on a file, and hands it to Deal and documents. Asked for by ${KEY}'s plan r1, step S10 (ENTAPPS-570).</p>
+    <div class="src">ops northstar propose ENTAPPS-702 · from P-NORTH on ENTAPPS-536 r1</div></div>
+    <div class="row"><span class="vmark"><i></i>North star to verify</span><span class="btn ok">Approve v2</span><span class="btn">Refuse…</span></div>
+    <div><h5>History</h5><ul class="hist"><li class="now"><b>v2 · proposed</b> · Mon 30 Nov 09:41 · by the 702 PM, for 536 r1 (570)</li><li><b>v1 · approved</b> · by Lannon, with his words · 7 parts, 6 links · read from LITT a85a04e</li></ul></div>
+    <div><h5>Where it's kept</h5><ul><li class="mono">~/.ops/roadmaps/ENTAPPS-702.northstar.json · v1 kept as ….northstar.v1.json</li><li>Mission Control's epics read docs/blueprint/blueprint.json instead</li></ul></div>
+    <div><h5>Parts that a plan names</h5><p class="mono" style="font-size:12px">documents · extract · corpus · rules · determine · records · pushback</p></div></div>`);
+  if (st === "onto") return sec("Kick off onto a plan", "what moves, and what doesn't", `<div class="pl">
+    <div class="words"><h5>Your words (go with the kick-off)</h5><textarea aria-label="Your words" placeholder="Your words, e.g. move 536 onto a plan and keep 843 going on #203"></textarea></div>
+    <div><h5>What happens on Kick off</h5><ul><li>The Planner gets the kick-off payload plus <b>the loop's state</b>: 1 done, 1 running, 1 tagged, 9 never started</li><li>Its brief says: one step per open sub-task (11), S1 = 843, already running</li><li>843's seat keeps building and the Reviewer keeps reviewing. Nothing stops while the Planner draws</li><li>On Approve r1 the loop's queue (839) is dropped, and the plan's scheduler takes over</li></ul></div>
+    <div><h5>Refused when</h5><ul><li>a sub-task is mid-round with uncommitted work that the move would drop (a must-ask, #172)</li><li>the ticket is a gh# issue (one-branch runner already)</li></ul></div>
+    <div class="row"><span class="btn ok">Kick off onto a plan</span><span class="btn">Not now</span></div>
+    <div class="src">ops kickoff ENTAPPS-536 --from-loop --by workshop · kickoff.ts loop part</div></div>`);
+  if (st === "deck") return sec("Approve r1 · what it writes to Jira", "Target start and Target end · never Due date", `<div class="pl">
+    <table class="wt"><thead><tr><th>Sub-task</th><th>Target start → end</th><th>Due date</th></tr></thead><tbody>
+    <tr><td class="k">701</td><td class="quiet">done: no write</td><td class="quiet">left alone (25 Nov)</td></tr>
+    <tr><td class="k">843</td><td>start 25 Nov (real, locked) → 30 Nov</td><td>left alone (none)</td></tr>
+    <tr><td class="k">844 · 839</td><td>30 Nov → 1 Dec</td><td>left alone (–, 4 Dec)</td></tr>
+    <tr><td class="k">840–842</td><td>1 Dec → 3 Dec</td><td>left alone (4 Dec)</td></tr>
+    <tr><td class="k">537 · 492</td><td>1–2 Dec → 4 Dec</td><td>left alone (none)</td></tr>
+    <tr><td class="k">516 · 570</td><td>7 Dec → 8 Dec</td><td>left alone (none)</td></tr>
+    <tr><td class="k">493</td><td>8 Dec → 11 Dec</td><td>left alone (none)</td></tr></tbody></table>
+    <p>11 sub-tasks written, each once, in one press. The 12 sub-tasks have no Target dates in Jira today. Planning approval stays your word on a Legal ticket.</p>
+    <div class="src">plan-deck.ts owed → service.setPlan(sub, { start, end }, { due: false }) · recorded in plan.jira for r1</div>
+    <div><h5>The plan's checks</h5>${FIND}</div></div>`);
+  if (st === "balls") return sec("ENTAPPS-839 · picked", "Contract applicability explains itself: a short how-to", `<div class="pl" data-insp>
+    <div><h5>Where its ball is</h5><ul><li><b>C1 · verifier</b> since 10:12, on S3's approved head</li><li>came from: Reviewer, pass (10:11) · before that Builder lane 1 (09:02 – 10:05)</li></ul></div>
+    <div><h5>Its sub-task</h5><ul><li>To Do in Jira · asked for Fri 4 Dec · builds on <span class="chip">determine</span></li><li>step S3 · S · plan r1</li></ul></div>
+    <div class="row"><span class="btn">Open in Jira ↗</span><span class="btn">Its terminal</span><span class="btn">Its step</span></div>
+    <div class="src">click any ball: the inspector follows it · ballOf(step, run) → node</div></div>`);
+  return sec("Edit · r1 → r2", "checked as you draw", `<div class="pl">
+    <div class="finding err"><b>G-YOU</b> error · S1 · security → Done skips You: every path to done goes through your merge. Point its pass at You.</div>
+    <div class="finding"><b>O-ROUTE</b> warn · the rule table proposes security for paths under backend/internal/api and store: 843 already passed it, 570 and 493 will go through it.</div>
+    <div class="finding"><b>G-REACH</b> ok · every node has a way to done.</div>
+    <div><h5>Picked · S1 · security (new)</h5><ul><li>role <span class="mono">security</span> (#288-6) · after the Reviewer</li><li>which balls: rule <span class="mono">path ∈ backend/internal/api/**, clausereview/store.go</span></li><li>pass → You · fail → the step's Builder, with file and line</li></ul></div>
+    <div><h5>Balls already past it</h5><p>843 and 701 are done and stay done. 842 is at the Reviewer now and will go through S1 on its pass, if it matches the rule.</p></div></div>`);
+}
+
+// ── a frame per state and size ─────────────────────────────────────────────────────────
+function header(st) {
+  if (st === "northstar") return `<div class="wh"><span class="back">← Legal Gantt</span><span class="bp-key">${EPIC}</span><h3>[Legal] FAR/DFARS Tool</h3><span class="fact">roadmap r1 · approved</span><span class="fact">north star v1 · v2 proposed</span><span class="fact">PM: live</span><span class="sp"></span><span class="vmark"><i></i>North star to verify</span></div>
+    <div class="prog"><b>1 of 2 done · 1 in progress</b><span class="late">ENTAPPS-536 is 2 days past its Target end (27 Nov)</span></div>`;
+  const plan = st === "onto" ? "on the loop · no plan" : st === "deck" ? "plan r1 · proposed" : st === "balls" ? "plan r1 · approved" : "plan r1 · editing";
+  const acts = st === "onto" ? `<span class="btn ok">Kick off onto a plan</span>` : st === "deck" ? `<span class="vmark"><i></i>Plan to verify</span><span class="btn ok">Approve r1</span><span class="btn">Change…</span><span class="btn">Edit</span>` : st === "balls" ? `<span class="btn">Change…</span><span class="btn">Edit</span>` : `<span class="btn pri">Editing</span>`;
+  const prog = st === "onto" ? `<b>1 of 12 done</b><span>1 in review (843)</span><span class="quiet">10 not started · 1 closed without a merge (492)</span>`
+    : st === "deck" ? `<b>1 of 12 done</b><span>PRs ready Fri 11 Dec</span><span class="late">10 working days past the PM's row (27 Nov)</span><span class="ok">839–842 before Legal's 4 Dec</span>`
+    : `<b>2 of 12 at done</b><span>1 to merge · 4 in work · 5 waiting</span><span class="quiet">the ticket closes when all 12 reach done</span>`;
+  return `<div class="wh"><span class="back">← ${EPIC}</span><span class="bp-key">${KEY}</span><h3>${TITLE}</h3><span class="fact">${plan}</span><span class="fact">In Progress · due Fri 27 Nov</span><span class="fact">PR #203</span><span class="sp"></span>${acts}</div>
+    <div class="prog">${prog}</div>${st === "machine" ? `<div class="editbar"><div class="palette"><span>Add a node</span><span class="role">builder</span><span class="role">reviewer</span><span class="role used">verify</span><span class="role used">tests</span><span class="role used">security</span><span class="role">integrate</span><span class="role">tracer</span></div><input aria-label="Change note" placeholder="Your change note, e.g. a test writer on the M/L lib steps; security on api/ and store by rule"><span class="btn off" title="Refused: G-YOU">Save as r2</span><span class="btn">Cancel</span><span class="refused">Refused: S1 · security → Done skips You. Every path to done goes through your merge (G-YOU).</span></div>` : ""}`;
+}
+function body(st, W) {
+  const insW = W >= 1900 ? 560 : 480, mainW = W - insW;
+  const ins = inspector(st, W);
+  const two = (main) => `<div class="bp-body" style="grid-template-columns:minmax(0,1fr) ${insW}px"><div class="bp-col">${main}</div><div class="bp-col">${ins}</div></div>`;
+  if (st === "northstar") return two(sec("North star · v1, with v2's change", "dashed: no code yet, or proposed · under each part: what builds on it", northStar(mainW - 32, true))
+    + sec("Roadmap", "the PM's Gantt (#195), as built · folded", `<p class="quiet" style="margin:0;font-size:13px">ENTAPPS-135 done 20 Nov · ENTAPPS-536 17 → 27 Nov, in progress, 2 days over.</p>`));
+  if (st === "onto") return two(sec("Today: on the loop", "one Builder in turn on one branch (agent/entapps-536)", loopGraph(mainW - 32))
+    + sec("What each sub-task becomes", "read from Jira, the loop's crew file and GitHub", ontoTable()));
+  if (st === "deck") {
+    const deck = sec("Lower deck · every sub-task", "solid: what happened · hatched: the plan's forecast · ◇ Legal's due date · framed by the PM's row", lowerDeck("deck", W - 32));
+    return `<div class="bp-body">${deck}</div>` + two(sec("Steps · r1", "each step's part names the north-star part it builds on", stepsTable()));
+  }
+  if (st === "balls") return two(sec("Agent graph · the balls", "a ball per sub-task, at its node now · click one", agentGraph("balls", mainW - 32))
+    + sec("Lower deck", "the same sub-tasks; hover a row to light its ball", lowerDeck("balls", mainW - 32)));
+  return two(sec("Agent graph · edit mode", "drag from the palette · draw from a node's edge · × removes", agentGraph("machine", mainW - 32)));
+}
+const frame = (st, W) => NAV() + header(st) + body(st, W);
+
+// ── the page: controls and frames ───────────────────────────────────────────────────────
+const FOLD = { 1512: 862, 1920: 960 };
+let size = "both";
+function shot(label, note, W, html) {
+  return `<div class="shot"><div class="shot-h"><b>${label}</b><span class="quiet">${note}</span><span class="quiet k"></span></div>
+    <div class="port"><div class="stage"><div class="frame" data-w="${W}" style="width:${W}px">${html}<div class="fold" style="top:${FOLD[W]}px"><span>the first screen ends here (${W} × ${FOLD[W]} visible)</span></div></div></div></div></div>`;
+}
+const PATH = { northstar: `/t/legal/${EPIC}`, onto: `/t/legal/${KEY}`, deck: `/t/legal/${KEY}`, balls: `/t/legal/${KEY}`, machine: `/t/legal/${KEY}` };
+function render() {
+  for (const box of document.querySelectorAll(".shots")) {
+    const st = box.dataset.state, out = [];
+    if (size !== "1920") out.push(shot("1512 · the page", `${PATH[st]} on a 15" MacBook`, 1512, frame(st, 1512)));
+    if (size !== "1512") out.push(shot("1920 · the page", `${PATH[st]} on a monitor`, 1920, frame(st, 1920)));
+    box.innerHTML = out.join("");
+    if (st === "balls") box.querySelectorAll('[data-ball="839"]').forEach((b) => b.classList.add("pick"));
+  }
+  requestAnimationFrame(fitAll);
+}
+function fitAll() {
+  const fit = document.getElementById("fit").checked;
+  for (const sh of document.querySelectorAll(".shot")) {
+    const port = sh.querySelector(".port"), stage = sh.querySelector(".stage"), f = sh.querySelector(".frame");
+    const W = +f.dataset.w, A = port.clientWidth, k = fit ? Math.min(1, A / W) : 1;
+    f.style.transform = `scale(${k})`;
+    stage.style.width = `${W * k}px`;
+    stage.style.height = `${f.offsetHeight * k}px`;
+    sh.querySelector(".k").textContent = k < 1 ? `· shown at ${Math.round(k * 100)}%` : "· actual size";
+  }
+}
+// Hover: a Gantt row and its ball share data-link (the sub-task), in the same frame.
+function light(t) {
+  const el = t.closest?.("[data-link]"), fr = t.closest?.(".frame");
+  if (!el || !fr) return;
+  fr.querySelectorAll(".lit").forEach((x) => x.classList.remove("lit"));
+  fr.querySelectorAll(`[data-link="${el.dataset.link}"]`).forEach((x) => x.classList.add("lit"));
+}
+// Click a ball: the inspector of that frame opens its sub-task.
+function pickBall(t) {
+  const b = t.closest?.("[data-ball]"), fr = t.closest?.(".frame");
+  if (!b || !fr) return;
+  const k = +b.dataset.ball, s = SUB[k], where = b.closest("[data-node]")?.dataset.node ?? "";
+  const NODE = { wait: "Waiting", tests: "T1 · test writer", b1: "Builder · lane 1", b2: "Builder · lane 2", rev: "Reviewer", c1: "C1 · verifier", you: "You: merge", done: "Done" };
+  fr.querySelectorAll(".ball.pick").forEach((x) => x.classList.remove("pick"));
+  fr.querySelectorAll(`[data-ball="${k}"]`).forEach((x) => x.classList.add("pick"));
+  const sec = fr.querySelector("[data-insp]")?.closest(".bp-sec");
+  if (!sec) return;
+  sec.querySelector("h4").textContent = `ENTAPPS-${k} · picked`;
+  sec.querySelector(".bp-note").textContent = s.t;
+  sec.querySelector("[data-insp]").innerHTML = `<div><h5>Where its ball is</h5><ul><li><b>${esc(NODE[where] ?? where)}</b></li><li>on the loop before the plan: ${esc(s.loop)}</li></ul></div>
+    <div><h5>Its sub-task</h5><ul><li>${esc(s.jira)} in Jira${s.due ? ` · asked for ${fmt(s.due, 1)}` : " · no Due date"} · builds on <span class="chip${PART[k] ? "" : " none"}">${PART[k] ?? "none yet"}</span></li></ul></div>
+    <div class="row"><span class="btn">Open in Jira ↗</span><span class="btn">Its terminal</span><span class="btn">Its step</span></div>
+    <div class="src">click any ball: the inspector follows it · ballOf(step, run) → node</div>`;
+}
+document.addEventListener("pointerover", (e) => light(e.target));
+document.addEventListener("focusin", (e) => light(e.target));
+document.addEventListener("click", (e) => pickBall(e.target));
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-ball]")) { e.preventDefault(); pickBall(e.target); } });
+function seg(id, opts, get, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
+  const sync = () => el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === get())));
+  el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.v); sync(); });
+  sync();
+}
+seg("g-size", [["both", "Both"], ["1512", "1512"], ["1920", "1920"]], () => size, (v) => { size = v; render(); });
+let theme = "auto";
+seg("g-theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], () => theme, (v) => { theme = v; if (v === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", v); });
+document.getElementById("fit").addEventListener("change", fitAll);
+window.addEventListener("resize", fitAll);
+render();
+</script>
+</body>
+</html>
