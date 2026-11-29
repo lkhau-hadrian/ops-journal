@@ -10,15 +10,18 @@
 // it, or one section, as a PDF with the ink drawn in.
 // It opens on its brief (#150, DocBrief): what needs him, what's new since he last looked, what's
 // at risk, the rest folded. Where the column would be scaled down to small print (the doc beside
-// the chat on a laptop) a page with no ink on it is laid out at the pane's own width instead, so it
-// reads at full size; a page with ink keeps the width it was drawn at, and picking up a pen lays
-// every page out at that width again, so ink is always drawn on, and anchored to, the same layout.
+// the chat on a laptop) a page is laid out at the pane's own width instead, so it reads at full
+// size, ink or no ink (gh#212): each page says where its blocks are, and every mark is hooked on
+// the block it was drawn over and placed by that block's box now. Only a page carrying ink from
+// before marks were hooked on blocks keeps the width that ink was drawn at, until it's converted.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
-import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
+import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
+import { findBlock, placeAll, type BlockBox, type PageView } from "@/lib/ink-anchor";
+import { cleanBlocks, cleanRects, cleanWords, type Words, type WordsAsk } from "@/lib/ink-blocks";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
 import { BEFORE_RELOAD, keep, take, type BeforeReload } from "@v2/lib/view-keep";
@@ -30,7 +33,7 @@ type Row = { kind: "chapter"; c: Chapter; top: number } | { kind: "project"; key
 const current = (id: string) => id === SUMMARY_ID || id === WAITING_ID; // the two kept-current pages
 const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted && !current(s.id)).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : c.sections.some((s) => current(s.id)) ? "" : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
-const FLOW_BELOW = 0.8; // a column scaled below this is small print: pages with no ink are laid out at the pane's width
+const FLOW_BELOW = 0.8; // a column scaled below this is small print: pages are laid out at the pane's width
 const SIDE = 380; // the brief's width beside the doc, when the pane has room for both
 const PAGE_W = DOC_W - 2 * BORDER; // a section's page inside its rule: the width ink is drawn at
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -53,6 +56,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const [tool, setTool] = useState<Tool>("read");
   const [inkOn, setInkOn] = useState(true);
   const [navy, setNavy] = useState<string[]>([]); // sections on navy: ink drawn in "ink" shows white there
+  const [liveTok, setLiveTok] = useState<Record<string, string>>({}); // a section's live-picture token (lib/plan-live.ts)
   const [pdfMsg, setPdfMsg] = useState("");
   const [err, setErr] = useState("");
   const [heights, setHeights] = useState<Record<string, number>>({});
@@ -75,8 +79,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null }) => {
-      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null; live?: Record<string, string> }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setLiveTok(j.live ?? {}); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
@@ -129,10 +133,10 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   // uses is each section's page, below its band: ink is anchored to the page, not the band.
   const bandPx = DOC_W * scale < 560 ? 64 : 36, band = bandPx / scale;
   const ink = useInk(base, inkInit);
-  // The pages with ink on them keep the width the ink was drawn at; the rest may reflow.
-  const inked = useMemo(() => new Set(ink.shapes.flatMap((i) => (i.kind === "arrow" ? [i.from.s, i.to.s] : [i.s]))), [ink.shapes]);
-  const reflow = tool === "read" && scale < FLOW_BELOW;
-  const flows = useCallback((id: string) => reflow && !inked.has(id), [reflow, inked]);
+  // A page with ink from before marks were hooked on blocks keeps the width it was drawn at; every other page reflows, pen or no pen.
+  const old = useMemo(() => new Set(ink.shapes.flatMap((i) => (i.kind === "arrow" ? [i.from, i.to].filter((e) => !e.at).map((e) => e.s) : i.at ? [] : [i.s]))), [ink.shapes]);
+  const reflow = scale < FLOW_BELOW;
+  const flows = useCallback((id: string) => reflow && !old.has(id), [reflow, old]);
   // The column, top to bottom: each chapter's heading (all five, always), then its entries, under a
   // project's sub-heading where the doc has several. A section moves only among its own neighbours.
   const { layout, rows, total } = useMemo(() => {
@@ -153,6 +157,56 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     return { layout, rows, total: Math.max(0, y - GAP) };
   }, [chapters, heights, flowH, flows, scale, band]);
   const chapterOfId = useMemo(() => new Map(chapters.flatMap((c) => c.sections.map((s) => [s.id, c.id] as const))), [chapters]);
+
+  // Where each page's blocks are (gh#212, lib/ink-blocks.ts), as its own frame reports them: from
+  // no other frame, and checked. Its marks' words are asked for again whenever its blocks change.
+  const wins = useRef(new Map<string, Window>());
+  const onWin = useCallback((sid: string, w: Window | null) => { if (w) wins.current.set(sid, w); else wins.current.delete(sid); }, []);
+  const [pages, setPages] = useState<Record<string, { w: number; list: BlockBox[] }>>({});
+  const [lines, setLines] = useState<Record<string, Record<string, Box[]>>>({});
+  const asked = useRef(new Map<string, (w: Words | null) => void>());
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const m = e.data as { mc?: number; t?: string; sid?: string; w?: number; list?: unknown; id?: string };
+      if (!m?.mc || !m.sid || !e.source || wins.current.get(m.sid) !== e.source) return;
+      const sid = m.sid;
+      if (m.t === "blocks" && typeof m.w === "number") setPages((cur) => ({ ...cur, [sid]: { w: m.w!, list: cleanBlocks(m.list) } }));
+      else if (m.t === "rects") setLines((cur) => ({ ...cur, [sid]: Object.fromEntries(Object.entries(cleanRects(m.list)).map(([id, r]) => [id, r.rects.map((b) => ({ ...b, x: b.x + BORDER }))])) }));
+      else if (m.t === "words" && m.id) { const done = asked.current.get(`${sid}:${m.id}`); asked.current.delete(`${sid}:${m.id}`); done?.(cleanWords(m)); }
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, []);
+  const words = useCallback((sid: string, q: WordsAsk) => new Promise<Words | null>((done) => {
+    const w = wins.current.get(sid), id = `q${Math.random().toString(36).slice(2, 9)}`;
+    if (!w) return done(null);
+    asked.current.set(`${sid}:${id}`, done);
+    setTimeout(() => { if (asked.current.delete(`${sid}:${id}`)) done(null); }, 1500);
+    w.postMessage({ mc: 1, t: "words", id, ...q }, "*");
+  }), []);
+  // Each section's page as the ink sees it: in its own px (a page at the pane's width has 1/scale of
+  // a doc unit to a px), its blocks moved past the section's rule, and ready once they're for this width.
+  const viewOf = useMemo(() => {
+    const at = new Map(layout.map((l) => [l.id, l]));
+    return (sid: string): PageView | null => {
+      const l = at.get(sid);
+      if (!l) return null;
+      const u = flows(sid) ? 1 / scale : 1, w = Math.round(PAGE_W / u), p = pages[sid], ready = !!p && Math.abs(p.w - w) <= 2;
+      return { top: l.top, w, h: l.h / u, u, x0: BORDER, ready, blocks: ready ? p.list.map((b) => ({ ...b, x: b.x + BORDER })) : [], rects: lines[sid] };
+    };
+  }, [layout, flows, scale, pages, lines]);
+  const shown = useMemo(() => placeAll(ink.shapes, viewOf), [ink.shapes, viewOf]);
+  // A page's word-marks, asked where their words are now, once per change of its blocks or its marks.
+  const sentRects = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const [sid, p] of Object.entries(pages)) {
+      const list = ink.shapes.flatMap((i) => (i.kind !== "arrow" && i.s === sid && i.at?.r ? [{ id: i.id, k: findBlock(i.at, p.list.map((b) => ({ ...b, x: b.x + BORDER })))?.b.k ?? i.at.k, r: i.at.r, w: i.at.w }] : []));
+      const sig = `${p.w}|${p.list.map((b) => b.t).join(",")}|${JSON.stringify(list)}`;
+      if (!list.length || sentRects.current.get(sid) === sig) continue;
+      sentRects.current.set(sid, sig);
+      wins.current.get(sid)?.postMessage({ mc: 1, t: "rects", list }, "*");
+    }
+  }, [pages, ink.shapes]);
 
   // Where he left off: the section in view and the scroll, saved as he reads. The doc opens on its
   // brief (#150); an address naming a chapter or an entry still lands there, and the brief offers
@@ -403,7 +457,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
         </header>
         {panel && outline_}
         {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
-        <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
+        <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} hidden={shown.hidden} />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
          <div className={`dx-read${side ? " side" : ""}`}>
           {brief && !side && <div ref={briefEl} className="dx-brief-top" style={{ width: DOC_W * scale }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} onClear={clear} leftAt={leftAt?.title} onBack={backTo} /></div>}
@@ -415,10 +469,10 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
-                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && inked.has(r.s.id)} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : ""}
+                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : liveTok[r.s.id] ?? ""}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
-              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} fixed={(id) => !flows(id)} />
+              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} />
             </div>
           </div>
           {brief && side && <aside className="dx-brief-side" style={{ width: SIDE }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} onClear={clear} leftAt={leftAt?.title} onBack={backTo} /></aside>}
@@ -431,9 +485,12 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
 
 // One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
 // `flow`: the page is laid out at the pane's own width, this tall on screen; `asDrawn`: it keeps the ink's width while the rest reflow.
-// `redo`: the summary reloads when what he marked done changes, so its "Waiting on Lannon" box follows (#179).
-function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, redo, onMove, onAct, onPdf }: {
+// `onWin`: its frame's window, so the reader takes a page's blocks only from that page's own frame.
+// `redo`: the summary reloads when what he marked done changes, so its "Waiting on Lannon" box follows (#179);
+// a section with a live picture reloads when its plan moves (#192).
+function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, redo, onWin, onMove, onAct, onPdf }: {
   s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean; flow?: number; asDrawn?: boolean; fresh?: string; redo: string;
+  onWin: (sid: string, w: Window | null) => void;
   onMove: (by: -1 | 1) => void; onAct: (b: Record<string, unknown>) => Promise<void>; onPdf: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -445,6 +502,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   const newest = s.versions.at(-1)?.n ?? 0; // 0: chapter 1's summary, shown from the doc before its first save
   const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}${redo && `.${encodeURIComponent(redo)}`}&look=${look}`; // look: reload when the doc's look changes
   const send = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ mc: 1, ...m }, "*");
+  useEffect(() => { onWin(s.id, frame.current?.contentWindow ?? null); return () => onWin(s.id, null); }, [s.id, onWin]);
 
   const startEdit = () => { setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
   const cancel = () => { setEditing(false); setNonce((n) => n + 1); };

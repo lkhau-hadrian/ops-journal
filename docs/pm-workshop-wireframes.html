@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PM Workshop wireframes</title>
+<style>
+/* Mission Control's own tokens (v2/src/app/globals.css), light and dark, so the frames read as Console. */
+:root {
+  --paper: #f4f6f9; --sheet: #ffffff; --sheet-2: #f7f8fa;
+  --ink: #172033; --ink-2: #536075; --ink-3: #8a94a4;
+  --rule: #dce1e9; --rule-soft: #e8ebf0;
+  --bar: #5b73dc; --bar-soft: #dfe6ff; --ok: #398d68; --ok-soft: #e7f6ef;
+  --late: #c84a3f; --late-soft: #fbe9e7; --sess: #9b4dff; --sess-soft: #f2e9ff;
+  --nav: #101725; --nav-ink: #dce4f0; --nav-mut: #8a96aa;
+  --body: -apple-system, system-ui, "Segoe UI", sans-serif; --mono: ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 14px/1.45 var(--body); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px; }
+.mono { font-family: var(--mono); }
+.quiet { color: var(--ink-3); }
+
+/* ── the review page itself ─────────────────────────────────────────── */
+.top { background: var(--nav); color: var(--nav-ink); padding: 18px 16px 14px; }
+.top-in { max-width: 1240px; margin: 0 auto; display: grid; gap: 6px; }
+.top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
+.top p { margin: 0; color: var(--nav-mut); max-width: 80ch; }
+.top a { color: var(--nav-ink); }
+.ctl { position: sticky; top: 0; z-index: 10; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.ctl-in { max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+.grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.grp > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); margin-right: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); }
+.seg button { border: 0; border-right: 1px solid var(--rule); background: var(--sheet); padding: 5px 10px; cursor: pointer; font-size: 13px; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.jump { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.jump a { color: var(--ink-2); }
+main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid; gap: 40px; }
+.state { display: grid; gap: 16px; scroll-margin-top: 64px; }
+.state-h { display: grid; gap: 6px; border-top: 2px solid var(--ink); padding-top: 12px; }
+.state-h h2 { margin: 0; font-size: 17px; font-weight: 650; text-wrap: balance; }
+.state-h p { margin: 0; max-width: 80ch; color: var(--ink-2); }
+.look { margin: 0; padding-left: 18px; color: var(--ink-2); max-width: 90ch; display: grid; gap: 3px; }
+.shots { display: grid; gap: 18px; }
+.shot { display: grid; gap: 6px; }
+.shot-h { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.shot-h b { font-weight: 650; }
+.port { overflow-x: auto; border: 1px solid var(--rule); background: var(--rule-soft); }
+.stage { position: relative; overflow: hidden; }
+.frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--paper); }
+.fold { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--late); pointer-events: none; z-index: 5; }
+.fold span { position: absolute; right: 6px; top: 2px; font-size: 11px; color: var(--late); background: var(--paper); padding: 0 4px; }
+
+/* ── inside a frame: the app ──────────────────────────────────────────── */
+.v2nav { height: 44px; background: var(--nav); color: var(--nav-ink); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 13px; }
+.v2nav .mk { background: var(--nav-ink); color: var(--nav); font-weight: 700; padding: 1px 5px; font-size: 11px; }
+.v2nav .on { border-bottom: 2px solid var(--nav-ink); padding-bottom: 2px; }
+.v2nav .mut { color: var(--nav-mut); }
+.sp { flex: 1; }
+.wh { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.wh .back { color: var(--ink-2); font-size: 13px; }
+.wh .key { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.wh h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.fact { font-size: 12px; color: var(--ink-2); border-left: 1px solid var(--rule); padding-left: 10px; }
+.btn { border: 1px solid var(--rule); background: var(--sheet); padding: 4px 10px; font-size: 13px; white-space: nowrap; }
+.btn.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+.dotw { color: var(--late); font-size: 12px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.dotw i { width: 9px; height: 9px; border-radius: 50%; background: var(--late); display: inline-block; }
+.prog { background: var(--sheet-2); border-bottom: 1px solid var(--rule); padding: 7px 16px; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; }
+.prog b { font-weight: 650; }
+.prog .okw { color: var(--ok); font-weight: 650; }
+.because { font-size: 13px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); padding: 8px 16px; display: grid; gap: 3px; }
+.because q { color: var(--ink); font-style: italic; }
+.slot-h { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 8px 12px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.slot-h b { color: var(--ink); font-size: 13px; }
+
+.body { display: grid; gap: 0; }
+.col { display: grid; gap: 0; align-content: start; min-width: 0; }
+.col + .col { border-left: 1px solid var(--rule); }
+.sec { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 12px 16px 14px; min-width: 0; }
+.sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.sec-h h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-2); font-weight: 650; }
+.sec-h .quiet { font-size: 12px; }
+.svgf { overflow-x: auto; }
+.svgf svg { display: block; width: 100%; height: auto; }
+
+/* SVG: the Gantt */
+svg text { font-family: var(--body); fill: var(--ink); }
+.gt .wkend { fill: var(--sheet-2); }
+.gt .grid { stroke: var(--rule-soft); }
+.gt .tick { font-size: 10px; fill: var(--ink-3); }
+.gt .grp { font-size: 10px; fill: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.gt .rk { font-size: 10.5px; font-family: var(--mono); fill: var(--ink-2); }
+.gt .rt { font-size: 11.5px; }
+.gt .rt.struck { text-decoration: line-through; fill: var(--ink-3); }
+.gt .rdot { fill: var(--late); }
+.gt .row-bg { fill: transparent; }
+.gt .b-done { fill: var(--ok); }
+.gt .b-plan-done { fill: none; stroke: var(--ok); stroke-width: 1; stroke-dasharray: 2 2; }
+.gt .b-out { fill: var(--sheet); stroke: var(--bar); stroke-width: 1.2; }
+.gt .b-fill { fill: var(--bar); }
+.gt .b-over { fill: var(--late); }
+.gt .b-blocked { fill: var(--late-soft); stroke: var(--late); stroke-width: 1.2; stroke-dasharray: 4 2; }
+.gt .b-ghost { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.gt .b-new { stroke-dasharray: 5 3; stroke-width: 1.5; }
+.gt .bl { font-size: 10.5px; fill: var(--ink-2); }
+.gt .bl.ok { fill: var(--ok); font-weight: 650; }
+.gt .bl.mv { fill: var(--bar); font-weight: 650; }
+.gt .bl.late { fill: var(--late); font-weight: 650; }
+.gt .arrow { fill: none; stroke: var(--ink-3); stroke-width: 1; }
+.gt .ahead { fill: var(--ink-3); }
+.gt .today { stroke: var(--late); stroke-width: 1; }
+.gt .today-l { font-size: 10.5px; fill: var(--late); font-weight: 650; }
+.gt .due { stroke: var(--ok); stroke-width: 1.5; }
+.gt .due-l { font-size: 10.5px; fill: var(--ok); font-weight: 650; }
+.gt .due.was { stroke: var(--ink-3); stroke-dasharray: 4 3; stroke-width: 1; }
+.gt .due-l.was { fill: var(--ink-3); font-weight: 400; }
+.gt .lit .row-bg { fill: var(--bar-soft); }
+
+/* SVG: the tree */
+.tr rect { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
+.tr .tk { font-size: 10px; font-family: var(--mono); fill: var(--ink-2); }
+.tr .tt { font-size: 10.5px; }
+.tr .ts { font-size: 10px; font-weight: 650; fill: var(--ink-2); }
+.tr .n-done rect { fill: var(--ok-soft); stroke: var(--ok); }
+.tr .n-done .ts { fill: var(--ok); }
+.tr .n-doing rect { fill: var(--bar-soft); stroke: var(--bar); }
+.tr .n-ready rect { stroke: var(--ink); }
+.tr .n-waiting rect { stroke-dasharray: 4 3; }
+.tr .n-new rect { stroke: var(--bar); stroke-dasharray: 5 3; stroke-width: 1.5; }
+.tr .delta { font-size: 10px; fill: var(--bar); font-weight: 700; }
+.tr .wire { fill: none; stroke: var(--ink-3); stroke-width: 1.1; }
+.tr .ahead { fill: var(--ink-3); }
+.tr .lit rect { stroke-width: 2.5; }
+
+/* inspector */
+.pl { display: grid; gap: 10px; font-size: 13px; }
+.pl h5 { margin: 0 0 3px; font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.pl p { margin: 0; }
+.pl ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
+.pl .src { font-size: 11px; color: var(--ink-3); font-family: var(--mono); }
+.pl .warn { color: var(--late); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wt { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.wt th, .wt td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
+.wt th { color: var(--ink-3); font-weight: 600; font-size: 11px; }
+.wt .k { font-family: var(--mono); font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+
+/* the map (state 5) */
+.mapw { display: flex; }
+.map { flex: 1; min-width: 0; position: relative; background-color: var(--paper); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+.card { position: absolute; background: var(--sheet); border: 1px solid var(--rule); border-left: 3px solid #6d5bd0; padding: 7px 9px; font-size: 12px; display: grid; gap: 4px; }
+.card .lv { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
+.card b { font-size: 12.5px; }
+.card.proj { border-left-color: var(--ink); }
+.card.verify { box-shadow: 0 0 0 1px var(--late); }
+.card .cdot { position: absolute; top: -6px; right: -6px; width: 13px; height: 13px; border-radius: 50%; background: var(--late); border: 2px solid var(--paper); }
+.rstrip { display: flex; gap: 2px; align-items: center; }
+.rstrip i { width: 14px; height: 10px; border: 1px solid var(--bar); display: inline-block; }
+.rstrip i.d { background: var(--ok); border-color: var(--ok); }
+.rstrip i.p { background: var(--bar); }
+.mapwire { position: absolute; inset: 0; pointer-events: none; }
+.mapwire path { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
+.gone { position: absolute; font-size: 11px; color: var(--ink-3); border: 1px dashed var(--rule); padding: 4px 8px; background: var(--sheet); }
+.drw { background: var(--sheet); border-left: 1px solid var(--rule); display: flex; flex-direction: column; min-width: 0; }
+.rail { width: 44px; background: var(--sheet); border-left: 1px solid var(--rule); display: grid; align-content: start; gap: 12px; padding-top: 12px; justify-items: center; }
+.rail i { width: 18px; height: 18px; border: 1px solid var(--ink-3); display: block; }
+.fmtabs { display: flex; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.fmtabs span { padding: 7px 10px; color: var(--ink-2); }
+.fmtabs span.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.side-l { font-size: 12px; padding: 10px 12px; color: var(--ink-2); display: grid; gap: 6px; }
+
+@media (max-width: 640px) { .top h1 { font-size: 18px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <h1>The PM's Workshop · wireframes (gh#195)</h1>
+    <p>Rough layouts for <a href="pm-workshop.md">docs/pm-workshop.md</a>. Each state is drawn at the map's middle panel (560 px, the drawer's slot), on a 15" MacBook (1512) and on a monitor (1920). Light and dark follow the switch. Hover a Gantt row or a tree box to see the two light together.</p>
+    <p>The epic, its tickets and every date are an example. ENTAPPS-999 is the ticket from <a href="ticket-workshop-wireframes.html">the ticket Workshop's wireframes</a>, here as one row of the epic. None of it is real data.</p>
+  </div>
+</header>
+<div class="ctl">
+  <div class="ctl-in">
+    <nav class="jump" aria-label="States">
+      <a href="#verify">1 · Roadmap to verify</a><a href="#approved">2 · Approved, Jira written</a><a href="#change">3 · A change</a><a href="#done">4 · Done stays</a><a href="#map">5 · On the map</a>
+    </nav>
+    <div class="grp" role="group" aria-label="Size"><span>Size</span><div class="seg" id="g-size"></div></div>
+    <div class="grp" role="group" aria-label="Theme"><span>Theme</span><div class="seg" id="g-theme"></div></div>
+    <label class="chk"><input type="checkbox" id="fit" checked> Fit frames to the page</label>
+  </div>
+</div>
+<main>
+  <section class="state" id="verify">
+    <div class="state-h">
+      <h2>1 · The PM proposed r1: the roadmap to verify</h2>
+      <p>Sat 28 Nov, 15:40. The PM ran <span class="mono">ops roadmap propose ENTAPPS-980</span>. The order came from Jira's Blocks links, and the dates from the date rule with 2 tickets in flight. The red dot is on the header, and on the PM's card on the map. Nothing has been written to Jira.</p>
+      <ul class="look">
+        <li>Four tickets done before this roadmap sit at the top, green, at their real dates (§6.2).</li>
+        <li>In progress: solid to today, outlined to the end. Planned: outline only. Arrows are <span class="mono">after</span> (§7.3).</li>
+        <li>The inspector shows where a row's dates came from, and that ENTAPPS-988 is planned after the date Legal asked for. Due date stays Legal's (§4.3).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="verify"></div>
+  </section>
+  <section class="state" id="approved">
+    <div class="state-h">
+      <h2>2 · Approved r1: Jira is written once</h2>
+      <p>16:02. He pressed Approve r1. Of the seven open rows, six had dates Jira didn't have yet, so six <span class="mono">setPlan(…, { due: false })</span> calls ran: Target start and Target end, with Due date left alone. ENTAPPS-999 already matched, and the four done tickets got no write. The dot is gone. ENTAPPS-999's own plan still waits on him, so its row carries its red dot.</p>
+      <ul class="look">
+        <li>Hover ENTAPPS-985 on the Gantt or in the tree: both light (§7.4).</li>
+        <li>Clicking a row opens that ticket's Workshop: in the middle panel it takes the slot, with ← back to the epic.</li>
+        <li>A second Approve would write nothing: each row is recorded in <span class="mono">jira</span> for r1 (§4.2).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="approved"></div>
+  </section>
+  <section class="state" id="change">
+    <div class="state-h">
+      <h2>3 · A change from the chat: r2 against r1</h2>
+      <p>Wed 2 Dec. He told the PM: "Legal moved the deadline to 15 Jan. Add the FAR clause picker, and drop withdraw for now." The PM ran <span class="mono">ops roadmap change --because "…"</span>, which wrote the decision line, then redrew and proposed r2. The ghosts are r1, the approved revision that Jira has.</p>
+      <ul class="look">
+        <li>A ghost bar (dashed) at each old date, and the shift at the new bar's end. ENTAPPS-985 is in progress, so only its end moved, and the row says so (§5.3).</li>
+        <li>Added: ENTAPPS-1010, tagged new, with "no history" for its estimate. Dropped: ENTAPPS-990, struck, with his words.</li>
+        <li>The due line moved from 18 Dec (dashed) to 15 Jan. Ghost-to-bar arrows are deferred (Q5).</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="change"></div>
+  </section>
+  <section class="state" id="done">
+    <div class="state-h">
+      <h2>4 · Done stays: green leaves and green bars</h2>
+      <p>Thu 10 Dec, r2 approved. Eight of eleven are done. Their task-lead leaves have left the flow map's tree, but here each is a green bar at its real dates, with a thin outline at what was planned. In the tree each is a green leaf.</p>
+      <ul class="look">
+        <li>"1 d early" and "on time" compare the real end with the approved plan's (§6.2).</li>
+        <li>The inspector shows the kept record: the board drops a done ticket after 90 days, but <span class="mono">ENTAPPS-980.done.json</span> keeps it (§6.1).</li>
+        <li>ENTAPPS-989 started a day early. The roadmap uses its real start from now on.</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="done"></div>
+  </section>
+  <section class="state" id="map">
+    <div class="state-h">
+      <h2>5 · On the map: the PM's card</h2>
+      <p>Wed 2 Dec, r2 proposed. The PM's card carries the roadmap strip (a cell per ticket: green done, filled in progress, outlined planned) and the red dot with "Roadmap to verify". Five done tickets have left the tree, and the card still counts them. Clicking the card or its dot opens the PM's Workshop in the middle panel.</p>
+      <ul class="look">
+        <li>The strip's counts and the Workshop's progress line come from one read, so they can't disagree (§8).</li>
+        <li>At 1512 the side panel folds to its rail while the slot is open, as it does today. At 1920 all three fit.</li>
+      </ul>
+    </div>
+    <div class="shots" data-state="map"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ── the example epic ────────────────────────────────────────────────────────────────────
+const EPIC = "ENTAPPS-980", ETITLE = "My Legal Requests, phase 2";
+const T = {
+  981: "Request form fields from fields.ts", 982: "Request list paging", 983: "Status emails to requesters", 984: "Attachments on a request",
+  985: "Assign a request to an attorney", 999: "Matter-type filter", 986: "Saved searches", 987: "Export to CSV",
+  988: "Reviewer view for the GC", 989: "Audit log of changes", 990: "Requester can withdraw a request", 1010: "FAR clause picker",
+};
+const EST = {
+  six: "median of 11 Legal tickets with 2–3 sub-tasks, 6 days (p25 4 · p75 9)",
+  three: "median of 9 Legal tickets with 0–1 sub-tasks, 3 days (p25 2 · p75 5)",
+  epic5: "median of 6 tickets in this epic with 2–3 sub-tasks, 5 days (p25 4 · p75 7)",
+  plan: "plan r2's forecast: PRs ready Mon 30 Nov, merged ~Tue 1 Dec at your pace",
+  pm: "set by the PM: Legal want the export for their 9 Dec review (the rule said 6 days)",
+  none: "no history: 5 working days (p25 3 · p75 10)",
+};
+const BEFORE = [
+  { k: 981, st: "done", s: "2026-11-16", e: "2026-11-19" }, { k: 982, st: "done", s: "2026-11-18", e: "2026-11-23" },
+  { k: 983, st: "done", s: "2026-11-20", e: "2026-11-25" }, { k: 984, st: "done", s: "2026-11-23", e: "2026-11-27" },
+];
+const G_BEFORE = { group: "Done before this roadmap" }, G_ROAD = { group: "The roadmap" };
+const R1 = [
+  { k: 985, st: "doing", s: "2026-11-24", e: "2026-12-01", after: [981], est: EST.six, note: "since 24 Nov" },
+  { k: 999, st: "doing", s: "2026-11-27", e: "2026-12-01", after: [982], est: EST.plan, dot: 1, note: "plan r2 to verify" },
+  { k: 986, st: "planned", s: "2026-12-02", e: "2026-12-04", after: [999], est: EST.three },
+  { k: 987, st: "planned", s: "2026-12-02", e: "2026-12-07", after: [985], est: EST.pm },
+  { k: 988, st: "planned", s: "2026-12-07", e: "2026-12-14", after: [985, 986], est: EST.six },
+  { k: 989, st: "planned", s: "2026-12-08", e: "2026-12-14", after: [987], est: EST.epic5 },
+  { k: 990, st: "planned", s: "2026-12-15", e: "2026-12-17", after: [983], est: EST.three },
+];
+const R2 = [
+  { k: 999, st: "done", s: "2026-11-27", e: "2026-12-01", plan: ["2026-11-27", "2026-12-01"], after: [982], note: "on time" },
+  { k: 985, st: "doing", s: "2026-11-24", e: "2026-12-04", ghost: ["2026-11-24", "2026-12-01"], after: [981], mv: "end +3 d · start kept: in progress since 24 Nov", mvShort: "end +3 d · start kept", est: "set by the PM: its task lead reports two more days for the reviewer's changes" },
+  { k: 986, st: "planned", s: "2026-12-02", e: "2026-12-04", after: [999], est: EST.three },
+  { k: 987, st: "planned", s: "2026-12-07", e: "2026-12-10", ghost: ["2026-12-02", "2026-12-07"], after: [985], mv: "+3 d", est: EST.pm },
+  { k: 988, st: "planned", s: "2026-12-07", e: "2026-12-14", after: [985, 986], est: EST.six },
+  { k: 989, st: "planned", s: "2026-12-11", e: "2026-12-17", ghost: ["2026-12-08", "2026-12-14"], after: [987], mv: "+3 d", est: EST.epic5 },
+  { k: 1010, st: "planned", s: "2026-12-15", e: "2026-12-21", after: [988], tag: "new", est: EST.none },
+  { k: 990, st: "dropped", ghost: ["2026-12-15", "2026-12-17"], after: [983], mv: "dropped: “drop withdraw for now”" },
+];
+const R2DONE = [
+  { k: 999, st: "done", s: "2026-11-27", e: "2026-12-01", plan: ["2026-11-27", "2026-12-01"], after: [982], note: "on time" },
+  { k: 985, st: "done", s: "2026-11-24", e: "2026-12-03", plan: ["2026-11-24", "2026-12-04"], after: [981], note: "1 d early" },
+  { k: 986, st: "done", s: "2026-12-02", e: "2026-12-04", plan: ["2026-12-02", "2026-12-04"], after: [999], note: "on time" },
+  { k: 987, st: "done", s: "2026-12-07", e: "2026-12-09", plan: ["2026-12-07", "2026-12-10"], after: [985], note: "1 d early" },
+  { k: 988, st: "doing", s: "2026-12-07", e: "2026-12-14", after: [985, 986], est: EST.six },
+  { k: 989, st: "doing", s: "2026-12-10", e: "2026-12-17", after: [987], est: EST.epic5, note: "started a day early" },
+  { k: 1010, st: "planned", s: "2026-12-15", e: "2026-12-21", after: [988], est: EST.none },
+];
+const S = {
+  verify: { today: "2026-11-28", from: "2026-11-16", to: "2026-12-20", due: "2026-12-18", rows: [G_BEFORE, ...BEFORE, G_ROAD, ...R1],
+    status: "roadmap r1 · proposed 15:40", dot: "Roadmap to verify", acts: ["Approve r1", "Change…"], prog: ["4 of 11 done", "2 in progress", "4 planned + 1 can start"], ok: "on track for Fri 18 Dec", finish: "finishing Thu 17 Dec", pick: 988 },
+  approved: { today: "2026-11-28", from: "2026-11-16", to: "2026-12-20", due: "2026-12-18", rows: [G_BEFORE, ...BEFORE, G_ROAD, ...R1],
+    status: "roadmap r1 · approved 16:02 by you", acts: ["Change…"], prog: ["4 of 11 done", "2 in progress"], ok: "on track for Fri 18 Dec", finish: "finishing Thu 17 Dec", pick: "jira", lit: 985 },
+  change: { today: "2026-12-02", from: "2026-11-16", to: "2027-01-17", due: "2027-01-15", wasDue: "2026-12-18", rows: [G_BEFORE, ...BEFORE, G_ROAD, ...R2],
+    status: "roadmap r2 · proposed 11:20 · against r1 (approved)", dot: "Roadmap to verify", acts: ["Approve r2", "Change…"], prog: ["5 of 11 done", "1 in progress"], ok: "on track for Fri 15 Jan", finish: "finishing Mon 21 Dec", pick: "moved",
+    because: "Legal moved the deadline to 15 Jan. Add the FAR clause picker, and drop withdraw for now." },
+  done: { today: "2026-12-10", from: "2026-11-16", to: "2027-01-17", due: "2027-01-15", rows: [G_BEFORE, ...BEFORE, G_ROAD, ...R2DONE],
+    status: "roadmap r2 · approved Wed 2 Dec", acts: ["Change…"], prog: ["8 of 11 done", "2 in progress", "1 planned"], ok: "on track for Fri 15 Jan", finish: "finishing Mon 21 Dec", pick: 987 },
+};
+
+// ── helpers ───────────────────────────────────────────────────────────────────────────
+const DAY = 86_400_000;
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const day = (iso) => Date.parse(iso + "T00:00:00Z");
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const fmt = (iso, wd) => { const d = new Date(day(iso)); return `${wd ? WD[d.getUTCDay()] + " " : ""}${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+let uid = 0;
+const keyOf = (k) => `ENTAPPS-${k}`;
+
+// ── the Gantt (roadmap-gantt.tsx, from timeline.ts's barSpan) ──────────────────────────
+function gantt(st, W, panel) {
+  const s = S[st], L = panel ? 156 : 300, R = W - (panel ? 10 : 24), top = 36, rh = panel ? 22 : 25;
+  const d0 = day(s.from), n = (day(s.to) - d0) / DAY + 1, dx = (R - L) / n;
+  const x = (iso) => L + ((day(iso) - d0) / DAY) * dx, xe = (iso) => x(iso) + dx;
+  const ys = new Map(); let y = top;
+  const lines = s.rows.map((r) => { const at = y; y += r.group ? 18 : rh; if (!r.group) ys.set(r.k, at); return { r, at }; });
+  const H = y + 26, id = `ga${++uid}`;
+  let bg = "";
+  for (let i = 0; i < n; i++) { const t = d0 + i * DAY, wd = new Date(t).getUTCDay(), xx = L + i * dx;
+    if (wd === 0 || wd === 6) bg += `<rect class="wkend" x="${xx}" y="${top - 6}" width="${dx}" height="${H - top - 14}"/>`;
+    if (wd === 1) bg += `<line class="grid" x1="${xx}" x2="${xx}" y1="${top - 6}" y2="${H - 20}"/><text class="tick" x="${xx + 2}" y="${top - 10}">${fmt(new Date(t).toISOString().slice(0, 10))}</text>`; }
+  const maxT = Math.floor((L - (panel ? 64 : 92)) / 6.2);
+  const rows = lines.map(({ r, at }) => {
+    if (r.group) return `<text class="grp" x="4" y="${at + 12}">${esc(r.group)}</text>`;
+    const k = keyOf(r.k), t = T[r.k], tl = t.length > maxT ? t.slice(0, maxT - 1) + "…" : t, by = at + 6, bh = rh - 12;
+    let bars = "", lbl = "", lx = 0;
+    if (r.ghost) bars += `<rect class="b-ghost" x="${x(r.ghost[0])}" y="${by - 1}" width="${xe(r.ghost[1]) - x(r.ghost[0])}" height="${bh + 2}"/>`;
+    if (r.st === "done") {
+      if (r.plan) bars += `<rect class="b-plan-done" x="${x(r.plan[0])}" y="${by - 2}" width="${xe(r.plan[1]) - x(r.plan[0])}" height="${bh + 4}"/>`;
+      bars += `<rect class="b-done" x="${x(r.s)}" y="${by}" width="${xe(r.e) - x(r.s)}" height="${bh}"/>`;
+      lbl = r.note ? `done · ${r.note}` : "done"; lx = Math.max(xe(r.e), r.plan ? xe(r.plan[1]) : 0);
+    } else if (r.st === "doing") {
+      bars += `<rect class="b-out" x="${x(r.s)}" y="${by}" width="${xe(r.e) - x(r.s)}" height="${bh}"/>`;
+      const to = Math.min(xe(s.today), xe(r.e)); if (to > x(r.s)) bars += `<rect class="b-fill" x="${x(r.s)}" y="${by}" width="${to - x(r.s)}" height="${bh}"/>`;
+      if (day(s.today) > day(r.e)) bars += `<rect class="b-over" x="${xe(r.e)}" y="${by}" width="${xe(s.today) - xe(r.e)}" height="${bh}"/>`;
+      lbl = r.mv ?? `in progress${r.note ? ` · ${r.note}` : ""}`; lx = xe(r.e);
+    } else if (r.st === "planned") {
+      bars += `<rect class="b-out${r.tag === "new" ? " b-new" : ""}" x="${x(r.s)}" y="${by}" width="${xe(r.e) - x(r.s)}" height="${bh}"/>`;
+      lbl = r.tag === "new" ? "new" : r.mv ?? ""; lx = xe(r.e);
+    } else if (r.st === "dropped") { lbl = r.mv; lx = xe(r.ghost[1]); }
+    const cls = r.mv && r.st !== "dropped" ? "mv" : r.st === "done" ? "ok" : r.tag === "new" ? "mv" : "";
+    // The label goes right of the bar, else left of it, else its short form; never over the titles.
+    const left = (r.ghost ? Math.min(x(r.ghost[0]), x(r.s ?? r.ghost[0])) : x(r.s)) - 4, wOf = (t) => t.length * 5.6;
+    const place = (t) => lx + 4 + wOf(t) <= R ? [t, lx + 4, "start"] : left - wOf(t) >= L ? [t, left, "end"] : null;
+    const [txt, lxx, anchor] = !lbl ? [""] : place(lbl) ?? place(r.mvShort ?? lbl) ?? [r.mvShort ?? lbl, lx + 4, "start"];
+    const label = txt ? `<text class="bl ${cls}" x="${lxx}" y="${at + rh / 2 + 4}" text-anchor="${anchor}">${esc(txt)}</text>` : "";
+    const dot = r.dot ? `<circle class="rdot" cx="7" cy="${at + rh / 2}" r="4"/>` : "";
+    const tip = `${k} · ${t}${r.s ? ` · ${fmt(r.s)} – ${fmt(r.e)}` : ""}${r.est ? ` · ${r.est}` : ""}`;
+    return `<g data-link="${r.k}" tabindex="0"><title>${esc(tip)}</title><rect class="row-bg" x="0" y="${at}" width="${W}" height="${rh}"/>${dot}
+      <text class="rk" x="16" y="${at + rh / 2 + 4}">${r.k}</text><text class="rt${r.st === "dropped" ? " struck" : ""}" x="${panel ? 52 : 60}" y="${at + rh / 2 + 4}">${esc(tl)}</text>${bars}${label}</g>`;
+  }).join("");
+  const arrows = lines.filter(({ r }) => !r.group && r.after && r.s).flatMap(({ r, at }) => r.after.filter((a) => ys.has(a)).map((a) => {
+    const ar = s.rows.find((q) => q.k === a), x1 = xe(ar.e ?? ar.ghost[1]), y1 = ys.get(a) + rh / 2, x2 = x(r.s), y2 = at + rh / 2, mx = Math.max(x1 + 4, Math.min(x2 - 4, x1 + 6));
+    return `<path class="arrow" d="M${x1},${y1} H${mx} V${y2} H${x2 - 1}" marker-end="url(#${id})"/>`;
+  })).join("");
+  const tx = xe(s.today) - dx / 2, today = `<line class="today" x1="${tx}" x2="${tx}" y1="${top - 6}" y2="${H - 20}"/><text class="today-l" x="${tx + 3}" y="${H - 8}">today ${fmt(s.today)}</text>`;
+  const dueX = xe(s.due), due = `<line class="due" x1="${dueX}" x2="${dueX}" y1="${top - 6}" y2="${H - 20}"/><text class="due-l" x="${dueX - 3}" y="${H - 8}" text-anchor="end">due ${fmt(s.due, 1)}</text>`;
+  const was = s.wasDue ? `<line class="due was" x1="${xe(s.wasDue)}" x2="${xe(s.wasDue)}" y1="${top - 6}" y2="${H - 20}"/><text class="due-l was" x="${xe(s.wasDue) + 3}" y="${top - 22 + 0}">was due ${fmt(s.wasDue)}</text>` : "";
+  return `<div class="svgf"><svg class="gt" viewBox="0 0 ${W} ${H}" style="min-width:${Math.min(W, 520)}px" role="img" aria-label="The epic's roadmap as a Gantt: a row per ticket, its bar from target start to target end, today and the due date">
+    <defs><marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="ahead"/></marker></defs>
+    ${bg}${rows}${arrows}${was}${today}${due}</svg></div>`;
+}
+
+// ── the tree (PlanGraph with rows as steps) ────────────────────────────────────────────
+function tree(st) {
+  const s = S[st], rows = s.rows.filter((r) => !r.group && r.st !== "dropped"), byK = new Map(rows.map((r) => [r.k, r]));
+  const depth = new Map(), dep = (k) => depth.get(k) ?? (depth.set(k, 1 + Math.max(-1, ...(byK.get(k).after ?? []).filter((a) => byK.has(a)).map(dep))), depth.get(k));
+  rows.forEach((r) => dep(r.k));
+  const cols = new Map(); rows.forEach((r) => { const c = depth.get(r.k); cols.set(c, [...(cols.get(c) ?? []), r]); });
+  const w = 112, h = 42, gx = 28, gy = 10, at = new Map();
+  for (const [c, rs] of cols) rs.forEach((r, i) => at.set(r.k, [8 + c * (w + gx), 8 + i * (h + gy)]));
+  const W = 16 + cols.size * (w + gx) - gx, H = 16 + Math.max(...[...cols.values()].map((v) => v.length)) * (h + gy) - gy, id = `tr${++uid}`;
+  const wires = rows.flatMap((r) => (r.after ?? []).filter((a) => at.has(a)).map((a) => {
+    const [ax, ay] = at.get(a), [bx, by] = at.get(r.k), p1 = [ax + w, ay + h / 2], p2 = [bx, by + h / 2], m = (p2[0] - p1[0]) / 2;
+    return `<path class="wire" d="M${p1[0]},${p1[1]} C${p1[0] + m},${p1[1]} ${p2[0] - m},${p2[1]} ${p2[0] - 1},${p2[1]}" marker-end="url(#${id})"/>`;
+  })).join("");
+  const word = (r) => r.st === "done" ? `done ${fmt(r.e)}` : r.st === "doing" ? "in progress" : (r.after ?? []).every((a) => !byK.has(a) || byK.get(a).st === "done") ? "can start" : `after ${(r.after ?? []).filter((a) => byK.has(a) && byK.get(a).st !== "done").join(", ")}`;
+  const cls = (r) => r.tag === "new" ? "n-new" : r.st === "done" ? "n-done" : r.st === "doing" ? "n-doing" : word(r) === "can start" ? "n-ready" : "n-waiting";
+  const boxes = rows.map((r) => { const [bx, by] = at.get(r.k), t = T[r.k].length > 19 ? T[r.k].slice(0, 18) + "…" : T[r.k];
+    return `<g class="${cls(r)}" data-link="${r.k}" tabindex="0" transform="translate(${bx} ${by})"><title>${esc(`${keyOf(r.k)} · ${T[r.k]} · ${word(r)}`)}</title><rect width="${w}" height="${h}"/>
+      <text x="6" y="12" class="tk">${r.k}${r.dot ? " ●" : ""}</text><text x="6" y="25" class="tt">${esc(t)}</text><text x="6" y="37" class="ts">${esc(word(r))}</text>${r.mv && r.st !== "dropped" ? `<text x="${w - 6}" y="12" text-anchor="end" class="delta">Δ</text>` : ""}${r.tag === "new" ? `<text x="${w - 6}" y="12" text-anchor="end" class="delta">new</text>` : ""}</g>`; }).join("");
+  return `<div class="svgf"><svg class="tr" viewBox="0 0 ${W} ${H}" style="min-width:${Math.round(W * 0.75)}px;max-width:${W}px" role="img" aria-label="The roadmap tree: each ticket and what it waits on; done tickets stay as green leaves">
+    <defs><marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="ahead"/></marker></defs>${wires}${boxes}</svg></div>`;
+}
+
+// ── the header, the progress line, the inspector ─────────────────────────────────────────
+function header(st, size) {
+  const s = S[st];
+  const acts = (s.dot ? `<span class="dotw"><i></i>${s.dot}</span>` : "") + s.acts.map((a) => `<span class="btn${a.startsWith("Approve") ? " ok" : ""}">${a}</span>`).join("");
+  const because = s.because ? `<div class="because"><span class="quiet" style="font-size:12px">Because, in your words (decision log, ${EPIC})</span><q>${esc(s.because)}</q></div>` : "";
+  const prog = `<div class="prog"><b>${s.prog.join(" · ")}</b><span class="okw">${s.ok}</span><span class="quiet">${s.finish}</span>${st === "change" ? `<span class="fact">vs r1: 3 later · 1 added · 1 dropped · due 18 Dec → 15 Jan</span>` : ""}</div>`;
+  if (size === "panel") return `<div class="slot-h"><b>The PM's Workshop</b><span class="mono">${EPIC}</span><span class="sp"></span><span>Open full ↗</span><span>×</span></div>
+    <div class="wh"><div style="display:grid;gap:2px;flex-basis:100%"><h3>${ETITLE}</h3><span class="fact" style="border:0;padding:0">${s.status} · due ${fmt(s.due, 1)}</span></div><div class="row">${acts}</div></div>${because}${prog}`;
+  return `<div class="wh"><span class="back">← Legal Gantt</span><span class="key">${EPIC}</span><h3>${ETITLE}</h3><span class="fact">${s.status}</span><span class="fact">due ${fmt(s.due, 1)}${s.wasDue ? " (was 18 Dec)" : ""}</span><span class="fact">PM: live</span><span class="sp"></span>${acts}</div>${because}${prog}`;
+}
+const sec = (h, note, inner) => `<section class="sec"><div class="sec-h"><h4>${h}</h4>${note ? `<span class="quiet">${note}</span>` : ""}</div>${inner}</section>`;
+function inspector(st) {
+  const pick = S[st].pick;
+  if (pick === 988) return sec("ENTAPPS-988 · Reviewer view for the GC", "picked", `<div class="pl">
+    <div><h5>Its place</h5><p>after 985 and 986: the reviewer view reads the assignee and the saved searches</p><div class="src">why · the PM's line</div></div>
+    <div><h5>Dates</h5><ul><li>Mon 7 Dec – Mon 14 Dec · 6 working days</li><li class="warn">planned 14 Dec · asked for 4 Dec (Jira Due date, Legal's)</li></ul><div class="src">${esc(EST.six)}</div></div>
+    <div><h5>Waits on · waited on by</h5><ul><li>985 in progress (ends 1 Dec) · 986 planned (ends 4 Dec)</li><li class="quiet">nothing waits on it</li></ul></div>
+    <div><h5>Jira</h5><ul><li>Target start and Target end are empty today</li><li>Approve writes them; Due date stays 4 Dec</li></ul></div>
+    <div><h5>The roadmap's check</h5><ul><li class="quiet">no errors</li><li>warn R-WINDOW: none · R-WIP: none</li></ul></div>
+    <div class="row"><span class="btn">Open its Workshop ↗</span></div></div>`);
+  if (pick === "jira") return sec("Approve r1 · written to Jira", "16:02 · setPlan(…, { due: false })", `<div class="pl">
+    <table class="wt"><thead><tr><th>Ticket</th><th>Target start → end</th><th>Due date</th></tr></thead><tbody>
+    <tr><td class="k">985</td><td>end 1 Dec (start was already 24 Nov)</td><td>left alone (none)</td></tr>
+    <tr><td class="k">999</td><td>no change: Jira already had 27 Nov → 1 Dec</td><td class="quiet">no write</td></tr>
+    <tr><td class="k">986</td><td>2 Dec → 4 Dec</td><td>left alone (none)</td></tr>
+    <tr><td class="k">987</td><td>2 Dec → 7 Dec</td><td>left alone (9 Dec)</td></tr>
+    <tr><td class="k">988</td><td>7 Dec → 14 Dec</td><td>left alone (4 Dec)</td></tr>
+    <tr><td class="k">989</td><td>8 Dec → 14 Dec</td><td>left alone (none)</td></tr>
+    <tr><td class="k">990</td><td>15 Dec → 17 Dec</td><td>left alone (none)</td></tr>
+    <tr><td class="k">981–984</td><td class="quiet">done: no write</td><td></td></tr></tbody></table>
+    <p>6 written · 1 already matched · 0 failed. Recorded in <span class="mono">jira</span> for r1, so a second Approve writes nothing.</p>
+    <div class="src">ENTAPPS's edit screen has Target start and Target end: no Planned line needed</div>
+    <div><h5>Rows</h5><ul><li>Hover a row or a box: both light</li><li>Click a row: that ticket's own Workshop</li></ul></div></div>`);
+  if (pick === "moved") return sec("What moved · r2 against r1", "r1 is what Jira has", `<div class="pl">
+    <table class="wt"><thead><tr><th>Ticket</th><th>r1</th><th>r2</th><th></th></tr></thead><tbody>
+    <tr><td class="k">985</td><td>24 Nov – 1 Dec</td><td>24 Nov – 4 Dec</td><td>end +3 d · start kept (in progress)</td></tr>
+    <tr><td class="k">987</td><td>2 – 7 Dec</td><td>7 – 10 Dec</td><td>+3 d, after 985</td></tr>
+    <tr><td class="k">989</td><td>8 – 14 Dec</td><td>11 – 17 Dec</td><td>+3 d, after 987</td></tr>
+    <tr><td class="k">1010</td><td class="quiet">—</td><td>15 – 21 Dec</td><td>added · no history: 5 days</td></tr>
+    <tr><td class="k">990</td><td>15 – 17 Dec</td><td class="quiet">—</td><td>dropped, in your words</td></tr>
+    <tr><td class="k">window</td><td>due 18 Dec</td><td>due 15 Jan</td><td>yours; Jira's epic still says 18 Dec</td></tr></tbody></table>
+    <p>Approve r2 writes 985, 987, 989 and 1010 (4 tickets). Due dates stay as they are, and so do the epic's dates in Jira.</p>
+    <div class="src">diffRoadmap(r1 approved, r2) · ops roadmap change --because "…" wrote the decision line</div></div>`);
+  return sec("ENTAPPS-987 · Export to CSV", "picked · done", `<div class="pl">
+    <div><h5>Done</h5><ul><li>Mon 7 Dec – Wed 9 Dec (Jira's status history)</li><li>planned 7 – 10 Dec in r2 · <b style="color:var(--ok)">1 day early</b></li></ul></div>
+    <div><h5>Kept</h5><ul><li>in <span class="mono">ENTAPPS-980.done.json</span> since Wed 9 Dec 14:10</li><li>the board drops it 90 days after its last update; this record doesn't</li></ul><div class="src">keepDone · from the heartbeat's chain step</div></div>
+    <div><h5>On the map</h5><ul><li>its task-lead leaf left the tree on 9 Dec</li><li>the PM's card still counts it: 8 done</li></ul></div>
+    <div class="row"><span class="btn">Open its Workshop ↗</span></div></div>`);
+}
+
+// ── a frame per state and size ─────────────────────────────────────────────────────────
+const NAV = (on) => `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span${on ? ' class="on"' : ""}>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 3</span></div>`;
+function workshop(st, size) {
+  const gNote = st === "change" ? "dashed: r1, what Jira has · the shift at each new bar" : "solid: what happened · outline: planned · arrows: waits on";
+  if (size === "panel") return header(st, "panel") + `<div class="body">${sec("Roadmap", gNote, gantt(st, 528, true))}${sec("Tree", "the same tickets, what waits on what", tree(st))}${inspector(st)}</div>`;
+  if (size === 1512) return NAV(false) + header(st, 1512) + `<div class="body">${sec("Roadmap", gNote, gantt(st, 1480, false))}</div>
+    <div class="body" style="grid-template-columns:1fr 560px"><div class="col">${sec("Tree", "the same tickets, what waits on what · hover a box to light its row", tree(st))}</div><div class="col">${inspector(st)}</div></div>`;
+  return NAV(false) + header(st, 1920) + `<div class="body" style="grid-template-columns:1fr 620px"><div class="col">${sec("Roadmap", gNote, gantt(st, 1268, false))}</div>
+    <div class="col">${sec("Tree", "hover a box to light its row", tree(st))}${inspector(st)}</div></div>`;
+}
+function rowOpened() {
+  return `<div class="slot-h"><b>← ${EPIC}</b><span class="mono">ENTAPPS-999</span><span class="sp"></span><span>Open full ↗</span><span>×</span></div>
+    <div class="wh"><div style="display:grid;gap:2px;flex-basis:100%"><h3>Matter-type filter for My Legal Requests</h3><span class="fact" style="border:0;padding:0">plan r2 · proposed · Due Tue 1 Dec</span></div><div class="row"><span class="dotw"><i></i>Plan to verify</span><span class="btn ok">Approve r2</span><span class="btn">Change…</span><span class="btn">Edit</span></div></div>
+    <div class="sec"><p class="quiet" style="margin:0;font-size:13px">The ticket Workshop, as drawn in ticket-workshop-wireframes.html (state 2): agents, steps, timeline. The same shell (F6b); ← goes back to the epic.</p></div>`;
+}
+function mapFrame(W, open) {
+  const H = 640, side = W >= 1600 || !open;
+  const slot = open ? `<div class="drw" style="width:560px">${workshop("change", "panel")}</div>` : "";
+  const rail = open && !side ? `<div class="rail"><i></i><i></i><i></i><i></i></div>` : "";
+  const sidep = side ? `<div class="drw" style="width:360px"><div class="fmtabs"><span>Needs you 2</span><span>Messages</span><span class="on">Gantt</span><span>Windows</span><span>Doc</span></div>
+    <div class="side-l"><span>Legal · ${EPIC} · ${ETITLE}</span><span class="dotw"><i></i>Roadmap r2 to verify</span><span>5 of 11 done · 1 in progress · on track for 15 Jan</span></div></div>` : "";
+  const mapW = W - (open ? 560 : 0) - (side ? 360 : 0) - (rail ? 44 : 0), cx = Math.max(24, Math.round(mapW / 2 - 330));
+  const cells = [..."ddddd"].map(() => `<i class="d"></i>`).join("") + `<i class="p"></i>` + `<i></i>`.repeat(5);
+  const cards = `
+    <div class="card" style="left:${cx + 230}px;top:24px;width:200px"><span class="lv">Director</span><b>Legal</b><span class="quiet">3 projects · working</span></div>
+    <div class="card proj verify" style="left:${cx + 180}px;top:130px;width:300px"><span class="cdot" aria-hidden="true"></span><span class="lv">Project manager</span><b>${EPIC} · ${ETITLE}</b>
+      <span class="dotw"><i></i>Roadmap to verify · r2</span><span class="rstrip">${cells}</span><span class="quiet" style="font-size:11px">5 done · 1 in progress · 5 planned · due 15 Jan</span></div>
+    <div class="card" style="left:${cx}px;top:300px;width:200px"><span class="lv">Task lead</span><b>ENTAPPS-985 · Assign a request</b><span class="quiet">on the loop · in review</span></div>
+    <div class="card" style="left:${cx + 230}px;top:300px;width:200px"><span class="lv">Task lead</span><b>ENTAPPS-986 · Saved searches</b><span class="quiet">no crew yet · can start</span></div>
+    <div class="card" style="left:${cx + 460}px;top:300px;width:200px"><span class="lv">Task lead</span><b>ENTAPPS-988 · Reviewer view</b><span class="quiet">no crew yet · after 985, 986</span></div>
+    <div class="gone" style="left:${cx + 150}px;top:410px">5 done tickets (981–984, 999) have left the tree · the card above still counts them</div>`;
+  const wires = `<svg class="mapwire" width="${mapW}" height="${H}"><path d="M${cx + 330},86 L${cx + 330},130"/><path d="M${cx + 330},218 C${cx + 330},260 ${cx + 100},260 ${cx + 100},300"/><path d="M${cx + 330},218 L${cx + 330},300"/><path d="M${cx + 330},218 C${cx + 330},260 ${cx + 560},260 ${cx + 560},300"/></svg>`;
+  return NAV(true) + `<div class="mapw" style="height:${H}px"><div class="map">${wires}${cards}</div>${slot}${rail}${sidep}</div>`;
+}
+
+// ── the page: controls and frames ───────────────────────────────────────────────────────
+const FOLD = { 1512: 862, 1920: 960 };
+let size = "all";
+function shot(label, note, W, html, fold) {
+  return `<div class="shot"><div class="shot-h"><b>${label}</b><span class="quiet">${note}</span><span class="quiet k"></span></div>
+    <div class="port"><div class="stage"><div class="frame" data-w="${W}" style="width:${W}px">${html}${fold ? `<div class="fold" style="top:${fold}px"><span>the first screen ends here (${W} × ${fold} visible)</span></div>` : ""}</div></div></div></div>`;
+}
+const want = (s) => size === "all" || size === s;
+function render() {
+  for (const box of document.querySelectorAll(".shots")) {
+    const st = box.dataset.state, shots = [];
+    if (st === "map") {
+      if (want("1512") || want("panel")) shots.push(shot("1512 · before the click", "the strip and the dot on the PM's card; done leaves gone, still counted", 1512, mapFrame(1512, false), FOLD[1512]));
+      if (want("1512") || want("panel")) shots.push(shot("1512 · after clicking the card", "the PM's Workshop in the middle panel; the side panel folds to its rail (under 1600, as today)", 1512, mapFrame(1512, true), FOLD[1512]));
+      if (want("1920")) shots.push(shot("1920 · after clicking the card", "map, middle panel and side panel all fit", 1920, mapFrame(1920, true), FOLD[1920]));
+    } else {
+      if (want("panel")) shots.push(shot("Middle panel · 560", "the drawer's slot on the flow map (400 to 900 wide); one column that scrolls", 560, workshop(st, "panel")));
+      if (st === "approved" && want("panel")) shots.push(shot("Middle panel · after clicking the ENTAPPS-999 row", "that ticket's Workshop takes the slot; ← goes back to the epic", 560, rowOpened()));
+      if (want("1512")) shots.push(shot("1512 · the page", `/t/legal/${EPIC} on a 15" MacBook`, 1512, workshop(st, 1512), FOLD[1512]));
+      if (want("1920")) shots.push(shot("1920 · the page", `/t/legal/${EPIC} on a monitor`, 1920, workshop(st, 1920), FOLD[1920]));
+    }
+    box.innerHTML = shots.join("");
+    const lit = S[st]?.lit;
+    if (lit) box.querySelectorAll(`[data-link="${lit}"]`).forEach((x) => x.classList.add("lit"));
+  }
+  requestAnimationFrame(fitAll);
+}
+function fitAll() {
+  const fit = document.getElementById("fit").checked;
+  for (const sh of document.querySelectorAll(".shot")) {
+    const port = sh.querySelector(".port"), stage = sh.querySelector(".stage"), f = sh.querySelector(".frame");
+    const W = +f.dataset.w, A = port.clientWidth, k = fit ? Math.min(1, A / W) : 1;
+    f.style.transform = `scale(${k})`;
+    stage.style.width = `${W * k}px`;
+    stage.style.height = `${f.offsetHeight * k}px`;
+    sh.querySelector(".k").textContent = k < 1 ? `· shown at ${Math.round(k * 100)}%` : "· actual size";
+  }
+}
+// Hover linking: a Gantt row and its tree box share data-link (the ticket), in the same frame.
+document.addEventListener("pointerover", (e) => light(e.target));
+document.addEventListener("focusin", (e) => light(e.target));
+function light(t) {
+  const el = t.closest?.("[data-link]"), frame = t.closest?.(".frame");
+  if (!el || !frame) return;
+  frame.querySelectorAll(".lit").forEach((x) => x.classList.remove("lit"));
+  frame.querySelectorAll(`[data-link="${el.dataset.link}"]`).forEach((x) => x.classList.add("lit"));
+}
+function seg(id, opts, get, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
+  const sync = () => el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === get())));
+  el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.v); sync(); });
+  sync();
+}
+seg("g-size", [["all", "All three"], ["panel", "Middle panel"], ["1512", "1512"], ["1920", "1920"]], () => size, (v) => { size = v; render(); });
+let theme = "auto";
+seg("g-theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], () => theme, (v) => { theme = v; if (v === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", v); });
+document.getElementById("fit").addEventListener("change", fitAll);
+window.addEventListener("resize", fitAll);
+render();
+</script>
+</body>
+</html>

@@ -285,7 +285,11 @@ Let **B** be the block's box when drawn, **B′** its box now, and **ref** the m
     - **a highlighter is redrawn as a band over each line's piece of the words**: same colour, same
       0.38 opacity, rounded ends. A highlight stays on its words, which a hand-drawn stroke can't
       do across a line break;
-    - **a pen mark** is placed on the first piece, its x squeezed to that piece's width;
+    - **a flat pen line** (a strike-through or an underline, half a line tall or less) is drawn the
+      same way, a line over each piece, at the pen's width, so every word it struck stays struck
+      (changed in gh#212, after a strike drawn in the middle panel lost half its words in full view);
+    - **any other pen mark on words** (a ring, a scribble) is placed on the first piece, its x
+      squeezed to that piece's width;
   - in full view, at the width it was drawn, R′ = R and the stroke is drawn exactly as he made it.
 - **An arrow** places each end by its own block and redraws the curve between them.
 

@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { isChapter, unfoldBoard } from "@/lib/doc-kit";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
+import { liveStamp } from "@/lib/plan-live";
 import { addSection, clearWaiting, deleteSection, docBrief, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
 // GET → one doc: its sections (deleted ones too, flagged), its ink, each section's last measured
-// height, and its brief (#150): what needs him, what's new since he last looked, what's at risk.
+// height, and its brief (#150): what needs him, what's new since he last looked, what's at risk;
+// and for each section with a live picture, a token that changes when its plan moves (#192).
 export async function GET(_req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
   const m = (() => { try { return readDoc(dept, doc); } catch { return null; } })();
@@ -15,7 +17,7 @@ export async function GET(_req: Request, ctx: Ctx) {
   const look = lookOf(m.look);
   const navy = look === "hadrian-navy" ? m.sections.filter((s) => groundOf(look, sectionHtml(dept, doc, s.id) ?? "") === "navy").map((s) => s.id) : [];
   const brief = docBrief(dept, doc, sinceOf(readState(), { dept, doc }));
-  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc), brief }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc), brief, live: liveStamp(dept, doc) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST, Lannon's edits. Every text change is a new version; nothing an agent wrote is lost.

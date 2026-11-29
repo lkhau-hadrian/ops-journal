@@ -124,3 +124,6 @@ export function parseLeadRead(command: string): { level: "vp" } | { level: "dire
   if ((m = command.match(/\bops\b["']?\s+brief\s+(ENTAPPS-\d+)\b/))) return { level: "brief", key: m[1] };
   return null;
 }
+
+/** A Gantt row's Plan to verify (gh#207): joined through its seat, the task lead that carries it. */
+export const rowVerify = <V>(row: { seat: string | null }, seats: Map<string, { verify?: V }>): V | null => (row.seat ? seats.get(row.seat)?.verify ?? null : null);

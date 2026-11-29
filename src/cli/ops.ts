@@ -3,7 +3,7 @@
 // stripping), no build step. Skills call this; the app reads the same files.
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import {
   OPS_HOME, addArtifact, createProject, createTicket, findProject, getTicket, listProjects, listTickets,
   logEvent, newId, now, runningSegment, runningSegments, runningTickets, saveTicket, updateProject,
@@ -43,7 +43,7 @@ import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from ".
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
-import { appendSection, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
+import { appendSection, upsertWriteup, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
@@ -1666,6 +1666,25 @@ const cmds: Record<string, (a: Args) => void> = {
     const r = openTerminal(t.id, home, script, title);
     if (front && r.pane) refocus(front); // only a WezTerm window comes forward
     out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, segment: r.segment ?? null, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front });
+  },
+  // ops writeup <KEY|EPIC|gh#N|dept> [--part stands|risks --html <file>]… [--outlook <word>] [--line "…"] [--ticket|--project] [--dry]
+  // (gh#227): the subject's one living write-up in chapter stand, its facts read fresh, the seat's
+  // words for stands and risks. The same section every time; a part Lannon wrote keeps his words.
+  writeup(a) {
+    const word = a._[0] ?? die("usage: ops writeup <KEY|EPIC|gh#N|dept> [--part stands|risks --html <file>]… [--outlook on track|at risk|blocked|done] [--line \"…\"] [--dry]");
+    const ids = arr(a.part), files = arr(a.html), words: Record<string, { status?: string; line?: string; html?: string }> = {};
+    if (ids.length !== files.length) die("each --part needs its --html <file>, in pairs");
+    return import("../lib/framework-facts.ts").then(async (ff) => {
+      ids.forEach((id, i) => { if (!ff.WORD_PARTS.includes(id as never)) die(`--part ${id}: only ${ff.WORD_PARTS.join(" and ")} are words. The others are read from git, gh, Jira and the plan; change one on Lannon's word in the doc.`); words[id] = { html: fs.existsSync(files[i]) ? fs.readFileSync(files[i], "utf8") : die(`no file ${files[i]}`) }; });
+      if (str(a.outlook) || str(a.line)) words.stands = { ...words.stands, ...(str(a.outlook) ? { status: str(a.outlook) } : {}), ...(str(a.line) ? { line: str(a.line) } : {}) };
+      const gh = (n: number) => new Promise<string | null>((ok) => execFile("gh", ["issue", "view", String(n), "--json", "title", "-q", ".title"], { timeout: 20_000 }, (e, o) => ok(e ? null : o.trim() || null)));
+      const w = await ff.writeupOf(word, await ff.liveFactReaders(), { by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you", words, kind: a.ticket === true ? "ticket" : a.project === true ? "project" : undefined, issueTitle: gh });
+      for (const m of w.missing) console.error(`left out ${m.part}: ${m.why}`);
+      if (a.dry === true) { const { PARTS, renderWriteup } = await import("../lib/framework.ts"); const parts = { ...w.facts, ...w.words }; return out({ ok: true, dry: true, subject: w.subject, dept: w.dept, doc: w.doc ?? null, title: w.title, parts: PARTS.map((p) => p.id).filter((id) => id in parts), html: renderWriteup({ subject: { kind: w.subject.split(":")[0] as "ticket", id: w.subject.slice(w.subject.indexOf(":") + 1) }, title: w.title, parts }) }); }
+      const r = upsertWriteup(w.dept, w);
+      if (r.warning) console.error(r.warning);
+      out({ ok: true, subject: w.subject, doc: `${r.doc.dept}/${r.doc.id}`, section: r.section.id, made: r.made, wrote: r.wrote, version: r.section.versions.at(-1)!.n, kept: r.kept, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
+    }).catch((e) => die((e as Error).message));
   },
   // ops score <JIRA-KEY> [--html] — the ticket's retro scoreboard (lib/scoreboard.ts): every
   // item's review rounds, CI cycles, lines against budget and hours, from the loop and gh.

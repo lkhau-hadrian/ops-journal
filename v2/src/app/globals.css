@@ -1539,6 +1539,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-colors button.on { border-color: var(--ink); }
 .dx-toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); padding-left: 8px; border-left: 1px solid var(--rule); }
 .dx-saved { margin-left: auto; font-size: 12px; color: var(--ink-3); } .dx-saved.failed { color: var(--late); font-weight: 700; } .dx-saved.saved::before { content: "✓ "; color: var(--ok); }
+.dx-hidden { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .dx-inksvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .dx-inksvg.t-erase { cursor: cell; }
@@ -2048,3 +2049,8 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-node.k-planner.st-waiting { border-color: var(--plan-edge); }
 .wk-node.k-you { border: 1.5px solid var(--ink); border-style: solid; }
 .wk-node.k-check { border-style: dashed; border-color: var(--bar); }
+/* Plan to verify (gh#207, verify-mark.tsx): the needs-you LED, blinking blue, with its words. A line
+   on the task lead's card and the issue leaf; before the key on its Gantt row (.s). */
+.vfy { display: inline-flex; align-items: center; align-self: flex-start; max-width: 100%; padding-left: 3px; font: 700 10.5px/1.5 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--now); white-space: nowrap; }
+.fm-card .vfy { margin: 1px 0 2px -3px; }
+.vfy.s { margin: 1px 0 0 -3px; font: 700 10px/1.4 var(--f-body); letter-spacing: .05em; color: var(--now); overflow: visible; }
