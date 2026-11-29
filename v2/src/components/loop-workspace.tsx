@@ -69,7 +69,7 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
   const dialog = loop.items.find((i) => i.dialog)?.dialog;
   return (
     <div className="ws">
-      <section className="ws-grid @container" aria-label="The build loop">
+      <section className="ws-grid @container" aria-label="The build loop" data-keep-scroll="tc-loop">
         <header className="ws-head">
           <div className="ws-seats">
             {(["builder", "reviewer"] as const).map((role) => {
