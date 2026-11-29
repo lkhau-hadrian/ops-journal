@@ -259,7 +259,7 @@ async function tick() {
     try {
       for (const epic of roadmapKeys()) {
         const dept = readRoadmapFile(epic)?.dept;
-        if (!dept) continue;
+        if (!dept || dept === "mc") continue; // a gh#N epic: GitHub keeps its closed issues, and ops roadmap keeps them as it reads (gh#317)
         boardOf(dept);
         const rows = (rowsOf.get(dept) ?? []).filter((t) => t.epic === epic && !t.isEpic) as unknown as Parameters<typeof keepFromBoard>[1];
         if (rows.length && keepFromBoard(epic, rows, new Date().toISOString())) console.log(`[roadmap] ${epic}: done tickets kept`);

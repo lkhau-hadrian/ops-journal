@@ -1987,7 +1987,8 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   // ops roadmap propose|change|approve|write|show <EPIC> (gh#195, docs/pm-workshop.md §4): an epic's roadmap.
   // The PM proposes it and changes it on his words; only Lannon approves, and Approve writes each open
-  // ticket's target dates to Jira once, leaving Due date alone (roadmap-cli.ts).
+  // ticket's target dates to Jira once, leaving Due date alone (roadmap-cli.ts). A gh#N epic (gh#317)
+  // reads GitHub and is never written: its dates stay in ~/.ops.
   // ops hot [grant <file> <KEY> <step> --because "<the Director's words>"] (gh#259): the hot-file board.
   // Which ticket holds flow-map.tsx, ops.ts and docs-reader.tsx now, which steps wait on them and why,
   // and the Director's word letting one through anyway (a PM's, a task lead's or a Builder's isn't).
@@ -2011,23 +2012,23 @@ const cmds: Record<string, (a: Args) => void> = {
     // ops roadmap all (gh#259): every live roadmap, each row as it stands today, and the hot files.
     if (sub === "all") { const x = livePeers(leadHome()); return a.json === true ? out(x) : console.log(peersText(x.plans, x.holds, x.waits).join("\n")); }
     if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a roadmap is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
-    const epic = (a._[0] ?? die(usage)).toUpperCase();
-    if (!JIRA_KEY.test(epic)) die(`${epic} isn't a Jira key`);
+    const epic = planKeyOf(a._[0] ?? die(usage));
+    if (!JIRA_KEY.test(epic) && !GH_EPIC.test(epic)) die(`${epic} isn't a Jira key or a Mission Control epic (gh#N)`);
     const r = await import("../lib/roadmap-cli.ts"), store = await import("../lib/roadmap-store.ts");
     try {
-      const io = await r.liveRoadmapIo(epic);
-      const said = (x: { wrote: string[]; skipped: unknown[]; failed: { key: string; why: string }[] }) => `Jira: ${x.wrote.length} written, ${x.skipped.length} skipped${x.failed.length ? `, ${x.failed.length} failed (${x.failed.map((f) => `${f.key}: ${f.why}`).join("; ")}): ops roadmap write ${epic} writes the rest` : ""}. Due dates are left alone.`;
+      const io = await r.liveRoadmapIo(epic, { repo: leadHome() }), gh = GH_EPIC.test(epic);
+      const said = (x: { wrote: string[]; skipped: unknown[]; failed: { key: string; why: string }[] }) => gh ? "The dates stay in Mission Control (~/.ops); GitHub isn't written." : `Jira: ${x.wrote.length} written, ${x.skipped.length} skipped${x.failed.length ? `, ${x.failed.length} failed (${x.failed.map((f) => `${f.key}: ${f.why}`).join("; ")}): ops roadmap write ${epic} writes the rest` : ""}. Due dates are left alone.`;
       switch (sub) {
         case "propose": {
           const file = str(a.file) ?? store.roadmapDraftFile(epic);
           let raw: unknown;
           try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return die(`can't read the draft ${file}: ${(e as Error).message}`); }
           const x = await r.propose(epic, raw, io);
-          return out({ ok: true, epic, revision: x.roadmap.revision, status: x.roadmap.status, rows: x.roadmap.rows.length, warnings: x.warnings.map((w) => w.text), note: `r${x.roadmap.revision} is proposed and waits on Lannon's approval; nothing is written to Jira until he approves. Tell him in one line.` });
+          return out({ ok: true, epic, revision: x.roadmap.revision, status: x.roadmap.status, rows: x.roadmap.rows.length, warnings: x.warnings.map((w) => w.text), note: `r${x.roadmap.revision} is proposed and waits on Lannon's approval; ${gh ? "GitHub is never written" : "nothing is written to Jira until he approves"}. Tell him in one line.` });
         }
         case "change": {
           const x = r.change(epic, str(a.because), io, a.by === "lannon" ? "lannon" : "pm");
-          return out({ ok: true, epic, revision: x.revision, status: x.status, note: "His words are in the decision log. Redraw the draft, then ops roadmap propose; nothing is written to Jira until he approves." });
+          return out({ ok: true, epic, revision: x.revision, status: x.status, note: `His words are in the decision log. Redraw the draft, then ops roadmap propose; ${gh ? "GitHub is never written" : "nothing is written to Jira until he approves"}.` });
         }
         case "approve": {
           const n = Number(str(a.revision) ?? NaN);

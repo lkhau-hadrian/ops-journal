@@ -4,7 +4,7 @@
 // (pm gh#N) and its open sub-issues as the task leads under it. The card: PROJECT MANAGER and
 // its state, the epic's title and number, its progress, a strip of its sub-issues' states and
 // the "+N more" chip that unfolds the rest. The panel: every open sub-issue with its Builder's
-// state, and the way to GitHub. (#195's PM Workshop opens from the same click once it exists.)
+// state, its PM's Workshop (gh#317: the roadmap of gh#N, read from GitHub), and the way to GitHub.
 import * as React from "react";
 import { useState } from "react";
 import type { Seat } from "@v2/lib/flow";
@@ -44,7 +44,7 @@ export function EpicCard({ s, folded, onFold, pr }: { s: Seat; folded: boolean; 
   );
 }
 
-export function EpicPanel({ s, byId, folded, onFold, onClose, onPick, talking, onTalk, toast, onLand }: { s: Seat; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onLand: (r: unknown) => void }) {
+export function EpicPanel({ s, byId, folded, onFold, onClose, onPick, talking, onTalk, toast, onLand, onWorkshop }: { onWorkshop?: () => void; s: Seat; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onLand: (r: unknown) => void }) {
   const e = s.epic!;
   const [busy, setBusy] = useState(false);
   // Its project manager (ops lead pm gh#N), started or reopened the way a Jira project's is.
@@ -71,6 +71,7 @@ export function EpicPanel({ s, byId, folded, onFold, onClose, onPick, talking, o
         {s.chat && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
         {!s.live && !s.chat && <button type="button" className="fm-pri" disabled={busy} onClick={() => void act(`Starting the ${s.task} project manager`, `/api/lead/pm/${encodeURIComponent(s.task)}`)} title="Open a project manager for this epic: it reads its sub-issues and reports to the director">Start a project manager</button>}
         {!s.live && s.chat && <button type="button" disabled={busy} onClick={() => void act(`Reopening the ${s.task} project manager`, "/api/resume", { ticket: s.chat!.ticketId, segment: s.chat!.segmentId })}>Reopen it</button>}
+        {onWorkshop && <button type="button" onClick={onWorkshop} title="The epic's roadmap: its sub-issues in order, their dates, and the closed ones kept">Its Workshop</button>}
         {e.hidden > 0 || !folded ? <button type="button" onClick={onFold}>{folded ? `Show all ${e.subs.length} on the map` : "Fold to the running ones"}</button> : null}
         <a href={e.url} target="_blank" rel="noreferrer">GitHub ↗</a>
       </div>

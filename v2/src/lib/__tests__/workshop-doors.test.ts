@@ -1,7 +1,7 @@
 // The issue card's door into the Workshop (gh#311): Kick off… before a plan, Open the plan after; the kick-off it opens is Plan first.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { issueDoor, kickoffCall } from "../workshop-doors.ts";
+import { issueDoor, kickoffCall, roadmapDoor } from "../workshop-doors.ts";
 
 test("issue kick-off door: an issue with no plan shows Kick off… on gh#N", () => {
   assert.deepEqual(issueDoor({ issue: { number: 311 } }), { label: "Kick off…", key: "gh#311" });
@@ -17,4 +17,11 @@ test("issue kick-off door: the Workshop's kick-off on gh#N is Plan first; a Jira
   assert.deepEqual(kickoffCall("gh#311", { dry: false, words: "ignored" }), ["launch", "gh#311", "--plan"]);
   assert.deepEqual(kickoffCall("ENTAPPS-320", { dry: true }), ["kickoff", "ENTAPPS-320", "--by", "workshop", "--because", "Lannon is looking at the kick-off in the Workshop", "--dry"]);
   assert.deepEqual(kickoffCall("ENTAPPS-320", { dry: false, words: "go" }), ["kickoff", "ENTAPPS-320", "--by", "workshop", "--because", 'Lannon pressed Kick off in the Workshop: "go"']);
+});
+
+test("PM's Workshop door (gh#317): a Mission Control epic opens on gh#N, a Jira project on its epic; no epic, no door", () => {
+  assert.equal(roadmapDoor({ kind: "project", epic: { number: 195 } }), "gh#195");
+  assert.equal(roadmapDoor({ kind: "project", project: { epic: "ENTAPPS-980" } }), "ENTAPPS-980");
+  assert.equal(roadmapDoor({ kind: "project", project: { epic: null } }), null, "Issues with no epic");
+  assert.equal(roadmapDoor({ kind: "issue", epic: { number: 195 } }), null, "only a project seat");
 });

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { Decision } from "../decisions.ts";
-import { approve, change, propose, Refused, show, write, type EpicBoard, type EpicTicket, type RoadmapIo } from "../roadmap-cli.ts";
+import { approve, change, liveRoadmapIo, propose, readBoard, Refused, show, write, type EpicBoard, type EpicTicket, type RoadmapIo } from "../roadmap-cli.ts";
 import { keepDone, type Kept, type Roadmap, type RowEstimate } from "../roadmap.ts";
 
 const K = (n: number) => `ENTAPPS-${n}`;
@@ -178,4 +178,38 @@ test("ops roadmap approve from a PM (OPS_ROLE) exits 1 before anything is read",
   assert.equal(r.status, 1);
   assert.match(r.stderr, /approving a roadmap is Lannon's word/);
   assert.equal(fs.existsSync(path.join(home, "roadmaps")), false);
+});
+
+// gh#317: a Mission Control epic (gh#N) reads its board from GitHub, and is never written.
+const ghBoard = (): EpicBoard => ({
+  dept: "mc", deptName: "Mission Control", epic: { key: "gh#195", title: "The PM's Workshop", planStart: "", planEnd: "" }, pool: [],
+  tickets: [{ key: "gh#242", title: "rules", statusCategory: "done", actualStart: "2026-11-18", actualEnd: "2026-11-24", planStart: "", planEnd: "", children: 0 },
+    { key: "gh#245", title: "on the map", statusCategory: "new", actualStart: "", actualEnd: "", planStart: "", planEnd: "", blockedBy: ["gh#242"], children: 0 },
+    { key: "gh#246", title: "in the chat", statusCategory: "new", actualStart: "", actualEnd: "", planStart: "", planEnd: "", children: 0 }],
+});
+
+test("readBoard: gh#N reads GitHub and never Jira; a Jira key reads Jira and never GitHub", async () => {
+  const asked: string[] = [];
+  const readers = { jira: async (dept?: string) => { asked.push(`jira ${dept ?? "any"}`); return board(); }, github: async (n: number) => { asked.push(`github ${n}`); return ghBoard(); } };
+  assert.equal((await readBoard("gh#195", "mc", readers)).epic.key, "gh#195");
+  assert.equal((await readBoard("ENTAPPS-980", "legal", readers)).epic.key, "ENTAPPS-980");
+  assert.deepEqual(asked, ["github 195", "jira legal"]);
+});
+
+test("liveRoadmapIo: a gh#N epic has no write at all; a Jira epic keeps Jira's setPlan", async () => {
+  assert.equal("setPlan" in await liveRoadmapIo("gh#195"), false);
+  assert.equal(typeof (await liveRoadmapIo("ENTAPPS-980")).setPlan, "function");
+});
+
+test("a gh#N roadmap: proposed and approved in ~/.ops, nothing written anywhere; the PM hears GitHub isn't written", async () => {
+  const w = world(), b = ghBoard();
+  w.io.board = async () => b;
+  delete w.io.setPlan;
+  const p = await propose("gh#195", { wip: 1, rows: [{ key: "GH#246", why: "after the map" }, { key: "gh#245", why: "first" }] }, w.io);
+  assert.deepEqual(p.roadmap.rows.map((r) => [r.key, r.after]), [["gh#246", []], ["gh#245", ["gh#242"]]], "keys in their one form; Depends on fills after");
+  const a = await approve("gh#195", 1, "Lannon pressed Approve r1", w.io);
+  assert.deepEqual([a.wrote, a.skipped, a.failed, w.writes.length, w.cur()!.status, w.cur()!.jira], [[], [], [], 0, "approved", undefined]);
+  assert.match(w.told.at(-1)!, /approved gh#195's roadmap r1\. The dates stay in Mission Control \(~\/\.ops\); GitHub isn't written\./);
+  const s = await show("gh#195", w.io);
+  assert.match("text" in s ? s.text ?? "" : "", /gh#245 .* · open on GitHub/, "show says where it stands on GitHub, not Jira");
 });

@@ -3,9 +3,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { notLocal } from "@v2/lib/local-only";
-import { toVerify } from "@/lib/plan";
+import { isIssueKey, planKeyOf, toVerify } from "@/lib/plan";
 import { readPlanFile } from "@/lib/plan-store";
 import { checkRoadmap, roadmapToVerify } from "@/lib/roadmap";
+import { MC_REPO } from "@/lib/gh-issues";
 import { liveRoadmapIo, Refused } from "@/lib/roadmap-cli";
 import { readKept, readRoadmapFile, readRoadmapRevision } from "@/lib/roadmap-store";
 import type { RoadmapData } from "@v2/lib/roadmap-gantt";
@@ -13,19 +14,21 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ epic: string }> };
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
+/** A Jira epic, or a Mission Control one (gh#N, gh#317): its key as the store files it. */
+const epicOf = async (ctx: Ctx) => { const k = planKeyOf(decodeURIComponent((await ctx.params).epic)); return JIRA.test(k) || isIssueKey(k) ? k : null; };
 const run = promisify(execFile);
 const OPS = path.join(process.cwd(), "..", "src", "cli", "ops.ts"); // this checkout's ops, never another's
 
 // GET → one epic's PM's Workshop (gh#195 195-3, docs/pm-workshop.md §7): its tickets on the board,
 // done ones included, the roadmap and its last approved revision, the done tickets kept past the
 // board's 90 days, each ticket's plan dot, the roadmap's own, and today's check. Read only: the kept
-// record is written by `ops roadmap` and the heartbeat, never here.
+// record is written by `ops roadmap` and the heartbeat, never here. A gh#N epic's board is GitHub's (gh#317).
 export async function GET(_req: Request, ctx: Ctx) {
-  const epic = decodeURIComponent((await ctx.params).epic).toUpperCase();
-  if (!JIRA.test(epic)) return NextResponse.json({ error: "bad epic" }, { status: 400 });
+  const epic = await epicOf(ctx);
+  if (!epic) return NextResponse.json({ error: "bad epic" }, { status: 400 });
   const roadmap = readRoadmapFile(epic);
   let b;
-  try { b = await (await liveRoadmapIo(epic)).board(roadmap?.dept); }
+  try { b = await (await liveRoadmapIo(epic, { repo: MC_REPO })).board(roadmap?.dept); }
   catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: e instanceof Refused ? 404 : 502 }); }
   const plans: RoadmapData["plans"] = {};
   for (const t of b.tickets) { const p = readPlanFile(t.key); if (p && p.revision > 0) plans[t.key] = toVerify(p); }
@@ -47,11 +50,11 @@ export async function GET(_req: Request, ctx: Ctx) {
 // decision log and tells the PM to redraw. A preview (OPS_PREVIEW) never acts.
 export async function POST(req: Request, ctx: Ctx) {
   if (process.env.OPS_PREVIEW === "1") return NextResponse.json({ error: "Preview: actions are off" }, { status: 403 });
-  const no = notLocal(req); // it writes Jira: a Mission Control page on this machine only
+  const no = notLocal(req); // it writes Jira (never GitHub): a Mission Control page on this machine only
   if (no) return NextResponse.json({ error: no }, { status: 403 });
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
-  const epic = decodeURIComponent((await ctx.params).epic).toUpperCase();
-  if (!JIRA.test(epic)) return NextResponse.json({ error: "bad epic" }, { status: 400 });
+  const epic = await epicOf(ctx);
+  if (!epic) return NextResponse.json({ error: "bad epic" }, { status: 400 });
   const b = (await req.json().catch(() => null)) as { action?: string; revision?: number; note?: string } | null;
   let args: string[];
   if (b?.action === "approve" && Number.isInteger(b.revision) && b.revision! > 0) args = ["approve", epic, "--revision", String(b.revision), "--because", `Lannon pressed Approve on roadmap r${b.revision} in the PM's Workshop`];

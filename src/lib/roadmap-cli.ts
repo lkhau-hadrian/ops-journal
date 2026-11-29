@@ -10,10 +10,11 @@
 //   show     the roadmap, what moved against the last approved revision, and what Jira has
 //
 // Every command also records newly done tickets (keepDone). The world is passed in (RoadmapIo), so
-// the tests run with no Jira and no files; liveRoadmapIo is the real one.
+// the tests run with no Jira and no files; liveRoadmapIo is the real one. A Mission Control epic
+// (gh#N, gh#317) reads its board from GitHub and is never written: its dates stay in ~/.ops.
 import type { Decision } from "./decisions.ts";
 import { ticketEstimate, ticketPool, type TicketRow } from "./plan-time.ts";
-import type { Finding } from "./plan.ts";
+import { isIssueKey, issueOf, planKeyOf, type Finding } from "./plan.ts";
 import { checkRoadmap, diffRoadmap, isDay, keepDone, layoutRoadmap, type BoardTicket, type Day, type DraftRow, type Kept, type Roadmap, type RowEstimate } from "./roadmap.ts";
 
 export class Refused extends Error {}
@@ -36,8 +37,8 @@ export type RoadmapIo = {
   board: (dept?: string) => Promise<EpicBoard>;
   /** The date rule for one ticket (plan-time.ts ticketEstimate, with its plan when it has one). */
   estimate: (t: EpicTicket, b: EpicBoard) => RowEstimate;
-  /** The one write: service(dept).setPlan(key, p, { due: false }). */
-  setPlan: (dept: string, key: string, p: { start: Day; end: Day }) => Promise<{ line?: true }>;
+  /** The one write: service(dept).setPlan(key, p, { due: false }). None for a gh#N epic: GitHub isn't written. */
+  setPlan?: (dept: string, key: string, p: { start: Day; end: Day }) => Promise<{ line?: true }>;
   decide: (d: Omit<Decision, "ts">) => void;
   /** One message to the epic's project manager, through its inbox (its doorbell rings on the next beat). */
   tellPm?: (text: string, key: string) => void;
@@ -47,6 +48,13 @@ const errorsOf = (f: Finding[]) => f.filter((x) => x.level === "error").map((x) 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 /** Today as Lannon's calendar has it (Pacific), the layout's "today". */
 const todayOf = (at: string): Day => new Date(Date.parse(at)).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+
+/** Which tracker an epic's board is read from: GitHub for a Mission Control epic (gh#N), else Jira. */
+export type BoardReaders = { jira: (dept?: string) => Promise<EpicBoard>; github: (n: number) => Promise<EpicBoard> };
+export const readBoard = (epic: string, dept: string | undefined, r: BoardReaders) => { const n = issueOf(epic); return n === null ? r.jira(dept) : r.github(n); };
+/** Where an approved roadmap's dates go, in words: Jira's fields, or for a gh#N epic, nowhere but ~/.ops. */
+const writtenTo = (epic: string, w: Written) => (isIssueKey(epic) ? "The dates stay in Mission Control (~/.ops); GitHub isn't written"
+  : `Jira: ${w.wrote.length} ticket${w.wrote.length === 1 ? "" : "s"} written (Target start and Target end; Due date left alone)${w.failed.length ? `, ${w.failed.length} failed (${w.failed.map((f) => f.key).join(", ")}): run ops roadmap write ${epic} to write the rest` : ""}`);
 
 /** The last approved revision: what Jira has, and the base the ghosts are drawn from (§5.2). */
 const lastApproved = (r: Roadmap | null, io: Pick<RoadmapIo, "revision">) => (r?.approved ? io.revision(r.approved.revision) : null);
@@ -67,7 +75,7 @@ function draftRows(raw: unknown[], b: EpicBoard, io: RoadmapIo): DraftRow[] {
     if (!ok) refuse(`row ${n + 1} of the draft isn't { key, why, after?, start?, end?, set?, est? }`);
     const r = x as Record<string, unknown>, t = by.get(r.key as string);
     return {
-      key: (r.key as string).trim().toUpperCase(),
+      key: planKeyOf(r.key as string),
       after: (r.after as string[] | undefined) ?? (t?.blockedBy ?? []).filter((k) => by.has(k)),
       why: typeof r.why === "string" ? r.why : "",
       ...(r.est ? { est: r.est as RowEstimate } : t ? { est: io.estimate(t, b) } : {}),
@@ -109,7 +117,7 @@ export function change(epic: string, because: string | undefined, io: RoadmapIo,
   io.save(next);
   io.decide({ key: epic, id: `roadmap-change:${epic}:${at}`, question: `Change ${epic}'s roadmap (r${cur.revision})`, options: [], recommend: null, choice: null, answer: words, by: "Lannon", from: by === "lannon" ? "Lannon, in the PM's Workshop" : "pm" });
   // His button in the PM's Workshop (195-4): the PM hears it and redraws; when the PM ran it on his words, it already knows.
-  if (by === "lannon") io.tellPm?.(`[From Lannon · the PM's Workshop] He sent ${epic}'s roadmap r${cur.revision} back with a change: "${words}". It's in the decision log. Redraw your draft (~/.ops/drafts/${epic}/roadmap.json), then ops roadmap propose ${epic}; r${cur.revision + 1} replaces r${cur.revision} in the Workshop. Nothing is written to Jira until he approves.`, `roadmap-change:${epic}:r${cur.revision}:${at}`);
+  if (by === "lannon") io.tellPm?.(`[From Lannon · the PM's Workshop] He sent ${epic}'s roadmap r${cur.revision} back with a change: "${words}". It's in the decision log. Redraw your draft (~/.ops/drafts/${epic}/roadmap.json), then ops roadmap propose ${epic}; r${cur.revision + 1} replaces r${cur.revision} in the Workshop. ${isIssueKey(epic) ? "GitHub is never written; the dates stay in ~/.ops." : "Nothing is written to Jira until he approves."}`, `roadmap-change:${epic}:r${cur.revision}:${at}`);
   return next;
 }
 
@@ -117,14 +125,15 @@ export type Written = { wrote: string[]; skipped: { key: string; why: "done" | "
 
 /** The writes an approved revision owes Jira: one setPlan per open row Jira doesn't have yet, each recorded at once. */
 async function owe(r: Roadmap, b: EpicBoard, io: RoadmapIo): Promise<Written> {
-  const by = new Map(b.tickets.map((t) => [t.key, t])), out: Written = { wrote: [], skipped: [], failed: [] };
+  const by = new Map(b.tickets.map((t) => [t.key, t])), out: Written = { wrote: [], skipped: [], failed: [] }, setPlan = io.setPlan;
+  if (!setPlan) return out;
   for (const row of r.rows) {
     const t = by.get(row.key), rec = r.jira?.[row.key];
     if (!t || t.statusCategory === "done") { out.skipped.push({ key: row.key, why: "done" }); continue; }
     if (rec && rec.start === row.start && rec.end === row.end) { out.skipped.push({ key: row.key, why: "written" }); continue; }
     if (t.planStart === row.start && t.planEnd === row.end) { out.skipped.push({ key: row.key, why: "unchanged" }); continue; }
     try {
-      const res = await io.setPlan(r.dept, row.key, { start: row.start, end: row.end });
+      const res = await setPlan(r.dept, row.key, { start: row.start, end: row.end });
       r.jira = { ...r.jira, [row.key]: { start: row.start, end: row.end, revision: r.revision, at: io.now(), how: res.line ? "line" : "fields" } };
       io.save(r);
       out.wrote.push(row.key);
@@ -152,7 +161,7 @@ export async function approve(epic: string, revision: number, words: string, io:
     io.save(next);
   }
   const w = await owe(next, b, io);
-  if (cur.status !== "approved") io.tellPm?.(`[From Mission Control · not Lannon] Lannon approved ${epic}'s roadmap r${cur.revision}. Jira: ${w.wrote.length} ticket${w.wrote.length === 1 ? "" : "s"} written (Target start and Target end; Due date left alone)${w.failed.length ? `, ${w.failed.length} failed (${w.failed.map((f) => f.key).join(", ")}): run ops roadmap write ${epic} to write the rest` : ""}. Kicking off tickets stays his word.`, `roadmap-approved:${epic}:r${cur.revision}`);
+  if (cur.status !== "approved") io.tellPm?.(`[From Mission Control · not Lannon] Lannon approved ${epic}'s roadmap r${cur.revision}. ${writtenTo(epic, w)}. Kicking off tickets stays his word.`, `roadmap-approved:${epic}:r${cur.revision}`);
   look(next, b, io);
   return { roadmap: next, ...w };
 }
@@ -185,7 +194,7 @@ export async function show(epic: string, io: RoadmapIo) {
     ...(diff ? [`what moved since r${base!.revision}: ${[...diff.moved.map((m) => `${m.key} ${m.startDays ? `start ${days(m.startDays)} · ` : ""}end ${days(m.endDays)}`), ...diff.added.map((k) => `${k} added`), ...diff.dropped.map((x) => `${x.key} dropped ("${x.because}")`), ...(diff.window ? [`due ${fmt(diff.window.from)} → ${fmt(diff.window.to)}`] : [])].join("; ") || "nothing"}`] : []),
     ...cur.rows.map((r) => {
       const t = by.get(r.key), j = cur.jira?.[r.key];
-      const jira = t ? (t.planStart === r.start && t.planEnd === r.end ? "Jira has it" : `Jira has ${fmt(t.planStart)} – ${fmt(t.planEnd)}`) : "not on the board";
+      const jira = !t ? "not on the board" : isIssueKey(epic) ? (t.statusCategory === "done" ? "closed on GitHub" : "open on GitHub") : t.planStart === r.start && t.planEnd === r.end ? "Jira has it" : `Jira has ${fmt(t.planStart)} – ${fmt(t.planEnd)}`;
       return `  ${r.key}  ${fmt(r.start)} – ${fmt(r.end)}${r.after.length ? `  after ${r.after.join(", ")}` : ""}${r.locked ? `  · in progress since ${fmt(r.locked)}` : ""}  · ${jira}${j ? ` (written r${j.revision}${j.how === "line" ? ", Planned line" : ""})` : ""}`;
     }),
     ...(cur.dropped.length ? [`dropped: ${cur.dropped.map((x) => `${x.key} ("${x.because}")`).join("; ")}`] : []),
@@ -195,8 +204,9 @@ export async function show(epic: string, io: RoadmapIo) {
   return { epic, roadmap: cur, diff, kept, text: lines.join("\n") };
 }
 
-/** The real world: the store, the tracker's own Jira service (its board, its setPlan), the pool and the decision log. Server only. */
-export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
+/** The real world: the store, the tracker's own Jira service (its board, its setPlan), the pool and the decision log;
+ *  for a gh#N epic, GitHub's issue and sub-issues from `repo` (Mission Control's checkout) and no write. Server only. */
+export async function liveRoadmapIo(epic: string, o: { repo?: string } = {}): Promise<RoadmapIo> {
   const store = await import("./roadmap-store.ts");
   const { service, departmentsOnBoard } = await import("./pm/service.ts");
   const { addDecision } = await import("./decisions.ts");
@@ -207,6 +217,9 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
   const { actualOf } = await import("./plan-time.ts");
   const { DEPARTMENTS } = await import("./departments.ts");
   const inbox = await import("./inbox.ts");
+  const gh = await import("./gh-issues.ts");
+  const { mcEpicBoard } = await import("../../v2/src/lib/mc-epics.ts");
+  const { listTickets } = await import("./store.ts");
   const svc = (dept: string) => service(dept) ?? refuse("Jira isn't configured: write your PAT to ~/.ops/jira.token");
   const now = () => new Date().toISOString();
   return {
@@ -216,17 +229,30 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
     save: (r) => store.saveRoadmap(r),
     kept: () => store.readKept(epic),
     keep: (k) => store.saveKept(epic, k),
-    board: async (dept) => {
-      const depts = dept ? [{ id: dept, name: dept }] : await departmentsOnBoard();
-      for (const d of depts) {
-        const b = await svc(d.id).board();
-        const e = b.epics.find((x) => x.key === epic) ?? b.tasks.find((x) => x.key === epic && x.isEpic);
-        if (!e) continue;
-        const name = DEPARTMENTS.find((x) => x.id === d.id)?.name ?? d.name;
-        return { dept: d.id, deptName: name, epic: { key: e.key, title: e.title, planStart: e.planStart, planEnd: e.planEnd, url: e.url }, tickets: b.tasks.filter((t) => t.epic === epic && !t.isEpic), pool: ticketPool(b.tasks, d.id) };
-      }
-      return refuse(`${epic} isn't an epic on ${dept ? `the ${dept} board` : "any department's board"}`);
-    },
+    board: (dept) => readBoard(epic, dept, {
+      jira: async (dept) => {
+        const depts = dept ? [{ id: dept, name: dept }] : await departmentsOnBoard();
+        for (const d of depts) {
+          const b = await svc(d.id).board();
+          const e = b.epics.find((x) => x.key === epic) ?? b.tasks.find((x) => x.key === epic && x.isEpic);
+          if (!e) continue;
+          const name = DEPARTMENTS.find((x) => x.id === d.id)?.name ?? d.name;
+          return { dept: d.id, deptName: name, epic: { key: e.key, title: e.title, planStart: e.planStart, planEnd: e.planEnd, url: e.url }, tickets: b.tasks.filter((t) => t.epic === epic && !t.isEpic), pool: ticketPool(b.tasks, d.id) };
+        }
+        return refuse(`${epic} isn't an epic on ${dept ? `the ${dept} board` : "any department's board"}`);
+      },
+      github: async (n) => {
+        const raw = await gh.readMcEpic<Parameters<typeof mcEpicBoard>[0]>(n, o.repo) ?? refuse(`${epic} isn't an issue on Mission Control's repo`);
+        if (!raw.subIssues.nodes.length) refuse(`${epic} has no sub-issues: it isn't an epic`);
+        // When each sub-issue was first worked on: the earliest session on its ticket (alias gh#N), as the Director's Workshop reads it.
+        const started = new Map<number, string>();
+        for (const t of listTickets()) for (const a of t.aliases) {
+          const k = issueOf(a), first = t.segments.map((g) => g.started_at).sort()[0];
+          if (k && first && (!started.has(k) || first < started.get(k)!)) started.set(k, first);
+        }
+        return mcEpicBoard(raw, started);
+      },
+    }),
     estimate: (t, b) => {
       const plan = readPlanFile(t.key), planned = plan && plan.revision > 0 && (plan.status === "proposed" || plan.status === "approved") ? plan : undefined;
       const c = planned ? readCrew(t.key) : null, actual: Record<string, ReturnType<typeof actualOf>> = {};
@@ -234,7 +260,7 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
       return ticketEstimate({ plan: planned, actual, subtasks: t.children, epic, dept: b.dept, deptName: b.deptName, start: t.statusCategory === "inprogress" ? t.actualStart || null : null },
         { steps: planned ? readPool() : [], tickets: b.pool }, { now: now(), repo: null });
     },
-    setPlan: (dept, key, p) => svc(dept).setPlan(key, p, { due: false }),
+    ...(isIssueKey(epic) ? {} : { setPlan: (dept: string, key: string, p: { start: Day; end: Day }) => svc(dept).setPlan(key, p, { due: false }) }),
     decide: (d) => { addDecision(d); },
     tellPm: (text, key) => { const seat = inbox.seatOf({ role: "pm", scope: epic }); if (seat) inbox.post(seat, { kind: "roadmap", key, from: "the PM's Workshop", text }); },
   };
