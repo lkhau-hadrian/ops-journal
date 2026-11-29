@@ -7,8 +7,8 @@
 // says so and tries again, and leaving the page sends what's unsaved.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DOC_W, HEX, INKS, STICKY, addPt, arrowCurve, inkHit, linePath, newInkId, sectionAt, shifted, strokeOutline, takeMerged, withForeign, type Box, type Ink, type InkColor, type Layout, type Pt, type StrokePt } from "@/lib/doc-ink";
-import { anchorEnd, anchorOn, boundsOf, inColumn, putOn, tickSpots, wantsWords, withWords, type PageView, type Shown, type TickSpot } from "@/lib/ink-anchor";
-import type { Words, WordsAsk } from "@/lib/ink-blocks";
+import { anchorEnd, anchorOn, boundsOf, fingerprint, inColumn, placeAll, putOn, refind, tickSpots, wantsWords, withWords, type BlockBox, type PageView, type Shown, type TickSpot } from "@/lib/ink-anchor";
+import { inkKit, type Words, type WordsAsk } from "@/lib/ink-blocks";
 
 export type Tool = "read" | "pen" | "hl" | "sticky" | "rect" | "ellipse" | "arrow" | "erase";
 type Status = "saved" | "saving" | "unsaved" | "failed";
@@ -37,7 +37,8 @@ export const usePenOn = (base: string) => useSyncExternalStore(subPen, () => pen
  * elsewhere and sends the set back, which is taken in without touching what's been drawn since.
  * A mark from elsewhere can't be undone here, and one erased elsewhere doesn't come back on undo.
  */
-export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | null): InkStore {
+/** `url`: where the ink is kept (a doc's is `${base}/ink`; another view's, /api/ink/<view>, gh#216). */
+export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | null, url = `${base}/ink`): InkStore {
   const [shapes, setShapes] = useState<Ink[]>([]);
   const [ready, setReady] = useState(false);
   // The doc's ink arrives once, after the doc loads: taken in as it arrives, then the reader's own.
@@ -70,7 +71,7 @@ export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | n
     dirty.current = false;
     setStatus("saving");
     const sent = cur.current;
-    inflight.current = fetch(`${base}/ink`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: body() })
+    inflight.current = fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: body() })
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status));
         const j = (await r.json()) as { rev?: number; shapes?: Ink[] };
@@ -80,7 +81,7 @@ export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | n
       .catch(() => { dirty.current = true; setStatus("failed"); clearTimeout(timer.current); timer.current = setTimeout(() => retry.current(), 2000); })
       .finally(() => { inflight.current = null; });
     await inflight.current;
-  }, [base]);
+  }, [url]);
   useEffect(() => { retry.current = () => { void save(); }; }, [save]);
 
   const set = useCallback((next: Ink[] | ((c: Ink[]) => Ink[]), record = true) => {
@@ -97,19 +98,19 @@ export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | n
   // Not while a save is due or out: its reply merges the other view's marks anyway.
   const pull = useCallback(async (at: number) => {
     if (!seeded.current || at === rev.current || dirty.current || inflight.current) return;
-    const j = (await fetch(`${base}/ink`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { shapes?: Ink[]; rev?: number } | null;
+    const j = (await fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { shapes?: Ink[]; rev?: number } | null;
     if (!j || !Array.isArray(j.shapes) || typeof j.rev !== "number" || j.rev <= rev.current || dirty.current || inflight.current) return;
     take(j.shapes, j.rev, acked.current);
-  }, [base]); // eslint-disable-line react-hooks/exhaustive-deps -- take reads only refs
+  }, [base, url]); // eslint-disable-line react-hooks/exhaustive-deps -- take reads only refs
 
   // Leaving or hiding the page: whatever is unsaved goes in one beacon.
   useEffect(() => {
-    const out = () => { if (dirty.current) { navigator.sendBeacon(`${base}/ink`, new Blob([body()], { type: "application/json" })); dirty.current = false; } };
+    const out = () => { if (dirty.current) { navigator.sendBeacon(url, new Blob([body()], { type: "application/json" })); dirty.current = false; } };
     const vis = () => { if (document.visibilityState === "hidden") out(); };
     window.addEventListener("pagehide", out);
     document.addEventListener("visibilitychange", vis);
     return () => { window.removeEventListener("pagehide", out); document.removeEventListener("visibilitychange", vis); out(); };
-  }, [base]);
+  }, [base, url]);
 
   return { shapes, status, ready, set, undo, redo, canUndo: hist.undo, canRedo: hist.redo, color, setColor, flush, pull, base };
 }
@@ -141,8 +142,15 @@ export function usePenOnly(): [boolean, (on: boolean, auto?: boolean) => void] {
   return [on, set];
 }
 
-export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: { tool: Tool; setTool: (t: Tool) => void; inkOn: boolean; setInkOn: (v: boolean) => void; ink: InkStore; hidden?: number }) {
+/**
+ * `keys`: whether its keys (P, H, ⌘Z…) are its own just now (a view's toolbar: while the pointer is
+ * over that view, so two inked views on a page don't both pick up the pen). `folded`: in a narrow
+ * view, only the pen and Show ink, the rest a tap away (gh#216).
+ */
+export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0, keys = true, folded = false }: { tool: Tool; setTool: (t: Tool) => void; inkOn: boolean; setInkOn: (v: boolean) => void; ink: InkStore; hidden?: number; keys?: boolean; folded?: boolean }) {
+  const [unfolded, setUnfolded] = useState(false);
   useEffect(() => {
+    if (!keys) return;
     const on = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.closest("input, textarea, select, [contenteditable=true]")) return;
@@ -154,7 +162,7 @@ export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: 
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [ink, setTool]);
+  }, [ink, setTool, keys]);
   const [penOnly, setPenOnly] = usePenOnly();
   // The one time Pen only switched itself on: said here for a few seconds.
   const [said, setSaid] = useState(false);
@@ -165,8 +173,22 @@ export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: 
     return () => { window.removeEventListener(PEN_EV, f); clearTimeout(t); };
   }, []);
   const words: Record<Status, string> = { saved: "Saved", saving: "Saving…", unsaved: "Saving…", failed: "Not saved, retrying" };
+  if (folded && !unfolded) {
+    const pen = TOOLS.find((t) => t.id === "pen")!;
+    return (
+      <div className="dx-ink folded" role="toolbar" aria-label="Ink" data-mc-ink="">
+        <button type="button" className={`dx-fpen${tool === "pen" ? " on" : ""}`} onClick={() => setTool(tool === "pen" ? "read" : "pen")} aria-pressed={tool === "pen"} title={tool === "pen" ? "Put the pen down (Esc)" : "Write on this (P)"}>
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">{pen.icon}</svg>Pen
+        </button>
+        <label className="dx-toggle"><input type="checkbox" checked={inkOn} onChange={(e) => setInkOn(e.target.checked)} /> Show ink</label>
+        <button type="button" className="dx-fmore" onClick={() => setUnfolded(true)} aria-label="All the ink tools">More…</button>
+        <span className={`dx-saved ${ink.status}`} role="status" aria-live="polite">{words[ink.status]}</span>
+      </div>
+    );
+  }
   return (
-    <div className="dx-ink" role="toolbar" aria-label="Ink">
+    <div className="dx-ink" role="toolbar" aria-label="Ink" data-mc-ink="">
+      {folded && <button type="button" className="dx-fmore" onClick={() => setUnfolded(false)} aria-label="Fewer ink tools">Fewer</button>}
       <div className="dx-tools">
         {TOOLS.map((t) => (
           <button key={t.id} type="button" className={tool === t.id ? "on" : ""} onClick={() => setTool(t.id)} title={`${t.label} (${t.key.toUpperCase()})`} aria-label={t.label} aria-pressed={tool === t.id}>
@@ -210,13 +232,20 @@ const PEN = 3.2, HL = 18; // a pen's and a highlighter's width, in the page's ow
  * `full`: where a mark opens in full view (in the middle panel, a tick opens it there, gh#214);
  * `reveal`: scrolls the pane to a column y, for an address naming a mark (#m=<id>), which pulses.
  */
-export function InkLayer({ ink, layout, height, scale, tool, visible, navy, viewOf, shown, words, full, reveal }: {
+/**
+ * A view other than a doc (gh#216, <Inked>): `width` its own (else the doc column's), `dark` its
+ * ground (the app's, §8.4: "ink" drawn light, a highlight a touch fainter), and `share` re-tags a
+ * mark hooked on a key every view of it draws (step:S2), so it shows on each of them.
+ */
+export function InkLayer({ ink, layout, height, scale, tool, visible, navy, viewOf, shown, words, full, reveal, width = DOC_W, dark, share }: {
   ink: InkStore; layout: Layout; height: number; scale: number; tool: Tool; visible: boolean; navy?: string[];
   viewOf: (s: string) => PageView | null; shown: Shown; words?: (s: string, q: WordsAsk) => Promise<Words | null>;
-  full?: (markId: string) => string; reveal?: (y: number) => void;
+  full?: (markId: string) => string; reveal?: (y: number) => void; width?: number; dark?: boolean; share?: (m: Ink) => Ink;
 }) {
-  // On a navy page the dark "ink" colour is drawn white, so a stroke reads on either ground.
-  const hex = (c: InkColor, s?: string) => (c === "ink" && s && navy?.includes(s) ? "#ffffff" : HEX[c]);
+  // On a navy page the dark "ink" colour is drawn white, on the app's dark ground light, so a stroke reads on either.
+  const hex = (c: InkColor, s?: string) => (c === "ink" && s && navy?.includes(s) ? "#ffffff" : c === "ink" && dark ? "#e9ecf1" : HEX[c]);
+  const hlOp = dark ? 0.3 : 0.38;
+  const tag = (m: Ink) => (share ? share(m) : m);
   const svg = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -293,7 +322,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
       ink.set((c) => c.map((x) => (x.id === m.id ? withWords(x, w.r, w.w, { ...w.rect, x: w.rect.x + x0 }) : x)), false);
     });
   };
-  const add = (m: Ink | null) => { if (!m) return; ink.set((c) => [...c, m]); wordsFor(m); };
+  const add = (m0: Ink | null) => { if (!m0) return; const m = tag(m0); ink.set((c) => [...c, m]); wordsFor(m); };
 
   const down = (e: React.PointerEvent) => {
     // The pen's eraser end erases, whatever tool is on; a finger scrolls (the browser has it); while
@@ -312,11 +341,12 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
     else if (tool === "rect" || tool === "ellipse" || tool === "arrow") setDraft({ kind: tool, a: p, b: p, pointer: e.pointerId });
     else if (tool === "erase") { setDraft({ kind: "erase", pointer: e.pointerId }); eraseAt(p); }
     else if (tool === "sticky") {
-      const u = unitAt(p.y), corner = { x: Math.min(p.x - 20, DOC_W - 240 * u), y: p.y - 20 };
+      const u = unitAt(p.y), corner = { x: Math.min(p.x - 20, width - 240 * u), y: p.y - 20 };
       const m = onto({ id: newInkId(), kind: "sticky", s: "", box: { ...corner, w: 240 * u, h: 170 * u }, text: "", color: ink.color === "ink" ? "yellow" : ink.color, z: topZ() }, corner);
       if (!m) return;
-      ink.set((c) => [...c, m]);
-      setEditing(m.id);
+      const t = tag(m);
+      ink.set((c) => [...c, t]);
+      setEditing(t.id);
     }
   };
   const eraseAt = (p: Pt) => { const h = inkHit(marks, p); if (h) ink.set((c) => c.filter((x) => x.id !== h.id)); };
@@ -356,7 +386,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
         return { end: anchorEnd(own.from, { w: v.w, h: v.h, blocks: v.ready ? v.blocks : [] }), lw: v.w };
       };
       const f = end(d.a), t = end(d.b);
-      if (f && t) ink.set((c) => [...c, { id: newInkId(), kind: "arrow", from: f.end, to: t.end, text: "", color: ink.color, z: topZ(), lw: f.lw }]);
+      if (f && t) { const a = tag({ id: newInkId(), kind: "arrow", from: f.end, to: t.end, text: "", color: ink.color, z: topZ(), lw: f.lw }); ink.set((c) => [...c, a]); }
     } else if (d.kind === "drag") {
       if (!d.by.x && !d.by.y) return;
       // A note dragged is drawn again where it's dropped: onto the section under its corner, hooked on the block there.
@@ -364,7 +394,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
       if (!col || !("box" in col)) return;
       const moved = shifted(col, d.by.x, d.by.y) as Extract<Ink, { box: Box }>;
       const m = onto(moved, { x: moved.box.x, y: moved.box.y });
-      if (m) ink.set((c) => c.map((x) => (x.id === d.id ? m : x)));
+      if (m) { const t = tag(m); ink.set((c) => c.map((x) => (x.id === d.id ? t : x))); }
     }
   };
   // Dragging a note (any tool but the eraser): from its own pointerdown.
@@ -385,14 +415,14 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   const drag = draft?.kind === "drag" ? draft : null;
 
   return (
-    <svg ref={svg} className={`dx-inksvg t-${tool}${visible ? "" : " off"}${draft ? " inking" : ""}`} width={DOC_W} height={height} viewBox={`0 0 ${DOC_W} ${height}`}
+    <svg ref={svg} data-mc-ink="" className={`dx-inksvg t-${tool}${visible ? "" : " off"}${draft ? " inking" : ""}`} width={width} height={height} viewBox={`0 0 ${width} ${height}`}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Your ink on this doc">
       {visible && [...marks].sort((a, b) => a.z - b.z).map((m0) => {
         const m = drag && drag.id === m0.id ? shifted(m0, drag.by.x, drag.by.y) : m0;
         if (m.kind === "pen" && m0.bands) return <g key={m.id} data-ink-id={m.id} className="dx-mark" fill={hex(m.color, m.s)}>{m0.bands.map((b, i) => <path key={i} d={strokeOutline(b, m.w)} />)}</g>;
         if (m.kind === "pen") return <path key={m.id} data-ink-id={m.id} d={strokeOutline(m.pts, m.w)} fill={hex(m.color, m.s)} className="dx-mark" />;
         // A highlight whose words now wrap: a band over each line's piece of them.
-        if (m.kind === "hl") return <g key={m.id} data-ink-id={m.id} className="dx-mark hl" stroke={HEX[m.color]} strokeWidth={m.w} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.38}>{(m0.bands ?? [m.pts]).map((b, i) => <path key={i} d={linePath(b)} />)}</g>;
+        if (m.kind === "hl") return <g key={m.id} data-ink-id={m.id} className="dx-mark hl" stroke={HEX[m.color]} strokeWidth={m.w} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={hlOp}>{(m0.bands ?? [m.pts]).map((b, i) => <path key={i} d={linePath(b)} />)}</g>;
         if (m.kind === "arrow") { const c = arrowCurve(m.from, m.to); return <g key={m.id} data-ink-id={m.id} className="dx-mark" stroke={hex(m.color, m.from.s)} strokeWidth={2.6} fill="none" strokeLinecap="round"><path d={c.d} /><path d={c.head} strokeLinejoin="round" /></g>; }
         if (m.kind === "rect") return <rect key={m.id} data-ink-id={m.id} x={m.box.x} y={m.box.y} width={m.box.w} height={m.box.h} stroke={hex(m.color, m.s)} strokeWidth={2.6} fill="none" className="dx-mark grab" onPointerDown={(e) => grab(e, m.id)} />;
         if (!("box" in m)) return null;
@@ -423,7 +453,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
       )}
       {live && (live.kind === "pen"
         ? <path d={strokeOutline(live.pts, PEN * live.u)} fill={HEX[ink.color]} />
-        : <path d={linePath(live.pts)} stroke={HEX[ink.color === "ink" ? "yellow" : ink.color]} strokeWidth={HL * live.u} strokeLinecap="round" fill="none" opacity={0.38} />)}
+        : <path d={linePath(live.pts)} stroke={HEX[ink.color === "ink" ? "yellow" : ink.color]} strokeWidth={HL * live.u} strokeLinecap="round" fill="none" opacity={hlOp} />)}
       {box && (box.kind === "rect" ? <rect x={box.x} y={box.y} width={box.w} height={box.h} stroke={HEX[ink.color]} strokeWidth={2.6} fill="none" strokeDasharray="6 4" />
         : <ellipse cx={box.x + box.w / 2} cy={box.y + box.h / 2} rx={box.w / 2} ry={box.h / 2} stroke={HEX[ink.color]} strokeWidth={2.6} fill="none" strokeDasharray="6 4" />)}
       {arrow && (() => { const c = arrowCurve(arrow.a, arrow.b); return <g stroke={HEX[ink.color]} strokeWidth={2.6} fill="none" strokeDasharray="6 4"><path d={c.d} /><path d={c.head} strokeDasharray="none" /></g>; })()}
@@ -490,5 +520,88 @@ function TickCard({ sp, scale, marks, full, onClose, onDelete, onPut }: { sp: Ti
         </div>
       </foreignObject>
     </g>
+  );
+}
+
+// ---- one ink layer for any view (gh#216, docs/ink-at-every-size.md §8) ----------------------------
+
+/** The app's own ground, light or dark (its tokens' rule: data-theme, else the system's). */
+const darkNow = () => { const t = document.documentElement.dataset.theme; return t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); };
+const subDark = (f: () => void) => { const mq = matchMedia("(prefers-color-scheme: dark)"), mo = new MutationObserver(f); mq.addEventListener("change", f); mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] }); return () => { mq.removeEventListener("change", f); mo.disconnect(); }; };
+const useDark = () => useSyncExternalStore(subDark, darkNow, () => false);
+
+/** A view's ink file, by what it shows: a plan by its ticket (gh#123 is gh-123). */
+export const planInk = (key: string) => `plan/${key.replace(/^GH#/i, "gh-").replace(/[^A-Za-z0-9_-]/g, "-")}`;
+/** The keys every view of a thing draws the same way: a mark on one shows on each view that draws it. */
+const SHARED = /^(step|part|state|score):/;
+const SHARE = "shared"; // a mark's `s` when it's hooked on one of those
+
+/**
+ * The ink layer over any part of the app (gh#216): the part is one surface, its blocks read from
+ * its own DOM (lib/ink-blocks.ts's kit, the same one a doc's page runs) and again whenever it
+ * changes or resizes; its ink kept at /api/ink/<view>. `host` names this view of the thing: a mark
+ * on a shared key (`draws`, e.g. step: and part: for a plan) shows on every view that draws that
+ * key, and a mark on anything else only here. Its toolbar folds in a narrow view, and its keys are
+ * its own only while the pointer is over it.
+ */
+export function Inked({ view, host, draws, className, children }: { view: string; host: string; draws: string[]; className?: string; children: React.ReactNode }) {
+  const url = `/api/ink/${view}`;
+  const [init, setInit] = useState<{ shapes: Ink[]; rev: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j: { shapes?: Ink[]; rev?: number } | null) => { if (alive && j && Array.isArray(j.shapes)) setInit({ shapes: j.shapes, rev: j.rev ?? 0 }); }).catch(() => {});
+    return () => { alive = false; };
+  }, [url]);
+  const ink = useInk(url, init, url);
+  const [tool, setTool] = useState<Tool>("read");
+  const [inkOn, setInkOn] = useState(true);
+  const [over, setOver] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [blocks, setBlocks] = useState<BlockBox[] | null>(null);
+  const dark = useDark();
+  // Where its blocks are, from its own boxes, 120 ms after anything in it changes (not the ink's own).
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const kit = inkKit(fingerprint, refind);
+    let t = 0, last = "";
+    const read = () => {
+      clearTimeout(t);
+      t = window.setTimeout(() => {
+        const r = el.getBoundingClientRect(), ox = r.left + window.scrollX, oy = r.top + window.scrollY;
+        const list = kit.blocks(el).map((b) => ({ ...b, x: Math.round((b.x - ox) * 10) / 10, y: Math.round((b.y - oy) * 10) / 10 }));
+        const w = Math.round(r.width), h = Math.round(el.scrollHeight), sig = `${w}|${h}|${JSON.stringify(list)}`;
+        if (sig === last) return;
+        last = sig;
+        setSize({ w, h });
+        setBlocks(list);
+      }, 120);
+    };
+    const ro = new ResizeObserver(read), mo = new MutationObserver((rs) => { if (rs.some((x) => !(x.target as Element).closest?.("[data-mc-ink]"))) read(); });
+    ro.observe(el);
+    mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
+    read();
+    return () => { ro.disconnect(); mo.disconnect(); clearTimeout(t); };
+  }, []);
+  const layout = useMemo<Layout>(() => [{ id: host, top: 0, h: size.h }], [host, size.h]);
+  const viewOf = useCallback((s: string): PageView | null => (s === host || s === SHARE ? { top: 0, w: size.w, h: size.h, u: 1, f: 1, x0: 0, ready: !!blocks, blocks: blocks ?? [] } : null), [host, size, blocks]);
+  // This view's marks: its own, and the shared ones on keys it draws.
+  const drawn = (e: { s: string; at?: { k: string } }) => e.s === host || (e.s === SHARE && !!e.at && draws.some((d) => e.at!.k.startsWith(d)));
+  const mine = useMemo(() => ink.shapes.filter((i) => (i.kind === "arrow" ? drawn(i.from) && drawn(i.to) : drawn(i))), [ink.shapes, host, draws]); // eslint-disable-line react-hooks/exhaustive-deps -- drawn reads only these
+  const shown = useMemo(() => placeAll(mine, viewOf), [mine, viewOf]);
+  const share = useCallback((m: Ink): Ink => {
+    const on = (e: { at?: { k: string } }) => !!e.at && SHARED.test(e.at.k) && draws.some((d) => e.at!.k.startsWith(d));
+    if (m.kind === "arrow") return { ...m, from: on(m.from) ? { ...m.from, s: SHARE } : m.from, to: on(m.to) ? { ...m.to, s: SHARE } : m.to };
+    return on(m) ? { ...m, s: SHARE } : m;
+  }, [draws]);
+  return (
+    <div className={`ik${className ? ` ${className}` : ""}`} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}>
+      <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} hidden={shown.hidden} keys={over} folded={size.w > 0 && size.w < 640} />
+      <div ref={body} className={`ik-body${tool !== "read" ? " drawing" : ""}`}>
+        {children}
+        {size.w > 0 && <InkLayer ink={ink} layout={layout} height={size.h} scale={1} tool={tool} visible={inkOn} viewOf={viewOf} shown={shown} width={size.w} dark={dark} share={share} />}
+      </div>
+    </div>
   );
 }

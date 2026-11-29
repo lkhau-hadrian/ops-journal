@@ -24,7 +24,7 @@ import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
 import { boundsOf, convertOld, findBlock, placeAll, wantsWords, withWords, type BlockBox, type Measured, type PageView } from "@/lib/ink-anchor";
 import { cleanBlocks, cleanRects, cleanWords, type Words, type WordsAsk } from "@/lib/ink-blocks";
-import { InkLayer, InkToolbar, useInk, usePenOn, type Tool } from "./doc-ink-layer";
+import { InkLayer, InkToolbar, useInk, usePenOn, type Tool } from "./ink-layer";
 import { useDocStamp } from "./doc-poll";
 import { JUST_NOW_MS, heldFrame, type Frame } from "@v2/lib/doc-stamp";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";

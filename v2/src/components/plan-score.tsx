@@ -51,7 +51,7 @@ export function PlanScoreboard({ ticketKey }: { ticketKey: string }) {
           </thead>
           <tbody>
             {s.rows.map((r) => (
-              <tr key={r.step} className={r.notStarted ? "sc-off" : ""}>
+              <tr key={r.step} data-ink={`score:${r.step}`} className={r.notStarted ? "sc-off" : ""}>
                 <th scope="row"><b>{r.step}</b> <span className="sc-title">{r.title}</span><span className="sc-key">{r.key}</span></th>
                 <td><span className={`sc-st st-${(boxes[r.step]?.state ?? "waiting").replace(" ", "-")}`}>{boxes[r.step]?.word ?? STATE[r.state] ?? r.state}</span></td>
                 <td>{r.pr ? <a href={r.pr.url} target="_blank" rel="noreferrer">#{r.pr.number}</a> : <span className="sc-dim">–</span>}</td>

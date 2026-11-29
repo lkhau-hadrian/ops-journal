@@ -24,6 +24,7 @@ import { AgentGraph } from "./workshop-graph";
 import { Timeline } from "./workshop-time";
 import { VerifyMark } from "./verify-mark";
 import { KickoffView } from "./workshop-kickoff";
+import { Inked, planInk } from "./ink-layer";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -120,6 +121,8 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
   const score = size === "page" && p.status === "approved" && <div className="wk-score"><PlanScoreboard ticketKey={ticketKey} /></div>;
   return (
     <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}>
+      {/* His ink on the Workshop (gh#216): on a step, a part or a scoreboard row it's shared with every view of the plan; on anything else, this size's own. */}
+      <Inked view={planInk(ticketKey)} host={`workshop-${size}`} draws={["step:", "part:", "state:", "score:"]}>
       <div ref={ref} className={`wk c${cols}`}>
         {head}
         {cols === 1 ? (
@@ -133,6 +136,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
         )}
         {score}
       </div>
+      </Inked>
     </Frame>
   );
 }

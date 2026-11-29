@@ -23,7 +23,8 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
-import { cleanInk, inkDiff, mergeInk, type Ink, type SinceBase } from "./doc-ink.ts";
+import { type Ink } from "./doc-ink.ts";
+import { readInkFile, saveInkFile } from "./ink-store.ts";
 import { briefOf } from "./doc-brief.ts";
 import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, type Subject, type Writeup } from "./framework.ts";
 import { fingerprint } from "./ink-anchor.ts";
@@ -973,55 +974,10 @@ export function drawnOn(dept: string, doc: string): DrawnOn[] {
 }
 
 const inkFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "ink.json");
-export function readInk(dept: string, doc: string): { shapes: Ink[]; rev: number } {
-  try { const r = readJson<{ shapes: unknown; rev?: number }>(inkFile(dept, doc)); return { shapes: cleanInk(r.shapes), rev: r.rev ?? 0 }; } catch { return { shapes: [], rev: 0 }; }
-}
-/**
- * What a doc's ink history says about a save from `base` (#204): the ids removed after it, and
- * each mark as it was then, so a copy a view loaded is told apart from one it changed (an undo
- * back to an older version is a change). With no base: every id ever removed, any version saved.
- */
-function sinceBase(dept: string, doc: string, base: number | null): SinceBase {
-  const removed = new Set<string>(), seen = new Map<string, Set<string>>();
-  let lines: string[] = [];
-  try { lines = fs.readFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), "utf8").split("\n"); } catch { /* no log yet */ }
-  for (const l of lines) {
-    let e: { rev?: number; added?: unknown[]; changed?: unknown[]; removed?: unknown[] };
-    try { e = l.trim() ? JSON.parse(l) : null; } catch { continue; }
-    if (!e || typeof e.rev !== "number") continue;
-    if (base === null || e.rev > base) for (const id of e.removed ?? []) if (typeof id === "string") removed.add(id);
-    if (base !== null && e.rev > base) continue;
-    for (const m of cleanInk([...(e.added ?? []), ...(e.changed ?? [])])) {
-      const v = base === null ? seen.get(m.id) ?? new Set<string>() : new Set<string>(); // with a base, only the latest as of it
-      v.add(JSON.stringify(m)); seen.set(m.id, v);
-    }
-  }
-  return { removed, loaded: (m) => !!seen.get(m.id)?.has(JSON.stringify(m)) };
-}
-/**
- * Saves a view's ink, merged by mark into what the file holds (mergeInk), under the doc's ink
- * lock: the doc can be open in two places, and neither loses the other's marks. `base` is the
- * rev the view last had, `removed` the ids it erased since; with no base the save only adds.
- * Each save appends what changed to ink.log.jsonl, so the history keeps every stroke ever drawn.
- * Returns the merged set, for the view to take.
- */
+/** A doc's ink (lib/ink-store.ts keeps it, as it keeps every view's). */
+export function readInk(dept: string, doc: string): { shapes: Ink[]; rev: number } { return readInkFile(inkFile(dept, doc)); }
+/** Saves a doc's ink, merged by mark into what its file holds (ink-store.ts saveInkFile); the doc must exist. */
 export function saveInk(dept: string, doc: string, shapes: unknown, opts: { base?: unknown; removed?: unknown } = {}): { rev: number; shapes: Ink[] } {
   if (!readDoc(dept, doc)) throw new Error(`no doc ${dept}/${doc}`);
-  const sent = cleanInk(shapes);
-  const erased = Array.isArray(opts.removed) ? opts.removed.filter((x): x is string => typeof x === "string" && x.length <= 40).slice(0, 5000) : [];
-  return withLock(inkFile(dept, doc), () => {
-    const cur = readInk(dept, doc);
-    // A base the file never had (it was reset, or the number is bad) is no base: the save only adds.
-    const base = typeof opts.base === "number" && Number.isInteger(opts.base) && opts.base >= 0 && opts.base <= cur.rev ? opts.base : null;
-    const next = mergeInk(cur.shapes, sent, base, sinceBase(dept, doc, base), erased);
-    const d = inkDiff(cur.shapes, next), rev = cur.rev + 1;
-    if (!d.added.length && !d.changed.length && !d.removed.length) return { rev: cur.rev, shapes: cur.shapes };
-    // The first save that hooks marks from before blocks on their words (gh#213) keeps the file as it was, once.
-    const pre = path.join(docDir(dept, doc), "ink.pre-190.json"), hooked = (i: Ink) => (i.kind === "arrow" ? !!(i.from.at || i.to.at) : !!i.at);
-    const was = new Map(cur.shapes.map((i) => [i.id, hooked(i)]));
-    if (!fs.existsSync(pre) && fs.existsSync(inkFile(dept, doc)) && next.some((i) => was.get(i.id) === false && hooked(i))) fs.copyFileSync(inkFile(dept, doc), pre);
-    writeJson(inkFile(dept, doc), { rev, at: now(), shapes: next });
-    fs.appendFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), JSON.stringify({ rev, at: now(), ...d }) + "\n");
-    return { rev, shapes: next };
-  });
+  return saveInkFile(inkFile(dept, doc), shapes, opts);
 }
