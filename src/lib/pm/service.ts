@@ -268,9 +268,11 @@ export class Service {
    * Writes a planned span to Jira: start → Target start, end → Target end and
    * Due date (kept equal so boards that show either agree). Without the target
    * fields both dates go on a Planned line in the description. A date Jira won't
-   * accept is listed in skipped, not an error.
+   * accept is listed in skipped, not an error. `due: false` (a roadmap's Approve,
+   * gh#195) leaves Due date alone: it's someone's ask, not our plan.
    */
-  async setPlan(key: string, p: { start: string; end: string }): Promise<PlanResult> {
+  async setPlan(key: string, p: { start: string; end: string }, opt: { due?: boolean } = {}): Promise<PlanResult> {
+    const due = opt.due !== false;
     if (!isDate(p.start) || !isDate(p.end) || p.end < p.start) throw new Refused("plan");
     const t = (await this.board()).tasks.find((x) => x.key === key);
     if (!t || t.statusCategory === "done") throw new Refused("plan");
@@ -279,13 +281,14 @@ export class Service {
     const fields: Record<string, unknown> = {};
     if (editable[this.ids.targetStart]) fields[this.ids.targetStart] = p.start;
     if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = p.end;
-    if (editable.duedate) fields.duedate = p.end;
+    if (due && editable.duedate) fields.duedate = p.end;
     if ((!editable[this.ids.targetStart] || !editable[this.ids.targetEnd]) && editable.description) {
       const is = await this.jira.get(key, ["description"]);
       fields.description = withPlanLine(is.fields.description ?? "", p.start, p.end);
+      res.line = true;
     }
     if (editable[this.ids.targetStart] || editable.description) res.saved.push("start"); else res.skipped!.start = NOT_ON_SCREEN;
-    if (editable[this.ids.targetEnd] || editable.duedate || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
+    if (editable[this.ids.targetEnd] || (due && editable.duedate) || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
     if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
     this.invalidate();
     if (!Object.keys(res.skipped!).length) delete res.skipped;

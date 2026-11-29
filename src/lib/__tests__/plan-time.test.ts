@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Check } from "../plan-agents.ts";
-import { estimate, forecast, lateFinding, sizeClass, spareWords, ticketEstimate, type PoolRow } from "../plan-time.ts";
+import { estimate, forecast, lateFinding, sizeClass, spareWords, ticketEstimate, ticketPool, type PoolRow, type TicketRow } from "../plan-time.ts";
 import type { PlanStep } from "../plan.ts";
 
 const H = 3_600_000, NOW = "2026-11-28T22:00:00.000Z", t0 = Date.parse(NOW);
@@ -100,11 +100,29 @@ test("F8: at cap 3 independent steps overlap, and the one Reviewer's reviews nev
   assert.deepEqual(f.rows.map((r) => hrs(r.end)), [1, 1.25, 1.5]);
 });
 
-test("F8: a whole ticket: its plan's forecast when it has one, else its open sub-tasks in turn", () => {
-  const planned = ticketEstimate({ plan: { steps: [step("S1"), step("S2", ["S1"])], agents: { runner: "steps", cap: 1, checks: [] } } }, { now: NOW, pool, repo: "litt" });
-  assert.deepEqual([planned.hours, planned.from, planned.history], [2, "plan", true]);
-  assert.match(planned.text, /^the plan's forecast: PRs ready Sat 28 Nov 16:00$/);
-  const open = ticketEstimate({ subtasks: [{ open: true }, { open: true }, { open: false }] }, { now: NOW, pool, repo: "litt" });
-  assert.deepEqual([open.hours, open.p25, open.p75, open.from], [2, 2, 2, "subtasks"]);
-  assert.equal(open.text, "2 open sub-tasks, one after another: median of 5 items in litt, 1h (p25 1 · p75 1)");
+test("a whole ticket (gh#195 §3.2): its plan's forecast in working days when it has one", () => {
+  // Sat 28 Nov 14:00 PT; two S steps in a chain at cap 1, 1h each: PRs ready the same day, so 1 working day.
+  const plan = { steps: [step("S1"), step("S2", ["S1"])], agents: { runner: "steps" as const, cap: 1 as const, checks: [] } };
+  const e = ticketEstimate({ plan, subtasks: 2, epic: "E", dept: "legal" }, { steps: pool, tickets: [] }, { now: NOW, repo: "litt" });
+  assert.deepEqual([e.days, e.p25, e.p75, e.from, e.history], [1, 1, 1, "plan", true]);
+  assert.match(e.text, /^the plan's forecast: PRs ready Sat 28 Nov 16:00$/);
+  // in progress since Tue 24 Nov: counted from its real start
+  assert.equal(ticketEstimate({ plan, subtasks: 2, epic: "E", dept: "legal", start: "2026-11-24" }, { steps: pool, tickets: [] }, { now: NOW, repo: "litt" }).days, 4);
+});
+
+test("a whole ticket without a plan: the department's past tickets of its size, then the fallback", () => {
+  const rows = (n: number, o: Partial<TicketRow>, days: number[]): TicketRow[] => Array.from({ length: n }, (_, i) => ({ dept: "legal", epic: "E", subtasks: 2, days: days[i % days.length], ...o }));
+  const tickets = [...rows(3, {}, [2]), ...rows(6, { epic: "F" }, [4, 6, 6, 8, 9, 12]), ...rows(9, { subtasks: 0, epic: "F" }, [1]), ...rows(9, { dept: "people" }, [30])];
+  const e = ticketEstimate({ subtasks: 3, epic: "E", dept: "legal", deptName: "Legal" }, { steps: pool, tickets }, { now: NOW, repo: null });
+  // the epic has only 3 of its size (fewer than 5): the department's 9 with 2–3 sub-tasks
+  assert.deepEqual([e.days, e.p25, e.p75, e.n, e.from], [6, 2, 8, 9, "tickets"]);
+  assert.equal(e.text, "median of 9 Legal tickets with 2–3 sub-tasks, 6 days (p25 2 · p75 8)");
+  const none = ticketEstimate({ subtasks: 5, epic: "E", dept: "ops" }, { steps: pool, tickets }, { now: NOW, repo: null });
+  assert.deepEqual([none.days, none.p25, none.p75, none.from, none.history, none.text], [5, 3, 10, "fallback", false, "no history: 5 working days"]);
+});
+
+test("ticketPool: done tickets with a real start and end, in working days; the rest left out", () => {
+  const t = (statusCategory: string, actualStart: string, actualEnd: string) => ({ statusCategory, actualStart, actualEnd, epic: "E", children: 2 });
+  assert.deepEqual(ticketPool([t("done", "2026-11-23", "2026-11-27"), t("done", "", "2026-11-27"), t("inprogress", "2026-11-23", ""), t("done", "2026-11-27", "2026-11-30")], "legal"),
+    [{ dept: "legal", epic: "E", subtasks: 2, days: 5 }, { dept: "legal", epic: "E", subtasks: 2, days: 2 }]);
 });
