@@ -12,6 +12,7 @@
 // The step graph is drawn from depends_on and nothing else, so it can't disagree with the table
 // (why Trailboss's P-DAG-SYNC has no counterpart here).
 import type { Ask } from "./ask.ts";
+import type { Evidence } from "./check-evidence.ts";
 import type { Kickoff, KickoffBy } from "./kickoff.ts";
 import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
 export { agentsOf } from "./plan-agents.ts";
@@ -125,7 +126,7 @@ export type CheckCrew = {
   seat: PlannerSeat;
   quiet?: Quiet;
   triage?: { at: string; pinged?: string };
-  rounds: { verdict: "pass" | "fail"; at: string; head: string; notes: string }[];
+  rounds: { verdict: "pass" | "fail"; at: string; head: string; notes: string; evidence?: Evidence[] }[]; // evidence per criterion (check-evidence.ts, gh#290)
 };
 
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
