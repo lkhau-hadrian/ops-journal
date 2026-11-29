@@ -1528,6 +1528,61 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
   };
 }
 
+// ── the kick-off (gh#193 193-4; an epic's, gh#347) ───────────────────────────
+
+/** Why one kick-off refused: `ops kickoff <KEY>` dies with it, an epic's kick-off lists it and goes on. */
+class KickRefused extends Error {}
+const no = (m: string): never => { throw new KickRefused(m); };
+
+/** `ops kickoff <KEY>`'s whole act on one ticket: its result, or a KickRefused with why. */
+async function kickoffKey(key: string, because: string, a: Args): Promise<Record<string, unknown>> {
+  if (!JIRA_KEY.test(key)) no(isIssueKey(key) ? `${key} is an issue: it plans with ops launch ${key} --plan` : `${key} isn't a Jira key`);
+  if (process.env.OPS_SEAT || process.env.OPS_WORKER) no("a seat can't kick off a plan: the project manager, the task lead, or Lannon from the Workshop");
+  const sender = currentSessionRole();
+  if (sender === "manager" && process.env.OPS_LAUNCH_JIRA && planKeyOf(process.env.OPS_LAUNCH_JIRA) !== key) no(`you're ${process.env.OPS_LAUNCH_JIRA}'s task lead: a task lead only kicks off its own ticket`);
+  const by = a.by === "pm" || a.by === "task-lead" || a.by === "workshop" ? a.by : sender === "pm" ? "pm" : sender === "manager" ? "task-lead" : "workshop";
+  const [{ readKickoffParts, SOURCES, SlowSource }, { assemble }, store] = await Promise.all([import("../lib/kickoff-read.ts"), import("../lib/kickoff.ts"), import("../lib/plan-store.ts")]);
+  // Where it sits, read beside Jira and gh (gh#320); --timings says each source's time, --progress the same as JSON lines for the Workshop.
+  const board = boardRowOf(key);
+  const where = async () => { const { row } = await board; return { dept: row?.dept ?? null, epic: row && !row.isEpic ? row.epic || null : null }; };
+  if (a.progress === true) console.error(JSON.stringify({ sources: SOURCES }));
+  const onTime = (t: { label: string; ms: number; late?: true }) => console.error(a.progress === true ? JSON.stringify({ progress: t }) : `${t.label.padEnd(30)} ${String(t.ms).padStart(6)} ms${t.late ? "  (too slow)" : ""}`);
+  const parts = await readKickoffParts(key, where, undefined, { onTime: a.timings === true || a.progress === true ? onTime : undefined, slow: process.env.OPS_KICKOFF_SLOW || undefined })
+    .catch((e: unknown) => no(e instanceof SlowSource ? `${e.message}: the kick-off can't be read without it` : String(e)));
+  const { epic } = await where(), { answered } = await board;
+  if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) no(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
+  const k = assemble({ key, at: now(), by, words: because, ...parts });
+  if (a.dry === true) return { ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, open: readCrew(key).plan?.planner ? "the Planner already drawing hears it" : "a Planner opens" };
+  const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? no(`no Mission Control ticket for ${key}`);
+  const c = readCrew(key);
+  const io: plan.KickoffIo = { ...planIo(t, key, c), readKickoff: () => store.readKickoffFile(key), saveKickoff: store.saveKickoffFile, file: store.kickoffFile(key) };
+  const r = (() => { try { return plan.kickoff(c, { lead: by !== "workshop", because }, k, io); } catch (e) { if (e instanceof plan.Refused) no(e.message); throw e; } })();
+  saveCrew(c);
+  return { ok: true, key, hash: k.hash, file: store.kickoffFile(key), ...r, note: r.started ? "The Planner is reading, with the project manager's context. Its plan shows on the map once it proposes; nothing is built until Lannon approves." : "A Planner is already drawing this ticket: it has his words now. No second Planner opened." };
+}
+
+/** `ops kickoff --epic <EPIC> --because "<his words>" [--dry]` (gh#347): the PM's seat or Lannon's terminal; never a task lead's or a seat's. */
+async function kickoffEpicCmd(a: Args) {
+  const epic = planKeyOf(str(a.epic) ?? die('usage: ops kickoff --epic <EPIC> --because "<his words>" [--dry]'));
+  if (isIssueKey(epic)) die(`${epic} is a Mission Control epic: its issues plan with ops launch gh#N --plan, not a kick-off`);
+  if (!JIRA_KEY.test(epic)) die(`${epic} isn't a Jira key`);
+  const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
+  if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't kick off a plan: the project manager, or Lannon from his terminal");
+  const sender = currentSessionRole();
+  if (sender === "manager") die("a task lead only kicks off its own ticket: ops kickoff <its KEY>");
+  if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(`you're ${process.env.OPS_CHAIN_SCOPE}'s project manager: a project manager only kicks off its own project's tickets`);
+  const [{ kickoffEpic }, { readRoadmapFile }] = await Promise.all([import("../lib/kickoff-epic.ts"), import("../lib/roadmap-store.ts")]);
+  const map = readRoadmapFile(epic);
+  const rows = (map?.dept && DEPT_NAMES[map.dept] ? boardRows(map.dept) : allRows()).filter((r) => r.epic === epic && !r.isEpic);
+  if (!rows.length) die(!allRows().length ? `can't read ${epic}'s tickets: Mission Control's board on :3010 isn't answering` : `${epic} has no tickets on any department's board`);
+  const leads = new Set(listTickets().flatMap((t) => t.segments).filter((g) => g.role === "manager" && g.jira_key).map((g) => planKeyOf(g.jira_key!)));
+  const r = await kickoffEpic(epic, { dry: a.dry === true }, {
+    rows: () => rows, roadmap: () => map, crew: readCrew, plan: readPlanFile, hasLead: (k) => leads.has(k),
+    kick: (k) => kickoffKey(k, because, a),
+  });
+  out({ ok: true, ...r, note: r.dry ? "Nothing started: these would." : r.started.length ? "Each started ticket has a Planner drawing; nothing is built until Lannon approves its plan." : "Nothing started." });
+}
+
 // ── a planned ticket's steps (gh#174 piece 4, plan-run.ts) ───────────────────
 
 /** Makes a Jira sub-task under the ticket, its key or null; the parent's project and the Sub-task type, read from Jira. */
@@ -1854,32 +1909,12 @@ const cmds: Record<string, (a: Args) => void> = {
   // Planner already drawing. A project manager only its own epic's tickets, as ops tell; a task lead
   // only its own; never a seat. --dry prints the payload and opens nothing (the Workshop's preview).
   // --timings prints each source's time on stderr, --progress the same as JSON lines (gh#320).
+  // --epic <EPIC> (gh#347): the epic's ready tickets, each kicked off as above, at most 3 plans at once (kickoff-epic.ts).
   async kickoff(a) {
-    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry] [--timings|--progress]'));
-    if (!JIRA_KEY.test(key)) die(isIssueKey(key) ? `${key} is an issue: it plans with ops launch ${key} --plan` : `${key} isn't a Jira key`);
+    if (a.epic !== undefined) return kickoffEpicCmd(a);
+    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry] [--timings|--progress], or ops kickoff --epic <EPIC> --because "<his words>" [--dry]'));
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
-    if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't kick off a plan: the project manager, the task lead, or Lannon from the Workshop");
-    const sender = currentSessionRole();
-    if (sender === "manager" && process.env.OPS_LAUNCH_JIRA && planKeyOf(process.env.OPS_LAUNCH_JIRA) !== key) die(`you're ${process.env.OPS_LAUNCH_JIRA}'s task lead: a task lead only kicks off its own ticket`);
-    const by = a.by === "pm" || a.by === "task-lead" || a.by === "workshop" ? a.by : sender === "pm" ? "pm" : sender === "manager" ? "task-lead" : "workshop";
-    const [{ readKickoffParts, SOURCES, SlowSource }, { assemble }, store] = await Promise.all([import("../lib/kickoff-read.ts"), import("../lib/kickoff.ts"), import("../lib/plan-store.ts")]);
-    // Where it sits, read beside Jira and gh (gh#320); --timings says each source's time, --progress the same as JSON lines for the Workshop.
-    const board = boardRowOf(key);
-    const where = async () => { const { row } = await board; return { dept: row?.dept ?? null, epic: row && !row.isEpic ? row.epic || null : null }; };
-    if (a.progress === true) console.error(JSON.stringify({ sources: SOURCES }));
-    const onTime = (t: { label: string; ms: number; late?: true }) => console.error(a.progress === true ? JSON.stringify({ progress: t }) : `${t.label.padEnd(30)} ${String(t.ms).padStart(6)} ms${t.late ? "  (too slow)" : ""}`);
-    const parts = await readKickoffParts(key, where, undefined, { onTime: a.timings === true || a.progress === true ? onTime : undefined, slow: process.env.OPS_KICKOFF_SLOW || undefined })
-      .catch((e: unknown) => die(e instanceof SlowSource ? `${e.message}: the kick-off can't be read without it` : String(e)));
-    const { epic } = await where(), { answered } = await board;
-    if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
-    const k = assemble({ key, at: now(), by, words: because, ...parts });
-    if (a.dry === true) return out({ ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, open: readCrew(key).plan?.planner ? "the Planner already drawing hears it" : "a Planner opens" });
-    const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`);
-    const c = readCrew(key);
-    const io: plan.KickoffIo = { ...planIo(t, key, c), readKickoff: () => store.readKickoffFile(key), saveKickoff: store.saveKickoffFile, file: store.kickoffFile(key) };
-    const r = (() => { try { return plan.kickoff(c, { lead: by !== "workshop", because }, k, io); } catch (e) { if (e instanceof plan.Refused) die(e.message); throw e; } })();
-    saveCrew(c);
-    return out({ ok: true, key, hash: k.hash, file: store.kickoffFile(key), ...r, note: r.started ? "The Planner is reading, with the project manager's context. Its plan shows on the map once it proposes; nothing is built until Lannon approves." : "A Planner is already drawing this ticket: it has his words now. No second Planner opened." });
+    return kickoffKey(key, because, a).then(out, (e: unknown) => die(e instanceof KickRefused ? e.message : String(e)));
   },
   // ops auto <KEY> on|off --because "<his words>" (gh#193 193-7): auto mode's switch, per ticket. On, an
   // approved plan runs without stopping for him: what §8.1 holds goes to the Workshop's list instead of
