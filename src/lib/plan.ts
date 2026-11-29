@@ -49,13 +49,18 @@ export function bigIssue(body: string | null | undefined, labels: string[]): boo
 export type PlanStep = {
   id: StepId;
   title: string; // what it delivers, in words Lannon would use
-  subtask: string | null; // its Jira sub-task; null until Approve creates it
+  subtask: string | null; // its Jira sub-task, the first of `subtasks` when it has several; null until Approve creates it
+  subtasks?: string[]; // a change set (gh#344): every sub-task its one PR carries, in order; absent = [subtask]
+  why?: string; // why its sub-tasks belong in one PR: the part they change, the tests they share
   changes: string[]; // files or areas it changes
   depends_on: StepId[]; // the steps it waits on
   criteria: string[]; // each a command or check and the result expected
   do_not_touch?: string[];
   size: { est: "S" | "M" | "L"; loc?: number };
 };
+
+/** A step's sub-tasks: its change set's, else its one sub-task's, else none (an old plan reads the same). */
+export const subsOf = (s: Pick<PlanStep, "subtask" | "subtasks">): string[] => (s.subtasks?.length ? s.subtasks : s.subtask ? [s.subtask] : []);
 
 export const PART_KINDS = ["file", "module", "route", "ui", "store", "cli", "seat", "external"] as const;
 export type Part = { id: string; label: string; kind: (typeof PART_KINDS)[number]; steps?: StepId[] };
@@ -157,6 +162,9 @@ function shape(raw: unknown): Finding[] {
     for (const f of ["changes", "depends_on", "criteria"] as const) if (!texts(s[f])) out.push(err("P-SHAPE", `${name}'s ${f} isn't a list of text`, name));
     if (s.do_not_touch !== undefined && !texts(s.do_not_touch)) out.push(err("P-SHAPE", `${name}'s do_not_touch isn't a list of text`, name));
     if (s.subtask !== null && s.subtask !== undefined && !isText(s.subtask)) out.push(err("P-SHAPE", `${name}'s subtask isn't a Jira key or null`, name));
+    if (s.subtasks !== undefined && !texts(s.subtasks)) out.push(err("P-SHAPE", `${name}'s subtasks isn't a list of Jira keys`, name));
+    else if (isText(s.subtask) && Array.isArray(s.subtasks) && s.subtasks.length && s.subtasks[0].toUpperCase() !== s.subtask.toUpperCase()) out.push(err("P-SHAPE", `${name}'s subtask ${s.subtask} isn't the first of its subtasks: give subtasks alone`, name));
+    if (s.why !== undefined && !isText(s.why)) out.push(err("P-SHAPE", `${name}'s why isn't text`, name));
     const z = s.size;
     if (!isObj(z) || !["S", "M", "L"].includes(z.est as string) || (z.loc !== undefined && (typeof z.loc !== "number" || z.loc < 0))) out.push(err("P-SHAPE", `${name}'s size isn't { est: "S" | "M" | "L", loc?: lines }`, name));
   });
@@ -195,7 +203,7 @@ export function waitsOn(steps: Pick<PlanStep, "id" | "depends_on">[], to: StepId
   return go(to);
 }
 
-const sameStep = (a: PlanStep, b: PlanStep) => JSON.stringify([a.title, a.subtask, a.changes, a.depends_on, a.criteria, a.do_not_touch ?? []]) === JSON.stringify([b.title, b.subtask, b.changes, b.depends_on, b.criteria, b.do_not_touch ?? []]);
+const sameStep = (a: PlanStep, b: PlanStep) => JSON.stringify([a.title, subsOf(a), a.changes, a.depends_on, a.criteria, a.do_not_touch ?? []]) === JSON.stringify([b.title, subsOf(b), b.changes, b.depends_on, b.criteria, b.do_not_touch ?? []]);
 
 /** Every finding on a proposed plan (docs/plans-on-the-map.md §3.4). Any error refuses it. */
 export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
@@ -221,14 +229,14 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
   // Sub-tasks: each one the ticket's own, each in one step at most.
   const known = ctx.subtasks ? new Set(ctx.subtasks.map((x) => x.key.toUpperCase())) : null;
   const owner = new Map<string, StepId>();
-  for (const s of steps) {
-    if (!s.subtask) continue;
+  for (const s of steps) for (const sub of subsOf(s)) {
     // An issue's steps are its own, not Jira's: each one's subtask is null.
-    if (ctx.issue) { out.push(err("P-SUBTASK", `${s.id} names ${s.subtask}, but an issue's steps have no Jira sub-task: its subtask is null`, s.id)); continue; }
-    const k = s.subtask.toUpperCase();
-    if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${s.subtask} isn't a Jira key`, s.id));
+    if (ctx.issue) { out.push(err("P-SUBTASK", `${s.id} names ${sub}, but an issue's steps have no Jira sub-task: its subtask is null`, s.id)); continue; }
+    const k = sub.toUpperCase();
+    if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${sub} isn't a Jira key`, s.id));
     else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of this ticket's sub-tasks`, s.id));
-    if (owner.has(k)) out.push(err("P-SUBTASK", `${owner.get(k)} and ${s.id} are both ${k}`, s.id));
+    if (owner.get(k) === s.id) out.push(err("P-SUBTASK", `${s.id} lists ${k} twice`, s.id));
+    else if (owner.has(k)) out.push(err("P-SUBTASK", `${owner.get(k)} and ${s.id} are both ${k}`, s.id));
     else owner.set(k, s.id);
   }
 
@@ -263,8 +271,11 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     }
   }
   for (const s of steps) {
-    if (s.size.loc !== undefined && s.size.loc > LOC_BUDGET) out.push(warn("P-SIZE", `${s.id} is estimated at ${s.size.loc} lines, over the ${LOC_BUDGET}-line budget: split it`, s.id));
-    else if (s.size.est === "L" && s.size.loc === undefined) out.push(warn("P-SIZE", `${s.id} is estimated L with no line count: say how many, or split it`, s.id));
+    // A change set (gh#344): several sub-tasks in one PR say why they belong together, and stay under the bar, or they split.
+    const subs = subsOf(s), group = subs.length > 1 ? `${s.id} holds ${list(subs.map((x) => x.toUpperCase()))}` : null;
+    if (group && !s.why?.trim()) out.push(warn("P-GROUP", `${group} with no why: say what part or tests they share, or give each its own step`, s.id));
+    if (s.size.loc !== undefined && s.size.loc > LOC_BUDGET) out.push(group ? warn("P-GROUP", `${group} at ${s.size.loc} lines, over the ${LOC_BUDGET}-line bar: split the change set`, s.id) : warn("P-SIZE", `${s.id} is estimated at ${s.size.loc} lines, over the ${LOC_BUDGET}-line budget: split it`, s.id));
+    else if (s.size.est === "L" && s.size.loc === undefined) out.push(group ? warn("P-GROUP", `${group}, estimated L with no line count: say how many, or split the change set`, s.id) : warn("P-SIZE", `${s.id} is estimated L with no line count: say how many, or split it`, s.id));
   }
   for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
   // Who runs it (gh#193): the O- rules, only when the Planner or Lannon gave an orchestration.
@@ -284,7 +295,11 @@ export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "
   const findings = checkPlan(raw, ctx);
   if (refusal(findings)) return { plan: null, findings };
   const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design>; agents?: Orchestration; blueprint?: Change };
-  const steps = r.steps.map((s) => ({ ...s, subtask: s.subtask ? s.subtask.toUpperCase() : null, do_not_touch: s.do_not_touch ?? [] }));
+  // A change set's first sub-task is its `subtask`, so every reader of one-sub-task plans still works; an old plan reads the same.
+  const steps = r.steps.map(({ subtasks, why, ...s }) => {
+    const subs = subsOf({ subtask: s.subtask, subtasks }).map((x) => x.toUpperCase());
+    return { ...s, subtask: subs[0] ?? null, ...(subtasks?.length ? { subtasks: subs } : {}), ...(why?.trim() ? { why: why.trim() } : {}), do_not_touch: s.do_not_touch ?? [] };
+  });
   return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] }, agents: r.agents ? readAgents(r.agents) : undefined, blueprint: r.blueprint }, findings };
 }
 
@@ -451,7 +466,7 @@ export type PlanSummary = {
   status: Plan["status"];
   written: string;
   summary: string;
-  steps: (Pick<PlanStep, "id" | "title" | "subtask" | "depends_on"> & { box: Box })[];
+  steps: (Pick<PlanStep, "id" | "title" | "subtask" | "subtasks" | "depends_on"> & { box: Box })[];
   warnings: number;
   refused: number; // errors on the Planner's last refused draft, 0 when none
   asking: boolean; // the Planner has a question open for Lannon
@@ -462,7 +477,7 @@ export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = fa
   const boxes = stepState(p, run, p.agents?.cap ?? DEFAULT_CAP, on);
   return {
     key: p.key, revision: p.revision, status: p.status, written: p.written, summary: p.summary,
-    steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, depends_on: s.depends_on, box: boxes[s.id] })),
+    steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, ...(s.subtasks ? { subtasks: s.subtasks } : {}), depends_on: s.depends_on, box: boxes[s.id] })),
     warnings: p.warnings?.length ?? 0, refused: p.refused?.findings.length ?? 0, asking, approvedAt: p.approved?.at ?? null,
   };
 }

@@ -7,9 +7,9 @@
 // (step:S<n>, part:<id>, state:<machine>/<state>, ink note §8.3). Pure and client-safe.
 import type { Box, BoxState, Design, PlanStep } from "@/lib/plan";
 import { BP_DRAW_CSS } from "./blueprint.ts";
-import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type Laid, type LMachine } from "./plan-layout.ts";
+import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, STEP_LINE, stepLines, type Laid, type LMachine } from "./plan-layout.ts";
 
-export type SvgStep = Pick<PlanStep, "id" | "title" | "subtask" | "depends_on">;
+export type SvgStep = Pick<PlanStep, "id" | "title" | "subtask" | "subtasks" | "depends_on">;
 
 const WORD: Record<BoxState, string> = { waiting: "Waiting", ready: "Ready", building: "Building", "in review": "In review", approved: "Approved", done: "Done", stuck: "Stuck" };
 const KIND: Record<string, string> = { file: "file", module: "module", route: "route", ui: "screen", store: "store", cli: "command", seat: "seat", external: "outside" };
@@ -41,7 +41,7 @@ const frame = (l: { w: number; h: number }, label: string, inner: string) =>
 const figure = (inner: string, caption = "") => `<figure class="mc-live"><style>${LIVE_CSS}</style>${inner}${caption ? `<figcaption>${esc(caption)}</figcaption>` : ""}</figure>`;
 
 /** The step graph's boxes, laid out exactly as PlanGraph lays them out. */
-export const stepsLayout = (steps: SvgStep[]): Laid => layoutSteps(steps, STEP_BOX);
+export const stepsLayout = (steps: SvgStep[]): Laid => layoutSteps(steps.map((s) => ({ ...s, lines: stepLines(s).length })), STEP_BOX);
 
 /** The step graph: a box per step in its state (plain outlines when `states` is null), an arrow from each step it waits on. */
 export function stepsSvg(steps: SvgStep[], states: Record<string, Box> | null, uid = "p", caption = ""): string {
@@ -49,10 +49,12 @@ export function stepsSvg(steps: SvgStep[], states: Record<string, Box> | null, u
   const boxes = steps.map((s) => {
     const b = at.get(s.id)!, box = states?.[s.id], st = states ? (box?.state ?? "waiting").replace(" ", "-") : "none";
     const [t1, t2] = twoLines(s.title, 24);
-    const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}${box?.word ? `\n${box.word}` : ""}${box?.why ? `\n${box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
+    const subs = stepLines(s);
+    const tip = `${s.id} · ${s.title}${s.subtask ? ` (${subs.length ? subs.join(", ") : s.subtask})` : ""}${box?.word ? `\n${box.word}` : ""}${box?.why ? `\n${box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
     return `<g data-ink="step:${esc(s.id)}" class="pv-step bp-part st-${st}" transform="translate(${b.x} ${b.y})"><title>${esc(tip)}</title><rect width="${b.w}" height="${b.h}"/>`
-      + text(8, 15, "bp-id", `${esc(s.id)}${s.subtask ? ` · ${esc(s.subtask)}` : ""}`)
+      + text(8, 15, "bp-id", `${esc(s.id)}${s.subtask ? ` · ${subs.length ? `${subs.length} sub-tasks, one PR` : esc(s.subtask)}` : ""}`)
       + text(8, 30, "bp-s", esc(t1)) + (t2 ? text(8, 43, "bp-s", esc(t2)) : "")
+      + subs.map((k, i) => text(8, 57 + i * STEP_LINE, "bp-kind", esc(k))).join("")
       + (box ? text(8, b.h - 7, "bp-st", WORD[box.state]) : "") + `</g>`;
   });
   return figure(frame(l, `The plan's ${steps.length} steps and what each waits on`, marker(head) + l.edges.map((e) => wire(e.d, e.back, head)).join("") + boxes.join("")), caption);

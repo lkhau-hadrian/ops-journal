@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Ask } from "@/lib/ask";
 import { planLine, type Box, type BoxState, type Finding, type Plan, type PlanSummary } from "@/lib/plan";
-import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type LBox } from "@v2/lib/plan-layout";
+import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, STEP_LINE, stepLines, type LBox } from "@v2/lib/plan-layout";
 import { AskOptions } from "./ask-options";
 import { planProposal, ProposalActions } from "./proposal";
 import { Inked, planInk } from "./ink-layer";
@@ -26,14 +26,15 @@ function twoLines(t: string, max: number): [string, string] {
   return [a, b.length > max ? `${b.slice(0, max - 1)}…` : b];
 }
 
-type Step = { id: string; title: string; subtask: string | null; depends_on: string[]; box?: Box };
+type Step = { id: string; title: string; subtask: string | null; subtasks?: string[]; depends_on: string[]; box?: Box };
 
-/** The step graph: each step a box with its id, title and state; an arrow from each step it waits on. */
+/** The step graph: each step a box with its id, title and state, a change set's sub-tasks a line each (gh#344); an arrow from each step it waits on. */
 export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap, words, maxRows }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; onLink?: (from: string, to: string) => void; wrap?: number; words?: boolean; maxRows?: number }) {
   // `onLink` (the Workshop's edit mode, gh#193): press on one step and let go on another, and the second waits on the first.
   const drag = useRef<string | null>(null);
   // `words`: each box shows its own word, not the state's; `maxRows`: a tall column splits (gh#195's roadmap tree). The plan card passes neither.
-  const l = maxRows ? layoutSteps(steps, { ...STEP_BOX, ...(wrap ? { wrap } : {}), maxRows }) : layoutSteps(steps, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
+  const sized = steps.map((s) => ({ ...s, lines: stepLines(s).length }));
+  const l = maxRows ? layoutSteps(sized, { ...STEP_BOX, ...(wrap ? { wrap } : {}), maxRows }) : layoutSteps(sized, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
   // `also`: more steps lit at once (the Workshop lights a whole Builder lane, gh#193).
   const isLit = (id: string) => lit === id || !!also?.includes(id);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
@@ -48,7 +49,8 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap, wor
           const b = at.get(s.id)!;
           const st = s.box?.state ?? "waiting";
           const [t1, t2] = twoLines(s.title, 24);
-          const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
+          const subs = stepLines(s);
+          const tip = `${s.id} · ${s.title}${s.subtask ? ` (${subs.length ? subs.join(", ") : s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
           return (
             <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step bp-part st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}${onLink ? " link" : ""}`} transform={`translate(${b.x} ${b.y})`}
               onMouseEnter={() => onLight?.(s.id)} onMouseLeave={() => onLight?.(null)} onClick={onStep ? () => onStep(by.get(s.id)!) : undefined}
@@ -56,9 +58,10 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap, wor
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
               <rect width={b.w} height={b.h} />
-              <text x={8} y={15} className="bp-id">{s.id}{s.subtask ? <tspan className="pv-sub"> · {s.subtask}</tspan> : null}</text>
+              <text x={8} y={15} className="bp-id">{s.id}{s.subtask ? <tspan className="pv-sub"> · {subs.length ? `${subs.length} sub-tasks, one PR` : s.subtask}</tspan> : null}</text>
               <text x={8} y={30} className="bp-s">{t1}</text>
               {t2 && <text x={8} y={43} className="bp-s">{t2}</text>}
+              {subs.map((k, i) => <text key={k} x={8} y={57 + i * STEP_LINE} className="bp-kind">{k}</text>)}
               {s.box && <text x={8} y={b.h - 7} className="bp-st">{words ? s.box.word : WORD[st]}</text>}
             </g>
           );

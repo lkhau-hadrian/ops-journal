@@ -10,11 +10,15 @@ export type LEdge = { from: string; to: string; d: string; back?: boolean; label
 export type Laid = { boxes: LBox[]; edges: LEdge[]; w: number; h: number };
 
 export const STEP_BOX = { w: 164, h: 64 }, PART_BOX = { w: 136, h: 42 };
+/** A change set's box (gh#344) grows this much for each sub-task it lists. */
+export const STEP_LINE = 13;
+/** The sub-task lines a step's box lists: a change set's keys, one each; none for a step with one sub-task or none. */
+export const stepLines = (s: { subtask?: string | null; subtasks?: string[] }): string[] => (s.subtasks && s.subtasks.length > 1 ? s.subtasks : []);
 const GAP_X = 56, GAP_Y = 18, PAD = 12;
 /** Box size and spacing: the full picture's by default; the map card's strip passes its own (tiny boxes, tight gaps). */
 export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number; maxRows?: number; pull?: boolean }; // pull: a source sits just before what it feeds
 
-type Node = { id: string; after: string[] }; // after: the nodes it comes after (a step's depends_on; a link's from)
+type Node = { id: string; after: string[]; h?: number }; // after: the nodes it comes after (a step's depends_on; a link's from); h: its own height, else the box's
 
 /** Which edges close a cycle (a part that reads one that writes back to it): found by a walk forward from each node in input order, left out of the columns and drawn as return arcs. */
 function backEdges(nodes: Node[]): Set<string> {
@@ -74,14 +78,19 @@ function place(nodes: Node[], box: Spacing): { boxes: LBox[]; back: Set<string> 
   // columns b*wrap … b*wrap+wrap-1, under the band before it; each band is as tall as its tallest column.
   const wrap = box.wrap && box.wrap > 0 ? box.wrap : Math.max(1, cols.length); // no wrap: one band of every column
   const bands = Math.ceil(cols.length / wrap) || 1;
-  const bandTall = Array.from({ length: bands }, (_, bi) => Math.max(1, ...cols.slice(bi * wrap, bi * wrap + wrap).map((c) => c?.length ?? 0)));
-  const bandTop = bandTall.map((_, bi) => pad + bandTall.slice(0, bi).reduce((a, t) => a + t * (box.h + gy) + gy * 2, 0));
+  // Heights in pixels, so a taller box (a change set's) pushes down the ones under it; all one height reads as rows did.
+  const hOf = new Map(nodes.map((n) => [n.id, n.h ?? box.h]));
+  const byRow = cols.map((c) => [...(c ?? [])].sort((a, b) => row.get(a)! - row.get(b)!));
+  const colPx = byRow.map((c) => c.reduce((a, id) => a + hOf.get(id)! + gy, 0));
+  const bandPx = Array.from({ length: bands }, (_, bi) => Math.max(box.h + gy, ...colPx.slice(bi * wrap, bi * wrap + wrap)));
+  const bandTop = bandPx.map((_, bi) => pad + bandPx.slice(0, bi).reduce((a, t) => a + t + gy * 2, 0));
   const boxes = nodes.map((n) => {
-    const c = col.get(n.id)!, r = row.get(n.id)!, inCol = cols[c].length;
+    const c = col.get(n.id)!, r = row.get(n.id)!;
     const bi = Math.floor(c / wrap), ci = c % wrap;
     // A short column sits centred on its band's tallest one, so a fan-out reads as a fan.
-    const top = bandTop[bi] + ((bandTall[bi] - inCol) * (box.h + gy)) / 2;
-    return { id: n.id, x: pad + ci * (box.w + gx), y: top + r * (box.h + gy), w: box.w, h: box.h, col: c, row: r };
+    const top = bandTop[bi] + (bandPx[bi] - colPx[c]) / 2;
+    const above = byRow[c].slice(0, byRow[c].indexOf(n.id)).reduce((a, id) => a + hOf.get(id)! + gy, 0);
+    return { id: n.id, x: pad + ci * (box.w + gx), y: top + above, w: box.w, h: hOf.get(n.id)!, col: c, row: r };
   });
   return { boxes, back };
 }
@@ -97,8 +106,9 @@ const under = (a: LBox, b: LBox, drop: number) => { const y = Math.max(a.y + a.h
 const size = (boxes: LBox[], extra = 0, pad = PAD) => ({ w: Math.max(0, ...boxes.map((b) => b.x + b.w)) + pad, h: Math.max(0, ...boxes.map((b) => b.y + b.h)) + pad + extra });
 
 /** The step graph: each step a box, an arrow from each step it waits on. A cycle never reaches here (the check refuses it); if one did, it's drawn as a return arc rather than looped on. */
-export function layoutSteps(steps: { id: string; depends_on: string[] }[], box: Spacing = STEP_BOX): Laid {
-  const { boxes, back } = place(steps.map((s) => ({ id: s.id, after: s.depends_on })), box);
+/** `lines`: a change set's sub-task lines (stepLines), its box a line taller for each. */
+export function layoutSteps(steps: { id: string; depends_on: string[]; lines?: number }[], box: Spacing = STEP_BOX): Laid {
+  const { boxes, back } = place(steps.map((s) => ({ id: s.id, after: s.depends_on, ...(s.lines ? { h: box.h + s.lines * STEP_LINE } : {}) })), box);
   const at = new Map(boxes.map((b) => [b.id, b]));
   const edges: LEdge[] = [];
   let drop = 18;
