@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, DrawnOn, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
+import { SuggestBand } from "./suggest-band";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
 import { boundsOf, convertOld, findBlock, placeAll, wantsWords, withWords, type BlockBox, type Measured, type PageView } from "@/lib/ink-anchor";
@@ -644,6 +645,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
           <em title={s.title}>{fresh && <span className="dx-secnew">{fresh}</span>}{cover ? "Kept current" : <>{day(s.added)}{s.key ? ` · ${s.key}` : ""} · {s.by}{s.kind === "living" ? " · living" : ""}</>}{asDrawn && <span className="dx-drawn" title="Your ink is on this page, so it keeps the width you drew at"> · as drawn</span>}</em>
         </div>
         <div className="dx-sec-a">
+          {!editing && !s.deleted && <SuggestBand s={s} onAct={onAct} />}
           {updates > 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>{s.kind === "living" ? `updated ${updates} time${updates === 1 ? "" : "s"}` : `${s.versions.length} versions`}</button>}
           {updates === 0 && newest > 0 && <button type="button" className="dx-ver" onClick={() => setHistory((v) => !v)} aria-expanded={history}>History</button>}
           {editing ? (

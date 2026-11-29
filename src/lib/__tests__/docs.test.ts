@@ -277,3 +277,58 @@ test("two write-ups for one subject: the oldest is updated, with a warning; one 
   assert.equal(docs.subjectOf(" ticket:GH#223 "), "ticket:gh#223");
   assert.equal(docs.writeupId("ticket:gh#223"), "wu-ticket-gh-223");
 });
+
+// ---- suggested updates (gh#228): his part keeps his words, the agent's text waits beside it --------
+
+const sw = (line: string, o: Partial<Parameters<typeof docs.upsertWriteup>[1]> = {}) => docs.upsertWriteup("sg", { subject: "project:ENTAPPS-292", title: "My Legal Requests", by: "pm:ENTAPPS-292", facts: { changes: { html: "<ul><li>PR 1</li></ul>" } }, read: ["changes"], words: { stands: { status: "on track", line } }, ...o });
+const sgSid = () => docs.readDoc("sg", "sg")!.sections.find((x) => x.subject === "project:ENTAPPS-292")!;
+
+test("Lannon edits stands, an agent upserts: stands holds his words and suggested has one stands entry; a second upsert still leaves exactly one", () => {
+  const sid = sw("Two of three merged").section.id;
+  docs.editSection("sg", "sg", sid, fwk.withPart(docs.sectionHtml("sg", "sg", sid)!, "stands", { status: "at risk", line: "Legal hasn't signed off" }));
+  const a = sw("All three merged");
+  assert.deepEqual([a.kept, a.suggested, a.wrote], [["stands"], ["stands"], false]);
+  assert.deepEqual(fwk.partsOf(docs.sectionHtml("sg", "sg", sid)!).stands, { status: "at risk", line: "Legal hasn't signed off" });
+  assert.deepEqual(sgSid().suggested!.map((x) => [x.part, x.status, x.line, x.text, x.by]), [["stands", "on track", "All three merged", "on track All three merged", "pm:ENTAPPS-292"]]);
+  sw("All three merged; Legal to sign off Friday");
+  assert.deepEqual(sgSid().suggested!.map((x) => [x.part, x.line]), [["stands", "All three merged; Legal to sign off Friday"]], "replaced, never stacked");
+  assert.ok(docs.readLog("sg").some((l) => l.did === "suggested" && l.what === "My Legal Requests: stands"));
+});
+
+test("Accept writes v+1 by lannon with the suggested text, and hands the part back: the next update goes straight in", () => {
+  const s0 = sgSid(), n = s0.versions.at(-1)!.n;
+  const s = docs.acceptSuggestion("sg", "sg", s0.id, "stands");
+  const v = s.versions.at(-1)!;
+  assert.deepEqual([v.n, v.by, v.note, v.parts!.stands.by], [n + 1, "lannon", "accepted pm:ENTAPPS-292's update to stands", "pm:ENTAPPS-292"]);
+  assert.equal(s.suggested, undefined);
+  assert.equal(fwk.partsOf(docs.sectionHtml("sg", "sg", s.id)!).stands!.line, "All three merged; Legal to sign off Friday");
+  const next = sw("Signed off");
+  assert.deepEqual([next.kept, next.suggested, next.wrote], [[], [], true]);
+  assert.throws(() => docs.acceptSuggestion("sg", "sg", s.id, "stands"), /no suggested update for stands/);
+});
+
+test("Dismiss empties suggested, keeps his words, and the same text isn't suggested again; new text is", () => {
+  const sid = sgSid().id;
+  docs.editSection("sg", "sg", sid, fwk.withPart(docs.sectionHtml("sg", "sg", sid)!, "stands", { status: "blocked", line: "Waits on Box access" }));
+  sw("Signed off");
+  const n = sgSid().versions.length;
+  const s = docs.dismissSuggestion("sg", "sg", sid, "stands");
+  assert.equal(s.suggested, undefined);
+  assert.equal(s.versions.length, n, "no version: his words were already there");
+  assert.equal(fwk.partsOf(docs.sectionHtml("sg", "sg", sid)!).stands!.line, "Waits on Box access");
+  assert.deepEqual(sw("Signed off").suggested, []);
+  assert.equal(sgSid().suggested, undefined);
+  assert.deepEqual(sw("Box access granted").suggested, ["stands"]);
+  assert.ok(docs.readLog("sg").some((l) => l.did === "dismissed" && l.what === "My Legal Requests: pm:ENTAPPS-292's update to stands"));
+});
+
+test("an agent that comes round to his words clears its own suggestion; facts parts follow the same rule", () => {
+  const sid = sgSid().id;
+  assert.deepEqual(sw("Waits on Box access", { words: { stands: { status: "blocked", line: "Waits on Box access" } } }).suggested, []);
+  assert.equal(sgSid().suggested, undefined, "the stale one is gone");
+  docs.editSection("sg", "sg", sid, fwk.withPart(docs.sectionHtml("sg", "sg", sid)!, "changes", { html: "<ul><li>PR 1, and the hotfix</li></ul>" }));
+  const r = sw("Waits on Box access", { words: { stands: { status: "blocked", line: "Waits on Box access" } }, facts: { changes: { html: "<ul><li>PR 1</li><li>PR 2</li></ul>" } } });
+  assert.deepEqual(r.suggested, ["changes"]);
+  assert.deepEqual(sgSid().suggested!.map((x) => [x.part, x.by, x.text]), [["changes", "facts", "PR 1 PR 2"]]);
+  assert.equal(fwk.partsOf(docs.sectionHtml("sg", "sg", sid)!).changes!.html, "<ul><li>PR 1, and the hotfix</li></ul>");
+});

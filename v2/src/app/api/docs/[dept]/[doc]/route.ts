@@ -3,7 +3,7 @@ import { isChapter, unfoldBoard } from "@/lib/doc-kit";
 import { docStamp } from "@/lib/doc-stamp";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
 import { liveStamp } from "@/lib/plan-live";
-import { addSection, clearWaiting, deleteSection, docBrief, drawnOn, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
+import { acceptSuggestion, addSection, clearWaiting, deleteSection, dismissSuggestion, docBrief, drawnOn, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
@@ -44,6 +44,8 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ ok: true, section: addSection(dept, doc, { title: b.title, html: b.html, chapter: b.chapter, note: typeof b.note === "string" ? b.note.slice(0, 200) : undefined }) });
     }
     if (b.action === "edit" && typeof b.html === "string") return NextResponse.json({ ok: true, section: editSection(dept, doc, sec, stripHelper(b.html)) });
+    // A write-up's suggested update (gh#228): Accept puts it in as his version; Dismiss drops it for good.
+    if ((b.action === "accept" || b.action === "dismiss") && typeof b.part === "string") return NextResponse.json({ ok: true, section: (b.action === "accept" ? acceptSuggestion : dismissSuggestion)(dept, doc, sec, b.part) });
     if (b.action === "restore" && typeof b.version === "number") return NextResponse.json({ ok: true, section: restoreVersion(dept, doc, sec, b.version) });
     if (b.action === "delete" || b.action === "undelete") return NextResponse.json({ ok: true, section: deleteSection(dept, doc, sec, b.action === "undelete") });
     if (b.action === "reorder" && Array.isArray(b.ids)) return NextResponse.json({ ok: true, ids: reorderSections(dept, doc, b.ids.filter((x): x is string => typeof x === "string")) });
