@@ -84,6 +84,8 @@ export type RunIo = {
   wakeBuilder: (step: StepId) => void;
   /** Why the step can't start yet though it's due: a hot file it changes is held by another ticket (hot-files.ts, gh#259). `fresh` the first time it's said. */
   hot?: (s: PlanStep) => { why: string; fresh: boolean } | null;
+  /** Why no step's Builder can be briefed: the ticket's context file is missing or short (ticket-context.ts contextRefusal, gh#291). Its steps wait, not stuck. */
+  context?: () => string | null;
   now?: () => string;
 };
 
@@ -110,6 +112,8 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
   const on = io.stackBase ? STARTS_ON : "merged";
   const { start, ready } = nextSteps(p, run, cap, on);
   const started: StepId[] = [];
+  // No brief without the ticket's context (gh#291): its due steps wait, said once, and the first beat after it's written starts them.
+  if (start.length && !contextReady(c, io.context, at)) return { started, ready: [...start, ...ready] };
   const stick = (id: StepId, sub: string, why: string) => { (c.plan.stuck ??= {})[id] = why; log(c, `${id} (${sub}) couldn't start: ${why}`, null, sub); };
   for (const id of start) {
     const s = p.steps.find((x) => x.id === id)!;
@@ -143,6 +147,14 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
   // Windows last, once the loops are on the crew: a wake that fails leaves the step queued for the beat to wake again.
   for (const id of started) { try { io.wakeBuilder(id); } catch (e) { log(c, `${id}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 200)}. The heartbeat tries again.`, null, c.plan.steps[id].items[0].key); } }
   return { started, ready: ready.filter((x) => !started.includes(x)) };
+}
+
+/** The context gate (gh#291): true when the ticket's context file can go into a brief. When it can't, the task lead hears why, once. */
+export function contextReady(c: Planned, check: (() => string | null) | undefined, at: string): boolean {
+  const why = check?.() ?? null;
+  if (!why) { delete c.plan.noContext; return true; }
+  if (!c.plan.noContext) { c.plan.noContext = at; log(c, why); }
+  return false;
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */

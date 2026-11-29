@@ -53,6 +53,7 @@ import * as plan from "../lib/plan-cli.ts";
 import * as checks from "../lib/plan-check.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
 import { HOT_FILES, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
@@ -1323,6 +1324,7 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
   L.push(
     "",
     ...planShape(`~/.ops/drafts/${key}/plan.json`, false),
+    ...contextAsk(key),
     "Through Mission Control (run these with Bash):",
     `- Check it in:  ${me} plan propose ${key} --file ~/.ops/drafts/${key}/plan.json   (refused: read the reasons, fix the draft, run it again)`,
     ...askLines(`${me} plan`, key, key),
@@ -1377,6 +1379,7 @@ function issuePlannerBrief(t: Ticket | undefined, is: GhIssue, wt: string, note?
   L.push(
     "",
     ...planShape(draft, true),
+    ...contextAsk(key),
     "Through Mission Control (run these with Bash):",
     `- Check it in:  ${me} plan propose ${key} --file ${draft}   (refused: read the reasons, fix the draft, run it again)`,
     ...askLines(`${me} plan`, key, key),
@@ -1423,7 +1426,7 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
       const is = (() => { try { return JSON.parse(execFileSync("gh", ["issue", "view", String(n), "--json", "title,url"], { cwd: top, encoding: "utf8", timeout: 30_000 })) as { title: string; url: string }; } catch { return { title: `#${n}`, url: `https://github.com/${repoSlug(top)}/issues/${n}` }; } })();
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath() }));
+      fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath(), context: contextBlock(key) }));
       const title = `${t.id} · #${n} · ${s.id} builder`;
       const env = launchEnv(t.id, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: `seat:${key}:${s.id}:builder` });
       // A new worktree gets its own packages before Claude starts (gh#87), as launchIssue's does.
@@ -1433,6 +1436,7 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
     },
     close: (surface) => closeAgentWindow(surface),
     hot: hotFor(key),
+    context: () => contextRefusal(key), // no Builder without the ticket's context file (gh#291)
   };
 }
 
@@ -1510,6 +1514,7 @@ function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): 
     ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
     s.depends_on.length ? `- It builds on ${s.depends_on.join(", ")}, already merged into main, which your branch starts from.` : "- It waits on nothing: your branch starts from main.",
     ...(after.length ? [`- ${after.map((x) => `${x.id} ("${x.title}")`).join(", ")} wait${after.length === 1 ? "s" : ""} on it: keep its interfaces to what the plan says, so ${after.length === 1 ? "that step builds" : "they build"} on it cleanly.`] : []),
+    ...contextBlock(key), // the Planner's context file, whole (gh#291); a brief without it is never sent
   ] : undefined;
   return builderBrief(t, key, l, item, note, lines);
 }
@@ -1538,6 +1543,7 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
     hot: hotFor(key),
+    context: () => contextRefusal(key), // no Builder without the ticket's context file (gh#291)
   });
   saveCrew(c);
   for (const id of r.started) {
@@ -1553,7 +1559,8 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     checks.startChecks(c3, p, {
       worktree: (id, head) => checkWorktree(top, key, id, head),
       spawn: (brief, wt, seat) => spawnClaude(t, wt, brief, `${t.id} · ${key} · ${seat.split(":")[2]} check`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: seat }),
-      brief: (ch, head, wt) => checks.checkBrief(key, ch, p.steps.find((s) => s.id === ch.after)!, head, wt, opsBinPath()),
+      // The ticket's context file too, when it's there (gh#291): a check on a plan from before it runs without one.
+      brief: (ch, head, wt) => [checks.checkBrief(key, ch, p.steps.find((s) => s.id === ch.after)!, head, wt, opsBinPath()), ...(contextRefusal(key) ? [] : contextBlock(key))].join("\n"),
     });
     saveCrew(c3);
   }
@@ -1850,7 +1857,9 @@ const cmds: Record<string, (a: Args) => void> = {
         const raw = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(file.replace(/^~(?=\/)/, process.env.HOME!)), "utf8")) as unknown; } catch (e) { return die(`can't read the draft ${file}: ${(e as Error).message}`); } })();
         const p = planned();
         const r = run(() => plan.propose(p, raw, io())); saveCrew(c);
-        return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: r.warnings.map((w) => w.text), note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
+        // Proposed without its context file (gh#291): said now, since no step's Builder starts until it's there.
+        const noContext = contextRefusal(key);
+        return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: [...r.warnings.map((w) => w.text), ...(noContext ? [noContext] : [])], note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
       }
       case "ask": {
         const p = planned();

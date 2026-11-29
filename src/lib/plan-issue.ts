@@ -16,7 +16,7 @@
 import { newLoop, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { listCriteria } from "./criteria.ts";
-import { contractOf } from "./plan-run.ts";
+import { contextReady, contractOf } from "./plan-run.ts";
 import { isIssueKey, issueOf, nextSteps, stepState, summarizePlan, type Box, type IssueStep, type Plan, type PlanCrew, type PlanRun, type PlanStep, type PlanSummary, type StepId } from "./plan.ts";
 
 export class Refused extends Error {}
@@ -104,6 +104,8 @@ export type IssueIo = {
   close?: (surface: string | null) => void;
   /** Why the step can't start yet: a hot file it changes is held by another ticket (hot-files.ts, gh#259). `fresh` the first time it's said. */
   hot?: (s: PlanStep) => { why: string; fresh: boolean } | null;
+  /** Why the step's Builder can't be briefed: no context file for the issue (ticket-context.ts, gh#291). It waits, said once. */
+  context?: () => string | null;
   now?: () => string;
 };
 
@@ -115,6 +117,7 @@ export function startStep(c: Planned, p: Plan, io: IssueIo): StepId | null {
   const s = p.steps.find((x) => x.id === id)!, branch = issueStepBranch(issueOf(c.key)!, s);
   const held = io.hot?.(s);
   if (held) { if (held.fresh) log(c, `${id} of ${c.key}'s plan ${held.why}`); return null; }
+  if (!contextReady(c, io.context, at)) return null;
   let where: { worktree: string; base: string };
   try { where = io.branch(s, branch); } catch (e) {
     (c.plan.stuck ??= {})[id] = `its branch couldn't be made: ${(e as Error).message.slice(0, 200)}`;
@@ -143,7 +146,7 @@ export function stepDone(c: Planned, id: StepId, summary: string, at = new Date(
 }
 
 /** The step Builder's first message: what it builds and to which criteria, who waits on it, how it hands the step back. */
-export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s: PlanStep; r: IssueStep; ops: string }): string {
+export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s: PlanStep; r: IssueStep; ops: string; context: string[] }): string {
   const { n, p, s, r } = o;
   const after = p.steps.filter((x) => x.depends_on.includes(s.id));
   return [
@@ -153,6 +156,7 @@ export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s
     ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
     ...(after.length ? [`- ${after.map((x) => `${x.id} ("${x.title}")`).join(", ")} wait${after.length === 1 ? "s" : ""} on it: keep its interfaces to what the plan says.`] : []),
     "", "Its acceptance criteria and do-not-touch (Lannon reviews its PR against each, pass, fail or n/a):", ...listCriteria(contractOf(s, r.at).criteria),
+    ...o.context,
     "", `When it's built and every criterion passes, run: ${o.ops} plan step gh#${n} ${s.id} done --summary "<what you built, one line>"`,
     "Then tell Lannon in a few lines, with each criterion and what shows it met. Its box on the map then reads \"ready for your review\".",
     "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first, and the PR opens and merges on his word.",

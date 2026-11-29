@@ -99,6 +99,8 @@ export type PlanCrew = {
   steps?: Record<StepId, Loop>; // each started step's own one-item loop (plan-run.ts): branch agent/<key>-s<n>
   started?: Record<StepId, { at: string; revision: number; step: PlanStep }>; // what each step was when it started: a Change can't rewrite it (P-LAUNCHED)
   stuck?: Record<StepId, string>; // a step that couldn't start, or can't go on, and why
+  /** When a due step was first held for want of the ticket's context file (ticket-context.ts, gh#291): said once, cleared once it's there. */
+  noContext?: string;
   desk?: { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] }; // the one Reviewer: the step it's on, and the line (plan-desk.ts)
   /** What each stacked step is built on (plan-stack.ts): the commit its branch starts from, and each unmerged step under it at its approved head. */
   stacks?: Record<StepId, Stack>;
