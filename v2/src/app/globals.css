@@ -2031,6 +2031,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--sheet); border-bottom: 1px solid var(--rule); font-size: 13px; }
 .wk-line { color: var(--ink-2); font-weight: 600; } .wk-h.s-proposed .wk-line { color: var(--ink); }
 .wk-bad { color: var(--late); font-weight: 600; }
+.wk-autoby { color: var(--now); border: 1px solid var(--now); padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .wk-sp { flex: 1; }
 .wk-h button, .wk-detail button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 11px; font: 600 12.5px var(--f-body); cursor: pointer; }
 .wk-h button.pri, .wk-detail button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }

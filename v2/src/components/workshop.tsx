@@ -120,6 +120,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
     <div className={`wk-h s-${p.status}`}>
       {verify && <VerifyMark v={verify} />}
       <span className="wk-line">{line}</span>
+      {p.status === "approved" && p.approved?.by === "auto" && <span className="wk-autoby" title={p.approved.words}>Approved by Auto</span>}
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
       {!ed.on && <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />}

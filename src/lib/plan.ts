@@ -79,7 +79,7 @@ export type Plan = {
   steps: PlanStep[];
   design: Design;
   questions: string[]; // ids of the #171 Asks raised for it (ask.ts); their answers are in the decision log
-  approved: { at: string; revision: number; words: string } | null;
+  approved: { at: string; revision: number; words: string; by?: "auto" } | null; // by "auto": his switch approved it (gh#345), words are autoWords
   changes: { at: string; revision: number; note: string; by?: "lannon-edit"; edits?: Edit[] }[]; // a Change, or his own edit (plan-agents.ts) saved as the next revision
   agents?: Orchestration; // who runs it (gh#193): Builders at once and the checks; absent = cap 3, no checks
   blueprint?: Change; // Mission Control's plans only: what it changes in the master blueprint (gh#261, blueprint.ts checkChange)

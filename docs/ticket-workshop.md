@@ -601,12 +601,12 @@ seats start from the plan, not by hand (#174 §2).
 
 ### 8.1 What it allows and what it never does
 
-A switch on the Workshop, **off** by default. With auto mode on, an approved plan runs to "PRs
-ready" without stopping for him.
+A switch on the Workshop, **off** by default. With auto mode on, a proposed plan with no error is
+approved for him (gh#345), and an approved plan runs to "PRs ready" without stopping for him.
 
 | | Off (today's behaviour) | On |
 |---|---|---|
-| **Plan approval** | His | **His. Never by auto mode** |
+| **Plan approval** | His | **Approved for him the moment it's proposed, on that revision, if it has no error, no sub-task left out (P-SUBTASKS-LEFT) and no must-ask open; otherwise his, as off. Other warnings go through, never silently: on the plan, in the decision-log line and in one FYI line in his bell. That line names his switch (`autoWords`) and the revision; the Workshop shows "Approved by Auto"** (gh#345, decided 29 Nov) |
 | A step starts | When what it waits on is approved by the Reviewer (already automatic) | The same |
 | A step's question that has a default (#171) | Needs you and the bell; the default applies at `--by` | No bell. It goes on the Workshop's "Going with defaults" list and in the decision log; the default applies at `--by` |
 | A `--must-ask` question | Needs you; never defaults | **The same: Needs you, never defaults** |
@@ -658,11 +658,11 @@ it can't place goes through. `gatePing` (auto-held.ts) wraps the five ping sites
 - **Off mid-run.** From then on, pings are as today. A PR that hasn't opened waits for his word.
   Defaults that already applied stay applied.
 - **What can't happen.**
-  - `plan-cli.approve` refuses any call whose words come from auto mode (`b.auto`), and auto
-    mode's code path has no approve in its `Io`.
+  - Auto mode approves only in `plan-cli.propose`, through `autoHold` and `autoApprove` (gh#345):
+    a plan with an error or a sub-task left out, or a must-ask open, waits on him. No beat approves.
   - No code path merges. `gh pr merge` stays in `SEAT_DENY`, and there's no merge in any `Io`.
-  - The tests check both: a proposed plan stays proposed through ten beats with auto mode on, and
-    no `Io` the auto path builds has a merge or approve function.
+  - The tests check both: a plan auto mode left for him stays proposed through ten beats, and no
+    code on the auto path merges, opens a PR or runs `gh` (`auto-gate.test.ts`).
 - **Mission Control's own issues** never take auto mode (Q6). Their PRs stay his to open, after
   he reviews the diff in GitHub Desktop.
 
