@@ -39,6 +39,7 @@ import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
 import { StatusDot } from "./status-dot";
 import { usePeek } from "./seat-peek";
+import { VerifyMark } from "./verify-mark";
 import { dotWord, prReady } from "@v2/lib/status-dot";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
@@ -563,7 +564,7 @@ export function FlowMap() {
           {showWindows ? (
             <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
           ) : side === "gantt" ? (
-            <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
+            <GanttTab gantts={flow.gantts} seats={byId} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
           ) : picked?.kind === "issue" ? (
             <IssuePanel key={picked.id} s={picked} onPlan={() => picked.plan && setPlanKey(picked.plan.key)} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked?.kind === "project" ? (
@@ -644,6 +645,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       </div>
       {s.kind === "manager" ? (
         <>
+          {s.verify && <VerifyMark v={s.verify} />}
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
           <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
           {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}
@@ -732,6 +734,7 @@ function IssueCard({ s }: { s: Seat }) {
         <span className="fm-c-lvl">Issue #{i.number}</span>
         <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`} title={s.stuck ?? STATE_TIP[s.chat ? s.state : "none"]}><St s={s} none={!s.chat} /></span>
       </div>
+      {s.verify && <VerifyMark v={s.verify} />}
       <div className="fm-c-name wrap">{i.assignee ? <Owner name={i.assignee} /> : null}{i.title}</div>
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.slice(0, 3).map((l) => <span key={l}>{l}</span>)}</div>}
       {s.pr && <PrChip pr={s.pr} />}

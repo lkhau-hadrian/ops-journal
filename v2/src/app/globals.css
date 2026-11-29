@@ -1992,3 +1992,9 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .pk-f button:hover { background: var(--sheet-2); }
 .pk-f button.pri { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
 .fm-card:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+
+/* Plan to verify (gh#207, verify-mark.tsx): the needs-you LED, blinking blue, with its words. A line
+   on the task lead's card and the issue leaf; before the key on its Gantt row (.s). */
+.vfy { display: inline-flex; align-items: center; align-self: flex-start; max-width: 100%; padding-left: 3px; font: 700 10.5px/1.5 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--now); white-space: nowrap; }
+.fm-card .vfy { margin: 1px 0 2px -3px; }
+.vfy.s { margin: 1px 0 0 -3px; font: 700 10px/1.4 var(--f-body); letter-spacing: .05em; color: var(--now); overflow: visible; }

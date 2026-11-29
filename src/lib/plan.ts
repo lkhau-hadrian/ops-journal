@@ -449,8 +449,10 @@ export function planLine(p: Pick<PlanSummary, "revision" | "status" | "steps" | 
   return p.asking ? "plan · the Planner asks you" : p.revision ? `plan · redrawing r${p.revision + 1}` : "plan · the Planner is drawing it";
 }
 
-/** The red dot (gh#193 §7): a revision waits on his approval; after his own edit it's his r<n> to approve. */
-export function toVerify(p: Pick<Plan, "status" | "revision" | "written" | "changes"> | null): { revision: number; since: string; words: string } | null {
+/** Plan to verify (gh#193 §7, gh#207): a revision waits on his approval; after his own edit it's his r<n> to approve.
+ *  Shown as the needs-you LED, never stored: it goes the moment the plan leaves proposed. */
+export type Verify = { revision: number; since: string; words: string };
+export function toVerify(p: Pick<Plan, "status" | "revision" | "written" | "changes"> | null): Verify | null {
   if (!p || p.status !== "proposed") return null;
   const mine = p.changes.at(-1)?.by === "lannon-edit" && p.changes.at(-1)!.revision === p.revision - 1;
   return { revision: p.revision, since: p.written, words: mine ? `Your r${p.revision} · approve to start` : "Plan to verify" };

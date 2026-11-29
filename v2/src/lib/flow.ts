@@ -15,7 +15,7 @@ import { liveAgents, type LiveAgent } from "@/lib/agents-live";
 import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
-import { summarizePlan, type PlanSummary } from "@/lib/plan";
+import { summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
 import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
@@ -63,6 +63,7 @@ export type Seat = {
   order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   plan?: PlanSummary; // a big ticket's plan (gh#174): on its task lead and its Planner, the step strip and the boxes' states
+  verify?: Verify; // its plan waits on Lannon's approval (gh#207): the task lead and the issue leaf, from the plan file only
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
   question?: { ask: Ask; key: string; subtask: string; agent?: string }; // the Builder's open question with its options (ask.ts); agent on the old path
   issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
@@ -448,6 +449,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
     const desk = c.plan?.desk;
     mgr.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
+    const v = toVerify(p); if (v) mgr.verify = v;
     // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
     if (desk && (desk.on || desk.line.length)) {
       const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;
@@ -517,6 +519,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const c = readCrew(key), pid = `seat:${key}:planner`;
       // Its steps (gh#221): one at a time, each box from its PR as gh has it now; the step at work's Builder as a leaf beside the Planner.
       leaf.plan = issueSummary(p, c.plan, !!c.plan?.ask, prsByBranch(readPrs(MC_REPO, at).prs));
+      const v = toVerify(p); if (v) leaf.verify = v;
       for (const [sid, r] of Object.entries(c.plan?.issue ?? {})) {
         const box = leaf.plan.steps.find((x) => x.id === sid)?.box;
         if (!box || !["building", "approved"].includes(box.state)) continue;
