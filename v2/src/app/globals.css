@@ -1548,7 +1548,11 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-measure { position: fixed; left: -30000px; top: 0; width: 1038px; border: 0; opacity: 0; pointer-events: none; }
 .dx-hidden { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .dx-inksvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: crosshair; } /* a finger scrolls; the pen draws (gh#215) */
+.dx-inksvg.inking { touch-action: none; }
+/* Said once when Pen only switches itself on: laid over the page under the toolbar, so nothing moves under the pen. */
+.dx-ink { position: relative; }
+.dx-pentoast { position: absolute; z-index: 5; top: calc(100% + 6px); right: 16px; max-width: calc(100% - 32px); font-size: 12px; color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); box-shadow: 0 6px 18px rgb(16 23 37 / .16); padding: 6px 10px; pointer-events: none; }
 .dx-inksvg.t-erase { cursor: cell; }
 .dx-inksvg .grab { pointer-events: stroke; cursor: move; }
 .dx-inksvg.t-erase .dx-mark { pointer-events: visiblePainted; }
