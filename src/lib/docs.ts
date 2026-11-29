@@ -27,9 +27,11 @@ import { cleanInk, inkDiff, mergeInk, type Ink, type SinceBase } from "./doc-ink
 import { briefOf } from "./doc-brief.ts";
 import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, type Subject, type Writeup } from "./framework.ts";
 import { fingerprint } from "./ink-anchor.ts";
-import { SUMMARY_ID, WAITING_ID, chapterOf, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
+import { SUMMARY_ID, WAITING_ID, chapterOf, collapseLive, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
 import { keyOf, post, seatOf } from "./inbox.ts";
 import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section } from "./docs-types.ts";
+import { planKeyOf } from "./plan.ts";
+import { readPlanFile } from "./plan-store.ts";
 export type * from "./docs-types.ts";
 
 export const docsRoot = () => process.env.OPS_DOCS ?? path.join(OPS_HOME, "docs");
@@ -134,12 +136,17 @@ const kidsOf = (m: DocMeta) => (m.project || lineOf(m) !== m.dept ? [] : listDoc
 const textOf = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 export const titleOfHtml = (html: string) => (/<title>([^<]*)<\/title>/i.exec(html) ?? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html))?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() ?? "";
 
-function writeVersion(dept: string, doc: string, sid: string, n: number, html: string, again = false) {
-  const dir = secDir(dept, doc, sid);
+/** A page as it is stored: every live picture emptied back to its placeholder, stamped with the plan's revision now (#192 note §5). */
+const asStored = (html: string) => collapseLive(html, (r) => (r.kind === "plan" || r.kind === "design" ? readPlanFile(planKeyOf(r.key))?.revision : null));
+
+/** Writes a version, live pictures emptied; returns what was stored. */
+function writeVersion(dept: string, doc: string, sid: string, n: number, given: string, again = false): string {
+  const dir = secDir(dept, doc, sid), html = asStored(given);
   const f = path.join(dir, `v${n}.html`);
   if (!again && fs.existsSync(f)) throw new Error(`version ${n} of ${sid} already saved`); // a person's or an agent's version is never overwritten
   writeFileAtomic(f, html);
   writeFileAtomic(path.join(dir, `v${n}.txt`), textOf(html));
+  return html;
 }
 
 /** A section's text: its newest version, or the one asked for. A doc that hasn't saved its summary yet gets it from what it holds. */
@@ -219,16 +226,16 @@ export function appendSection(dept: string, input: { title: string; html: string
     const same = input.living ? m.sections.find((s) => s.kind === "living" && !s.deleted && chapterOf(s) === chapter && s.title.toLowerCase() === title.toLowerCase()) : undefined;
     if (same) {
       const n = (same.versions.at(-1)?.n ?? 0) + 1;
-      writeVersion(dept, m.id, same.id, n, input.html);
-      same.versions.push({ n, at, by, bytes: Buffer.byteLength(input.html) });
+      const kept = writeVersion(dept, m.id, same.id, n, input.html);
+      same.versions.push({ n, at, by, bytes: Buffer.byteLength(kept) });
       same.line = line;
       return { doc: m, section: same, updated: true };
     }
     const taken = new Set(m.sections.map((s) => s.id));
     let sid = `${localDay()}-${slugOf(title).slice(0, 40)}`;
     while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
-    writeVersion(dept, m.id, sid, 1, input.html);
-    const section: Section = { id: sid, title, kind: input.living ? "living" : "log", chapter, project, added: at, by, key: input.key, line, versions: [{ n: 1, at, by, bytes: Buffer.byteLength(input.html) }] };
+    const kept = writeVersion(dept, m.id, sid, 1, input.html);
+    const section: Section = { id: sid, title, kind: input.living ? "living" : "log", chapter, project, added: at, by, key: input.key, line, versions: [{ n: 1, at, by, bytes: Buffer.byteLength(kept) }] };
     if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
     return { doc: m, section, updated: false };
   });
@@ -247,9 +254,9 @@ export function addSection(dept: string, doc: string, input: { title: string; ht
     const by = input.by ?? "lannon", at = now(), taken = new Set(m.sections.map((s) => s.id));
     let sid = `${localDay()}-${slugOf(title).slice(0, 40)}`;
     while (taken.has(sid)) sid = `${sid.slice(0, 70)}-${rid()}`;
-    writeVersion(dept, m.id, sid, 1, input.html);
+    const kept = writeVersion(dept, m.id, sid, 1, input.html);
     logDid({ by, did: "added", doc: `${dept}/${m.id}`, what: `${titleOf(chapter)}: ${title}` });
-    const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: input.line?.trim() || lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(input.html) }] };
+    const section: Section = { id: sid, title, kind: "log", chapter, added: at, by, key: input.key, line: input.line?.trim() || lineOfHtml(input.html) || undefined, versions: [{ n: 1, at, by, note: input.note, bytes: Buffer.byteLength(kept) }] };
     if (m.order === "newest-top") m.sections.unshift(section); else m.sections.push(section);
     return section;
   });
@@ -264,8 +271,8 @@ export function editSection(dept: string, doc: string, sid: string, html: string
     const last = s.versions.at(-1), n = (last?.n ?? 0) + 1;
     // A write-up: each part whose words he changed is his from now on (gh#227); the rest keep their owner.
     const parts = s.subject && last ? ownersOf(sectionHtml(dept, doc, sid, last.n), html, last.parts, () => ownerOf(by), last.by) : undefined;
-    writeVersion(dept, doc, sid, n, html);
-    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(html), ...(parts ? { parts } : {}) });
+    const kept = writeVersion(dept, doc, sid, n, html);
+    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(kept), ...(parts ? { parts } : {}) });
     logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${dept}/${doc}`, what: `${s.title}${note ? ` (${note})` : ""}` });
     return s;
   });

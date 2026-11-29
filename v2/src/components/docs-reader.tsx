@@ -56,6 +56,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const [tool, setTool] = useState<Tool>("read");
   const [inkOn, setInkOn] = useState(true);
   const [navy, setNavy] = useState<string[]>([]); // sections on navy: ink drawn in "ink" shows white there
+  const [liveTok, setLiveTok] = useState<Record<string, string>>({}); // a section's live-picture token (lib/plan-live.ts)
   const [pdfMsg, setPdfMsg] = useState("");
   const [err, setErr] = useState("");
   const [heights, setHeights] = useState<Record<string, number>>({});
@@ -78,8 +79,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null }) => {
-      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null; live?: Record<string, string> }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setLiveTok(j.live ?? {}); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
@@ -468,7 +469,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
-                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : ""}
+                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : liveTok[r.s.id] ?? ""}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} />
@@ -485,7 +486,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
 // One section: its header (date, title, who, versions, actions) and its page in a sandboxed frame.
 // `flow`: the page is laid out at the pane's own width, this tall on screen; `asDrawn`: it keeps the ink's width while the rest reflow.
 // `onWin`: its frame's window, so the reader takes a page's blocks only from that page's own frame.
-// `redo`: the summary reloads when what he marked done changes, so its "Waiting on Lannon" box follows (#179).
+// `redo`: the summary reloads when what he marked done changes, so its "Waiting on Lannon" box follows (#179);
+// a section with a live picture reloads when its plan moves (#192).
 function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first, last, flow, asDrawn, fresh, redo, onWin, onMove, onAct, onPdf }: {
   s: Section; top: number; band: number; bandPx: number; scale: number; h?: number; base: string; look: string; cover: boolean; first: boolean; last: boolean; flow?: number; asDrawn?: boolean; fresh?: string; redo: string;
   onWin: (sid: string, w: Window | null) => void;
