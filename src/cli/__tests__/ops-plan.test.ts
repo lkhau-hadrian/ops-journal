@@ -32,8 +32,10 @@ case "$u" in
   *) echo '{}' ;;
 esac
 printf '\\n200'`);
-// The seats' Claude: records the command line it started with, then stays up like a real one.
-fake("claude", `echo "$*" > ${JSON.stringify(path.join(TM, "claude-"))}"$OPS_SEGMENT_ID"; exec sleep 60`);
+// The seats' Claude: records the command line it started with, then stays up like a real one. Written
+// beside it and renamed in, so the file is whole once it's there: the brief in it is many lines, and the
+// shell writes a long echo in pieces (gh#263).
+fake("claude", `f=${JSON.stringify(path.join(TM, "claude-"))}"$OPS_SEGMENT_ID"; echo "$*" > "$f.part" && mv "$f.part" "$f"; exec sleep 60`);
 fs.writeFileSync(path.join(HOME, ".zshrc"), `export PATH=${JSON.stringify(BIN)}:$PATH\nunset -f claude 2>/dev/null\n`);
 fake("gh", "exit 1");
 fake("wezterm", "exit 1");
