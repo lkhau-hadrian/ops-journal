@@ -38,6 +38,7 @@ import { PlanCard, PlanStrip } from "./plan-view";
 import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
 import { StatusDot } from "./status-dot";
+import { usePeek } from "./seat-peek";
 import { dotWord, prReady } from "@v2/lib/status-dot";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
@@ -247,6 +248,8 @@ export function FlowMap() {
 
   // ── pan and zoom ──────────────────────────────────────────────────────────
   const wrap = useRef<HTMLDivElement>(null);
+  // The hover peek on each card (gh#201): Chat and Open terminal in it act like a click on the card.
+  const peek = usePeek({ wrap, byId, onToast: setToast, onOpen: (id, to) => { if (sel !== id) pick(id); setSide("feed"); setSlot(to); } });
   const [view, setView] = useState<View>(kept?.view ?? { x: 0, y: 0, k: 0.8 });
   const fit = useCallback(() => {
     const el = wrap.current; if (!el || !seats.length) return;
@@ -335,6 +338,7 @@ export function FlowMap() {
   };
   const up = () => {
     const d = drag.current; drag.current = null;
+    if (peek.tookPress()) return;
     if (d && !d.moved && d.kind !== "size") { pick(d.kind === "card" ? (sel === d.id ? null : d.id!) : null); if (d.kind === "card" && sel !== d.id) setSide("feed"); if (d.kind === "pan") setFocus(null); }
   };
 
@@ -469,7 +473,7 @@ export function FlowMap() {
             return (
               <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
-                onPointerDown={(e) => down(e, s.id)}
+                onPointerDown={(e) => down(e, s.id)} {...peek.bind(s.id)}
                 onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { fold(s.id); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
                 title={resized[s.id] ? "Double-click to snap back to its text" : s.kind === "project" ? (folded.has(s.id) ? "Double-click to show its task leads" : "Double-click to fold its task leads away") : undefined}>
                 <Measured id={s.id} onHeight={(h) => setMeasured((m) => (m[s.id] === h ? m : { ...m, [s.id]: h }))} fixed={false}>
@@ -481,6 +485,7 @@ export function FlowMap() {
           })}
         </div>
 
+        {peek.node}
         {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} ties={ties} />}
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
