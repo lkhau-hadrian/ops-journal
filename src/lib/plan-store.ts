@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
+import type { Kickoff } from "./kickoff.ts";
 import type { Plan } from "./plan.ts";
 import { OPS_HOME } from "./store.ts";
 
@@ -15,6 +16,16 @@ export const planFile = (key: string) => path.join(DIR(), `${safe(key)}.json`);
 export const revisionFile = (key: string, n: number) => path.join(DIR(), `${safe(key)}.r${n}.json`);
 /** Where the Planner writes its draft: outside every repo, the one place it may write. */
 export const draftFile = (key: string) => path.join(OPS_HOME, "drafts", safe(key), "plan.json");
+
+/** The kick-off payload a ticket's plan started from (gh#193 193-4), as it was sent, its later words in `also`. */
+export const kickoffFile = (key: string) => path.join(DIR(), `${safe(key)}.kickoff.json`);
+export function readKickoffFile(key: string): Kickoff | null {
+  try { return readJson<Kickoff>(kickoffFile(key)); } catch { return null; }
+}
+export function saveKickoffFile(k: Kickoff) {
+  fs.mkdirSync(DIR(), { recursive: true });
+  writeJson(kickoffFile(k.key), k);
+}
 
 /** The ticket's current plan, or null when it has none. */
 export function readPlanFile(key: string): Plan | null {

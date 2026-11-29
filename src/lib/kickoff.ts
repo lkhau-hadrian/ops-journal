@@ -65,7 +65,7 @@ export function assemble(parts: Omit<Kickoff, "hash">): Kickoff {
   return { ...k, hash: kickoffHash(k) };
 }
 
-const WHO: Record<KickoffBy, string> = { pm: "the project manager", "task-lead": "the task lead", workshop: "Lannon, from the Workshop" };
+export const KICKOFF_WHO: Record<KickoffBy, string> = { pm: "the project manager", "task-lead": "the task lead", workshop: "Lannon, from the Workshop" };
 
 /** "The kick-off" in the Planner's brief (§2.3): his words, then each of the PM's parts under its heading, an empty one said so. */
 export function kickoffSection(k: Kickoff, file?: string): string[] {
@@ -82,8 +82,8 @@ function render(k: Kickoff, file: string | undefined, cut: number): string[] {
   const L = [
     "The kick-off:",
     "",
-    `- Sent ${k.at.slice(0, 16).replace("T", " ")} by ${WHO[k.by]}. Lannon's words: "${k.words.trim()}"`,
-    ...(k.also ?? []).map((a) => `- Then ${a.at.slice(0, 16).replace("T", " ")}, by ${WHO[a.by]}: "${a.words.trim()}"`),
+    `- Sent ${k.at.slice(0, 16).replace("T", " ")} by ${KICKOFF_WHO[k.by]}. Lannon's words: "${k.words.trim()}"`,
+    ...(k.also ?? []).map((a) => `- Then ${a.at.slice(0, 16).replace("T", " ")}, by ${KICKOFF_WHO[a.by]}: "${a.words.trim()}"`),
     "",
     `The project manager's context for ${k.key}${k.pm.epic ? ` (project ${k.pm.epic})` : " (no project)"}, from its own records:`,
     "",

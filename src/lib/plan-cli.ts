@@ -10,11 +10,14 @@
 //            scheduler starts what may start (plan-run.ts)
 //   change   also on a running plan: started steps keep going, nothing new starts until it's approved again
 //   skip     Lannon says this big ticket needs no plan: it goes on today's loop
+//   kickoff  the kick-off (gh#193 193-4): the PM's or the Workshop's one trigger; the payload saved, and
+//            one Planner opened with it in its brief, or the Planner already drawing told his new words
 //
 // The bar (§2) is handGate: a ticket with no loop and no plan, with BIG_AT open sub-tasks or more,
 // is refused at `hand` and starts with a Planner. Approval never defaults.
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import { log, type Crew } from "./crew.ts";
+import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
 import type { Decision } from "./decisions.ts";
 import type { Msg } from "./inbox.ts";
 import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
@@ -87,6 +90,13 @@ export function handGate(c: Crew, subtask: string, plan: Plan | null, subs: { ke
   return `${c.key} is big (${open} open sub-tasks): it starts with a Planner, who draws the steps and the design for Lannon to approve before anything is built. On his word: ops plan start ${c.key} --by task-lead --because "<his words>". If he says it needs no plan: ops plan skip ${c.key} --because "<his words>"`;
 }
 
+/** The brief with the kick-off's section in it, before its last line ("Start by…"), so a fresh window always has the PM's context. */
+export const withKickoff = (brief: string, section?: string) => {
+  if (!section) return brief;
+  const at = brief.lastIndexOf("\n\nStart by ");
+  return at < 0 ? `${brief}\n\n${section}` : `${brief.slice(0, at)}\n\n${section}${brief.slice(at)}`;
+};
+
 /** Opens the Planner's window: its open one hears the note; else its own conversation resumes; else a fresh one with its brief. */
 export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): string {
   const seat = c.plan.planner ?? refuse(`${c.key} has no Planner yet: ops plan start ${c.key}`);
@@ -103,13 +113,13 @@ export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): s
     return back;
   }
   if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
-  seat.surface = io.spawn(io.brief(note));
+  seat.surface = io.spawn(withKickoff(io.brief(note), c.plan.kickoff?.brief));
   seat.history.push({ at, what: "the Planner's window opened" });
   return seat.surface;
 }
 
 /** `ops plan start <KEY>`: the ticket goes on a plan, and its Planner opens. Nothing else exists until he approves (AC-1). */
-export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanIo): { plan: Plan; surface: string; resumed: boolean } {
+export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanIo, kickoff?: { k: Kickoff; file?: string }): { plan: Plan; surface: string; resumed: boolean } {
   word(b, "starts a Planner");
   if (c.loop) refuse(`${c.key} is already on the build loop (${c.loop.branch}): it keeps running as it is. A plan is for a ticket that hasn't started`);
   if (c.workers.some((w) => ["working", "needs-you", "review", "changes", "approved"].includes(w.state))) refuse(`${c.key} still has agents working on the old path: finish or stop them first`);
@@ -123,10 +133,48 @@ export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanI
     log(c, `${by(b)} put ${c.key} on a plan: a Planner draws the steps and the design, and nothing is built until Lannon approves it.`);
   }
   const p = c as Planned;
+  if (kickoff) {
+    p.plan.kickoff = { at: kickoff.k.at, by: kickoff.k.by, hash: kickoff.k.hash, brief: kickoffSection(kickoff.k, kickoff.file).join("\n") };
+    const cur = io.read();
+    if (cur) io.save({ ...cur, kickoff: { at: kickoff.k.at, by: kickoff.k.by, hash: kickoff.k.hash } });
+  }
   p.plan.planner ??= { id: plannerSeatId(c.key), worktree: io.worktree(), surface: null, history: [] };
   const wasOpen = io.alive(p.plan.planner.surface);
   const surface = wakePlanner(p, io);
   return { plan, surface, resumed: !!had && !wasOpen };
+}
+
+/** What the kick-off needs beyond the plan's world: its payload file, read and written. */
+export type KickoffIo = PlanIo & { readKickoff: () => Kickoff | null; saveKickoff: (k: Kickoff) => void; file?: string };
+
+/**
+ * `ops kickoff <KEY>` (gh#193 193-4): the one trigger, from the PM ("let's work on <KEY>") or the
+ * Workshop's Kick off. The payload is saved and one Planner opens with it in its brief, as the task
+ * lead's act, and the task lead hears what was asked. A Planner already drawing opens no second one:
+ * his new words go into the payload's `also` and to that Planner. A running plan takes a Change instead.
+ */
+export function kickoff(c: Crew, b: { lead: boolean; because?: string }, k: Kickoff, io: KickoffIo): { started: boolean; also: boolean; surface: string } {
+  word(b, "kicks off a plan");
+  const cur = io.read();
+  if (cur?.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is running: send a Change instead (ops plan change ${c.key} "<note>")`);
+  const who = KICKOFF_WHO[k.by];
+  if (onPlan(c) && c.plan.planner) {
+    // A Planner is drawing (or its plan waits on him): his words reach it; nothing new opens.
+    const was = c.plan.kickoff ? io.readKickoff() : null;
+    const saved: Kickoff = was ? { ...was, also: [...(was.also ?? []), { at: k.at, by: k.by, words: k.words }] } : k;
+    io.saveKickoff(saved);
+    if (!was) c.plan.kickoff = { at: k.at, by: k.by, hash: k.hash, brief: kickoffSection(k, io.file).join("\n") };
+    const note = was ? `Lannon also said, through a second kick-off (${who}): "${k.words.trim()}"` : `The kick-off for ${c.key} (${who}). Read it before you go on:\n\n${c.plan.kickoff!.brief}`;
+    const surface = wakePlanner(c as Planned, io, note, { kind: "kickoff", key: `kickoff:${c.key}:${k.at}`, seat: c.plan.planner.id });
+    log(c, `${was ? "Another kick-off" : "The kick-off"} for ${c.key} from ${who}: "${k.words.trim().slice(0, 200)}". It went to the Planner already drawing; no second Planner opened.`);
+    return { started: false, also: !!was, surface };
+  }
+  io.saveKickoff(k);
+  const r = start(c, b, io, { k, file: io.file });
+  const p = k.pm;
+  log(c, `Kick-off for ${c.key} from ${who}: "${k.words.trim().slice(0, 200)}". The Planner opened with the project manager's context: ${p.doc.length} doc line${p.doc.length === 1 ? "" : "s"}, ${p.waiting.length} waiting, ${p.decisions.length} decision${p.decisions.length === 1 ? "" : "s"}, ${p.prs.length} PR${p.prs.length === 1 ? "" : "s"}.`);
+  io.lead(`[From Mission Control · the kick-off, on Lannon's word] ${who} kicked off ${c.key}: "${k.words.trim().slice(0, 300)}". A Planner opened for it with your project manager's context${io.file ? ` (${io.file})` : ""}. Nothing is built until Lannon approves its plan; tell him in one line that the Planner is drawing.`, `kickoff:${c.key}:${k.at}`);
+  return { started: true, also: false, surface: r.surface };
 }
 
 /** `ops plan ask <KEY> "<question>" --options …`: the Planner needs Lannon (#171's Ask); one open question at a time. */
