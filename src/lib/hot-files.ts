@@ -13,8 +13,19 @@ import { readCrew } from "./crew.ts";
 import { planKeys, readPlanFile } from "./plan-store.ts";
 import { isIssueKey, type Plan, type PlanCrew, type PlanStep, type StepId } from "./plan.ts";
 
-/** The files every epic touches. The blueprint (#258) will name them; until then, these three. */
+/** The board's files when the blueprint can't be read: the three #259 named. */
 export const HOT_FILES = ["v2/src/components/flow-map.tsx", "src/cli/ops.ts", "v2/src/components/docs-reader.tsx"] as const;
+/** Where the board's list lives (gh#261): the blueprint's `board`, so changing it is a blueprint version. */
+export const blueprintFile = () => process.env.OPS_BLUEPRINT ?? path.join(import.meta.dirname, "..", "..", "docs", "blueprint", "blueprint.json");
+let cached: { key: string; files: readonly string[] } | null = null;
+/** The files the board holds: the blueprint's `board`, read again when the file changes; else HOT_FILES. */
+export function boardFiles(): readonly string[] {
+  try {
+    const f = blueprintFile(), key = `${f}@${fs.statSync(f).mtimeMs}`;
+    if (cached?.key !== key) { const b = readJson<{ board?: unknown }>(f).board; cached = { key, files: Array.isArray(b) && b.length && b.every((f) => typeof f === "string") ? (b as string[]) : HOT_FILES }; }
+    return cached.files;
+  } catch { return HOT_FILES; }
+}
 
 export type Hold = { file: string; key: string; step: StepId; since: string };
 export type Wait = { file: string; key: string; step: StepId; heldBy: { key: string; step: StepId }; since: string };
@@ -26,7 +37,7 @@ export const readBoard = (): Board => { try { return { waits: [], grants: [], ..
 const change = <T>(fn: (b: Board) => T): T => withLock(boardFile(), () => { const b = readBoard(); const r = fn(b); fs.mkdirSync(path.dirname(boardFile()), { recursive: true }); writeJson(boardFile(), b); return r; });
 
 /** The hot files a step's `changes` name ("files or areas it changes"): by the file's own name, whole (plan-ops.ts or ops.tsx aren't ops.ts). */
-export const hotOf = (changes: string[]): string[] => HOT_FILES.filter((f) => { const re = new RegExp(`(^|[^\\w.-])${path.basename(f).replace(/\./g, "\\.")}($|[^\\w.-])`); return changes.some((c) => re.test(c)); });
+export const hotOf = (changes: string[]): string[] => boardFiles().filter((f) => { const re = new RegExp(`(^|[^\\w.-])${path.basename(f).replace(/\./g, "\\.")}($|[^\\w.-])`); return changes.some((c) => re.test(c)); });
 
 /** A plan and its crew, as the board reads them. */
 export type Planned = { key: string; plan: Pick<Plan, "steps">; crew: Pick<PlanCrew, "started" | "issue" | "steps"> | undefined };
@@ -77,7 +88,7 @@ export function clearWaits(key: string, step?: StepId): number {
 
 /** The Director's word: this step may start on this hot file though another ticket holds it. Its waits on that file go. */
 export function grant(g: Omit<Grant, "at">, at = now()): Grant {
-  const file = HOT_FILES.find((f) => f === g.file || path.basename(f) === g.file) ?? (() => { throw new Error(`${g.file} isn't a hot file: ${HOT_FILES.map((f) => path.basename(f)).join(", ")}`); })();
+  const file = boardFiles().find((f) => f === g.file || path.basename(f) === g.file) ?? (() => { throw new Error(`${g.file} isn't a hot file: ${boardFiles().map((f) => path.basename(f)).join(", ")}`); })();
   if (!g.because.trim()) throw new Error("the Director's word: pass --because \"<why both may build on it at once>\"");
   return change((b) => {
     const x: Grant = { ...g, file, at };

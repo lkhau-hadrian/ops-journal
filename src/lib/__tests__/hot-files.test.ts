@@ -93,3 +93,16 @@ test("a Jira plan's step waits the same way, and a merged or closed step holds n
   closed.c.plan.issue = { S1: { branch: "b", worktree: "w", at: "x", pr: { number: 1, url: "u", closed: true } } };
   assert.deepEqual(hot.holdsOf([{ key: "gh#904", plan: closed.p, crew: closed.c.plan }]), [], "closed: released");
 });
+
+test("the board's files come from the blueprint's board (gh#261), and the three when it has none or can't be read", () => {
+  const f = path.join(home, "blueprint.json");
+  process.env.OPS_BLUEPRINT = f;
+  try {
+    assert.deepEqual(hot.boardFiles(), hot.HOT_FILES);
+    fs.writeFileSync(f, JSON.stringify({ board: ["src/cli/ops.ts", "v2/src/app/globals.css"] }));
+    assert.deepEqual(hot.boardFiles(), ["src/cli/ops.ts", "v2/src/app/globals.css"]);
+    assert.deepEqual(hot.hotOf(["globals.css", "flow-map.tsx"]), ["v2/src/app/globals.css"]);
+    fs.writeFileSync(f, JSON.stringify({ board: [] }));
+    assert.deepEqual(hot.boardFiles(), hot.HOT_FILES);
+  } finally { delete process.env.OPS_BLUEPRINT; }
+});

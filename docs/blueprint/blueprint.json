@@ -1,11 +1,11 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 3,
+  "version": 4,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "9f7cc5e",
+    "commit": "2293f41",
     "date": "2026-11-29"
   },
   "history": [
@@ -196,14 +196,52 @@
         "files": [],
         "links": []
       }
+    },
+    {
+      "version": 4,
+      "at": "2026-11-29",
+      "by": [
+        "gh#290",
+        "gh#317",
+        "gh#325",
+        "gh#320",
+        "gh#261"
+      ],
+      "commit": "2293f41",
+      "what": "gh#290, gh#317, gh#325, gh#320, gh#261: 6 files placed. The hot-file board's list now lives in the blueprint (`board`), still the three #259 named, and the app serves this page at /blueprint.",
+      "prs": [
+        334,
+        335,
+        336,
+        337,
+        338,
+        339
+      ],
+      "added": {
+        "parts": [],
+        "files": [
+          "src/lib/board-cache.ts",
+          "src/lib/check-evidence.ts",
+          "src/lib/check-shot.ts",
+          "v2/src/app/blueprint/route.ts",
+          "src/lib/__tests__/board-cache.test.ts",
+          "src/lib/__tests__/check-evidence.test.ts"
+        ],
+        "links": []
+      },
+      "removed": {
+        "parts": [],
+        "files": [],
+        "links": []
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 279,
-    "test_files": 144,
-    "files": 423,
-    "lines": 42784,
+    "source_files": 283,
+    "test_files": 146,
+    "files": 429,
+    "lines": 43480,
     "links": 68,
     "epics": 6,
     "sub_issues": 50,
@@ -934,7 +972,7 @@
       "files": [
         {
           "path": "src/cli/ops.ts",
-          "loc": 3394
+          "loc": 3483
         }
       ],
       "tests": [
@@ -1037,7 +1075,7 @@
       "files": [
         {
           "path": "src/cli/heartbeat.ts",
-          "loc": 320
+          "loc": 322
         },
         {
           "path": "src/lib/attachments.ts",
@@ -1339,12 +1377,20 @@
           "loc": 93
         },
         {
+          "path": "src/lib/check-evidence.ts",
+          "loc": 123
+        },
+        {
+          "path": "src/lib/check-shot.ts",
+          "loc": 98
+        },
+        {
           "path": "src/lib/hot-files.ts",
-          "loc": 116
+          "loc": 127
         },
         {
           "path": "src/lib/kickoff-read.ts",
-          "loc": 92
+          "loc": 132
         },
         {
           "path": "src/lib/kickoff.ts",
@@ -1364,7 +1410,7 @@
         },
         {
           "path": "src/lib/plan-check.ts",
-          "loc": 145
+          "loc": 172
         },
         {
           "path": "src/lib/plan-cli.ts",
@@ -1408,7 +1454,7 @@
         },
         {
           "path": "src/lib/plan.ts",
-          "loc": 497
+          "loc": 498
         },
         {
           "path": "src/lib/pool-read.ts",
@@ -1416,7 +1462,7 @@
         },
         {
           "path": "src/lib/roadmap-cli.ts",
-          "loc": 248
+          "loc": 274
         },
         {
           "path": "src/lib/roadmap-store.ts",
@@ -1432,7 +1478,7 @@
         },
         {
           "path": "v2/src/app/api/kickoff/[key]/route.ts",
-          "loc": 40
+          "loc": 83
         },
         {
           "path": "v2/src/app/api/plan/[key]/route.ts",
@@ -1440,7 +1486,7 @@
         },
         {
           "path": "v2/src/app/api/roadmap/[epic]/route.ts",
-          "loc": 68
+          "loc": 71
         },
         {
           "path": "v2/src/components/plan-score.tsx",
@@ -1469,6 +1515,7 @@
         "src/cli/__tests__/ops-stack.test.ts",
         "src/lib/__tests__/auto-gate.test.ts",
         "src/lib/__tests__/auto.test.ts",
+        "src/lib/__tests__/check-evidence.test.ts",
         "src/lib/__tests__/hot-files.test.ts",
         "src/lib/__tests__/kickoff-read.test.ts",
         "src/lib/__tests__/kickoff.test.ts",
@@ -2082,7 +2129,7 @@
         },
         {
           "path": "src/lib/digest.ts",
-          "loc": 494
+          "loc": 503
         },
         {
           "path": "src/lib/report-on.ts",
@@ -2474,7 +2521,7 @@
       "files": [
         {
           "path": "src/lib/gh-issues.ts",
-          "loc": 61
+          "loc": 70
         },
         {
           "path": "v2/src/app/api/branches/route.ts",
@@ -2514,7 +2561,7 @@
         },
         {
           "path": "v2/src/components/flow-map.tsx",
-          "loc": 1134
+          "loc": 1136
         },
         {
           "path": "v2/src/components/gantt-tab.tsx",
@@ -2522,7 +2569,7 @@
         },
         {
           "path": "v2/src/components/mc-epic.tsx",
-          "loc": 88
+          "loc": 89
         },
         {
           "path": "v2/src/components/meeting-end.tsx",
@@ -2554,11 +2601,11 @@
         },
         {
           "path": "v2/src/lib/flow.ts",
-          "loc": 611
+          "loc": 624
         },
         {
           "path": "v2/src/lib/mc-epics.ts",
-          "loc": 34
+          "loc": 57
         },
         {
           "path": "v2/src/lib/meeting.ts",
@@ -2687,8 +2734,12 @@
       ],
       "files": [
         {
+          "path": "src/lib/board-cache.ts",
+          "loc": 24
+        },
+        {
           "path": "src/lib/jira.ts",
-          "loc": 116
+          "loc": 135
         },
         {
           "path": "src/lib/pm/jira.ts",
@@ -2752,6 +2803,7 @@
         }
       ],
       "tests": [
+        "src/lib/__tests__/board-cache.test.ts",
         "src/lib/pm/__tests__/reads.test.ts",
         "src/lib/pm/__tests__/service.test.ts",
         "src/lib/pm/__tests__/sessions.test.ts",
@@ -2964,7 +3016,7 @@
         },
         {
           "path": "v2/src/app/globals.css",
-          "loc": 2231
+          "loc": 2238
         },
         {
           "path": "v2/src/app/layout.tsx",
@@ -3081,11 +3133,11 @@
         },
         {
           "path": "v2/src/components/director-workshop.tsx",
-          "loc": 133
+          "loc": 134
         },
         {
           "path": "v2/src/components/roadmap-gantt.tsx",
-          "loc": 192
+          "loc": 195
         },
         {
           "path": "v2/src/components/workshop-auto.tsx",
@@ -3101,7 +3153,7 @@
         },
         {
           "path": "v2/src/components/workshop-kickoff.tsx",
-          "loc": 83
+          "loc": 116
         },
         {
           "path": "v2/src/components/workshop-time.tsx",
@@ -3129,7 +3181,7 @@
         },
         {
           "path": "v2/src/lib/workshop-doors.ts",
-          "loc": 15
+          "loc": 20
         },
         {
           "path": "v2/src/lib/workshop.ts",
@@ -3153,7 +3205,7 @@
         306
       ],
       "abbr": "Blue",
-      "what": "This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. The Director runs it; `docs/blueprint/` is what it writes.",
+      "what": "This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. The Director runs it; `docs/blueprint/` is what it writes, and the app serves the page at `/blueprint`. The blueprint also holds the hot-file board's list (`board`), so changing which files a Builder waits on is a version of its own.",
       "rules": [
         "A source file is never placed by guess: a fold refuses until each new file has a part, and offers the likely one from its imports.",
         "What a person wrote (parts, links, machines, the beat) changes only by a fold; lines, tests, epics and hot files are derived each time."
@@ -3172,11 +3224,15 @@
         },
         {
           "path": "src/lib/blueprint-render.ts",
-          "loc": 626
+          "loc": 666
         },
         {
           "path": "src/lib/blueprint.ts",
-          "loc": 317
+          "loc": 343
+        },
+        {
+          "path": "v2/src/app/blueprint/route.ts",
+          "loc": 18
         }
       ],
       "tests": [
@@ -3914,6 +3970,17 @@
       ]
     },
     {
+      "from": "tracker",
+      "to": "store",
+      "imports": 11,
+      "via": [
+        "src/lib/board-cache.ts → src/lib/atomic.ts",
+        "src/lib/board-cache.ts → src/lib/store.ts",
+        "src/lib/jira.ts → src/lib/store.ts",
+        "src/lib/pm/jira.ts → src/lib/store.ts"
+      ]
+    },
+    {
       "from": "terminal",
       "to": "app",
       "imports": 10,
@@ -3933,17 +4000,6 @@
         "v2/src/app/api/sketch/archive/route.ts → src/lib/store.ts",
         "v2/src/app/api/sketch/route.ts → src/lib/atomic.ts",
         "v2/src/app/api/sketch/route.ts → src/lib/store.ts"
-      ]
-    },
-    {
-      "from": "tracker",
-      "to": "store",
-      "imports": 9,
-      "via": [
-        "src/lib/jira.ts → src/lib/store.ts",
-        "src/lib/pm/jira.ts → src/lib/store.ts",
-        "src/lib/pm/reads.ts → src/lib/atomic.ts",
-        "src/lib/pm/reads.ts → src/lib/store.ts"
       ]
     },
     {
@@ -4101,6 +4157,16 @@
       ]
     },
     {
+      "from": "cli",
+      "to": "tracker",
+      "imports": 3,
+      "via": [
+        "src/cli/ops.ts → src/lib/jira.ts",
+        "src/cli/ops.ts → src/lib/pm/sessions.ts",
+        "src/cli/ops.ts → src/lib/board-cache.ts"
+      ]
+    },
+    {
       "from": "docs",
       "to": "flowmap",
       "imports": 3,
@@ -4161,6 +4227,16 @@
       ]
     },
     {
+      "from": "plans",
+      "to": "flowmap",
+      "imports": 3,
+      "via": [
+        "src/lib/roadmap-cli.ts → src/lib/gh-issues.ts",
+        "src/lib/roadmap-cli.ts → v2/src/lib/mc-epics.ts",
+        "v2/src/app/api/roadmap/[epic]/route.ts → src/lib/gh-issues.ts"
+      ]
+    },
+    {
       "from": "prs",
       "to": "store",
       "imports": 3,
@@ -4200,21 +4276,21 @@
       ]
     },
     {
+      "from": "chain",
+      "to": "blueprint",
+      "imports": 2,
+      "via": [
+        "src/lib/digest.ts → src/lib/blueprint.ts",
+        "src/lib/digest.ts → src/lib/blueprint-read.ts"
+      ]
+    },
+    {
       "from": "cli",
       "to": "prs",
       "imports": 2,
       "via": [
         "src/cli/ops.ts → src/lib/prs.ts",
         "src/cli/ops.ts → src/lib/scoreboard.ts"
-      ]
-    },
-    {
-      "from": "cli",
-      "to": "tracker",
-      "imports": 2,
-      "via": [
-        "src/cli/ops.ts → src/lib/jira.ts",
-        "src/cli/ops.ts → src/lib/pm/sessions.ts"
       ]
     },
     {
@@ -4242,6 +4318,15 @@
       "via": [
         "src/cli/heartbeat.ts → src/lib/peers.ts",
         "src/cli/heartbeat.ts → src/lib/roadmap-store.ts"
+      ]
+    },
+    {
+      "from": "heartbeat",
+      "to": "tracker",
+      "imports": 2,
+      "via": [
+        "src/cli/heartbeat.ts → src/lib/board-cache.ts",
+        "src/lib/ingest.ts → src/lib/jira.ts"
       ]
     },
     {
@@ -4351,6 +4436,22 @@
       ]
     },
     {
+      "from": "blueprint",
+      "to": "flowmap",
+      "imports": 1,
+      "via": [
+        "v2/src/app/blueprint/route.ts → src/lib/gh-issues.ts"
+      ]
+    },
+    {
+      "from": "blueprint",
+      "to": "terminal",
+      "imports": 1,
+      "via": [
+        "v2/src/app/blueprint/route.ts → v2/src/lib/local-only.ts"
+      ]
+    },
+    {
       "from": "chain",
       "to": "flowmap",
       "imports": 1,
@@ -4412,14 +4513,6 @@
       "imports": 1,
       "via": [
         "src/cli/heartbeat.ts → src/lib/blueprint-read.ts"
-      ]
-    },
-    {
-      "from": "heartbeat",
-      "to": "tracker",
-      "imports": 1,
-      "via": [
-        "src/lib/ingest.ts → src/lib/jira.ts"
       ]
     },
     {
@@ -5671,8 +5764,8 @@
         257,
         288
       ],
-      "commits_30d": 45,
-      "loc": 3394
+      "commits_30d": 49,
+      "loc": 3483
     },
     {
       "path": "v2/src/app/globals.css",
@@ -5691,8 +5784,8 @@
         193,
         195
       ],
-      "commits_30d": 56,
-      "loc": 2231
+      "commits_30d": 58,
+      "loc": 2238
     },
     {
       "path": "v2/src/app/t/[dept]/[key]/page.tsx",
@@ -5727,7 +5820,7 @@
         193,
         195
       ],
-      "commits_30d": 8,
+      "commits_30d": 9,
       "loc": 245
     },
     {
@@ -5749,8 +5842,8 @@
         193,
         195
       ],
-      "commits_30d": 29,
-      "loc": 1134
+      "commits_30d": 30,
+      "loc": 1136
     },
     {
       "path": "v2/src/lib/flow.ts",
@@ -5769,7 +5862,7 @@
         195
       ],
       "commits_30d": 15,
-      "loc": 611
+      "loc": 624
     },
     {
       "path": "src/lib/docs.ts",
@@ -5829,8 +5922,8 @@
         193,
         288
       ],
-      "commits_30d": 16,
-      "loc": 497
+      "commits_30d": 18,
+      "loc": 498
     },
     {
       "path": "v2/src/components/workshop.tsx",
@@ -5845,7 +5938,7 @@
         192,
         193
       ],
-      "commits_30d": 9,
+      "commits_30d": 10,
       "loc": 271
     },
     {
@@ -5942,7 +6035,7 @@
       "epics": [
         193
       ],
-      "commits_30d": 7,
+      "commits_30d": 8,
       "loc": 401
     },
     {
@@ -6017,5 +6110,10 @@
       "harvest.ts, repo.ts, claude.ts, marks.ts",
       "heartbeat"
     ]
+  ],
+  "board": [
+    "v2/src/components/flow-map.tsx",
+    "src/cli/ops.ts",
+    "v2/src/components/docs-reader.tsx"
   ]
 }

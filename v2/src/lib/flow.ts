@@ -77,6 +77,7 @@ export type Seat = {
   epic?: McEpic; // a Mission Control epic's project (gh#248): GitHub's counts, its open sub-issues, what the fold hides
   /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
   pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
+  blueprint?: { version: number; at: string; commit: string }; // Mission Control's director: the master blueprint's version, opened at /blueprint (gh#261)
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -544,7 +545,8 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     const subState = (n: number): { state: SubState; live: boolean } => { const a = sess.get(n)?.live; return { state: a?.live && a.stuck ? "stuck" : stateOf(a), live: !!a?.live || plannerUp(n) || stepsAt(n).some((x) => !!liveOf(`seat:gh#${n}:${x.sid}:builder`)?.live) }; };
     const tree = mcTree(gh.issues, subState, openEpics);
     const head = dirId(MC.id);
-    fill(head, "director", VP, MC.id, `${MC.name} director`, `${tree.epics.length} epic${tree.epics.length === 1 ? "" : "s"} · ${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null);
+    const bp = blueprintVersion();
+    fill(head, "director", VP, MC.id, `${MC.name} director`, `${tree.epics.length} epic${tree.epics.length === 1 ? "" : "s"} · ${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null, bp ? { blueprint: bp } : {});
     // An issue in the task lead's slot, and its session as the Builder under it (a Legal ticket's Builder card).
     const lead = (i: GhIssue, parent: string) => {
       const { t, last, live } = sess.get(i.number)!;
@@ -609,3 +611,14 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
 }
 
 export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");
+
+/** The master blueprint's version in this checkout (gh#261), read again only when the file changes; null when there's none. */
+let bpSeen: { at: number; v: Seat["blueprint"] | null } | null = null;
+function blueprintVersion(): Seat["blueprint"] | null {
+  const f = path.join(MC_REPO, "docs", "blueprint", "blueprint.json");
+  try {
+    const at = fs.statSync(f).mtimeMs;
+    if (bpSeen?.at !== at) { const b = JSON.parse(fs.readFileSync(f, "utf8")) as { version?: number; history?: { at?: string }[]; read_from?: { commit?: string } }; bpSeen = { at, v: typeof b.version === "number" ? { version: b.version, at: b.history?.at(-1)?.at ?? "", commit: b.read_from?.commit ?? "" } : null }; }
+    return bpSeen.v;
+  } catch { return null; }
+}

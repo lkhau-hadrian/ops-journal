@@ -46,6 +46,7 @@ export type Blueprint = {
   epics: Epic[];
   loose_issues: { n: number; title: string; parts: string[]; files: string[] }[];
   hot_files: Hot[];
+  board?: string[]; // the hot-file board's files (gh#259, hot-files.ts): a Builder waits on one another ticket holds
 };
 
 /** What the code says at one commit: the files, their lines and imports, and a way to read a source. */
@@ -90,6 +91,7 @@ export function checkBlueprint(bp: Blueprint, facts: Facts): string[] {
     for (const s of m.states) if (!src.includes(`"${s}"`)) out.push(`the machine "${m.of}": ${file} no longer names the state "${s}"`);
   }
   for (const e of bp.epics) for (const s of e.subs) for (const p of s.parts) if (!ids.has(p)) out.push(`#${s.n} names the part ${p}, which isn't one`);
+  for (const f of bp.board ?? []) if (!seen.has(f)) out.push(`the hot-file board names ${f}, which is in no part`);
   for (const f of designShape(bp)) out.push(`the design: ${f}`);
   return out;
 }
@@ -314,4 +316,28 @@ export function changeLine(c: Change): string {
     c.links?.drop?.length ? `−${n(c.links.drop.length, "link")}` : "",
   ].filter(Boolean);
   return `Blueprint: ${bits.length ? bits.join(", ") : "no change"}`;
+}
+
+// ── what changed, by version (§2.4, §2.5) ─────────────────────────────────────────────────────
+
+/** The parts each version changed: parts it added, parts its files went into, both ends of each link it added or dropped. */
+export function changedParts(bp: Pick<Blueprint, "parts" | "history">): Record<number, string[]> {
+  const owner = ownerOf(bp), out: Record<number, string[]> = {};
+  for (const v of bp.history) {
+    const ends = [...(v.added?.links ?? []), ...(v.removed?.links ?? [])].flatMap((l) => l.split(" → "));
+    const ps = [...(v.added?.parts ?? []), ...(v.added?.files ?? []).map((f) => owner.get(f)).filter((p): p is string => !!p), ...ends];
+    out[v.version] = [...new Set(ps)].filter((p) => bp.parts.some((q) => q.id === p)).sort();
+  }
+  return out;
+}
+
+/** The weekly report's line (Q2: on the digest draft page): every version dated in the week, or null when none was. */
+export function weekLine(bp: Pick<Blueprint, "history">, from: string, to: string): { head: string; versions: { version: number; at: string; what: string }[] } | null {
+  const vs = bp.history.filter((v) => v.at >= from && v.at <= to);
+  if (!vs.length) return null;
+  const first = vs[0].version - 1, last = vs[vs.length - 1].version;
+  const added = (k: "parts" | "files" | "links") => vs.reduce((a, v) => a + (v.added?.[k].length ?? 0), 0);
+  const parts = vs.flatMap((v) => v.added?.parts ?? []);
+  const bits = [parts.length ? `new part${parts.length === 1 ? "" : "s"} ${parts.join(", ")}` : "", `${added("files")} file${added("files") === 1 ? "" : "s"} placed`, added("links") ? `${added("links")} link${added("links") === 1 ? "" : "s"} added` : ""].filter(Boolean);
+  return { head: `Architecture: ${first ? `v${first} → ` : ""}v${last}. ${bits.join("; ")}.`, versions: vs.map(({ version, at, what }) => ({ version, at, what })) };
 }
