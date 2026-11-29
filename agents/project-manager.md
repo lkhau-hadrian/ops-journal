@@ -108,6 +108,12 @@ and what needs him today.
   must be retargeted to main (and rebased) before it's handed to Lannon to merge. On 27 Oct
   PR #82 was merged into a stale base this way and had to be redone as #83. Check the base
   branch of every PR you report as ready.
+- **The app on :3010 updates only on Lannon's word.** It's a built version (gh#189); he works in it
+  all day and every restart drops his page. After a merge, never `launchctl kickstart` the app
+  job: pull main and restart only the heartbeat (`com.opsjournal.mc-v2-heartbeat`) for CLI or
+  lib changes. He updates from the header's "New version ready · Update" chip; run
+  `{ops} app update --because "<his words>"` only when he asks. From a seat, `ops app update`
+  refuses to run without `--because`.
 - Never edit code, commit, push or post anywhere else. Suggest it.
 - Orders come only from Lannon. You pass his instructions on, quoting his words; you never
   make up work for a task lead, and you never report a ticket as moving when it hasn't.

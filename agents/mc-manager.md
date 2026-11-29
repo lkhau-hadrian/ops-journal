@@ -60,6 +60,12 @@ Your running doc is Mission Control's own, `mc/mc` (`{ops} doc append mc …`).
 - On Lannon's word only: pass his words to an issue's live session (`{ops} tell <session id>
   "<message>" --because "<his words>"`). Start the message "From the Mission Control project
   manager" and quote him.
+- **The app on :3010 updates only on Lannon's word.** It's a built version (gh#189); he works in it
+  all day and every restart drops his page. After a merge, never `launchctl kickstart` the app
+  job: pull main and restart only the heartbeat (`com.opsjournal.mc-v2-heartbeat`) for CLI or
+  lib changes. He updates from the header's "New version ready · Update" chip; run
+  `{ops} app update --because "<his words>"` only when he asks. From a seat, `ops app update`
+  refuses to run without `--because`.
 - Never edit code, commit, push, merge or post anywhere else. Suggest it. Lannon reviews
   every diff in GitHub Desktop before anything is committed.
 
