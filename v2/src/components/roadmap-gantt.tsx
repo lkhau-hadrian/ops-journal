@@ -1,0 +1,176 @@
+"use client";
+// The PM's Workshop (gh#195 195-3, docs/pm-workshop.md §7): one epic's roadmap as a Gantt, in the
+// blueprint look of docs/ticket-workshop-wireframes.html. A row per ticket under the epic, in the
+// roadmap's order: done ones stay green at their real dates with what was planned outlined under
+// them, in progress solid to today and hatched to its end, planned hatched, blocked outlined red;
+// arrows for what waits on what, today in red, and the due date. The progress line under the header,
+// and an inspector for the row picked. It sits in the Workshop shell (#208's frame and section heads,
+// VerifyMark) and lays itself out by its own width. Read only: Approve and Change come with the tree
+// (195-4). The classes mirror the ticket timeline's and #272's coming bp-*, to move onto it.
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
+import { fmt, ganttRows, layoutGantt, progressOf, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
+import { workdays } from "@/lib/roadmap";
+import { VerifyMark } from "./verify-mark";
+import { Frame, Sec, useCols } from "./workshop";
+
+/** /api/roadmap/<EPIC>, asked again 8 s after each answer, never while one is out or the tab is hidden. */
+function useRoadmap(epic: string) {
+  const [d, setD] = useState<RoadmapData | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let alive = true, timer = 0;
+    const tick = async () => {
+      if (document.visibilityState === "visible") {
+        const r = await fetch(`/api/roadmap/${encodeURIComponent(epic)}`, { cache: "no-store" }).catch(() => null);
+        const b = r ? await r.json().catch(() => null) : null;
+        if (!alive) return;
+        if (r?.ok && b) { setD(b); setErr(""); } else setErr(b?.error ?? "Couldn't reach Mission Control");
+      }
+      if (alive) timer = window.setTimeout(tick, 8000);
+    };
+    void tick();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [epic]);
+  return { d, err };
+}
+
+/**
+ * `size` "panel" is the map's middle slot; "page" sits under /t/<dept>/<EPIC>'s header. A row's key
+ * opens that ticket's Workshop: `onTicket` (the map's slot) for a planned one, else its page.
+ */
+export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat, onTicket }: { epicKey: string; title?: string; size: "panel" | "page"; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; onTicket?: (key: string) => void }) {
+  const { d, err } = useRoadmap(epicKey);
+  const [ref, cols] = useCols();
+  const [lit, setLit] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const frame = (body: React.ReactNode) => <Frame size={size} kicker="The PM's Workshop" title={title ?? d?.epic.title} ticketKey={epicKey} href={href} color={color} onClose={onClose} onChat={onChat}>{body}</Frame>;
+  if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the roadmap…"}</p>);
+  const lines = ganttRows(d), p = progressOf(d, lines), r = d.roadmap;
+  const row = picked ? lines.find((x): x is GRow => "key" in x && x.key === picked) ?? null : null;
+  const ticketHref = (k: string) => `/t/${d.epic.dept}/${k}`;
+  const head = (
+    <div className={`wk-h s-${r?.status ?? "none"}`}>
+      {d.verify && <VerifyMark v={d.verify} />}
+      <span className="wk-line">{r ? `roadmap r${r.revision} · ${r.status}${r.approved && r.approved.revision !== r.revision ? ` · r${r.approved.revision} approved` : ""} · ${r.wip} at once` : "no roadmap yet"}</span>
+      {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
+      <span className="wk-sp" />
+      {size === "panel" && d.epic.url && <a href={d.epic.url} target="_blank" rel="noreferrer" className="wk-link">Jira ↗</a>}
+    </div>
+  );
+  const progress = <div className={`rg-prog${p.late ? " late" : ""}`}><b>{p.count}</b><span className="rg-verdict">{p.verdict}</span>{p.finish && p.due && !p.late && <span className="quiet">finishing {fmt(p.finish)}</span>}</div>;
+  const gantt = <Sec h="Roadmap" note={r ? "solid: what happened · hatched: planned · arrows: waits on · click a row for its details" : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
+  const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} /></Sec>;
+  return frame(
+    <div ref={ref} className={`wk rg c${cols}`}>
+      {head}{progress}
+      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}</div><div className="wk-col wk-insp">{detail}</div></div>
+        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col wk-insp">{detail}</div></div></>
+        : <div className="wk-one">{gantt}{detail}</div>}
+    </div>,
+  );
+}
+
+/** The Gantt: HTML labels (the key, its plan's mark, the title) beside one SVG of bars, arrows and lines. */
+function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, ticketHref }: { d: RoadmapData; lines: ReturnType<typeof ganttRows>; compact: boolean; lit: string | null; picked: string | null; onLight: (k: string | null) => void; onPick: (k: string) => void; onTicket?: (k: string) => void; ticketHref: (k: string) => string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const id = useId().replace(/[^A-Za-z0-9_-]/g, ""), hatch = `rg-h-${id}`, head = `rg-a-${id}`;
+  const L = compact ? 172 : 300, rowH = compact ? 24 : 26, track = Math.max(compact ? 300 : 420, width - L);
+  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), rowH, groupH: 20 }) : null;
+  const on = (k: string) => k === lit || k === picked;
+  return (
+    <div ref={box} className={`rg-g${compact ? " s" : ""}`}>
+      {l && (
+        <div className="rg-in" style={{ height: l.h, gridTemplateColumns: `${L}px ${track}px` }}>
+          <div className="rg-labels">
+            {l.lines.map((x, i) => x.row ? (
+              <div key={x.row.key} className={`rg-l st-${x.row.state}${on(x.row.key) ? " lit" : ""}`} style={{ top: x.y, height: x.h }} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)}>
+                {x.row.plan && onTicket ? <button type="button" className="rg-k" onClick={() => onTicket(x.row!.key)} title={`Open ${x.row.key}'s Workshop`}>{x.row.key.replace(/^[A-Z]+-/, "")}</button>
+                  : <Link className="rg-k" href={ticketHref(x.row.key)} title={`Open ${x.row.key}${x.row.plan ? "'s Workshop" : ""}`}>{x.row.key.replace(/^[A-Z]+-/, "")}</Link>}
+                {x.row.dot && <VerifyMark v={x.row.dot} compact />}
+                <button type="button" className="rg-t" onClick={() => onPick(x.row!.key)} onFocus={() => onLight(x.row!.key)} onBlur={() => onLight(null)} aria-pressed={picked === x.row.key}>{x.row.title}</button>
+              </div>
+            ) : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{(lines[i] as { group: string }).group}</div>)}
+          </div>
+          <svg className="rg-svg" width={l.w} height={l.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={`The epic's tickets from ${fmt(new Date(l.range.from).toISOString().slice(0, 10))}: each bar from its start to its end, today${l.due ? ` and ${l.due.label}` : ""}`}>
+            <defs>
+              <pattern id={hatch} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" className="hatch" /></pattern>
+              <marker id={head} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" className="ahead" /></marker>
+            </defs>
+            {l.days.map((w) => <rect key={w.x} className="wkend" x={w.x} y={18} width={w.w} height={l.h - 36} />)}
+            {l.ticks.map((t) => <g key={t.x}><line className="grid" x1={t.x} x2={t.x} y1={18} y2={l.h - 18} /><text className="tick" x={t.x + 3} y={14}>{t.label}</text></g>)}
+            {l.lines.map((x) => x.row && (
+              <g key={x.row.key} className={on(x.row.key) ? "lit" : undefined} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)} onClick={() => onPick(x.row!.key)}>
+                <title>{`${x.row.key} · ${x.row.title}${x.row.start && x.row.end ? ` · ${fmt(x.row.start)} – ${fmt(x.row.end)}` : ""}${x.row.word ? ` · ${x.row.word}` : ""}${x.row.est ? ` · ${x.row.est.text}` : ""}`}</title>
+                <rect className="row-bg" x={0} y={x.y} width={l.w} height={x.h} />
+                {x.row.state === "dropped" && <line className="struck" x1={4} x2={Math.min(l.w - 4, 160)} y1={x.y + x.h / 2} y2={x.y + x.h / 2} />}
+                {x.bars.map((b, i) => <rect key={i} className={`b-${b.cls}`} x={b.x} y={x.y + (b.cls === "plan" ? 4 : 7)} width={b.w} height={x.h - (b.cls === "plan" ? 8 : 14)} fill={b.cls === "est" ? `url(#${hatch})` : undefined} />)}
+                {x.row.word && <Word x={x.bars.length ? x.labelX : 8} y={x.y + x.h / 2 + 4} w={l.w} left={x.bars.length ? Math.min(...x.bars.map((b) => b.x)) - 5 : 8} cls={x.row.state} text={x.row.word.replace(/^done · /, "")} />}
+              </g>
+            ))}
+            {l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
+            {l.due && <><line className="due" x1={l.due.x} x2={l.due.x} y1={18} y2={l.h - 18} /><text className="due-l" x={l.due.x - 3} y={l.h - 5} textAnchor="end">{l.due.label}</text></>}
+            <line className="today" x1={l.today.x} x2={l.today.x} y1={18} y2={l.h - 18} /><text className="today-l" x={l.today.x + 3} y={l.h - 5}>{l.today.label}</text>
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A bar's word: right of it, or left of it when it would run off the edge. */
+function Word({ x, y, w, left, cls, text }: { x: number; y: number; w: number; left: number; cls: string; text: string }) {
+  const fits = x + text.length * 5.7 <= w, back = !fits && left - text.length * 5.7 >= 0;
+  return <text className={`bl w-${cls}`} x={fits || !back ? x : left} y={y} textAnchor={fits || !back ? "start" : "end"}>{text}</text>;
+}
+
+/** The row picked: its place and why, its dates and where they came from, what Jira has, and what it waits on. */
+function RowDetail({ d, row, lines, onTicket, ticketHref }: { d: RoadmapData; row: GRow; lines: ReturnType<typeof ganttRows>; onTicket?: (k: string) => void; ticketHref: (k: string) => string }) {
+  const t = d.tickets.find((x) => x.key === row.key), kept = d.kept[row.key];
+  const waitedOn = lines.filter((x): x is GRow => "key" in x && x.after.includes(row.key)).map((x) => x.key);
+  const span = row.start && row.end ? `${fmt(row.start, true)} – ${fmt(row.end, true)} · ${workdays(row.start, row.end)} working day${workdays(row.start, row.end) === 1 ? "" : "s"}` : null;
+  return (
+    <div className="wk-detail">
+      <p><b>{row.title}</b></p>
+      <p className="wk-small"><b className={`rg-st st-${row.state}`}>{row.state === "doing" ? "in progress" : row.state}</b>{row.word && !row.word.startsWith("done") ? ` · ${row.word}` : row.word.startsWith("done · ") ? ` · ${row.word.slice(7)}` : ""}</p>
+      {row.why && <><h5>Its place</h5><p>{row.why}</p></>}
+      {span && <><h5>{row.state === "done" ? "Done" : "Dates"}</h5><p>{span}</p></>}
+      {row.planned && <p className="wk-small">planned {fmt(row.planned.start)} – {fmt(row.planned.end)}</p>}
+      {row.est && <p className="wk-small quiet">{row.word === "set by the PM" ? `set by the PM; the rule said ${row.est.text}` : row.est.text}</p>}
+      {row.state !== "done" && row.state !== "dropped" && t && <><h5>Jira</h5><p className="wk-small">{t.planEnd ? `has ${t.planStart ? `${fmt(t.planStart)} – ` : "an end of "}${fmt(t.planEnd)}` : "has no target dates yet"}{row.start && t.planStart === row.start && t.planEnd === row.end ? ", the same as the roadmap" : ""}</p>
+        {row.jira ? <p className="wk-small">written with r{row.jira.revision} · {new Date(row.jira.at).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {row.jira.how === "line" ? "the Planned line (no target fields on its screen)" : "Target start and Target end"} · Due date left alone</p>
+          : d.roadmap?.status === "approved" ? null : <p className="wk-small quiet">Approve writes its Target start and Target end; Due date stays as it is.</p>}</>}
+      {kept && !t && <p className="wk-small quiet">The board no longer lists it (its 90 days are up); kept since {fmt(kept.seen.slice(0, 10))}.</p>}
+      {(row.after.length > 0 || waitedOn.length > 0) && <><h5>Waits on · waited on by</h5><p className="wk-small">{row.after.length ? row.after.join(", ") : "nothing"} · {waitedOn.length ? waitedOn.join(", ") : "nothing"}</p></>}
+      <div className="rg-acts">
+        {row.plan && onTicket ? <button type="button" className="pri" onClick={() => onTicket(row.key)}>Open its Workshop ↗</button> : <Link className="wk-link" href={ticketHref(row.key)}>Open {row.plan ? "its Workshop" : "the ticket"} ↗</Link>}
+        {row.url && <a className="wk-link" href={row.url} target="_blank" rel="noreferrer">Jira ↗</a>}
+      </div>
+    </div>
+  );
+}
+
+/** Nothing picked: the roadmap as the PM proposed it, what the check says today, and his words. */
+function RoadmapDetail({ d }: { d: RoadmapData }) {
+  const r = d.roadmap, errs = d.findings.filter((f) => f.level === "error"), warns = d.findings.filter((f) => f.level === "warn"), kept = Object.keys(d.kept).filter((k) => !d.tickets.some((t) => t.key === k)).length;
+  if (!r) return <div className="wk-detail"><p>No roadmap yet. Ask the project manager to propose one: it reads the epic&apos;s tickets, their Blocks links and how long past tickets took, then puts an order and dates here for you to approve.</p></div>;
+  return (
+    <div className="wk-detail">
+      {r.summary && <p className="pc-sum">{r.summary}</p>}
+      {d.verify && <p className="wk-small">r{r.revision} waits on your approval. Until you approve, nothing is written to Jira.</p>}
+      {errs.length > 0 && <ul className="pc-warn">{errs.map((f, i) => <li key={i}><b>Refused now</b> {f.text}</li>)}</ul>}
+      {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
+      <p className="wk-small">Due {r.window.due ? fmt(r.window.due, true) : "date not set"}{r.window.from === "lannon" ? `, in your words: “${r.window.words ?? "changed by you"}”` : ", from the epic in Jira"} · {r.wip} ticket{r.wip === 1 ? "" : "s"} at once</p>
+      {r.changes.length > 0 && <p className="pc-changes">Your changes so far: {r.changes.map((c) => `r${c.revision}: “${c.because ?? c.note}”`).join(" · ")}</p>}
+      {kept > 0 && <p className="wk-small quiet">{kept} done ticket{kept === 1 ? "" : "s"} kept here after the board stopped listing {kept === 1 ? "it" : "them"}.</p>}
+    </div>
+  );
+}

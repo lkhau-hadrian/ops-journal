@@ -20,9 +20,9 @@ export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
 
 /** A ticket under the epic as the board has it (a Task fits). */
-export type EpicTicket = BoardTicket & { title: string; planStart: string; planEnd: string; blockedBy?: string[]; children: number };
+export type EpicTicket = BoardTicket & { title: string; planStart: string; planEnd: string; blockedBy?: string[]; children: number; url?: string };
 /** The epic's corner of its department's board. */
-export type EpicBoard = { dept: string; deptName: string; epic: { key: string; title: string; planStart: string; planEnd: string }; tickets: EpicTicket[]; pool: TicketRow[] };
+export type EpicBoard = { dept: string; deptName: string; epic: { key: string; title: string; planStart: string; planEnd: string; url?: string }; tickets: EpicTicket[]; pool: TicketRow[] };
 
 export type RoadmapIo = {
   now: () => string;
@@ -200,6 +200,7 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
   const { readCrew } = await import("./crew.ts");
   const { firstDone } = await import("./scoreboard.ts");
   const { actualOf } = await import("./plan-time.ts");
+  const { DEPARTMENTS } = await import("./departments.ts");
   const svc = (dept: string) => service(dept) ?? refuse("Jira isn't configured: write your PAT to ~/.ops/jira.token");
   const now = () => new Date().toISOString();
   return {
@@ -215,8 +216,8 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
         const b = await svc(d.id).board();
         const e = b.epics.find((x) => x.key === epic) ?? b.tasks.find((x) => x.key === epic && x.isEpic);
         if (!e) continue;
-        const name = dept ? (await departmentsOnBoard().catch(() => [])).find((x) => x.id === dept)?.name ?? dept : d.name;
-        return { dept: d.id, deptName: name, epic: { key: e.key, title: e.title, planStart: e.planStart, planEnd: e.planEnd }, tickets: b.tasks.filter((t) => t.epic === epic && !t.isEpic), pool: ticketPool(b.tasks, d.id) };
+        const name = DEPARTMENTS.find((x) => x.id === d.id)?.name ?? d.name;
+        return { dept: d.id, deptName: name, epic: { key: e.key, title: e.title, planStart: e.planStart, planEnd: e.planEnd, url: e.url }, tickets: b.tasks.filter((t) => t.epic === epic && !t.isEpic), pool: ticketPool(b.tasks, d.id) };
       }
       return refuse(`${epic} isn't an epic on ${dept ? `the ${dept} board` : "any department's board"}`);
     },

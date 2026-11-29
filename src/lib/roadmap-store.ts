@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
-import type { Kept, Roadmap } from "./roadmap.ts";
+import { keepDone, type BoardTicket, type Kept, type Roadmap } from "./roadmap.ts";
 import { OPS_HOME } from "./store.ts";
 
 const DIR = () => path.join(OPS_HOME, "roadmaps");
@@ -47,4 +47,12 @@ export function readKept(epic: string): Kept {
 export function saveKept(epic: string, k: Kept) {
   fs.mkdirSync(DIR(), { recursive: true });
   writeJson(keptFile(epic), k);
+}
+
+/** The heartbeat's look at an epic's board (§6.1): its newly done tickets kept, reopened ones marked. True when the record changed. */
+export function keepFromBoard(epic: string, tickets: (BoardTicket & { title: string })[], at: string): boolean {
+  const r = readRoadmapFile(epic), base = r?.approved ? readRoadmapRevision(epic, r.approved.revision) : null;
+  const k = keepDone(readKept(epic), tickets, base?.rows ?? null, at);
+  if (k.changed) saveKept(epic, k.kept);
+  return k.changed;
 }
