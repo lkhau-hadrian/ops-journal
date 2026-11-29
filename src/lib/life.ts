@@ -13,8 +13,9 @@ import { writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 
-/** api: a carry-on may fix it (a dropped connection, overload, a rate limit, a 5xx, a timeout); fatal: it can't (budget, policy, a bad request). */
-export type TroubleKind = "api" | "fatal" | "login";
+/** api: a carry-on may fix it (a dropped connection, overload, a rate limit, a 5xx, a timeout); fatal: it can't (budget, policy, a bad request);
+ *  restart: a new Claude process can (it couldn't read its managed policy settings, gh#199). */
+export type TroubleKind = "api" | "fatal" | "login" | "restart";
 export type Life = {
   /** A wake or doorbell went in at `at`; cleared by the seat's next turn. `rang`: when it was rung once more. */
   awaitingLife?: { at: string; surface: string; rang?: string; name?: string };
@@ -22,7 +23,12 @@ export type Life = {
   dead?: string;
   /** The seat's last turn ended on an API error or a sign-in screen: since when, each carry-on typed,
    *  the ping when they didn't take, and `woke`, the ping for a seat woken straight into it. */
-  trouble?: { kind: TroubleKind; text: string; since: string; tries: string[]; pinged?: string; woke?: string };
+  trouble?: { kind: TroubleKind; text: string; since: string; tries: string[]; pinged?: string; woke?: string; restarted?: string };
+  /** When its Claude was last restarted in its window (gh#199): at most once an hour. */
+  restarted?: string;
+  /** A spinner with nothing new in its transcript (gh#199): when Escape and a carry-on went in, the
+   *  last write it was stuck after, and the ping for a second hang within the hour. */
+  hang?: { at: string; stall: string; pinged?: string };
 };
 /** signedOut: the one Needs you line for every seat at a sign-in screen at once (Claude's login is the machine's, not a seat's). */
 export type LifeFile = { seats: Record<string, Life>; signedOut?: { since: string; pinged?: string } };

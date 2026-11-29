@@ -181,6 +181,13 @@ export function pasteText(name: string, text: string): boolean {
   return run(["paste-buffer", "-p", "-d", "-b", buf, "-t", `=${name}:`]).ok;
 }
 
+/** What runs in the foreground of a session's pane (claude, zsh…), or null when tmux couldn't say. */
+export function paneCommand(name: string): string | null {
+  if (!isMcName(name)) return null;
+  const r = run(["display-message", "-p", "-t", `=${name}:`, "#{pane_current_command}"]);
+  return r.ok ? r.out.trim() : null;
+}
+
 /** Press keys in a session: the exact bytes (Enter is "\r", Esc "\x1b", Down "\x1b[B"), never parsed as tmux key names. */
 export function sendBytes(name: string, bytes: string): boolean {
   if (!isMcName(name) || !bytes) return false;

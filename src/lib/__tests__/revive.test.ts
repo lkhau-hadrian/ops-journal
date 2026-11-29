@@ -74,7 +74,7 @@ test("Please run /login: one carry-on, then one Needs you line shared by every s
   const out = tx(-30, { apiError: "Please run /login · API Error: 403 Forbidden", lastAt: T(-29) });
   const seats = (n: number): Seat[] => Array.from({ length: n }, (_, i) => ({ surface: `tmux:mc-30${i}-s_a`, name: `Seat ${i}`, screen: SIGNIN, tx: out }));
   const did: string[] = [];
-  const io = { type: (s: Seat, t: string) => { did.push(`type ${s.name}: ${t}`); return true; }, ring: () => true, ping: (s: Seat, t: string) => { did.push(`ping ${s.name}: ${t}`); }, signedOut: (l: Seat[]) => { did.push(`signed out: ${l.map((s) => s.name).join(", ")}`); }, note: () => {} };
+  const io = { type: (s: Seat, t: string) => { did.push(`type ${s.name}: ${t}`); return true; }, ring: () => true, restart: () => ({ ok: true }), unstick: () => true, ping: (s: Seat, t: string) => { did.push(`ping ${s.name}: ${t}`); }, signedOut: (l: Seat[]) => { did.push(`signed out: ${l.map((s) => s.name).join(", ")}`); }, note: () => {} };
   let f: LifeFile = { seats: {} };
   f = reviveAll(f, seats(2), io, T(0)).file;
   assert.deepEqual(did, [`type Seat 0: ${CARRY_ON}`, `type Seat 1: ${CARRY_ON}`]);
@@ -136,7 +136,7 @@ test("only Claude's own error line counts: a reply that talks about API errors d
 
 test("the beat: each try is logged on the seat, a window that closed drops out, and the ring reuses the doorbell", () => {
   const notes: string[] = [], typed: string[] = [];
-  const io = { type: (_s: Seat, t: string) => { typed.push(t); return true; }, ring: (s: Seat) => { typed.push(`ring ${s.name}`); return true; }, ping: () => {}, signedOut: () => {}, note: (_s: Seat, t: string) => { notes.push(t); } };
+  const io = { type: (_s: Seat, t: string) => { typed.push(t); return true; }, ring: (s: Seat) => { typed.push(`ring ${s.name}`); return true; }, restart: () => ({ ok: true }), unstick: () => true, ping: () => {}, signedOut: () => {}, note: (_s: Seat, t: string) => { notes.push(t); } };
   const seat: Seat = { surface: "tmux:mc-305-s_z", name: "gh#174 Builder", screen: DROPPED, tx: tx(-30, { apiError: "Connection lost mid-response.", lastAt: T(-29) }) };
   const f = reviveAll({ seats: { "tmux:gone": { awaitingLife: { at: T(-60), surface: "tmux:gone" } } } }, [seat], io, T(0)).file;
   assert.match(notes[0], /gh#174 Builder's last turn ended on an API error: Mission Control typed a carry-on \(try 1 of 2\)/);
