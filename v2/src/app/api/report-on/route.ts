@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 // "Report on…" (#126 d), the same as `ops report`:
 //   POST { on, since? }   build the draft (Jira, gh, the docs, the model's lines) → its page, where it goes. No doc changes.
-//   POST { add: <id> }    Add: that draft into its docs, under Meetings and notes
+//   POST { add: <id> }    Add: that draft into its docs: a department's or project's write-up (a new version), a person's under Meetings and notes
 // Cancel is the client dropping the draft: nothing to undo.
 export async function POST(req: Request) {
   if (process.env.OPS_PREVIEW === "1") return NextResponse.json({ error: "Preview: actions are off" }, { status: 403 });
@@ -17,6 +17,6 @@ export async function POST(req: Request) {
     if (typeof b.add === "string") return NextResponse.json({ ok: true, ...addReport(b.add) });
     if (typeof b.on !== "string" || !b.on.trim()) return NextResponse.json({ error: "report on what?" }, { status: 400 });
     const d = await buildReport(b.on.slice(0, 120), { since: typeof b.since === "string" && b.since ? b.since : undefined, ask: (p) => askClaudeAsync(p, 240000) });
-    return NextResponse.json({ ok: true, id: d.id, title: d.title, since: d.since, html: expandLive(d.html), targets: d.targets, missing: d.missing, warnings: d.warnings, groups: d.groups });
+    return NextResponse.json({ ok: true, id: d.id, title: d.title, since: d.since, html: expandLive(d.html), targets: d.targets, missing: d.missing, warnings: d.warnings, groups: d.groups, into: d.into ?? null });
   } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
 }

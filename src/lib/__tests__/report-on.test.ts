@@ -1,5 +1,6 @@
-// "Report on…" (#126 d): a department lists each project with its Jira status, due date and
-// latest notes, and Add puts one section in its doc; a project and a person each get one; a
+// "Report on…" (#126 d): a department's or a project's fills its write-up (192-8: the model's
+// checked lines in stands, the rest from the facts, a new version each run); a person's is still a
+// dated section in each doc; a
 // phrase rules.md bans never reaches the page; building (and Cancel) changes no doc. Against a
 // scratch ~/.ops with Jira, gh and the model played by the test; never the real docs.
 import assert from "node:assert/strict";
@@ -17,6 +18,7 @@ const r = await import("../report-on.ts");
 const docs = await import("../docs.ts");
 const kit = await import("../doc-kit.ts");
 const d = await import("../digest.ts");
+const fw = await import("../framework.ts");
 fs.mkdirSync(process.env.OPS_DIGESTS!, { recursive: true });
 fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "digest", "rules.md"), path.join(process.env.OPS_DIGESTS!, "rules.md"));
 const rules = d.readRules();
@@ -70,55 +72,107 @@ test("the last triage is the Thursday before today", () => {
   assert.equal(r.lastTriage("2026-12-01"), "2026-11-26");
 });
 
-test("Report on EntApps lists each project with its Jira status, due date and latest notes; building it changes no doc", async () => {
+test("Report on EntApps fills its write-up: the checked lines in stands, the other parts from the facts; building it changes no doc", async () => {
   const before = snapshot();
   const draft = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-25" });
   assert.equal(snapshot(), before, "a draft is not a change: Cancel leaves every doc as it was");
   assert.equal(draft.title, "Report on EntApps, Wed 25 Nov");
   assert.equal(draft.since, "2026-11-19");
   assert.deepEqual(draft.targets.map((t) => `${t.dept}/${t.doc}`), ["entapps/entapps"]);
+  assert.equal(draft.into, "new");
+  assert.equal(draft.writeup?.subject, "dept:entapps");
   assert.deepEqual(draft.groups.map((g) => [g.key, g.status, g.due]), [["ENTAPPS-411", "In Progress", "2026-12-18"], ["ENTAPPS-500", "In Progress", "2026-11-30"], [null, "", ""]]);
-  const h = draft.html;
-  for (const want of ["EntApps Data Service", "Grist one-pager", "In Progress", "due Fri 18 Dec", "due Mon 30 Nov", "Notes from the board, 18 Nov", "Grist intake", "Merge the /teams PR", "charts #15630"]) assert.ok(h.includes(want), `the page has ${want}`);
+  const h = draft.html, parts = fw.partsOf(h);
+  assert.deepEqual(Object.keys(parts), ["stands", "needs", "changes"], "the write-up's parts, in PARTS order");
+  for (const want of ["EntApps Data Service", "Grist one-pager", "In Progress", "due Fri 18 Dec", "due Mon 30 Nov"]) assert.ok(parts.stands!.html!.includes(want), `stands has ${want}`);
+  assert.match(parts.stands!.line!, /^2 projects since Thu 19 Nov/);
+  assert.match(parts.needs!.html!, /Merge the \/teams PR/);
   assert.ok(!h.includes("Cleared already"), "what he marked done is left out");
-  assert.ok(h.includes("To Do</span> → <b>In Progress") || /ENTAPPS-459<\/a>\s+To Do → <b>In Progress/.test(h), "what moved since the triage");
-  // The model's lines: weekday fixed, an unknown key out, the banned name rewritten.
-  assert.ok(h.includes("moved on Tue 24 Nov"));
+  assert.match(parts.changes!.html!, /charts #15630/);
+  // The model's lines, checked as before (linesOf): weekday fixed, an unknown key out, the banned name rewritten.
+  assert.ok(parts.stands!.html!.includes("moved on Tue 24 Nov"));
   assert.ok(!h.includes("ENTAPPS-999"));
-  assert.ok(h.includes("Legal asked for the sign-in fix"));
+  assert.ok(parts.stands!.html!.includes("Legal asked for the sign-in fix"));
   assert.deepEqual(d.broken(d.textOf(h), rules.never), []);
-  assert.match(prompts.find((p) => p.startsWith('You write "Report on EntApps'))!, /No Legal names on the card/, "rules.md's lines go to the model");
+  const prompt = prompts.find((p) => p.startsWith('You write "Report on EntApps'))!;
+  assert.match(prompt, /No Legal names on the card/, "rules.md's lines go to the model");
+  assert.match(prompt, /Notes from the board, 18 Nov/, "the model still reads the docs' notes");
 });
 
-test("Add puts one section under Meetings and notes in entapps/entapps, once", async () => {
-  const draft = await r.buildReport("EntApps", { readers, ask, rules, today: "2026-11-25" });
-  const res = r.addReport(draft.id);
+test("Update writes one write-up in Where things stand; twice gives one section with 2 versions; dated reports stay as they were", async () => {
+  const old = docs.addSection("entapps", "entapps", { title: "Report on EntApps, Thu 19 Nov", html: page("Report on EntApps, Thu 19 Nov", "The old dated report."), chapter: "notes", by: "ops report", note: "Report on…" });
+  const oldHtml = docs.sectionHtml("entapps", "entapps", old.id);
+  const first = await r.buildReport("EntApps", { readers, ask, rules, today: "2026-11-25" });
+  const res = r.addReport(first.id);
   assert.equal(res.added.length, 1);
-  const m = docs.readDoc("entapps", "entapps")!, s = m.sections.filter((x) => x.title === "Report on EntApps, Wed 25 Nov");
-  assert.equal(s.length, 1);
-  assert.equal(kit.chapterOf(s[0]), "notes");
-  assert.equal(s[0].by, "ops report");
-  assert.equal(docs.sectionHtml("entapps", "entapps", s[0].id), draft.html, "the page he previewed is the page that went in");
-  assert.throws(() => r.addReport(draft.id), /already added/);
-  // A report is not a note: the next report's "latest notes" never lists the last report.
-  const next = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-25" });
-  assert.ok(!/<span class="d">[^<]+<\/span><p>Report on EntApps/.test(next.html));
+  assert.equal(res.wrote, true);
+  const ofSubject = () => docs.readDoc("entapps", "entapps")!.sections.filter((x) => x.subject === "dept:entapps");
+  assert.equal(ofSubject().length, 1);
+  const s = ofSubject()[0];
+  assert.equal(kit.chapterOf(s), "stand");
+  assert.equal(s.kind, "living");
+  assert.equal(res.added[0].section, s.id);
+  assert.equal(docs.sectionHtml("entapps", "entapps", s.id), first.html, "the page he previewed is the page that went in");
+  assert.throws(() => r.addReport(first.id), /already added/);
+
+  const second = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-27" });
+  assert.equal(second.into, "version");
+  assert.deepEqual(second.targets.map((t) => `${t.dept}/${t.doc}`), ["entapps/entapps"]);
+  r.addReport(second.id);
+  assert.equal(ofSubject().length, 1, "one section, not two");
+  assert.equal(ofSubject()[0].versions.length, 2, "with two versions");
+  assert.match(fw.partsOf(docs.sectionHtml("entapps", "entapps", s.id)!).stands!.line!, /since Thu 26 Nov/);
+  // The dated report from before is left exactly as it was, and no report is anyone's "latest note".
+  const after = docs.readDoc("entapps", "entapps")!.sections.find((x) => x.id === old.id)!;
+  assert.equal(after.versions.length, 1);
+  assert.equal(docs.sectionHtml("entapps", "entapps", old.id), oldHtml);
+  assert.doesNotMatch(prompts.findLast((x) => x.startsWith('You write "Report on EntApps'))!, /Report on EntApps, /);
 });
 
-test("a project gets its own doc's report; a person's goes to each department they work in", async () => {
+test("his own words in stands are kept: the preview says so, and Update leaves them", async () => {
+  const s = docs.readDoc("entapps", "entapps")!.sections.find((x) => x.subject === "dept:entapps")!;
+  const html = docs.sectionHtml("entapps", "entapps", s.id)!, mine = fw.withPart(html, "stands", { status: "On track", line: "Lannon's own line on EntApps" });
+  docs.editSection("entapps", "entapps", s.id, mine, "lannon");
+  const draft = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-28" });
+  assert.ok(draft.warnings.includes("Where it stands: suggested beside your words. Update keeps yours; Accept or Dismiss it in the doc"));
+  assert.equal(fw.partsOf(draft.html).stands!.line, "Lannon's own line on EntApps", "the preview shows what Update will leave");
+  assert.equal(docs.readDoc("entapps", "entapps")!.sections.find((x) => x.id === s.id)!.suggested, undefined, "a preview suggests nothing yet");
+  const res = r.addReport(draft.id);
+  assert.deepEqual(res.kept, ["stands"]);
+  assert.deepEqual(res.suggested, ["stands"]);
+  assert.equal(fw.partsOf(docs.sectionHtml("entapps", "entapps", s.id)!).stands!.line, "Lannon's own line on EntApps");
+  const sug = docs.readDoc("entapps", "entapps")!.sections.find((x) => x.id === s.id)!.suggested!;
+  assert.deepEqual(sug.map((x) => [x.part, x.by]), [["stands", "ops report"]], "the report's stands, one suggestion beside his");
+  assert.match(sug[0].html!, /EntApps Data Service/);
+  // The same report again: his words stay, and the same text isn't suggested twice.
+  const again = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-28" });
+  assert.ok(again.warnings.includes("Where it stands: your words stay, and this text is already suggested or you dismissed it"));
+  assert.deepEqual(r.addReport(again.id).suggested, []);
+  assert.equal(docs.readDoc("entapps", "entapps")!.sections.find((x) => x.id === s.id)!.suggested!.length, 1);
+});
+
+test("a project fills its own doc's write-up; a person's stays a dated section in each department they work in", async () => {
   const p = await r.buildReport("ENTAPPS-411", { readers, ask, rules, today: "2026-11-25" });
   assert.equal(p.subject.kind, "project");
+  assert.equal(p.writeup?.subject, "project:ENTAPPS-411");
   assert.deepEqual(p.targets.map((t) => `${t.dept}/${t.doc}`), ["entapps/entapps-411"]);
   assert.deepEqual(p.groups.map((g) => g.key), ["ENTAPPS-411"]);
-  assert.ok(p.html.includes("Rippling first"));
+  assert.match(prompts.findLast((x) => x.startsWith('You write "Report on EntApps Data Service'))!, /Rippling first/, "its own doc's notes go to the model");
   assert.deepEqual(d.broken(d.textOf(p.html), rules.never), [], "a banned name in a ticket's title is masked");
+  r.addReport(p.id);
+  assert.equal(docs.readDoc("entapps", "entapps-411")!.sections.filter((x) => x.subject === "project:ENTAPPS-411").length, 1);
 
   const g = await r.buildReport("Greg", { readers, ask, rules, today: "2026-11-25" });
   assert.equal(g.subject.name, "Greg Harezlak");
+  assert.equal(g.writeup, undefined, "a person is no write-up's subject (note Q5)");
   assert.deepEqual(g.targets.map((t) => `${t.dept}/${t.doc}`).sort(), ["entapps/entapps", "people-ops/people-ops"]);
   assert.deepEqual(g.groups.map((x) => x.key).sort(), ["ENTAPPS-411", "ENTAPPS-706"]);
   assert.ok(!g.html.includes("Draft the one-pager"), "only the person's own tickets");
+  assert.ok(g.html.includes("Rippling first"), "the dated page as before: notes and all");
   assert.deepEqual(d.broken(d.textOf(g.html), rules.never), []);
+  const added = r.addReport(g.id).added;
+  assert.equal(added.length, 2);
+  for (const a of added) { const sec = docs.readDoc(a.dept, a.doc)!.sections.find((x) => x.id === a.section)!; assert.equal(kit.chapterOf(sec), "notes"); assert.equal(sec.title, "Report on Greg Harezlak, Wed 25 Nov"); }
 });
 
 test("a banned person, an unknown word or a bad --since writes nothing", async () => {
