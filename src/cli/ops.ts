@@ -3282,6 +3282,13 @@ const cmds: Record<string, (a: Args) => void> = {
   //   preview into ~/.ops/digests/teams/, the draft into Mission Control's doc. Never posts.
   // ops digest post --to entapps|test [--week <thu>] --go "<Lannon's words>"
   //   Posts that week's payload to the channel's webhook. Only on Lannon's go; the webhook is never printed.
+  blueprint(a) {
+    // The master blueprint (gh#261): check it against the code, fold a change in, show what changed.
+    return import("../lib/blueprint-cli.ts").then((b) => {
+      try { out(b.run(a._.shift(), { repo: str(a.repo), by: arr(a.by), what: str(a.what), prs: arr(a.pr).map(Number), assign: arr(a.assign), change: arr(a.change), offline: a.offline === true, dry: a.dry === true, since: str(a.since) }, leadHome())); }
+      catch (e) { if (e instanceof b.Refused) die(e.message); throw e; }
+    });
+  },
   digest(a) {
     const sub = a._.shift();
     if (sub === "week") {
