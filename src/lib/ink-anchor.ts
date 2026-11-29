@@ -288,3 +288,21 @@ export function placeAll(shapes: Ink[], viewOf: (s: string) => PageView | null):
   }
   return { marks, hidden };
 }
+
+/** A page laid out at the column's width, out of sight, as it was when ink was drawn on it (gh#213): its size and blocks, in its section's space. */
+export type Measured = { w: number; h: number; blocks: BlockBox[] };
+/**
+ * A mark from before blocks, hooked on the blocks of the page it was drawn on: its geometry is
+ * kept as it is (it was drawn on that page at the column's width), only `at` and `lw` are added,
+ * so on that same page it's placed exactly where it was. Null until every page it's on is measured.
+ */
+export function convertOld(i: Ink, pageOf: (s: string) => Measured | null): Ink | null {
+  if (i.kind === "arrow") {
+    const end = (e: typeof i.from) => { if (e.at) return e; const p = pageOf(e.s); return p ? anchorEnd(e, p) : null; };
+    const from = end(i.from), to = end(i.to);
+    return from && to ? { ...i, from, to, lw: i.lw ?? PAGE_W } : null;
+  }
+  if (i.at) return i;
+  const p = pageOf(i.s);
+  return p ? { ...anchorOn(i, p), lw: i.lw ?? PAGE_W } : null;
+}

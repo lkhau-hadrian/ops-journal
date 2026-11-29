@@ -29,7 +29,7 @@ import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, ty
 import { fingerprint } from "./ink-anchor.ts";
 import { SUMMARY_ID, WAITING_ID, chapterOf, collapseLive, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
 import { keyOf, post, seatOf } from "./inbox.ts";
-import { CHAPTERS, OUTLOOKS, type BoardLine, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section } from "./docs-types.ts";
+import { CHAPTERS, OUTLOOKS, type BoardLine, type DrawnOn, type Brief, type Cleared, type ChapterId, type DocHeights, type DocMeta, type Outlook, type Waiting, type WaitingRow, type DocPlace, type DocRef, type DocRow, type DocsState, type DocSuggestion, type PartOwner, type SearchHit, type Section } from "./docs-types.ts";
 import { planKeyOf } from "./plan.ts";
 import { readPlanFile } from "./plan-store.ts";
 export type * from "./docs-types.ts";
@@ -827,7 +827,12 @@ export function readFrom(): string {
 export function asWritten(dept: string, doc: string, sid: string): boolean {
   const mine = readInk(dept, doc).shapes.filter((i) => (i.kind === "arrow" ? i.from.s === sid || i.to.s === sid : i.s === sid));
   if (!mine.length) return false;
-  const from = readFrom(), first = new Map<string, string>();
+  const from = readFrom(), first = firstDrawn(dept, doc);
+  return mine.some((i) => (first.get(i.id) ?? "") < from);
+}
+/** When each mark first appears in a doc's ink history; a mark with no record is older than the history. */
+function firstDrawn(dept: string, doc: string): Map<string, string> {
+  const first = new Map<string, string>();
   try {
     for (const l of fs.readFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), "utf8").split("\n")) {
       if (!l.trim()) continue;
@@ -835,7 +840,28 @@ export function asWritten(dept: string, doc: string, sid: string): boolean {
       for (const a of e.added ?? []) if (a.id && e.at && !first.has(a.id)) first.set(a.id, e.at);
     }
   } catch { /* no log: every mark is older than it */ }
-  return mine.some((i) => (first.get(i.id) ?? "") < from);
+  return first;
+}
+
+/**
+ * Which page each mark from before blocks was drawn on, so the reader can lay that page out once,
+ * out of sight, and hook the mark on its words there: the newest version added before the mark
+ * first appears in the history (with no record, the page as it is), shown as written when it was
+ * drawn before pages were shown for reading or its section is still kept as written. An arrow
+ * gives one per end that isn't hooked.
+ */
+export type { DrawnOn };
+export function drawnOn(dept: string, doc: string): DrawnOn[] {
+  const m = readDoc(dept, doc);
+  if (!m) return [];
+  const pages = new Map(pagesOf(m, true).map((p) => [p.id, p])), first = firstDrawn(dept, doc), from = readFrom(), kept = new Map<string, boolean>();
+  const written = (sid: string) => { if (!kept.has(sid)) kept.set(sid, asWritten(dept, doc, sid)); return kept.get(sid)!; };
+  return readInk(dept, doc).shapes.flatMap((i) => (i.kind === "arrow" ? [i.from, i.to].filter((e) => !e.at).map((e) => e.s) : i.at ? [] : [i.s]).flatMap((sid): DrawnOn[] => {
+    const page = pages.get(sid), t = first.get(i.id);
+    if (!page) return [];
+    const vs = page.versions, on = t ? vs.filter((v) => v.at <= t).at(-1) ?? vs[0] : vs.at(-1);
+    return [{ id: i.id, s: sid, v: on?.n ?? 0, as: !t || t < from || written(sid) ? "written" : "read" }];
+  }));
 }
 
 const inkFile = (dept: string, doc: string) => path.join(docDir(dept, doc), "ink.json");
@@ -882,6 +908,10 @@ export function saveInk(dept: string, doc: string, shapes: unknown, opts: { base
     const next = mergeInk(cur.shapes, sent, base, sinceBase(dept, doc, base), erased);
     const d = inkDiff(cur.shapes, next), rev = cur.rev + 1;
     if (!d.added.length && !d.changed.length && !d.removed.length) return { rev: cur.rev, shapes: cur.shapes };
+    // The first save that hooks marks from before blocks on their words (gh#213) keeps the file as it was, once.
+    const pre = path.join(docDir(dept, doc), "ink.pre-190.json"), hooked = (i: Ink) => (i.kind === "arrow" ? !!(i.from.at || i.to.at) : !!i.at);
+    const was = new Map(cur.shapes.map((i) => [i.id, hooked(i)]));
+    if (!fs.existsSync(pre) && fs.existsSync(inkFile(dept, doc)) && next.some((i) => was.get(i.id) === false && hooked(i))) fs.copyFileSync(inkFile(dept, doc), pre);
     writeJson(inkFile(dept, doc), { rev, at: now(), shapes: next });
     fs.appendFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), JSON.stringify({ rev, at: now(), ...d }) + "\n");
     return { rev, shapes: next };

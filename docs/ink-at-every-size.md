@@ -65,7 +65,10 @@ A **block** is the smallest piece of a page that a mark can belong to:
   part, a scoreboard row, a PR row (§8).
 
 An element is skipped when it is empty, zero-sized, or covers more than 80% of the page's height
-(a wrapper). The body is never a block.
+(a wrapper). The body is never a block. What's inside a folded `<details>` is no block until it's
+opened; its `<summary>` line is (gh#213: the browser still gives folded rows a box, below the page's
+end). So a mark on the summary's folded "All tickets" table counts as not shown here while it's
+folded, and lands on its row when he opens it.
 
 ### 2.1 The block finder
 
@@ -210,8 +213,9 @@ with old marks is opened, at either size:
    an off-screen frame at `PAGE_W` (`position: fixed; left: -20000px; visibility: hidden`). It
    loads that version of the page the way it was shown then:
    `/s/<sid>?v=<v>&as=<read|written>`. The `as` parameter is new; the route only chooses
-   `forReading` or `withKit` with it, and stored HTML is untouched. That frame reports `blocks`
-   (and `rects`).
+   `forReading` or `withKit` with it, and stored HTML is untouched. Measured (`&m=1`), the summary's
+   folded tickets are open: ink can only have been drawn on rows he could see, and the table is at
+   the summary's end, so opening it moves nothing above it. That frame reports `blocks` (and `rects`).
 3. **Each mark is anchored as if it had just been drawn there,** by the rules in §3.2, using its
    own section-space geometry against those blocks.
 4. **The converted marks are saved** in one ordinary ink save, logged as `changed`. Their ids are

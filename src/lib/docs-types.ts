@@ -124,6 +124,8 @@ export type DocSuggestion = { id: string; dept: string; project?: string; title:
 export type DocRef = { dept: string; doc: string };
 /** How tall each section's page is in the reader (doc units) at version `n`: a doc lays out before its frames load. */
 export type DocHeights = Record<string, { h: number; n: number }>;
+/** A mark not yet hooked on a block (gh#213), on one section: the version of the page it was drawn on, and how that page was shown then. */
+export type DrawnOn = { id: string; s: string; v: number; as: "read" | "written" };
 /** Where he left a doc: the section in view and how far down the page. */
 export type DocPlace = { section?: string; scroll: number; at: string };
 /** His visits to a doc (#150): `at` his last look, `prev` the visit before this one, which "new since you last looked" counts from. */
