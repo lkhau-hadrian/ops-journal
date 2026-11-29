@@ -19,6 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, DrawnOn, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { SuggestBand } from "./suggest-band";
+import { LastThursday } from "./last-thursday";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
 import { boundsOf, convertOld, findBlock, placeAll, wantsWords, withWords, type BlockBox, type Measured, type PageView } from "@/lib/ink-anchor";
@@ -664,9 +665,10 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
         </div>
         {history && (
           <ol className="dx-hist">
+            <LastThursday versions={s.versions} viewing={viewing ?? newest} onShow={(n) => setViewing(n === newest ? null : n)} />
             {[...s.versions].reverse().map((v) => (
               <li key={v.n} className={(viewing ?? newest) === v.n ? "on" : ""}>
-                <span>v{v.n} · {when(v.at)} · {v.by}{v.note ? ` · ${v.note}` : ""}</span>
+                <span>v{v.n}{v.tags?.length ? ` · ${v.tags.join(" · ")}` : ""} · {when(v.at)} · {v.by}{v.note ? ` · ${v.note}` : ""}</span>
                 <button type="button" onClick={() => setViewing(v.n === newest ? null : v.n)}>{(viewing ?? newest) === v.n ? "Showing" : "Show"}</button>
                 {v.n !== newest && <button type="button" onClick={() => { onAct({ action: "restore", section: s.id, version: v.n }); setViewing(null); }}>Restore</button>}
               </li>

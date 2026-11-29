@@ -332,3 +332,42 @@ test("an agent that comes round to his words clears its own suggestion; facts pa
   assert.deepEqual(sgSid().suggested!.map((x) => [x.part, x.by, x.text]), [["changes", "facts", "PR 1 PR 2"]]);
   assert.equal(fwk.partsOf(docs.sectionHtml("sg", "sg", sid)!).changes!.html, "<ul><li>PR 1, and the hotfix</li></ul>");
 });
+
+// ---- Thursday snapshots (gh#229): the version as of Thursday 15:00 Pacific, tagged by name ----------
+
+const PTZ = (iso: string) => new Date(`${iso}-08:00`); // Pacific standard time, late November
+const thuDoc = () => docs.readDoc("thu", "thu")!.sections.find((x) => x.subject === "dept:thu")!;
+const atVersions = (...ats: string[]) => docs.changeDoc("thu", "thu", (m) => { const s = m.sections.find((x) => x.subject === "dept:thu")!; s.versions.forEach((v, i) => { v.at = PTZ(ats[i]).toISOString(); }); });
+
+test("the last Thursday triage: 15:00 Pacific, before it the week before, in summer time too", () => {
+  assert.deepEqual(docs.lastThursday(PTZ("2026-11-26T16:00:00")).tag, "as of Thu 26 Nov");
+  assert.equal(docs.lastThursday(PTZ("2026-11-26T16:00:00")).cutoff, PTZ("2026-11-26T15:00:00").getTime());
+  assert.equal(docs.lastThursday(PTZ("2026-11-26T14:59:00")).tag, "as of Thu 19 Nov");
+  assert.equal(docs.lastThursday(PTZ("2026-11-25T16:00:00")).tag, "as of Thu 19 Nov");
+  assert.equal(docs.lastThursday(PTZ("2026-11-30T09:00:00")).tag, "as of Thu 26 Nov");
+  assert.equal(docs.lastThursday(new Date("2026-07-09T21:59:00Z")).tag, "as of Thu 2 Jul", "14:59 PDT");
+  assert.equal(docs.lastThursday(new Date("2026-07-09T22:00:00Z")).tag, "as of Thu 9 Jul", "15:00 PDT");
+});
+
+test("two beats on Thu 16:00 tag once; a Wednesday beat tags nothing; the version tagged is the one that stood at 15:00", () => {
+  for (const line of ["Monday's word", "Thursday morning's word", "Thursday evening's word"]) docs.upsertWriteup("thu", { subject: "dept:thu", title: "Thu", by: "director", words: { stands: { line } } });
+  atVersions("2026-11-23T10:00:00", "2026-11-26T11:00:00", "2026-11-26T17:30:00");
+  assert.deepEqual(docs.tagThursday(PTZ("2026-11-25T16:00:00")), [], "Wednesday: Thu 19 Nov's triage came before any version");
+  const first = docs.tagThursday(PTZ("2026-11-26T16:00:00"));
+  assert.deepEqual(first.map((t) => [t.doc, t.section, t.n, t.tag]), [["thu/thu", "wu-dept-thu", 2, "as of Thu 26 Nov"]]);
+  assert.deepEqual(docs.tagThursday(PTZ("2026-11-26T16:00:00")), [], "the second beat: already tagged");
+  assert.deepEqual(docs.tagThursday(PTZ("2026-11-27T09:00:00")), [], "Friday: still the same triage");
+  const s = thuDoc();
+  assert.deepEqual(s.versions.map((v) => v.tags ?? []), [[], ["as of Thu 26 Nov"], []]);
+  assert.equal(s.versions.length, 3, "no version is written to tag");
+});
+
+test("a late beat still tags what stood on Thursday; an unchanged write-up's version stands for two Thursdays", () => {
+  const late = docs.tagThursday(PTZ("2026-12-07T08:00:00")); // the heartbeat was down from Thu 3 Dec to Mon 7 Dec
+  assert.deepEqual(late.filter((t) => t.doc === "thu/thu").map((t) => [t.n, t.tag]), [[3, "as of Thu 3 Dec"]]);
+  assert.ok(late.some((t) => t.doc === "wu/wu"), "every running doc's write-ups, not just one");
+  docs.tagThursday(PTZ("2026-12-10T15:05:00"));
+  assert.deepEqual(thuDoc().versions.at(-1)!.tags, ["as of Thu 3 Dec", "as of Thu 10 Dec"]);
+  docs.deleteSection("thu", "thu", "wu-dept-thu");
+  assert.deepEqual(docs.tagThursday(PTZ("2026-12-17T16:00:00")).filter((t) => t.doc === "thu/thu"), [], "a write-up he deleted isn't tagged");
+});

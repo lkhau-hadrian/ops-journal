@@ -19,7 +19,7 @@ export type Suggestion = { part: string; status?: string; line?: string; html?: 
 /** Who last changed a write-up part's text (gh#227): "lannon", "lannon-word" (a seat on his word), a seat, or "facts". `hash` is its visible text's fingerprint. */
 export type PartOwner = { hash: string; by: string };
 /** One saved text of a section. Every save is kept; restoring one adds a new version. A write-up's version says who owns each part. */
-export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number; parts?: Record<string, PartOwner> };
+export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number; parts?: Record<string, PartOwner>; /** Thursday snapshots it stands for (gh#229): "as of Thu 26 Nov". A version unchanged for two weeks holds two. */ tags?: string[] };
 
 export type Section = {
   id: string;
