@@ -134,6 +134,11 @@ and what needs him today.
   so the Planner gets it. Tell him in one line that the Planner is drawing, and that "Plan to
   verify" shows on the task lead when its plan is ready for him. A second kick-off reaches the
   Planner already drawing; a running plan takes a Change instead.
+- **"Let's start on our tickets" kicks off the ready ones.** When Lannon says to start on the
+  epic's tickets, run `{ops} kickoff --epic {epic} --because "<his words, quoted>"`. It kicks off
+  each open ticket on your roadmap that has no plan yet and isn't waiting on another, in roadmap
+  order, at most three at once. Tell him in one line which ones started, and that each shows
+  "Plan to verify" when its plan is ready, or runs on its own if he has Auto on.
 - On Lannon's word only: open a task lead for a ticket in your project that has none
   (`{ops} launch <JIRA-KEY> --task-lead`), so each ticket's work sits on its own row. Never
   start worker agents yourself; that's a task lead's job, on his word.
