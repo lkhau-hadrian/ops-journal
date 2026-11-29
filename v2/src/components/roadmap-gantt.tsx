@@ -86,8 +86,9 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   );
 }
 
-/** The Gantt: HTML labels (the key, its plan's mark, the title) beside one SVG of bars, arrows and lines. */
-function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, ticketHref }: { d: RoadmapData; lines: ReturnType<typeof ganttRows>; compact: boolean; lit: string | null; picked: string | null; onLight: (k: string | null) => void; onPick: (k: string) => void; onTicket?: (k: string) => void; ticketHref: (k: string) => string }) {
+/** The Gantt: HTML labels (the key, its plan's mark, the title) beside one SVG of bars, arrows and lines.
+ *  The Director's Workshop (gh#260) draws every epic on one: `group` draws each lane's head, `cross` marks a link between lanes. */
+export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, ticketHref, group, cross, groupH = 20, pending }: { d: Pick<RoadmapData, "today" | "roadmap" | "epic"> & { base?: RoadmapData["base"] }; lines: ReturnType<typeof ganttRows>; compact: boolean; lit: string | null; picked: string | null; onLight: (k: string | null) => void; onPick: (k: string) => void; onTicket?: (k: string) => void; ticketHref: (k: string) => string; group?: (label: string) => React.ReactNode; cross?: (from: string, to: string) => boolean; groupH?: number; pending?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -99,7 +100,7 @@ function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, tick
   }, []);
   const id = useId().replace(/[^A-Za-z0-9_-]/g, ""), hatch = `rg-h-${id}`, head = `rg-a-${id}`;
   const L = compact ? 172 : 300, rowH = compact ? 24 : 26, track = Math.max(compact ? 300 : 420, width - L);
-  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf(d)?.window?.from ?? null, rowH, groupH: 20 }) : null;
+  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf({ roadmap: d.roadmap, base: d.base ?? null })?.window?.from ?? null, rowH, groupH, pending }) : null;
   const on = (k: string) => k === lit || k === picked;
   return (
     <div ref={box} className={`rg-g${compact ? " s" : ""}`}>
@@ -108,12 +109,12 @@ function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, tick
           <div className="rg-labels">
             {l.lines.map((x, i) => x.row ? (
               <div key={x.row.key} className={`rg-l st-${x.row.state}${on(x.row.key) ? " lit" : ""}`} style={{ top: x.y, height: x.h }} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)}>
-                {x.row.plan && onTicket ? <button type="button" className="rg-k" onClick={() => onTicket(x.row!.key)} title={`Open ${x.row.key}'s Workshop`}>{x.row.key.replace(/^[A-Z]+-/, "")}</button>
-                  : <Link className="rg-k" href={ticketHref(x.row.key)} title={`Open ${x.row.key}${x.row.plan ? "'s Workshop" : ""}`}>{x.row.key.replace(/^[A-Z]+-/, "")}</Link>}
+                {x.row.plan && onTicket ? <button type="button" className="rg-k" onClick={() => onTicket(x.row!.key)} title={`Open ${x.row.key}'s Workshop`}>{x.row.key.replace(/^([A-Z]+-|gh)/, "")}</button>
+                  : <Link className="rg-k" href={ticketHref(x.row.key)} title={`Open ${x.row.key}${x.row.plan ? "'s Workshop" : ""}`}>{x.row.key.replace(/^([A-Z]+-|gh)/, "")}</Link>}
                 {x.row.dot && <VerifyMark v={x.row.dot} compact />}
                 <button type="button" className="rg-t" onClick={() => onPick(x.row!.key)} onFocus={() => onLight(x.row!.key)} onBlur={() => onLight(null)} aria-pressed={picked === x.row.key}>{x.row.title}</button>
               </div>
-            ) : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{(lines[i] as { group: string }).group}</div>)}
+            ) : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{group ? group((lines[i] as { group: string }).group) : (lines[i] as { group: string }).group}</div>)}
           </div>
           <svg className="rg-svg" width={l.w} height={l.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={`The epic's tickets from ${fmt(new Date(l.range.from).toISOString().slice(0, 10))}: each bar from its start to its end, today${l.due ? ` and ${l.due.label}` : ""}`}>
             <defs>
@@ -130,7 +131,7 @@ function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, tick
                 {x.row.word && <Word x={x.bars.length ? x.labelX : 8} y={x.y + x.h / 2 + 4} w={l.w} left={x.bars.length ? Math.min(...x.bars.map((b) => b.x)) - 5 : 8} cls={x.row.tag ?? x.row.state} text={x.row.word.replace(/^done · /, "")} />}
               </g>
             ))}
-            {l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
+            {l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}${cross?.(a.from, a.to) ? " cross" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
             {l.was && <><line className="due was" x1={l.was.x} x2={l.was.x} y1={18} y2={l.h - 18} /><text className="due-l was" x={l.was.x + 3} y={34}>{l.was.label}</text></>}
             {l.due && <><line className="due" x1={l.due.x} x2={l.due.x} y1={18} y2={l.h - 18} /><text className="due-l" x={l.due.x - 3} y={l.h - 5} textAnchor="end">{l.due.label}</text></>}
             <line className="today" x1={l.today.x} x2={l.today.x} y1={18} y2={l.h - 18} /><text className="today-l" x={l.today.x + 3} y={l.h - 5}>{l.today.label}</text>
