@@ -15,6 +15,10 @@ export const roadmapRevisionFile = (epic: string, n: number) => path.join(DIR(),
 export const keptFile = (epic: string) => path.join(DIR(), `${safe(epic)}.done.json`);
 /** Where the PM writes its draft: outside every repo. */
 export const roadmapDraftFile = (epic: string) => path.join(OPS_HOME, "drafts", safe(epic), "roadmap.json");
+/** The epic's north star beside its roadmap (gh#326): the current version, each approved one a newer one replaces, and the PM's draft. */
+export const northStarFile = (epic: string) => path.join(DIR(), `${safe(epic)}.northstar.json`);
+export const northStarVersionFile = (epic: string, n: number) => path.join(DIR(), `${safe(epic)}.northstar.v${n}.json`);
+export const northStarDraftFile = (epic: string) => path.join(OPS_HOME, "drafts", safe(epic), "northstar.json");
 
 /** The epic's current roadmap, or null when it has none. */
 export function readRoadmapFile(epic: string): Roadmap | null {

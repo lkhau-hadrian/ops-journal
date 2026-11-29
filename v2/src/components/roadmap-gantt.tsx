@@ -8,12 +8,14 @@
 // VerifyMark) and lays itself out by its own width. 195-4: the same tickets as a tree beside it, what
 // moved against the last approved revision (ghost bars at the old dates, the shift at the new bar),
 // and Approve r<n> and Change… in the header (the shell's Proposal). The classes mirror the ticket
-// timeline's and #272's coming bp-*, to move onto it.
+// timeline's and #272's coming bp-*, to move onto it. gh#326: the epic's north star under the roadmap,
+// its inspector beside it (northstar-view.tsx), and "North star to verify" in the header while a version waits on him.
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
 import { isIssueKey, issueOf } from "@/lib/plan";
 import { workdays } from "@/lib/roadmap";
+import { NorthStarDetail, NorthStarPicture, StarPartDetail } from "./northstar-view";
 import { PlanGraph } from "./plan-view";
 import { ProposalActions, roadmapProposal } from "./proposal";
 import { VerifyMark } from "./verify-mark";
@@ -51,16 +53,20 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   const [ref, cols] = useCols();
   const [lit, setLit] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [part, setPart] = useState<string | null>(null);
   const frame = (body: React.ReactNode) => <Frame size={size} kicker="The PM's Workshop" title={title ?? d?.epic.title} ticketKey={epicKey} href={href} color={color} onClose={onClose} onChat={onChat}>{body}</Frame>;
   if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the roadmap…"}</p>);
   const lines = ganttRows(d), p = progressOf(d, lines), r = d.roadmap, moved = movedLine(d);
   const row = picked ? lines.find((x): x is GRow => "key" in x && x.key === picked) ?? null : null;
   // A gh#N epic (gh#317): its sub-issues open at /t/mc/<n>, GitHub is where they live, and nothing is written there.
   const gh = isIssueKey(epicKey), ticketHref = (k: string) => `/t/${d.epic.dept}/${issueOf(k) ?? k}`;
+  const ns = d.northstar ?? null, nsBase = d.northstarBase ?? null;
   const head = (
     <div className={`wk-h s-${r?.status ?? "none"}`}>
       {d.verify && <VerifyMark v={d.verify} />}
+      {d.northstarVerify && <VerifyMark v={d.northstarVerify} />}
       <span className="wk-line">{r ? `roadmap r${r.revision} · ${r.status}${r.approved && r.approved.revision !== r.revision ? ` · r${r.approved.revision} approved` : ""} · ${r.wip} at once` : "no roadmap yet"}</span>
+      {ns && <span className="wk-line">{gh ? `north star: the blueprint v${ns.version}` : `north star v${ns.version} · ${ns.status}${nsBase ? ` · v${nsBase.version} approved` : ""}`}</span>}
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
       {r && <ProposalActions p={roadmapProposal(epicKey, r)} hint={moved && r.status === "proposed" ? (gh ? "Approve keeps the new dates in Mission Control; GitHub isn't written" : "Approve writes what moved to Jira; Due date stays") : undefined} onToast={setMsg} onDone={reload} />}
@@ -77,13 +83,18 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, ${gh ? "the last approved" : "what Jira has"}` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
   const steps = treeSteps(lines);
   const tree = <Sec h="Tree" note="the same tickets: what waits on what"><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
+  const star = <Sec h="North star" note={ns ? `${ns.design.parts.length} parts, one sentence each` : "none yet"}>{ns ? <NorthStarPicture ns={ns} base={nsBase} picked={part} onPick={(k) => setPart(k === part ? null : k)} />
+    : <p className="wk-small">No north star yet. The project manager draws the epic&apos;s design from its repo, its parts and how they connect, and proposes it here for your word. Plans under the epic are drawn against it once you approve.</p>}</Sec>;
+  const partName = part && ns ? [...ns.design.parts, ...(nsBase?.design.parts ?? []), ...ns.outside].find((x) => x.id === part)?.label ?? part : null;
+  const starInsp = !ns ? null : part ? <Sec h={partName!} note="picked" onClear={() => setPart(null)}><StarPartDetail ns={ns} base={nsBase} id={part} /></Sec>
+    : <Sec h={`North star · ${gh ? "the master blueprint" : epicKey}`} note={`v${ns.version} · ${ns.status}`}><NorthStarDetail epic={epicKey} ns={ns} base={nsBase} gh={gh} onToast={setMsg} onDone={reload} /></Sec>;
   const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} gh={gh} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} gh={gh} /></Sec>;
   return frame(
     <div ref={ref} className={`wk rg c${cols}`}>
       {head}{progress}
-      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}</div><div className="wk-col wk-insp">{tree}{detail}</div></div>
-        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col">{tree}</div><div className="wk-col wk-insp">{detail}</div></div></>
-        : <div className="wk-one">{gantt}{tree}{detail}</div>}
+      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}{star}</div><div className="wk-col wk-insp">{tree}{detail}{starInsp}</div></div>
+        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col">{tree}</div><div className="wk-col wk-insp">{detail}{starInsp}</div></div><div className="wk-full">{star}</div></>
+        : <div className="wk-one">{gantt}{tree}{detail}{star}{starInsp}</div>}
     </div>,
   );
 }
