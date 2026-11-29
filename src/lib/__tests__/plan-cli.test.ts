@@ -300,3 +300,20 @@ test("gh#191: an issue's plan is refused with a sub-task, r1 with none, and appr
   assert.ok(asked > 0, "the sub-tasks were asked of the io, which says none");
   assert.match(c.log.at(-1)!.text, /Its steps are the issue's own/);
 });
+
+// ── who runs it (gh#193) ───────────────────────────────────────────────────────
+
+test("F5: propose keeps the agents the Planner drew; a check after no step is refused with its reason", () => {
+  const w = world(), c = planned(w);
+  const { plan } = propose(c, { ...DRAFT, agents: { cap: 2, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"] }] } }, w.io);
+  assert.deepEqual(plan.agents, { runner: "steps", cap: 2, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"], blocks: true, by: "planner" }] });
+  assert.throws(() => propose(c, { ...DRAFT, agents: { cap: 2, checks: [{ id: "C1", kind: "verify", after: "S9", brief: "b", criteria: ["c"] }] } }, w.io), (e: Error) => e instanceof Refused && /C1 runs after S9, which isn't a step/.test(e.message));
+});
+
+test("193-1: auto mode never approves a plan; his word still does", () => {
+  const w = world(), c = planned(w);
+  const { plan } = propose(c, DRAFT, w.io);
+  assert.throws(() => approve(c, plan.revision, { lead: true, because: "auto mode", auto: true }, w.io), (e: Error) => e instanceof Refused && /auto mode never approves a plan/.test(e.message));
+  assert.equal(w.file()!.status, "proposed");
+  assert.equal(approve(c, plan.revision, Lannon, w.io).status, "approved");
+});

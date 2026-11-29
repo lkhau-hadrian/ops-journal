@@ -5,13 +5,15 @@
 //
 //   estimate   a step's hours to approved: the median of similar rows (same size and repo, then
 //              same size, then all), p25…p75 as the whisker; with fewer than 5, a fixed fallback
+//   ticketEstimate  a whole ticket (gh#195): its plan's forecast when it has one, else its open
+//              sub-tasks one after another, as the build loop takes them
 //   forecast   the schedule simulated: critical path first, the plan's cap, one Reviewer (reviews
 //              never overlap), checks beside it (no slot), real times where a step has them; the
 //              PRs-ready mark, the merged mark at Lannon's usual pace, and the time to the due date
 //
 // Hours are wall clock: agents keep no office hours. Times out are ms since the epoch. Client-safe.
 import type { Item } from "./build-loop.ts";
-import { orchestrationOf, type CheckId } from "./plan-agents.ts";
+import { agentsOf, type CheckId } from "./plan-agents.ts";
 import { tailDepth, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
 
 const H = 3_600_000;
@@ -40,19 +42,25 @@ const round1 = (h: number) => Math.round(h * 10) / 10;
 
 export type Estimate = { hours: number; p25: number; p75: number; review: number; n: number; text: string; history: boolean };
 
-/** A step's estimate to approved (§4.2): widen until there are MIN_ROWS similar rows, else the fixed fallback. */
-export function estimate(s: Pick<PlanStep, "size">, pool: PoolRow[], repo: string | null): Estimate {
+/**
+ * A step's estimate to approved (§4.2): widen until there are MIN_ROWS similar rows, else the fixed
+ * fallback. A sub-task with no size (`est` null) starts at its repo, then every row; its fallback is M's.
+ */
+export function estimate(s: { size: { est: Size | null } }, pool: PoolRow[], repo: string | null): Estimate {
   const rows = pool.filter((r) => r.ready !== null);
   const est = s.size.est;
-  const tiers: { rows: PoolRow[]; what: string }[] = [
+  const tiers: { rows: PoolRow[]; what: string }[] = est ? [
     { rows: rows.filter((r) => sizeClass(r) === est && !!repo && r.repo === repo), what: `${est} steps in ${repo}` },
     { rows: rows.filter((r) => sizeClass(r) === est), what: `${est} steps` },
     { rows, what: "steps of any size" },
+  ] : [
+    { rows: rows.filter((r) => !!repo && r.repo === repo), what: `items in ${repo}` },
+    { rows, what: "items of any size" },
   ];
   const t = tiers.find((x) => x.rows.length >= MIN_ROWS);
   if (!t) {
-    const h = FALLBACK[est];
-    return { hours: h, p25: h * 0.5, p75: h * 2, review: h * REVIEW_SHARE, n: 0, text: `no history: ${est} is ${h}h`, history: false };
+    const h = FALLBACK[est ?? "M"];
+    return { hours: h, p25: h * 0.5, p75: h * 2, review: h * REVIEW_SHARE, n: 0, text: est ? `no history: ${est} is ${h}h` : `no history: an item is ${h}h`, history: false };
   }
   const ready = t.rows.map((r) => r.ready!), reviews = t.rows.flatMap((r) => (r.review === null ? [] : [r.review]));
   const hours = quantile(ready, 0.5), p25 = quantile(ready, 0.25), p75 = quantile(ready, 0.75);
@@ -95,10 +103,10 @@ function book(desk: [number, number][], from: number, len: number): number {
  * order) in the first Builder slot free once what they wait on is approved, and its blocking checks passed.
  */
 export function forecast(
-  p: Pick<Plan, "steps" | "agents">,
+  p: Pick<Plan, "steps" | "agents"> & { key?: string },
   o: { now: string; pool: PoolRow[]; repo: string | null; actual?: Record<StepId, Actual>; checkPool?: CheckRow[]; due?: string | null },
 ): Forecast {
-  const now = Date.parse(o.now), act = o.actual ?? {}, orch = orchestrationOf(p);
+  const now = Date.parse(o.now), act = o.actual ?? {}, orch = agentsOf(p);
   // In ms from here on; the whisker's p25 and p75 stay in hours.
   const est = new Map(p.steps.map((s) => { const e = estimate(s, o.pool, o.repo); return [s.id, { ...e, hours: e.hours * H, review: e.review * H }]; }));
   const ms = (iso?: string) => (iso ? Date.parse(iso) : null);
@@ -188,4 +196,19 @@ export function spareWords(ms: number): string {
 export function lateFinding(f: Pick<Forecast, "ready" | "due">): Finding | null {
   if (f.ready === null || !f.due || f.ready <= f.due.at) return null;
   return { rule: "O-LATE", level: "warn", text: `PRs ready ${when(f.ready)}, after the due date (${when(f.due.at).replace(/ \d\d:\d\d$/, "")})` };
+}
+
+export type TicketEstimate = { hours: number | null; p25: number | null; p75: number | null; text: string; from: "plan" | "subtasks"; history: boolean };
+/**
+ * A whole ticket's hours to its PRs being ready (gh#195): a planned one by its forecast (null while a
+ * must-ask stops it), else its open sub-tasks one after another, as the build loop takes them.
+ */
+export function ticketEstimate(t: { plan: Pick<Plan, "steps" | "agents"> & { key?: string }; actual?: Record<StepId, Actual> } | { subtasks: { open: boolean }[] }, o: { now: string; pool: PoolRow[]; repo: string | null }): TicketEstimate {
+  if ("plan" in t) {
+    const f = forecast(t.plan, { ...o, actual: t.actual }), hist = t.plan.steps.every((s) => estimate(s, o.pool, o.repo).history);
+    return { hours: f.ready === null ? null : round1((f.ready - Date.parse(o.now)) / H), p25: null, p75: null, from: "plan", history: hist,
+      text: f.ready === null ? "the plan waits on an answer from you: no finish yet" : `the plan's forecast: PRs ready ${when(f.ready)}${hist ? "" : " (some steps have no history)"}` };
+  }
+  const n = t.subtasks.filter((x) => x.open).length, e = estimate({ size: { est: null } }, o.pool, o.repo);
+  return { hours: round1(n * e.hours), p25: round1(n * e.p25), p75: round1(n * e.p75), from: "subtasks", history: e.history, text: `${n} open sub-task${n === 1 ? "" : "s"}, one after another: ${e.text}` };
 }

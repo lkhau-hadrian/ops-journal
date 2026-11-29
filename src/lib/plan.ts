@@ -14,6 +14,7 @@
 import type { Ask } from "./ask.ts";
 import type { Kickoff } from "./kickoff.ts";
 import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
+export { agentsOf } from "./plan-agents.ts";
 import { approved, type Item, type Loop } from "./build-loop.ts";
 import { under } from "./criteria.ts";
 import type { Quiet, Waiting } from "./quiet.ts";
@@ -247,7 +248,7 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
   }
   for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
   // Who runs it (gh#193): the O- rules, only when the Planner or Lannon gave an orchestration.
-  if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps));
+  if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps, !!ctx.issue || isIssueKey((raw as { key?: string }).key ?? "")));
   return out;
 }
 

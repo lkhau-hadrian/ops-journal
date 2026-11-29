@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Check } from "../plan-agents.ts";
-import { estimate, forecast, lateFinding, sizeClass, spareWords, type PoolRow } from "../plan-time.ts";
+import { estimate, forecast, lateFinding, sizeClass, spareWords, ticketEstimate, type PoolRow } from "../plan-time.ts";
 import type { PlanStep } from "../plan.ts";
 
 const H = 3_600_000, NOW = "2026-11-28T22:00:00.000Z", t0 = Date.parse(NOW);
@@ -13,7 +13,7 @@ const row = (o: Partial<PoolRow>): PoolRow => ({ repo: "litt", est: "S", lines: 
 // Five S steps in litt: 1h to approved, a quarter of it in review.
 const pool = Array.from({ length: 5 }, () => row({}));
 const check = (o: Partial<Check> = {}): Check => ({ id: "C1", kind: "verify", after: "S1", brief: "b", criteria: ["c"], blocks: true, by: "lannon", ...o });
-const run = (steps: PlanStep[], o: Partial<Parameters<typeof forecast>[1]> = {}, agents?: { cap: 1 | 2 | 3; checks: Check[] }) => forecast({ steps, ...(agents ? { agents } : {}) }, { now: NOW, pool, repo: "litt", ...o });
+const run = (steps: PlanStep[], o: Partial<Parameters<typeof forecast>[1]> = {}, agents?: { cap: 1 | 2 | 3; checks: Check[] }) => forecast({ steps, ...(agents ? { agents: { runner: "steps" as const, ...agents } } : {}) }, { now: NOW, pool, repo: "litt", ...o });
 
 test("a row's size is the Planner's estimate, else its PR's lines; neither, no class", () => {
   assert.equal(sizeClass({ est: "M", lines: 900 }), "M");
@@ -71,7 +71,7 @@ test("real times replace estimates: building now, approved earlier; a must-ask s
 test("merged at his usual pace, in stacking order; not drawn without five measured merges", () => {
   const steps = [step("S1"), step("S2", ["S1"])];
   const paced = Array.from({ length: 5 }, () => row({ lannon: 1 }));
-  assert.equal(hrs(forecast({ steps, agents: { cap: 1, checks: [] } }, { now: NOW, pool: paced, repo: "litt" }).merged), 3);
+  assert.equal(hrs(forecast({ steps, agents: { runner: "steps", cap: 1, checks: [] } }, { now: NOW, pool: paced, repo: "litt" }).merged), 3);
   assert.equal(run(steps).merged, null);
 });
 
@@ -82,4 +82,29 @@ test("O-LATE: PRs ready after the due date is a warning with both dates; the spa
   assert.equal(lateFinding(run([step("S1")], { due: at(5) })), null);
   assert.equal(run([step("S1")]).due, null);
   assert.deepEqual([spareWords(28 * H), spareWords(5 * H), spareWords(-6 * H)], ["1 day 4 h to spare", "5 h to spare", "late by 6 h"]);
+});
+
+test("F8: nine M rows in one repo give their median, p25 and p75; an unsized item falls back to M, labelled", () => {
+  const nine = Array.from({ length: 9 }, (_, i) => row({ est: "M", ready: i + 1 }));
+  const e = estimate(step("S1", [], "M"), nine, "litt");
+  assert.deepEqual([e.hours, e.p25, e.p75, e.n, e.history], [5, 3, 7, 9, true]);
+  assert.equal(e.text, "median of 9 M steps in litt, 5h (p25 3 · p75 7)");
+  assert.deepEqual([estimate({ size: { est: null } }, nine.slice(0, 4), "litt").text, estimate({ size: { est: null } }, nine, "litt").text], ["no history: an item is 2h", "median of 9 items in litt, 5h (p25 3 · p75 7)"]);
+});
+
+test("F8: at cap 3 independent steps overlap, and the one Reviewer's reviews never do", () => {
+  const f = run([step("S1"), step("S2"), step("S3")], {}, { cap: 3, checks: [] });
+  assert.deepEqual(f.rows.map((r) => hrs(r.start)), [0, 0, 0]);
+  const reviews = f.rows.map((r) => [r.built!, r.end!]).map(([, e]) => [e - 0.25 * H, e]).sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < reviews.length; i++) assert.ok(reviews[i][0] >= reviews[i - 1][1], `review ${i} overlaps`);
+  assert.deepEqual(f.rows.map((r) => hrs(r.end)), [1, 1.25, 1.5]);
+});
+
+test("F8: a whole ticket: its plan's forecast when it has one, else its open sub-tasks in turn", () => {
+  const planned = ticketEstimate({ plan: { steps: [step("S1"), step("S2", ["S1"])], agents: { runner: "steps", cap: 1, checks: [] } } }, { now: NOW, pool, repo: "litt" });
+  assert.deepEqual([planned.hours, planned.from, planned.history], [2, "plan", true]);
+  assert.match(planned.text, /^the plan's forecast: PRs ready Sat 28 Nov 16:00$/);
+  const open = ticketEstimate({ subtasks: [{ open: true }, { open: true }, { open: false }] }, { now: NOW, pool, repo: "litt" });
+  assert.deepEqual([open.hours, open.p25, open.p75, open.from], [2, 2, 2, "subtasks"]);
+  assert.equal(open.text, "2 open sub-tasks, one after another: median of 5 items in litt, 1h (p25 1 · p75 1)");
 });
