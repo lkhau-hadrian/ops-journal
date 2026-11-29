@@ -166,3 +166,10 @@ test("cleanWords and cleanRects check a frame's answers", () => {
   assert.deepEqual(rs, { a: { rects: [{ x: 1, y: 2, w: 3, h: 4 }] }, b: { rects: [], r: [5, 9] } });
   assert.deepEqual(cleanRects("nope"), {});
 });
+
+test("what's inside a folded <details> is no block until it's opened; its summary line is", () => {
+  const rows = [el("tr", [40, 300, 958, 36], [el("td", [40, 300, 200, 36], ["ENTAPPS-292"])])];
+  const page = (open: boolean) => make(el("body", [0, 0, 1038, 600], [el("details", [40, 200, 958, 300], [el("summary", [40, 200, 958, 30], ["All tickets (20)"]), el("table", [40, 240, 958, 200], [el("tbody", [40, 240, 958, 200], rows)])], open ? { open: "" } : {})]));
+  assert.deepEqual(kit.blocks(page(false)).map((b) => b.k), ["details:0>summary:0"]);
+  assert.deepEqual(kit.blocks(page(true)).map((b) => b.k), ["details:0>summary:0", "details:0>table:0>tbody:0>tr:0"]);
+});

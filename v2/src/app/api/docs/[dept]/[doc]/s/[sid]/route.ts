@@ -8,13 +8,15 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string; sid: string }> };
 
 // GET ?v=<n> → one section's page, for the reader's sandboxed iframe: its newest text, or the
-// version asked for. The page keeps its own styles, under the doc's look when it has one
+// version asked for. &as=read|written (gh#213): shown the way it was when ink was drawn on it,
+// for the reader to measure out of sight and hook that ink on its words; measured (&m=1), the
+// summary's folded tickets are open: ink can only have been drawn on rows he could see. The page keeps its own styles, under the doc's look when it has one
 // (lib/doc-skin.ts); the reader's small helper is added (it reports the page's height and carries
 // text edits), and a CSP shuts every network door but fonts and images, so an
 // agent-written page can't reach the app or anything else.
 export async function GET(req: Request, ctx: Ctx) {
   const { dept, doc, sid } = await ctx.params;
-  const v = Number(new URL(req.url).searchParams.get("v")) || undefined;
+  const q = new URL(req.url).searchParams, v = Number(q.get("v")) || undefined, as = q.get("as");
   let html: string | null = null, look = lookOf(null), n = v ?? 0, newest = 0, m: ReturnType<typeof readDoc> = null;
   try { m = readDoc(dept, doc); look = lookOf(m?.look); html = m ? sectionHtml(dept, doc, sid, v) : null; newest = (m && pagesOf(m, true).find((s) => s.id === sid)?.versions.at(-1)?.n) ?? 0; n = v ?? newest; } catch {}
   if (html == null) return new NextResponse("not found", { status: 404 });
@@ -25,7 +27,8 @@ export async function GET(req: Request, ctx: Ctx) {
   // The doc's look goes on after the page's own styles; the stored page stays as written.
   // A page in the running-doc look wears that look as it is today, and is shown for reading (#150)
   // unless ink drawn on it as written holds it there. An older version shows as it was.
-  const kit = n === newest && !asWritten(dept, doc, sid) ? forReading(withKit(html), sid === SUMMARY_ID) : withKit(html);
+  const reading = as === "read" || (as !== "written" && n === newest && !asWritten(dept, doc, sid));
+  const kit = reading ? forReading(withKit(html), sid === SUMMARY_ID, q.get("m") === "1") : withKit(html);
   return new NextResponse(withHelper(withSkin(kit, look), sid, n), {
     headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": FRAME_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" },
   });

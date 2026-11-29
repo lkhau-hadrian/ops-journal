@@ -16,11 +16,11 @@
 // before marks were hooked on blocks keeps the width that ink was drawn at, until it's converted.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
+import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, DrawnOn, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
-import { findBlock, placeAll, type BlockBox, type PageView } from "@/lib/ink-anchor";
+import { boundsOf, convertOld, findBlock, placeAll, wantsWords, withWords, type BlockBox, type Measured, type PageView } from "@/lib/ink-anchor";
 import { cleanBlocks, cleanRects, cleanWords, type Words, type WordsAsk } from "@/lib/ink-blocks";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
@@ -78,9 +78,14 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const pane = useRef<HTMLDivElement>(null);
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
+  // Ink from before blocks (gh#213): which page each mark was drawn on, the frames that lay those
+  // pages out out of sight, and what each reported.
+  const [todo, setTodo] = useState<DrawnOn[] | null>(null);
+  const meas = useRef(new Map<string, Window>());
+  const [got, setGot] = useState<Record<string, Measured | "failed">>({});
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null; live?: Record<string, string> }) => {
-      setDoc(j.doc); setNavy(j.navy ?? []); setLiveTok(j.live ?? {}); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null; drawnOn?: DrawnOn[]; live?: Record<string, string> }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setLiveTok(j.live ?? {}); setInkInit((cur) => cur ?? j.ink); setTodo((cur) => cur ?? j.drawnOn ?? []); setBrief(j.brief ?? null);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);
@@ -95,6 +100,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     const on = (e: MessageEvent) => {
       const m = e.data as { mc?: number; t?: string; sid?: string; h?: number; n?: number; w?: number };
       if (!m?.mc || m.t !== "h" || !m.sid || !m.h) return;
+      if ([...meas.current.values()].includes(e.source as Window)) return; // a page measured out of sight: not the section's height
       // A page laid out at the pane's width: its height there, never the doc's.
       if (m.w && Math.abs(m.w - PAGE_W) > 1) { setFlowH((cur) => (cur[m.sid!] === m.h ? cur : { ...cur, [m.sid!]: m.h! })); return; }
       setHeights((cur) => (cur[m.sid!] === m.h ? cur : { ...cur, [m.sid!]: m.h! }));
@@ -168,7 +174,15 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   useEffect(() => {
     const on = (e: MessageEvent) => {
       const m = e.data as { mc?: number; t?: string; sid?: string; w?: number; list?: unknown; id?: string };
-      if (!m?.mc || !m.sid || !e.source || wins.current.get(m.sid) !== e.source) return;
+      if (!m?.mc || !m.sid || !e.source) return;
+      // A page laid out out of sight to convert old ink: its blocks, at the column's width, moved past the section's rule.
+      const job = [...meas.current].find(([, w]) => w === e.source)?.[0];
+      if (job) {
+        if (m.t === "blocks" && typeof m.w === "number" && Math.abs(m.w - PAGE_W) <= 2) { const list = cleanBlocks(m.list).map((b) => ({ ...b, x: b.x + BORDER })); setGot((cur) => ({ ...cur, [job]: { w: m.w!, h: Math.max(0, ...list.map((b) => b.y + b.h)), blocks: list } })); }
+        else if (m.t === "words" && m.id) { const done = asked.current.get(`${job}:${m.id}`); asked.current.delete(`${job}:${m.id}`); done?.(cleanWords(m)); }
+        return;
+      }
+      if (wins.current.get(m.sid) !== e.source) return;
       const sid = m.sid;
       if (m.t === "blocks" && typeof m.w === "number") setPages((cur) => ({ ...cur, [sid]: { w: m.w!, list: cleanBlocks(m.list) } }));
       else if (m.t === "rects") setLines((cur) => ({ ...cur, [sid]: Object.fromEntries(Object.entries(cleanRects(m.list)).map(([id, r]) => [id, r.rects.map((b) => ({ ...b, x: b.x + BORDER }))])) }));
@@ -177,13 +191,56 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
   }, []);
-  const words = useCallback((sid: string, q: WordsAsk) => new Promise<Words | null>((done) => {
-    const w = wins.current.get(sid), id = `q${Math.random().toString(36).slice(2, 9)}`;
+  const askWords = useCallback((w: Window | undefined, key: string, q: WordsAsk) => new Promise<Words | null>((done) => {
+    const id = `q${Math.random().toString(36).slice(2, 9)}`;
     if (!w) return done(null);
-    asked.current.set(`${sid}:${id}`, done);
-    setTimeout(() => { if (asked.current.delete(`${sid}:${id}`)) done(null); }, 1500);
+    asked.current.set(`${key}:${id}`, done);
+    setTimeout(() => { if (asked.current.delete(`${key}:${id}`)) done(null); }, 1500);
     w.postMessage({ mc: 1, t: "words", id, ...q }, "*");
   }), []);
+  const words = useCallback((sid: string, q: WordsAsk) => askWords(wins.current.get(sid), sid, q), [askWords]);
+
+  // Old ink converts (gh#213): each page a mark from before blocks was drawn on is laid out once, out
+  // of sight at the column's width, as it was shown then; its marks are hooked on its blocks (and a
+  // stroke over words on those words) and saved in one go, the file kept first as ink.pre-190.json.
+  // A page that doesn't report in 10 s leaves its marks as they are, to try again next time.
+  const jobOf = (d: DrawnOn) => `${d.s}@${d.v}:${d.as}`;
+  const jobs = useMemo(() => [...new Map((todo ?? []).map((d) => [jobOf(d), d])).entries()], [todo]);
+  useEffect(() => {
+    if (!jobs.length) return;
+    const t = setTimeout(() => setGot((cur) => ({ ...cur, ...Object.fromEntries(jobs.filter(([k]) => !cur[k]).map(([k]) => [k, "failed" as const])) })), 10_000);
+    return () => clearTimeout(t);
+  }, [jobs]);
+  const shapesNow = useRef(ink.shapes), converting = useRef(false);
+  useEffect(() => { shapesNow.current = ink.shapes; }, [ink.shapes]);
+  const setInk = ink.set;
+  useEffect(() => {
+    if (!todo?.length || !ink.ready || jobs.some(([k]) => !got[k]) || converting.current) return;
+    converting.current = true;
+    const ready = (k: string) => { const g = got[k]; return g && g !== "failed" ? g : null; };
+    const pageOf = (id: string) => (s: string) => { const d = todo.find((x) => x.id === id && x.s === s); return d ? ready(jobOf(d)) : null; };
+    void (async () => {
+      const out = new Map<string, Ink>(), before = new Map(shapesNow.current.map((i) => [i.id, JSON.stringify(i)]));
+      for (const i of shapesNow.current) {
+        if (!todo.some((d) => d.id === i.id)) continue;
+        let c = convertOld(i, pageOf(i.id));
+        if (!c) continue;
+        const at = c.kind === "pen" || c.kind === "hl" ? c.at : undefined;
+        if (at) {
+          const d = todo.find((x) => x.id === i.id)!, b = ready(jobOf(d))?.blocks.find((x) => x.k === at.k);
+          if (b && wantsWords(c, b)) {
+            const bb = boundsOf(c), w = await askWords(meas.current.get(jobOf(d)), jobOf(d), { x1: bb.x - BORDER, x2: bb.x + bb.w - BORDER, y: bb.y + bb.h / 2, under: c.kind === "pen" });
+            if (w && w.k === at.k) c = withWords(c, w.r, w.w, { ...w.rect, x: w.rect.x + BORDER });
+          }
+        }
+        out.set(i.id, c);
+      }
+      meas.current.clear();
+      setTodo([]);
+      // Only a mark untouched since it was read is replaced: one he moved meanwhile is converted next time.
+      if (out.size) setInk((cur) => cur.map((x) => (out.has(x.id) && before.get(x.id) === JSON.stringify(x) ? out.get(x.id)! : x)), false);
+    })();
+  }, [todo, jobs, got, ink.ready, askWords, setInk]);
   // Each section's page as the ink sees it: in its own px (a page at the pane's width has 1/scale of
   // a doc unit to a px), its blocks moved past the section's rule, and ready once they're for this width.
   const viewOf = useMemo(() => {
@@ -473,6 +530,11 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} />
+              {jobs.filter(([k]) => !got[k]).map(([k, d]) => (
+                <iframe key={k} className="dx-measure" aria-hidden="true" tabIndex={-1} title="" src={`${base}/s/${d.s}?v=${d.v}&as=${d.as}&look=${look}&m=1`}
+                  ref={(el) => { if (el?.contentWindow) meas.current.set(k, el.contentWindow); }} style={{ height: (heights[d.s] ?? 6000) + 400 }}
+                  sandbox="allow-scripts" referrerPolicy="no-referrer" />
+              ))}
             </div>
           </div>
           {brief && side && <aside className="dx-brief-side" style={{ width: SIDE }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} onClear={clear} leftAt={leftAt?.title} onBack={backTo} /></aside>}

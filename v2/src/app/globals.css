@@ -1539,6 +1539,8 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-colors button.on { border-color: var(--ink); }
 .dx-toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); padding-left: 8px; border-left: 1px solid var(--rule); }
 .dx-saved { margin-left: auto; font-size: 12px; color: var(--ink-3); } .dx-saved.failed { color: var(--late); font-weight: 700; } .dx-saved.saved::before { content: "✓ "; color: var(--ok); }
+/* A page laid out out of sight to convert old ink (gh#213): at the column's width, never seen or reached. */
+.dx-measure { position: fixed; left: -30000px; top: 0; width: 1038px; border: 0; opacity: 0; pointer-events: none; }
 .dx-hidden { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .dx-inksvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .dx-inksvg:not(.t-read):not(.off) { pointer-events: auto; touch-action: none; cursor: crosshair; }

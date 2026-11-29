@@ -52,6 +52,8 @@ export function inkKit(fp: (text: string) => string, refind: (text: string, w: s
         if (ink && KEY.test(ink)) key = ink;
         else if (id && KEY.test("#" + id) && !ids["#" + id]) { key = "#" + id; ids[key] = 1; }
         if (fn(el, key, inSvg) === false) return false;
+        // A folded <details> shows only its summary: what's inside is no block until it's opened (gh#213).
+        if (t === "details" && el.getAttribute("open") === null) { const s = el.children; for (let j = 0; j < s.length; j++) if (tag(s[j]) === "summary" && fn(s[j], key + ">summary:0", inSvg) === false) return false; continue; }
         if (!go(el, key, inSvg || t === "svg")) return false;
       }
       return true;
