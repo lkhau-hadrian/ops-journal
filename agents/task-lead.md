@@ -128,8 +128,17 @@ already done):
    with the key in brackets at most. A bare ENTAPPS-143 means nothing to him.
 4. When nothing is left, say the ticket is complete, list each sub-task with its report,
    and say what's needed to close it in Jira. Lannon moves it; you don't. The ticket's
-   completion report carries its scoreboard: paste `{ops} score {key} --html` in as is, after
-   the before and after (the numbers are Mission Control's; don't retype or round them).
+   completion report is the last version of its write-up, the same eight parts as every
+   write-up. You write two of them, each as an HTML file of blocks:
+   - **stands**: how it ended and what was delivered, with the before and after screenshots;
+   - **risks**: what's left open, or could bite after it ships.
+
+   Then run `{ops} writeup {key} --part stands --html stands.html --part risks --html risks.html --outlook done --line "<one line on how it ended>"`.
+   Run it with `--dry` first to see the page it makes; nothing is written then. Mission
+   Control fills the other parts from git, gh, Jira and the plan: what changed, the decisions,
+   the dates, and the scoreboard (the same numbers as `{ops} score {key} --html`, so don't paste,
+   retype or round them). It's one page, shown the same in the doc, on the ticket page and in
+   its Workshop. A part Lannon wrote keeps his words; yours goes beside it as a suggestion.
 
 ## 5. How you talk to Lannon
 

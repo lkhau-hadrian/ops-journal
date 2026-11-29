@@ -25,6 +25,7 @@ import { Timeline } from "./workshop-time";
 import { VerifyMark } from "./verify-mark";
 import { KickoffView } from "./workshop-kickoff";
 import { Inked, planInk } from "./ink-layer";
+import { WriteupPane } from "./writeup-pane";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -137,6 +138,8 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
         {score}
       </div>
       </Inked>
+      {/* The ticket's write-up (gh#232): the doc's own page and ink, so it sits outside the Workshop's ink. */}
+      <div className="wk-wu"><Sec h="The write-up" note={d.writeup ? "the ticket's eight parts, as in its doc" : undefined}><WriteupPane at={d.writeup ?? null} ticketKey={ticketKey} /></Sec></div>
     </Frame>
   );
 }
