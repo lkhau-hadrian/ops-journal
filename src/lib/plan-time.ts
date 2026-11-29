@@ -13,7 +13,7 @@
 //
 // Hours are wall clock: agents keep no office hours. Times out are ms since the epoch. Client-safe.
 import type { Item } from "./build-loop.ts";
-import { agentsOf, type CheckId } from "./plan-agents.ts";
+import { agentsOf, checkWord, type CheckId } from "./plan-agents.ts";
 import { tailDepth, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
 import { workdays, type Day } from "./roadmap.ts";
 
@@ -28,7 +28,7 @@ const REVIEW_SHARE = 0.25;
 type Size = "S" | "M" | "L";
 /** One finished item from the scoreboard (rowOf) as the timeline needs it; hours, null when not measured. */
 export type PoolRow = { repo: string | null; est: Size | null; lines: number | null; ready: number | null; review: number | null; lannon: number | null };
-export type CheckRow = { kind: "verify" | "review"; hours: number };
+export type CheckRow = { kind: string; hours: number };
 /** What has happened to a step so far: started, the Builder's first done, the Reviewer's approval; asking = a must-ask question is open on it. */
 export type Actual = { started?: string; done?: string; approved?: string; asking?: boolean };
 
@@ -130,9 +130,9 @@ export function forecast(
   };
 
   // Checks: once their step is approved, beside the Reviewer; a blocking one holds what waits on its step.
-  const checkHours = (kind: "verify" | "review", after: StepId) => {
+  const checkHours = (kind: string, after: StepId) => {
     const hist = (o.checkPool ?? []).filter((c) => c.kind === kind).map((c) => c.hours);
-    return hist.length >= MIN_ROWS ? { h: quantile(hist, 0.5) * H, text: `median of ${hist.length} past ${kind === "verify" ? "verifiers" : "second reviews"}` } : { h: 2 * est.get(after)!.review, text: "no history yet: twice its step's review" };
+    return hist.length >= MIN_ROWS ? { h: quantile(hist, 0.5) * H, text: `median of ${hist.length} past ${checkWord(kind)}s` } : { h: 2 * est.get(after)!.review, text: "no history yet: twice its step's review" };
   };
   const placeChecks = (s: StepId) => {
     for (const c of orch.checks.filter((x) => x.after === s)) {

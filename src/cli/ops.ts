@@ -1802,6 +1802,18 @@ const cmds: Record<string, (a: Args) => void> = {
         const r = run(() => plan.change(p, note, b, io())); saveCrew(c);
         return out({ ok: true, key, status: r.status, revision: r.revision, note: "The Planner has your note and redraws; the next revision replaces this one on the map." });
       }
+      // ops plan edit <KEY> --revision <n> --edits '<json>' [--note "…"] --because "…" (gh#193 193-5): his own
+      // edits to the proposed revision (checks, the cap, dependencies), through the check, saved as r+1.
+      case "edit": {
+        lannons();
+        const p = planned();
+        const raw = str(a.edits) ?? die(`usage: ops plan edit ${key} --revision <n> --edits '[{"op":"cap","cap":2}]' [--note "…"] --because "…"`);
+        const edits = (() => { try { const j = JSON.parse(raw.startsWith("[") ? raw : fs.readFileSync(raw, "utf8")) as unknown; return Array.isArray(j) ? (j as plan.EditList) : die("--edits is a JSON list of edits"); } catch (e) { return die(`can't read --edits: ${(e as Error).message}`); } })();
+        const n = Number(a.revision);
+        if (!Number.isInteger(n) || n < 1) die("--revision <n>: the revision on the map he edited");
+        const r = run(() => plan.edit(p, n, edits, str(a.note) ?? "", b, io())); saveCrew(c);
+        return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, warnings: r.warnings.map((w) => w.text), note: `r${r.plan.revision} is on the map with his edits; it waits on his approval.` });
+      }
       case "approve": {
         lannons();
         if (b.lead || process.env.OPS_ROLE) die("approving a plan is Lannon's button on the map; the task lead never approves one");

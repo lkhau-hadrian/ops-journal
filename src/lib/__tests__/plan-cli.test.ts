@@ -8,7 +8,7 @@ import type { Crew } from "../crew.ts";
 import type { Decision } from "../decisions.ts";
 import type { Plan } from "../plan.ts";
 import { beatPlan, type PlanBeatIo } from "../plan-beat.ts";
-import { approve, ask, change, handGate, kickoff, onPlan, propose, Refused, skip, start, tell, type KickoffIo, type Planned, type PlanIo } from "../plan-cli.ts";
+import { approve, ask, change, edit, handGate, kickoff, onPlan, propose, Refused, skip, start, tell, type KickoffIo, type Planned, type PlanIo } from "../plan-cli.ts";
 import { assemble, type Kickoff } from "../kickoff.ts";
 
 const T0 = "2026-11-25T17:00:00.000Z";
@@ -372,4 +372,45 @@ test("193-4: a running plan is refused with the way to change it; his word is re
   approve(c as Planned, 1, Lannon, w.io);
   assert.throws(() => kickoff(c, { lead: true, because: "again" }, kick("pm", "again"), w.io), (e: Error) => e instanceof Refused && /plan r1 is running: send a Change instead \(ops plan change ENT-10/.test(e.message));
   assert.throws(() => kickoff(fresh(), { lead: true }, kick("pm", ""), kickWorld().io), (e: Error) => e instanceof Refused && /only on Lannon's word/.test(e.message));
+});
+
+// ── his edits before approving (gh#193 193-5) ──────────────────────────────────
+
+const proposed = () => { const w = world(), c = planned(w); propose(c, DRAFT, w.io); return { w, c }; };
+const verifier = (after = "S3", criteria = ["Only NDAs show, at 1512 and 1920"]) => ({ op: "add-check" as const, check: { kind: "verify" as const, after, brief: "Look at the screens", criteria } });
+
+test("193-5 AC: adding a verifier after S3 is r+1 with C1, his note and the edits on its record; it waits on him again", () => {
+  const { w, c } = proposed();
+  const r = edit(c, 1, [verifier(), { op: "cap", cap: 2 }], "verify the screens first", Lannon, w.io);
+  assert.deepEqual([r.plan.revision, r.plan.status], [2, "proposed"]);
+  assert.deepEqual(r.plan.agents, { runner: "steps", cap: 2, checks: [{ id: "C1", kind: "verify", after: "S3", brief: "Look at the screens", criteria: ["Only NDAs show, at 1512 and 1920"], blocks: true, by: "lannon" }] });
+  assert.deepEqual(r.plan.changes.at(-1), { at: T0, revision: 1, note: "verify the screens first", by: "lannon-edit", edits: [verifier(), { op: "cap", cap: 2 }] });
+  assert.equal(c.plan.waiting?.on, "approval");
+  assert.match(c.log.at(-1)!.text, /edited ENT-10's plan r1 into r2: added C1, a verifier after S3; Builders at once 3 → 2/);
+  assert.match(w.told.at(-1)![1], /^Lannon edited plan r1 into r2 himself: added C1, a verifier after S3; Builders at once 3 → 2 \("verify the screens first"\)/);
+});
+
+test("193-5 AC: a dependency that makes a cycle is refused with the cycle named; a check with no criteria is refused; nothing is saved", () => {
+  const { w, c } = proposed();
+  assert.throws(() => edit(c, 1, [{ op: "depends", step: "S1", depends_on: ["S2"] }], "", Lannon, w.io), (e: Error) => e instanceof Refused && /^the edit is refused \(1 problem\):\n- the steps go round in a circle: S1 → S2 → S1$/.test(e.message));
+  assert.throws(() => edit(c, 1, [verifier("S3", [" "])], "", Lannon, w.io), (e: Error) => e instanceof Refused && /C1 has no criteria: say what it passes on/.test(e.message));
+  assert.throws(() => edit(c, 1, [{ op: "remove-check", id: "C9" }], "", Lannon, w.io), (e: Error) => e instanceof Refused && /there's no check C9 to remove/.test(e.message));
+  assert.equal(w.file()!.revision, 1, "every refusal leaves r1 as it was");
+});
+
+test("193-5 AC: Approve then approves exactly that revision: the one he edited is gone from under it", () => {
+  const { w, c } = proposed();
+  edit(c, 1, [verifier()], "", Lannon, w.io);
+  assert.throws(() => approve(c, 1, Lannon, w.io), (e: Error) => e instanceof Refused && /r1 isn't the plan on the map: r2 is/.test(e.message));
+  const a = approve(c, 2, Lannon, w.io);
+  assert.deepEqual([a.status, a.revision, a.agents?.checks.map((x) => x.id)], ["approved", 2, ["C1"]]);
+});
+
+test("193-5: only on the revision he sees, only while it's proposed, only on his word", () => {
+  const { w, c } = proposed();
+  assert.throws(() => edit(c, 2, [verifier()], "", Lannon, w.io), (e: Error) => e instanceof Refused && /r1 is on the map now: look at it, then edit r1/.test(e.message));
+  assert.throws(() => edit(c, 1, [verifier()], "", { lead: true }, w.io), (e: Error) => e instanceof Refused && /only on Lannon's word/.test(e.message));
+  assert.throws(() => edit(c, 1, [], "", Lannon, w.io), (e: Error) => e instanceof Refused && /no edits/.test(e.message));
+  change(c, "redraw it", Lannon, w.io);
+  assert.throws(() => edit(c, 1, [verifier()], "", Lannon, w.io), (e: Error) => e instanceof Refused && /the Planner is redrawing r1: edit r2 when it comes/.test(e.message));
 });

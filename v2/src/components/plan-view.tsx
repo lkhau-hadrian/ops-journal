@@ -5,7 +5,7 @@
 // the map's panel and on the ticket page, with Approve and Change. Inline SVG from plan-layout's
 // positions; no layout library. Hovering a step lights the parts it changes, and the reverse.
 // Client component: types and pure helpers only (plan.ts, plan-layout.ts).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ask } from "@/lib/ask";
 import { planLine, type Box, type BoxState, type Finding, type Plan, type PlanSummary } from "@/lib/plan";
 import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type LBox } from "@v2/lib/plan-layout";
@@ -26,7 +26,9 @@ function twoLines(t: string, max: number): [string, string] {
 type Step = { id: string; title: string; subtask: string | null; depends_on: string[]; box?: Box };
 
 /** The step graph: each step a box with its id, title and state; an arrow from each step it waits on. */
-export function PlanGraph({ steps, lit, also, onLight, onStep, wrap }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; wrap?: number }) {
+export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; onLink?: (from: string, to: string) => void; wrap?: number }) {
+  // `onLink` (the Workshop's edit mode, gh#193): press on one step and let go on another, and the second waits on the first.
+  const drag = useRef<string | null>(null);
   const l = layoutSteps(steps, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
   // `also`: more steps lit at once (the Workshop lights a whole Builder lane, gh#193).
   const isLit = (id: string) => lit === id || !!also?.includes(id);
@@ -45,8 +47,9 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, wrap }: { steps: 
           const [t1, t2] = twoLines(s.title, 24);
           const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
           return (
-            <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
+            <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}${onLink ? " link" : ""}`} transform={`translate(${b.x} ${b.y})`}
               onMouseEnter={() => onLight?.(s.id)} onMouseLeave={() => onLight?.(null)} onClick={onStep ? () => onStep(by.get(s.id)!) : undefined}
+              onPointerDown={onLink ? (e) => { e.preventDefault(); drag.current = s.id; } : undefined} onPointerUp={onLink ? () => { const from = drag.current; drag.current = null; if (from && from !== s.id) onLink(from, s.id); } : undefined}
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
               <rect width={b.w} height={b.h} className="pv-box" />
