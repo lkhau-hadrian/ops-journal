@@ -106,14 +106,18 @@ Three messages join the helper's existing ones (`h`, `goto`, `jump`, `html`):
 | Direction | Message | When |
 |---|---|---|
 | frame → reader | `{ t: "blocks", w, n, list: BlockBox[] }`, where `w` is the frame's width and `n` the version shown | after load and fonts (with the first `h`), then after every resize, once things settle (120 ms) |
-| reader → frame → reader | `{ t: "words", id, x1, x2, y }` → `{ t: "words", id, k, r: [a, b], w: "the covered words", rect, lh }` | at pen-up, for a mark drawn over text (§3.2) |
-| reader → frame → reader | `{ t: "rects", list: [{ id, k, r }] }` → `{ t: "rects", list: [{ id, rects: Box[] }] }` | whenever `blocks` arrives, for that page's text-anchored marks |
+| reader → frame → reader | `{ t: "words", id, x1, x2, y, under? }` → `{ t: "words", id, k, r: [a, b], w: "the covered words", rect, lh }`, or `{ t: "words", id }` for none | at pen-up, for a mark drawn over text (§3.2); `under` for a pen mark, which may sit just below its line |
+| reader → frame → reader | `{ t: "rects", list: [{ id, k, r, w }] }` → `{ t: "rects", list: [{ id, rects: Box[], r? }] }` | whenever `blocks` arrives, for that page's text-anchored marks. `k` is the block's key **as found now** (§5.1); `r` comes back when an edit moved the words |
 
 - **`r` is a range of characters** in the block's collapsed text. It is not lowercased, so
-  offsets map back to text nodes exactly.
+  offsets map back to text nodes exactly. A block's text parts words at element boundaries
+  where no space is written (between table cells, a card's heading and its paragraph), so a row
+  reads "ENTAPPS-292 My Legal Requests", not "ENTAPPS-292My Legal Requests".
 - **The covered words come from the browser's caret-from-point** (`caretRangeFromPoint`, or
-  `caretPositionFromPoint`), probed at the stroke's two ends and widened to whole words. A stroke
-  that sits just under a line (an underline) is probed half a line higher.
+  `caretPositionFromPoint`), probed at the stroke's two ends and widened to whole words. The
+  browser gives the nearest caret however far away, so words count only when their box is under
+  the stroke itself. A pen mark in the top 30% of a line, or under no words, is probed half a
+  line higher too (an underline of the line above).
 - **Each page's list is capped** at 2,000 blocks.
 - **The reader takes `blocks` and `rects` only from that section's own frame**
   (`e.source === frame.contentWindow`). A page is agent-written and untrusted. The worst it could
