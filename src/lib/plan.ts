@@ -12,6 +12,8 @@
 // The step graph is drawn from depends_on and nothing else, so it can't disagree with the table
 // (why Trailboss's P-DAG-SYNC has no counterpart here).
 import type { Ask } from "./ask.ts";
+import type { Kickoff } from "./kickoff.ts";
+import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
 import { approved, type Item, type Loop } from "./build-loop.ts";
 import { under } from "./criteria.ts";
 import type { Quiet, Waiting } from "./quiet.ts";
@@ -55,7 +57,9 @@ export type Plan = {
   design: Design;
   questions: string[]; // ids of the #171 Asks raised for it (ask.ts); their answers are in the decision log
   approved: { at: string; revision: number; words: string } | null;
-  changes: { at: string; revision: number; note: string }[];
+  changes: { at: string; revision: number; note: string; by?: "lannon-edit"; edits?: Edit[] }[]; // a Change, or his own edit (plan-agents.ts) saved as the next revision
+  agents?: Orchestration; // who runs it (gh#193): Builders at once and the checks; absent = cap 3, no checks
+  kickoff?: Pick<Kickoff, "at" | "by" | "hash">; // the kick-off payload it was drawn from (~/.ops/plans/<KEY>.kickoff.json)
   warnings?: Finding[]; // what the check warned about on this revision: shown, never a refusal
   refused?: { at: string; findings: Finding[] };
 };
@@ -220,6 +224,8 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     else if (s.size.est === "L" && s.size.loc === undefined) out.push(warn("P-SIZE", `${s.id} is estimated L with no line count: say how many, or split it`, s.id));
   }
   for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
+  // Who runs it (gh#193): the O- rules, only when the Planner or Lannon gave an orchestration.
+  if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps));
   return out;
 }
 
@@ -231,12 +237,12 @@ export function refusal(findings: Finding[]): string | null {
 }
 
 /** The Planner's JSON as a plan, when it passes the check: lists it may leave out are filled in. */
-export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "summary" | "steps" | "design"> | null; findings: Finding[] } {
+export function readPlan(raw: unknown, ctx: CheckCtx = {}): { plan: Pick<Plan, "summary" | "steps" | "design" | "agents"> | null; findings: Finding[] } {
   const findings = checkPlan(raw, ctx);
   if (refusal(findings)) return { plan: null, findings };
-  const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design> };
+  const r = raw as { summary?: unknown; steps: PlanStep[]; design: Partial<Design>; agents?: Orchestration };
   const steps = r.steps.map((s) => ({ ...s, subtask: s.subtask ? s.subtask.toUpperCase() : null, do_not_touch: s.do_not_touch ?? [] }));
-  return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] } }, findings };
+  return { plan: { summary: isText(r.summary) ? r.summary : "", steps, design: { parts: r.design.parts ?? [], links: r.design.links ?? [], machines: r.design.machines ?? [] }, agents: r.agents ? readAgents(r.agents) : undefined }, findings };
 }
 
 // ── running it: which steps start, and what each box shows ─────────────────────
@@ -412,4 +418,11 @@ export function planLine(p: Pick<PlanSummary, "revision" | "status" | "steps" | 
   if (p.status === "proposed") return `plan r${p.revision} · ${steps}, ${ready} at once · waits on you`;
   if (p.status === "changes") return `plan r${p.revision} · back with the Planner`;
   return p.asking ? "plan · the Planner asks you" : p.revision ? `plan · redrawing r${p.revision + 1}` : "plan · the Planner is drawing it";
+}
+
+/** The red dot (gh#193 §7): a revision waits on his approval; after his own edit it's his r<n> to approve. */
+export function toVerify(p: Pick<Plan, "status" | "revision" | "written" | "changes"> | null): { revision: number; since: string; words: string } | null {
+  if (!p || p.status !== "proposed") return null;
+  const mine = p.changes.at(-1)?.by === "lannon-edit" && p.changes.at(-1)!.revision === p.revision - 1;
+  return { revision: p.revision, since: p.written, words: mine ? `Your r${p.revision} · approve to start` : "Plan to verify" };
 }

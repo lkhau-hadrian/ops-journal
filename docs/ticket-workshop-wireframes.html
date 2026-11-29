@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket Workshop wireframes</title>
+<style>
+/* Mission Control's own tokens (v2/src/app/globals.css), light and dark, so the frames read as Console. */
+:root {
+  --paper: #f4f6f9; --sheet: #ffffff; --sheet-2: #f7f8fa;
+  --ink: #172033; --ink-2: #536075; --ink-3: #8a94a4;
+  --rule: #dce1e9; --rule-soft: #e8ebf0;
+  --bar: #5b73dc; --bar-soft: #dfe6ff; --ok: #398d68; --ok-soft: #e7f6ef;
+  --late: #c84a3f; --late-soft: #fbe9e7; --sess: #9b4dff; --sess-soft: #f2e9ff;
+  --nav: #101725; --nav-ink: #dce4f0; --nav-mut: #8a96aa;
+  --body: -apple-system, system-ui, "Segoe UI", sans-serif; --mono: ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f;
+  --nav: #0b1019; color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 14px/1.45 var(--body); }
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px; }
+.mono { font-family: var(--mono); }
+.quiet { color: var(--ink-3); }
+
+/* ── the review page itself ─────────────────────────────────────────── */
+.top { background: var(--nav); color: var(--nav-ink); padding: 18px 16px 14px; }
+.top-in { max-width: 1240px; margin: 0 auto; display: grid; gap: 6px; }
+.top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
+.top p { margin: 0; color: var(--nav-mut); max-width: 78ch; }
+.top a { color: var(--nav-ink); }
+.ctl { position: sticky; top: 0; z-index: 10; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+.ctl-in { max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+.grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.grp > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); margin-right: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); }
+.seg button { border: 0; border-right: 1px solid var(--rule); background: var(--sheet); padding: 5px 10px; cursor: pointer; font-size: 13px; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid; gap: 22px; }
+.state-h { display: grid; gap: 6px; }
+.state-h h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.state-h p { margin: 0; max-width: 80ch; color: var(--ink-2); }
+.look { margin: 0; padding-left: 18px; color: var(--ink-2); max-width: 90ch; display: grid; gap: 3px; }
+.shot { display: grid; gap: 6px; }
+.shot-h { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.shot-h b { font-weight: 650; }
+.port { overflow-x: auto; border: 1px solid var(--rule); background: var(--rule-soft); }
+.stage { position: relative; overflow: hidden; }
+.frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--paper); }
+.fold { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--late); pointer-events: none; z-index: 5; }
+.fold span { position: absolute; right: 6px; top: 2px; font-size: 11px; color: var(--late); background: var(--paper); padding: 0 4px; }
+
+/* ── inside a frame: the app ──────────────────────────────────────────── */
+.v2nav { height: 44px; background: var(--nav); color: var(--nav-ink); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 13px; }
+.v2nav .mk { background: var(--nav-ink); color: var(--nav); font-weight: 700; padding: 1px 5px; font-size: 11px; }
+.v2nav .on { border-bottom: 2px solid var(--nav-ink); padding-bottom: 2px; }
+.v2nav .mut { color: var(--nav-mut); }
+.v2nav .sp { flex: 1; }
+.wh { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.wh .back { color: var(--ink-2); font-size: 13px; }
+.wh .key { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.wh h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.fact { font-size: 12px; color: var(--ink-2); border-left: 1px solid var(--rule); padding-left: 10px; }
+.sp { flex: 1; }
+.btn { border: 1px solid var(--rule); background: var(--sheet); padding: 4px 10px; font-size: 13px; cursor: default; white-space: nowrap; }
+.btn.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.btn.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+.dotw { color: var(--late); font-size: 12px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.dotw i { width: 9px; height: 9px; border-radius: 50%; background: var(--late); display: inline-block; }
+.auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.auto .sw { width: 30px; height: 16px; border: 1px solid var(--rule); background: var(--sheet-2); position: relative; }
+.auto .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; background: var(--ink-3); }
+.auto.on { color: var(--ok); font-weight: 600; }
+.auto.on .sw { background: var(--ok-soft); border-color: var(--ok); }
+.auto.on .sw::after { left: 16px; background: var(--ok); }
+.editbar { background: var(--sheet-2); border-bottom: 1px solid var(--rule); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 13px; }
+.editbar input { flex: 1 1 260px; min-width: 0; border: 1px solid var(--rule); background: var(--sheet); padding: 4px 8px; }
+.refused { color: var(--late); font-size: 12px; border-left: 2px solid var(--late); padding-left: 8px; flex-basis: 100%; }
+
+.body { display: grid; gap: 0; }
+.col { display: grid; gap: 0; align-content: start; min-width: 0; }
+.sec { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 12px 16px 14px; min-width: 0; }
+.col + .col > .sec, .col + .col { border-left: 1px solid var(--rule); }
+.sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.sec-h h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-2); font-weight: 650; }
+.sec-h .quiet { font-size: 12px; }
+.svgf { overflow-x: auto; }
+.svgf svg { display: block; width: 100%; height: auto; }
+.tabs { display: flex; border-bottom: 1px solid var(--rule); background: var(--sheet); }
+.tabs span { padding: 7px 12px; font-size: 13px; color: var(--ink-2); border-right: 1px solid var(--rule); }
+.tabs span.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.folded { font-size: 13px; color: var(--ink-2); }
+
+/* SVG: agent nodes, steps, timeline */
+svg text { font-family: var(--body); fill: var(--ink); }
+.an rect, .sb rect { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
+.an .an-t { font-size: 12px; font-weight: 650; }
+.an .an-s, .sb .sb-t { font-size: 11px; fill: var(--ink-2); }
+.an .an-s2 { font-size: 10.5px; fill: var(--ink-3); }
+.an .an-dw { font-size: 10.5px; fill: var(--late); font-weight: 650; }
+.an .an-new { font-size: 10px; fill: var(--bar); font-weight: 650; }
+.st-off rect { stroke-dasharray: 4 3; }
+.st-off text { fill: var(--ink-3) !important; }
+.st-work rect { fill: var(--bar-soft); stroke: var(--bar); }
+.st-review rect { fill: var(--sess-soft); stroke: var(--sess); }
+.st-ok rect { stroke: var(--ok); }
+.st-done rect { fill: var(--ok-soft); stroke: var(--ok); }
+.st-new rect { stroke: var(--bar); stroke-dasharray: 5 3; stroke-width: 1.5; }
+.st-you rect { stroke: var(--ink); stroke-width: 1.5; }
+.st-verify rect { stroke: var(--late); stroke-width: 1.5; }
+.an .dot { fill: var(--late); }
+.wire { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
+.wire.back { stroke-dasharray: 4 3; }
+.wire.new { stroke: var(--bar); stroke-dasharray: 5 3; }
+.wl { font-size: 10px; fill: var(--ink-3) !important; paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; }
+.ahead { fill: var(--ink-3); }
+.sb .sb-id { font-size: 10.5px; font-family: var(--mono); fill: var(--ink-2); }
+.sb .sb-st { font-size: 10.5px; font-weight: 650; fill: var(--ink-2); }
+.sb.st-waiting rect { stroke-dasharray: 4 3; }
+.sb.st-ready rect { stroke: var(--ink); }
+.sb.st-building rect { fill: var(--bar-soft); stroke: var(--bar); }
+.sb.st-inreview rect { fill: var(--sess-soft); stroke: var(--sess); }
+.sb.st-approved rect { stroke: var(--ok); stroke-width: 1.5; }
+.ck rect { fill: var(--sheet); stroke: var(--bar); stroke-dasharray: 3 2; }
+.ck text { font-size: 9.5px; font-family: var(--mono); fill: var(--bar); font-weight: 650; }
+.pt rect { fill: var(--sheet-2); stroke: var(--ink-3); }
+.pt .pt-k { font-size: 9.5px; fill: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.pt .pt-l { font-size: 11px; }
+.tl .grid { stroke: var(--rule-soft); }
+.tl .tick { font-size: 10px; fill: var(--ink-3); }
+.tl .rl { font-size: 11px; fill: var(--ink-2); }
+.tl .est { stroke: var(--ink-3); }
+.tl .act { fill: var(--ink-3); }
+.tl .act.work { fill: var(--bar); }
+.tl .act.rev { fill: var(--sess); }
+.tl .act.ok { fill: var(--ok); }
+.tl .whisk { stroke: var(--ink-3); stroke-width: 1; }
+.tl .chk-row .est { stroke: var(--bar); stroke-dasharray: 3 2; }
+.tl .mark { stroke: var(--ink); stroke-width: 1.5; }
+.tl .mark.lite { stroke: var(--ink-3); stroke-dasharray: 4 3; stroke-width: 1; }
+.tl .mark.now { stroke: var(--late); stroke-width: 1; }
+.tl .ml { font-size: 10.5px; font-weight: 650; }
+.tl .ml.lite { fill: var(--ink-3); font-weight: 400; }
+.tl .ml.now { fill: var(--late); }
+.tl .due { font-size: 10.5px; fill: var(--ok); font-weight: 650; }
+.tl .row-bg { fill: transparent; }
+.lit rect, .lit .row-bg { stroke-width: 2.5 !important; }
+.tl .lit .row-bg { fill: var(--bar-soft); }
+.lit-wire { stroke: var(--ink) !important; stroke-width: 2 !important; }
+
+/* payload, inspector, terminal */
+.pl { display: grid; gap: 10px; font-size: 13px; }
+.pl h5 { margin: 0 0 3px; font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.pl ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
+.pl .src { font-size: 11px; color: var(--ink-3); font-family: var(--mono); }
+.words { display: grid; gap: 8px; }
+.words textarea { width: 100%; min-height: 56px; border: 1px solid var(--rule); background: var(--sheet); padding: 6px 8px; resize: vertical; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.form { display: grid; gap: 8px; font-size: 13px; }
+.form label { display: grid; gap: 3px; color: var(--ink-2); font-size: 12px; }
+.form .fld { border: 1px solid var(--rule); background: var(--sheet); padding: 5px 8px; color: var(--ink); font-size: 13px; }
+.form ol { margin: 0; padding-left: 18px; color: var(--ink); }
+.cap { display: inline-flex; border: 1px solid var(--rule); }
+.cap span { padding: 2px 9px; border-right: 1px solid var(--rule); font-size: 12px; }
+.cap span:last-child { border-right: 0; }
+.cap span.on { background: var(--ink); color: var(--sheet); }
+.term { background: var(--sheet); border: 1px solid var(--bar); font: 12px/1.5 var(--mono); }
+.term-h { background: var(--bar-soft); border-bottom: 1px solid var(--bar); padding: 5px 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--body); font-size: 12px; }
+.term-h b { color: var(--ink); }
+.term pre { margin: 0; padding: 10px; white-space: pre-wrap; color: var(--ink-2); }
+.held { display: grid; gap: 6px; font-size: 13px; }
+.held li { list-style: none; border-left: 2px solid var(--ok); padding-left: 8px; }
+.held li.you { border-left-color: var(--ink); }
+.held ul { margin: 0; padding: 0; display: grid; gap: 6px; }
+.slot-h { background: var(--sheet); border-bottom: 1px solid var(--rule); padding: 8px 12px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.slot-h b { color: var(--ink); font-size: 13px; }
+
+/* the map (state 5) */
+.mapw { display: flex; }
+.map { flex: 1; min-width: 0; position: relative; background-color: var(--paper); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+.card { position: absolute; background: var(--sheet); border: 1px solid var(--rule); border-left: 3px solid #6d5bd0; padding: 7px 9px; font-size: 12px; display: grid; gap: 3px; }
+.card .lv { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
+.card b { font-size: 12.5px; }
+.card.verify { box-shadow: 0 0 0 1px var(--late); }
+.card .cdot { position: absolute; top: -6px; right: -6px; width: 13px; height: 13px; border-radius: 50%; background: var(--late); border: 2px solid var(--paper); }
+.strip { display: flex; gap: 3px; align-items: center; }
+.strip i { width: 20px; height: 12px; border: 1px dashed var(--ink-3); display: inline-block; }
+.strip i.r { border-style: solid; border-color: var(--ink); }
+.mapwire { position: absolute; inset: 0; pointer-events: none; }
+.mapwire path { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
+.drw { background: var(--sheet); border-left: 1px solid var(--rule); display: flex; flex-direction: column; min-width: 0; }
+.rail { width: 44px; background: var(--sheet); border-left: 1px solid var(--rule); display: grid; align-content: start; gap: 12px; padding-top: 12px; justify-items: center; font-size: 10px; color: var(--ink-3); }
+.rail i { width: 18px; height: 18px; border: 1px solid var(--ink-3); display: block; position: relative; }
+.rail i.d::after { content: ""; position: absolute; top: -5px; right: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--late); }
+.gt { display: grid; font-size: 12px; }
+.gt-r { display: grid; grid-template-columns: 1fr 140px; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--rule-soft); align-items: center; }
+.gt-r .k { font-family: var(--mono); font-size: 11px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; }
+.gt-r .k i { width: 8px; height: 8px; border-radius: 50%; background: var(--late); display: inline-block; }
+.gt-r .bar { height: 8px; background: var(--bar-soft); border: 1px solid var(--bar); }
+.gt-r.hl { background: var(--late-soft); }
+.fmtabs { display: flex; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.fmtabs span { padding: 7px 10px; color: var(--ink-2); }
+.fmtabs span.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .st-work rect { animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { fill-opacity: 0.55; } }
+}
+@media (max-width: 640px) { .top h1 { font-size: 18px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <h1>The ticket Workshop · wireframes (gh#193)</h1>
+    <p>Rough layouts for <a href="ticket-workshop.md">docs/ticket-workshop.md</a>. Each state is drawn at the map's middle panel (560 px, the drawer's slot), on a 15" MacBook (1512) and on a monitor (1920). Light and dark follow the switch. Hover a step, an agent lane or a timeline row to see the three views light together.</p>
+    <p>The ticket and every line in it is the example plan from docs/plans-on-the-map.md (ENTAPPS-999), grown to five steps. None of it is real data.</p>
+  </div>
+</header>
+<div class="ctl">
+  <div class="ctl-in">
+    <div class="grp" role="group" aria-label="State"><span>State</span><div class="seg" id="g-state"></div></div>
+    <div class="grp" role="group" aria-label="Size"><span>Size</span><div class="seg" id="g-size"></div></div>
+    <div class="grp" role="group" aria-label="Theme"><span>Theme</span><div class="seg" id="g-theme"></div></div>
+    <label class="chk"><input type="checkbox" id="fit" checked> Fit frames to the page</label>
+  </div>
+</div>
+<main id="out"></main>
+
+<script>
+"use strict";
+// ── the example plan (docs/plans-on-the-map.md's ENTAPPS-999, five steps) ─────────────────────
+const KEY = "ENTAPPS-999", TITLE = "Matter-type filter for My Legal Requests";
+const STEPS = {
+  S1: { t: "The requests API filters by matter type", sub: "ENTAPPS-1001", est: "S", loc: 120, dep: [] },
+  S2: { t: "The list shows a matter-type filter", sub: "ENTAPPS-1002", est: "M", loc: 260, dep: ["S1"] },
+  S3: { t: "Saved views remember the filter", sub: "ENTAPPS-1003", est: "S", loc: 90, dep: ["S1"] },
+  S4: { t: "The filter on a request and in export", sub: "ENTAPPS-1004", est: "M", loc: 220, dep: ["S2"] },
+  S5: { t: "Saved views shared with the team", sub: "ENTAPPS-1005", est: "S", loc: 140, dep: ["S3"] },
+};
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+let uid = 0;
+
+// Each state: the step boxes, the agent nodes, the timeline rows (hours after 14:00), the marks.
+const STATES = {
+  kick: { name: "1 · Kick off", h: "Before the plan: Kick off",
+    p: "He clicks the task lead on the map, or opens the ticket. There's no plan yet, so the Workshop opens on the kick-off. It shows the payload the Planner will get, read from the project manager's records, and one button. Telling the PM \"let's work on ENTAPPS-999\" sends exactly this payload.",
+    look: ["The payload is shown before it's sent: the ticket, its sub-tasks, and the PM's doc lines, waiting items, decisions, PRs and report (§2.2).", "The agent graph is only the task lead and the Planner that Kick off starts. The rest is the Planner's to propose.", "Auto mode can be switched on now. It applies once he approves (§8)."] },
+  verify: { name: "2 · Plan to verify", h: "Plan r2 proposed: the red dot",
+    p: "The Planner proposed r2 with its steps, design and orchestration (2 Builders at once, no checks). The task lead carries the red dot, here and on the map. Approve, Change and Edit sit at the top.",
+    look: ["The three views are linked: hover S2, Builder 1 or the S2 row.", "The timeline estimates each step from the scoreboard's medians, with a whisker from p25 to p75. \"PRs ready\" is the plan's projected finish, and \"merged\" is at his usual pace, drawn lighter (§4).", "The due date sits at the right edge, with the time to spare."] },
+  edit: { name: "3 · Editing r2", h: "Editing before approve: a verifier after S2",
+    p: "He pressed Edit, added a verifier after S2 on the Reviewer → S2 edge, and kept 2 Builders. He also tried to make S2 wait on S4, which was refused with its reason and not applied. Nothing is saved until he writes a note and presses Save as r3. Approve comes after that, and is still his.",
+    look: ["The new check is dashed and marked \"new\", with its brief and criteria in the form (§5).", "S4 now waits on S2 and C1, so the timeline moves PRs ready 30 minutes later, and says so.", "The refusal is inline, in checkPlan's words (D-ACYCLIC)."] },
+  run: { name: "4 · Running · auto on", h: "r3 approved, auto mode on, 15:20",
+    p: "S1 is approved and its PR is open, waiting for his merge. S2 is building in Builder 1, and S3 is with the Reviewer. S4 waits on S2 and C1. He clicked Builder 1, and its live terminal opens in place.",
+    look: ["Every node carries the step boxes' states, with the same words (§3.2).", "Solid bar segments are what happened. Hatched segments are estimates. The red line is now.", "Auto mode lists what it held back from his bell. Only a must-ask question or a PR to merge reaches him (§8.1)."] },
+  map: { name: "5 · The dot on the map", h: "The red dot on the map, and where it opens",
+    p: "On the flow map, the task lead's card carries the dot and \"Plan to verify\". So does the ticket's row in the side panel's Gantt tab. Clicking either opens the Workshop in the middle panel. At 1512 the side panel folds to its rail while the slot is open, as it does today. At 1920 all three fit.",
+    look: ["The dot is red with its words, never colour alone.", "It clears on Approve or Change: the plan file is its only source (§7)."] },
+};
+
+// ── the agent graph ───────────────────────────────────────────────────────────────
+const AG = {
+  kick: {
+    TL: { t: "Task lead", s: "ENTAPPS-999", s2: "from the PM, or Kick off here", st: "work" },
+    PL: { t: "Planner", s: "starts on Kick off", s2: "reads the payload, draws", st: "off" },
+  },
+  verify: {
+    TL: { t: "Task lead", s: "plan r2", dw: "● Plan to verify", st: "verify", dot: 1 },
+    PL: { t: "Planner", s: "r2 proposed", s2: "closes on approve", st: "ok" },
+    B1: { t: "Builder 1", s: "S1 → S2 → S4", s2: "starts on approval", st: "off", steps: "S1 S2 S4" },
+    B2: { t: "Builder 2", s: "S3 → S5", s2: "starts after S1", st: "off", steps: "S3 S5" },
+    RV: { t: "Reviewer", s: "shared, one step at a time", s2: "", st: "off", steps: "S1 S2 S3 S4 S5" },
+    YOU: { t: "You", s: "merge each PR", s2: "always your word", st: "you" },
+  },
+  edit: {
+    TL: { t: "Task lead", s: "editing r2 → r3", dw: "● Plan to verify", st: "verify", dot: 1 },
+    PL: { t: "Planner", s: "r2 proposed", s2: "hears your edit", st: "ok" },
+    B1: { t: "Builder 1", s: "S1 → S2 → S4", s2: "starts on approval", st: "off", steps: "S1 S2 S4" },
+    B2: { t: "Builder 2", s: "S3 → S5", s2: "starts after S1", st: "off", steps: "S3 S5" },
+    RV: { t: "Reviewer", s: "shared, one step at a time", s2: "", st: "off", steps: "S1 S2 S3 S4 S5" },
+    C1: { t: "C1 · verifier", s: "after S2 · S4 waits", s2: "screens at 1512 and 1920", st: "new", steps: "S2" },
+    YOU: { t: "You", s: "merge each PR", s2: "always your word", st: "you" },
+  },
+  run: {
+    TL: { t: "Task lead", s: "auto mode on", s2: "since 14:02, by you", st: "work" },
+    PL: { t: "Planner", s: "r3 approved", s2: "window closed", st: "off" },
+    B1: { t: "Builder 1", s: "S2 · building", s2: "next S4", st: "work", steps: "S1 S2 S4" },
+    B2: { t: "Builder 2", s: "S3 · in review", s2: "next S5", st: "review", steps: "S3 S5" },
+    RV: { t: "Reviewer", s: "S3 · reviewing", s2: "none in line", st: "review", steps: "S1 S2 S3 S4 S5" },
+    C1: { t: "C1 · verifier", s: "after S2 · waiting", s2: "runs once S2 is approved", st: "off", steps: "S2" },
+    YOU: { t: "You", s: "1 PR to merge", s2: "#212 (S1)", st: "you" },
+  },
+};
+// Where each node sits: left to right on a page, top to bottom in the middle panel.
+const POS = {
+  page: { vb: [790, 300], w: 156, h: 58, at: { TL: [8, 150], PL: [8, 14], B1: [240, 80], B2: [240, 214], RV: [440, 147], C1: [626, 24], YOU: [626, 232] } },
+  panel: { vb: [528, 440], w: 160, h: 58, at: { TL: [20, 10], PL: [348, 10], B1: [20, 118], B2: [348, 118], RV: [184, 236], C1: [20, 366], YOU: [348, 366] } },
+  kick: { vb: [520, 96], w: 196, h: 58, at: { TL: [8, 26], PL: [316, 26] } },
+};
+const EDGES = [
+  ["TL", "PL", "kick-off payload"], ["PL", "TL", "plan r2", "back"],
+  ["TL", "B1", "step brief"], ["TL", "B2", "step brief"],
+  ["B1", "RV", "diff of the step"], ["B2", "RV", ""],
+  ["RV", "C1", "approved S2"], ["C1", "B1", "fail: S2 back to its Builder", "back"],
+  ["RV", "YOU", "PR ready"],
+];
+function curve(a, b, back, vert) {
+  const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  const off = back ? 12 : 0;
+  if (vert ? Math.abs(bc.y - ac.y) < 20 : Math.abs(bc.x - ac.x) > Math.abs(bc.y - ac.y)) {
+    const s = Math.sign(bc.x - ac.x), p1 = { x: ac.x + s * a.w / 2, y: ac.y + off }, p2 = { x: bc.x - s * b.w / 2, y: bc.y + off }, m = (p2.x - p1.x) / 2;
+    return { d: `M${p1.x},${p1.y} C${p1.x + m},${p1.y} ${p2.x - m},${p2.y} ${p2.x},${p2.y}`, mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 + (back ? 16 : 0) }, anchor: "middle" };
+  }
+  const s = Math.sign(bc.y - ac.y), p1 = { x: ac.x + off, y: ac.y + s * a.h / 2 }, p2 = { x: bc.x + off, y: bc.y - s * b.h / 2 }, m = (p2.y - p1.y) / 2;
+  return { d: `M${p1.x},${p1.y} C${p1.x},${p1.y + m} ${p2.x},${p2.y - m} ${p2.x},${p2.y}`, mid: { x: (p1.x + p2.x) / 2 + (back ? 6 : -6), y: (p1.y + p2.y) / 2 + 4 }, anchor: back ? "start" : "end" };
+}
+function agentGraph(state, size) {
+  const P = state === "kick" ? POS.kick : POS[size], nodes = AG[state], id = `ah${++uid}`;
+  const box = (k) => ({ x: P.at[k][0], y: P.at[k][1], w: P.w, h: P.h });
+  const wires = EDGES.filter(([a, b]) => nodes[a] && nodes[b]).map(([a, b, label, back]) => {
+    const c = curve(box(a), box(b), back, size === "panel" && state !== "kick");
+    const isNew = state === "edit" && (a === "C1" || b === "C1");
+    const lb = label && (state !== "kick" || a === "TL") ? `<text class="wl" x="${c.mid.x}" y="${c.mid.y - 4}" text-anchor="${c.anchor}">${esc(label.replace("r2", state === "run" ? "r3" : "r2"))}</text>` : "";
+    return `<g data-wire="${a}-${b}"><path class="wire${back ? " back" : ""}${isNew ? " new" : ""}" d="${c.d}" marker-end="url(#${id})"/>${lb}</g>`;
+  }).join("");
+  const ns = Object.entries(nodes).map(([k, n]) => {
+    const b = box(k);
+    return `<g class="an st-${n.st}" data-link="${n.steps ?? ""}" data-node="${k}" tabindex="0" transform="translate(${b.x} ${b.y})"><title>${esc(`${n.t}: ${n.s}${n.s2 ? ` · ${n.s2}` : ""}`)}</title>
+      <rect width="${b.w}" height="${b.h}"/>
+      <text x="9" y="17" class="an-t">${esc(n.t)}</text>
+      <text x="9" y="33" class="an-s">${esc(n.s)}</text>
+      ${n.dw ? `<text x="9" y="49" class="an-dw">${esc(n.dw)}</text>` : n.s2 ? `<text x="9" y="49" class="an-s2">${esc(n.s2)}</text>` : ""}
+      ${n.dot ? `<circle class="dot" cx="${b.w}" cy="0" r="7"/>` : ""}
+      ${n.st === "new" ? `<text x="${b.w - 8}" y="17" text-anchor="end" class="an-new">new</text>` : ""}
+    </g>`;
+  }).join("");
+  const ghost = state === "kick" ? `<text x="8" y="106" class="wl" style="font-size:11.5px">The Builders, the Reviewer and any checks are the Planner's to propose.</text>` : "";
+  const [w, h] = state === "kick" ? [520, 116] : P.vb;
+  return `<div class="svgf"><svg viewBox="0 0 ${w} ${h}" style="min-width:${Math.round(w * 0.7)}px;max-width:${w}px" role="img" aria-label="The agents on this ticket and what they hand each other">
+    <defs><marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ahead"/></marker></defs>
+    ${wires}${ns}${ghost}</svg></div>`;
+}
+
+// ── the step graph (#174's PlanGraph) and the design ─────────────────────────────────
+const SPOS = { S1: [6, 62], S2: [186, 14], S3: [186, 110], S4: [366, 14], S5: [366, 110] };
+const BOXES = {
+  verify: { S1: ["ready", "Starts on approval"], S2: ["waiting", "Waits on S1"], S3: ["waiting", "Waits on S1"], S4: ["waiting", "Waits on S2"], S5: ["waiting", "Waits on S3"] },
+  edit: { S1: ["ready", "Starts on approval"], S2: ["waiting", "Waits on S1"], S3: ["waiting", "Waits on S1"], S4: ["waiting", "Waits on S2, C1"], S5: ["waiting", "Waits on S3"] },
+  run: { S1: ["approved", "PR #212 open"], S2: ["building", "Building"], S3: ["inreview", "Reviewing"], S4: ["waiting", "Waits on S2, C1"], S5: ["waiting", "Waits on S3"] },
+};
+function two(t, n) { if (t.length <= n) return [t, ""]; const c = t.lastIndexOf(" ", n); return [t.slice(0, c), t.slice(c + 1)]; }
+function stepGraph(state) {
+  const id = `sh${++uid}`, W = 148, H = 54, bx = BOXES[state];
+  const wires = Object.entries(STEPS).flatMap(([k, s]) => s.dep.map((d) => {
+    const a = SPOS[d], b = SPOS[k], p1 = [a[0] + W, a[1] + H / 2], p2 = [b[0], b[1] + H / 2], m = (p2[0] - p1[0]) / 2;
+    return `<path class="wire" data-wire="${d}-${k}" d="M${p1[0]},${p1[1]} C${p1[0] + m},${p1[1]} ${p2[0] - m},${p2[1]} ${p2[0]},${p2[1]}" marker-end="url(#${id})"/>`;
+  })).join("");
+  const check = state !== "verify" ? `<g class="ck"><title>C1 · the verifier after S2: S4 waits for it to pass</title><rect x="337" y="66" width="26" height="16"/><text x="350" y="78" text-anchor="middle">C1</text></g>` : "";
+  const boxes = Object.entries(STEPS).map(([k, s]) => {
+    const [x, y] = SPOS[k], [st, word] = bx[k], [l1, l2] = two(s.t, 23);
+    return `<g class="sb st-${st}" data-link="${k}" tabindex="0" transform="translate(${x} ${y})"><title>${esc(`${k} · ${s.t} (${s.sub}) · ${s.est} ~${s.loc} lines`)}</title><rect width="${W}" height="${H}"/>
+      <text x="7" y="13" class="sb-id">${k} · ${s.sub}</text><text x="7" y="27" class="sb-t">${esc(l1)}</text><text x="7" y="39" class="sb-t">${esc(l2)}</text><text x="7" y="50" class="sb-st">${esc(word)}</text></g>`;
+  }).join("");
+  return `<div class="svgf"><svg viewBox="0 0 520 172" style="min-width:420px;max-width:520px" role="img" aria-label="The plan's five steps and what each waits on">
+    <defs><marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ahead"/></marker></defs>${wires}${check}${boxes}</svg></div>`;
+}
+function design() {
+  const id = `dh${++uid}`;
+  const parts = [["list", "ui", "Requests list", 6, 10, "S2"], ["page", "ui", "Request page, export", 6, 88, "S4"], ["views", "store", "Saved views", 196, 88, "S3 S5"], ["api", "route", "GET /api/requests", 380, 10, "S1"]];
+  const at = Object.fromEntries(parts.map((p) => [p[0], p]));
+  const link = (a, b, v) => { const A = at[a], B = at[b], p1 = [A[3] + 134, A[4] + 21], p2 = [B[3], B[4] + 21], m = (p2[0] - p1[0]) / 2;
+    return `<path class="wire" d="M${p1[0]},${p1[1]} C${p1[0] + m},${p1[1]} ${p2[0] - m},${p2[1]} ${p2[0]},${p2[1]}" marker-end="url(#${id})"/><text class="wl" x="${(p1[0] + p2[0]) / 2}" y="${(p1[1] + p2[1]) / 2 - 4}" text-anchor="middle">${v}</text>`; };
+  return `<div class="svgf"><svg viewBox="0 0 520 134" style="min-width:420px;max-width:520px" role="img" aria-label="The design: the parts the plan touches and how they connect">
+    <defs><marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ahead"/></marker></defs>
+    ${link("list", "api", "reads")}${link("page", "views", "reads")}${link("views", "api", "saves the filter of")}
+    ${parts.map(([k, kind, l, x, y, st]) => `<g class="pt" data-link="${st}" transform="translate(${x} ${y})"><rect width="134" height="42"/><text x="7" y="15" class="pt-k">${kind}</text><text x="7" y="31" class="pt-l">${esc(l)}</text></g>`).join("")}
+  </svg></div>`;
+}
+
+// ── the timeline (plan-time.ts forecast), hours after 14:00 on Sat 28 Nov ────────────────
+const TL = {
+  verify: { rows: [["S1", 0, 0.6, null, 0.3, 1.2], ["S2", 0.6, 1.7, null, 1.2, 2.4], ["S3", 0.6, 1.2, null, 0.9, 1.8], ["S5", 1.2, 1.8, null, 1.5, 2.4], ["S4", 1.7, 2.8, null, 2.3, 3.5]], ready: [2.8, "PRs ready 16:48 (if approved now)"], merged: [3.8, "merged ~17:50 at your pace"], spare: "Due Tue 1 Dec · 2 d 7 h to spare" },
+  edit: { rows: [["S1", 0, 0.6, null, 0.3, 1.2], ["S2", 0.6, 1.7, null, 1.2, 2.4], ["C1", 1.7, 2.2, null, 2.0, 2.6, "chk"], ["S3", 0.6, 1.2, null, 0.9, 1.8], ["S5", 1.2, 1.8, null, 1.5, 2.4], ["S4", 2.2, 3.3, null, 2.8, 4.0]], ready: [3.3, "PRs ready 17:18 · +30 min from C1"], merged: [4.3, "merged ~18:20 at your pace"], spare: "Due Tue 1 Dec · 2 d 6 h to spare" },
+  run: { now: 1.33, rows: [["S1", 0.03, 0.52, [0.03, 0.52, "ok"]], ["S2", 0.52, 1.62, [0.52, 1.33, "work"], 1.3, 2.2], ["C1", 1.62, 2.12, null, 1.9, 2.5, "chk"], ["S3", 0.52, 1.42, [0.52, 1.33, "rev"], 1.38, 1.6], ["S5", 1.42, 2.02, null, 1.7, 2.6], ["S4", 2.12, 3.22, null, 2.7, 3.9]], ready: [3.22, "PRs ready 17:13"], merged: [4.2, "merged ~18:15 at your pace"], spare: "Due Tue 1 Dec · 2 d 7 h to spare" },
+};
+function timeline(state, W) {
+  const T = TL[state], L = Math.min(170, Math.round(W * 0.3)), R = W - 12, top = 34, rh = 24, x = (h) => L + ((R - L) * h) / 5;
+  const H = top + T.rows.length * rh + 30, hid = `hz${++uid}`;
+  const ticks = [0, 1, 2, 3, 4, 5].map((h) => `<line class="grid" x1="${x(h)}" x2="${x(h)}" y1="${top - 6}" y2="${H - 22}"/><text class="tick" x="${x(h)}" y="${top - 10}" text-anchor="middle">${14 + h}:00</text>`).join("");
+  const rows = T.rows.map(([k, a, b, act, p25, p75, kind], i) => {
+    const y = top + i * rh, title = k === "C1" ? "C1 verifier" : `${k} ${STEPS[k].t}`;
+    const lbl = title.length > (L - 10) / 6.1 ? `${title.slice(0, Math.floor((L - 10) / 6.1) - 1)}…` : title;
+    const est = `<rect class="est" x="${x(a)}" y="${y + 6}" width="${Math.max(2, x(b) - x(a))}" height="12" fill="url(#${hid})"/>`;
+    const done = act ? `<rect class="act ${act[2]}" x="${x(act[0])}" y="${y + 6}" width="${x(act[1]) - x(act[0])}" height="12"/>` : "";
+    const wh = p25 != null ? `<line class="whisk" x1="${x(p25)}" x2="${x(p75)}" y1="${y + 12}" y2="${y + 12}"/><line class="whisk" x1="${x(p25)}" x2="${x(p25)}" y1="${y + 9}" y2="${y + 15}"/><line class="whisk" x1="${x(p75)}" x2="${x(p75)}" y1="${y + 9}" y2="${y + 15}"/>` : "";
+    const src = k === "C1" ? "no history yet: twice S2's review part" : `median of ${STEPS[k].est === "M" ? 9 : 14} ${STEPS[k].est} steps in this repo`;
+    return `<g class="${kind === "chk" ? "chk-row" : ""}" data-link="${k === "C1" ? "S2" : k}" tabindex="0"><title>${esc(`${title}: ${src}`)}</title><rect class="row-bg" x="0" y="${y}" width="${W}" height="${rh}"/><text class="rl" x="4" y="${y + 16}">${esc(lbl)}</text>${wh}${est}${done}</g>`;
+  }).join("");
+  const mark = (h, label, cls, row) => `<line class="mark ${cls}" x1="${x(h)}" x2="${x(h)}" y1="${top - 4}" y2="${H - 20}"/><text class="ml ${cls}" x="${x(h) + (x(h) > W * 0.55 ? -4 : 4)}" y="${H - 8}" text-anchor="${x(h) > W * 0.55 ? "end" : "start"}">${esc(label)}</text>`;
+  const now = T.now != null ? `<line class="mark now" x1="${x(T.now)}" x2="${x(T.now)}" y1="${top - 6}" y2="${H - 22}"/><text class="ml now" x="${x(T.now) + 3}" y="${top - 18}">now 15:20</text>` : "";
+  const due = `<text class="due" x="${R}" y="12" text-anchor="end">${esc(T.spare)} →</text>`;
+  return `<div class="svgf"><svg class="tl" viewBox="0 0 ${W} ${H + 14}" style="min-width:${Math.min(W, 480)}px" role="img" aria-label="The timeline: each step's estimate and actual time, the projected finish and the due date">
+    <defs><pattern id="${hid}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--ink-3)" stroke-width="1.2"/></pattern></defs>
+    ${due}${ticks}${rows}${now}${mark(T.ready[0], T.ready[1], "", 0)}<g transform="translate(0 14)">${mark(T.merged[0], T.merged[1], "lite", 1)}</g></svg></div>`;
+}
+
+// ── the pieces around the pictures ──────────────────────────────────────────────────────
+function header(state, size) {
+  const auto = state === "run" ? `<span class="auto on"><span class="sw"></span>Auto · on since 14:02, by you</span>` : `<span class="auto"><span class="sw"></span>Auto · off</span>`;
+  const stat = { kick: "No plan yet", verify: "plan r2 · proposed", edit: "editing r2", run: "plan r3 · approved 14:02 · 1 building · 1 in review · 1 PR open" }[state];
+  const acts = {
+    kick: `<span class="btn pri">Kick off</span>`,
+    verify: `<span class="dotw"><i></i>Plan to verify</span><span class="btn ok">Approve r2</span><span class="btn">Change…</span><span class="btn">Edit</span>`,
+    edit: `<span class="dotw"><i></i>Plan to verify</span><span class="btn">Cancel edits</span>`,
+    run: `<span class="btn">Change…</span>`,
+  }[state];
+  if (size === "panel") return `<div class="slot-h"><b>The Workshop</b><span class="mono">${KEY}</span><span class="sp"></span><span>Open full ↗</span><span>×</span></div>
+    <div class="wh"><div style="display:grid;gap:2px;flex-basis:100%"><h3>${TITLE}</h3><span class="fact" style="border:0;padding:0">${stat} · Due Tue 1 Dec</span></div><div class="row" style="flex:1">${acts}<span class="sp"></span>${auto}</div></div>`;
+  return `<div class="wh"><span class="back">← Legal Gantt</span><span class="key">${KEY}</span><h3>${TITLE}</h3><span class="fact">${stat}</span><span class="fact">Due Tue 1 Dec</span>${state === "run" ? `<span class="fact">PR #212 waits on your merge</span>` : ""}<span class="fact quiet">Jira stages ↗</span><span class="sp"></span>${acts}${auto}</div>`;
+}
+function editbar(size) {
+  return `<div class="editbar"><b>Editing r2</b><span>Builders at once <span class="cap"><span>1</span><span class="on">2</span><span>3</span></span></span>
+    <input value="Verify the list's screens before the request page builds on them" aria-label="Your change note"><span class="btn pri">Save as r3</span>
+    <span class="refused">Not applied: the steps go round in a circle: S2 → S4 → S2. Drag S2's arrow somewhere else, or leave it.</span></div>`;
+}
+const sec = (h, note, inner, extra = "") => `<section class="sec" ${extra}><div class="sec-h"><h4>${h}</h4>${note ? `<span class="quiet">${note}</span>` : ""}</div>${inner}</section>`;
+function payload() {
+  return `<div class="pl">
+    <div><h5>The ticket</h5><ul><li>${KEY} · ${TITLE} · In Progress · due Tue 1 Dec</li><li>5 open sub-tasks: ENTAPPS-1001 to 1005, each with its criteria</li></ul><div class="src">Jira · the same read the Planner's brief does today</div></div>
+    <div><h5>From the project manager's doc</h5><ul><li>Decisions · 24 Nov: matter types follow Legal's list in fields.ts</li><li>Open and next · Legal want the filter before their 9 Dec review</li><li>Where things stand: on track, filter is next after the MVP</li></ul><div class="src">runningDoc(legal, ENTAPPS-292) · sections that name the ticket</div></div>
+    <div><h5>Waiting</h5><ul><li>Legal: which matter types show first (on Legal)</li></ul><div class="src">the doc's standing list · unseen pings for the ticket</div></div>
+    <div><h5>Already decided (#171)</h5><ul><li>(b) The filter is in the URL, so a saved link keeps it · you, 26 Nov</li><li>(a) NDAs first in the list · default, 27 Nov</li></ul><div class="src">decidedLines(ENTAPPS-999)</div></div>
+    <div><h5>Related PRs</h5><ul><li class="quiet">None open</li></ul><div class="src">openPrsOf(prs, ticket and sub-tasks)</div></div>
+    <div><h5>The PM's last report</h5><ul><li>next: ENTAPPS-999's filter, once the MVP merges</li></ul><div class="src">ops report pm ENTAPPS-292 · lines that name it</div></div>
+  </div>`;
+}
+function kickBox() {
+  return `<div class="words"><label class="quiet" style="font-size:12px">Your words (optional), carried to the Planner</label><textarea>let's work on 999</textarea>
+    <div class="row"><span class="btn pri">Kick off</span><span class="quiet" style="font-size:12px">Starts one Planner with this payload. Saying "let's work on ENTAPPS-999" to the PM sends the same one.</span></div></div>`;
+}
+function plannerInspect() {
+  return `<div class="pl"><div><h5>Plan r2 · from the Planner</h5><p style="margin:0">Adds a matter-type filter to My Legal Requests. The API learns it first, then the list and saved views use it, and the request page and export follow.</p></div>
+    <div><h5>Its orchestration</h5><ul><li>2 Builders at once: S1→S2→S4 and S3→S5 share no files</li><li>The one Reviewer, in turn</li><li>No checks proposed</li></ul></div>
+    <div><h5>Check</h5><ul><li class="quiet">Passes · no warnings</li></ul></div>
+    <div><h5>Drawn from</h5><ul><li>Kick-off 13:41 by the project manager: "let's work on 999"</li><li>3 doc lines · 1 waiting · 2 decisions · 0 PRs</li></ul></div>
+    <div class="row"><span class="btn ok">Approve r2</span><span class="btn">Change…</span><span class="btn">Edit</span></div></div>`;
+}
+function checkForm() {
+  return `<div class="form"><div class="row"><b>C1 · new check</b><span class="quiet">after S2</span><span class="sp"></span><span class="btn">Remove</span></div>
+    <label>Kind<span class="fld">Verifier (its own brief)  ▾</span></label>
+    <label>Runs after<span class="fld">S2 · The list shows a matter-type filter  ▾</span></label>
+    <label>Brief<span class="fld">Open My Legal Requests on S2's approved head and pick NDA. Check the list at 1512 and 1920, light and dark, and screenshot each.</span></label>
+    <label>Criteria (it passes on these)<ol><li>Only NDAs show when NDA is picked, at 1512 and 1920</li><li>The filter reads in light and dark</li></ol></label>
+    <label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" checked disabled> S4 waits for it to pass</label></div>`;
+}
+function terminal() {
+  return `<div class="term"><div class="term-h"><b>Builder · S2</b><span class="mono">ENTAPPS-1002</span><span>working</span><span class="sp"></span><span>Chat</span><span>Open in WezTerm</span></div>
+<pre>⏺ Reading src/components/requests-list.tsx
+⏺ Adding the matter-type select beside the search
+⏺ Bash(npm test -- requests-list)
+  ⎿ ✓ 31 passing
+⏺ Screenshot at 1512 and 1920, light and dark…
+✻ Working… (4m 12s · esc to interrupt)
+❯ </pre></div>`;
+}
+function held() {
+  return `<div class="held"><ul>
+    <li>S3's Builder asked "Keep the old ?type= links working?". Going with (a) yes at 16:40 unless you answer.</li>
+    <li>S1 complete · report ready (no ping; it's on the plan's step)</li>
+    <li class="you"><b>To you:</b> PR #212 (S1) is ready to merge. That one is yours.</li></ul></div>`;
+}
+
+// ── a frame per state and size ──────────────────────────────────────────────────────────
+function workshop(state, size) {
+  const nav = size === "panel" ? "" : `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 3</span></div>`;
+  const W = { panel: 560, 1512: 1512, 1920: 1920 }[size];
+  const pg = size === "panel" ? "panel" : "page";
+  const hd = header(state, size) + (state === "edit" && size !== "panel" ? editbar(size) : "");
+  const graph = (n) => sec("Agents", n, agentGraph(state, pg));
+  if (state === "kick") {
+    const pay = sec("The kick-off payload", "what the Planner gets, read from the PM's records", payload());
+    const kb = sec("Kick off", "", kickBox());
+    const tl = sec("Timeline", "", `<p class="quiet" style="margin:0;font-size:13px">Drawn from the plan's steps once the Planner proposes them.</p>`);
+    if (size === "panel") return nav + hd + `<div class="body">${kb}${pay}${graph("")}${tl}</div>`;
+    if (size === 1512) return nav + hd + `<div class="body" style="grid-template-columns:1.1fr 1fr"><div class="col">${graph("")}${kb}${tl}</div><div class="col">${pay}</div></div>`;
+    return nav + hd + `<div class="body" style="grid-template-columns:1.05fr 1fr 560px"><div class="col">${graph("")}${tl}</div><div class="col">${pay}</div><div class="col">${kb}${sec("What happens next", "", `<ol class="look" style="color:var(--ink)"><li>The task lead's inbox gets the payload</li><li>The Planner opens with it in its brief</li><li>When it proposes, a red dot shows on the task lead</li></ol>`)}</div></div>`;
+  }
+  const steps = sec("Steps", "#174's step graph", stepGraph(state));
+  const des = size === "panel" ? sec("Design", "", `<span class="folded">4 parts, 3 links ▸</span>`) : sec("Design", "", design());
+  const tw = size === "panel" ? 528 : size === 1512 ? 1480 : 1340;
+  const time = sec("Timeline", state === "run" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians", timeline(state, tw));
+  const inspect = { verify: sec("Planner · r2", "", plannerInspect()), edit: sec("C1 · new check", "", checkForm()), run: sec("Builder · S2", "live terminal (#152)", terminal()) }[state];
+  const auto = state === "run" ? sec("Auto mode held back", "nothing here rang your bell", held()) : "";
+  const nodeNote = state === "run" ? "click a node to open its terminal" : state === "edit" ? "+ on an edge adds a check · drag a step's edge to change what it waits on" : "click a node to inspect it";
+  if (size === "panel") {
+    const bar = state === "edit" ? `<div class="editbar" style="position:sticky;bottom:0;border-top:1px solid var(--rule)"><span>Builders at once <span class="cap"><span>1</span><span class="on">2</span><span>3</span></span></span><input value="Verify the list's screens first" aria-label="Your change note"><span class="btn pri">Save as r3</span><span class="refused">Not applied: the steps go round in a circle: S2 → S4 → S2.</span></div>` : "";
+    return hd + `<div class="body">${graph(nodeNote)}${state === "edit" ? sec("C1 · new check", "", checkForm()) : ""}${steps}${des}${time}${auto}</div>${bar}`;
+  }
+  if (size === 1512) {
+    const tabs = `<div class="tabs"><span${state === "run" ? "" : ' class="on"'}>Steps and design</span><span${state === "run" ? ' class="on"' : ""}>${state === "verify" ? "Planner · r2" : state === "edit" ? "C1 · new check" : "Builder · S2 ●"}</span></div>`;
+    const right = state === "run" ? inspect : state === "edit" ? inspect : steps + des;
+    return nav + hd + `<div class="body" style="grid-template-columns:1.15fr 1fr"><div class="col">${graph(nodeNote)}${auto}</div><div class="col">${tabs}${right}</div></div><div class="body">${time}</div>`;
+  }
+  return nav + hd + `<div class="body" style="grid-template-columns:1fr 1fr 560px"><div class="col">${graph(nodeNote)}${time.replace('class="sec"', 'class="sec" style="grid-column:1/3"')}</div><div class="col">${steps}${des}</div><div class="col">${inspect}${auto}</div></div>`;
+}
+// The timeline under the first two columns at 1920: rebuild that body as rows.
+function workshop1920(state) {
+  if (state === "kick") return workshop(state, 1920);
+  const nav = `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 3</span></div>`;
+  const hd = header(state, 1920) + (state === "edit" ? editbar(1920) : "");
+  const nodeNote = state === "run" ? "click a node to open its terminal" : state === "edit" ? "+ on an edge adds a check · drag a step's edge to change what it waits on" : "click a node to inspect it";
+  const inspect = { verify: sec("Planner · r2", "", plannerInspect()), edit: sec("C1 · new check", "", checkForm()), run: sec("Builder · S2", "live terminal (#152)", terminal()) }[state];
+  const auto = state === "run" ? sec("Auto mode held back", "nothing here rang your bell", held()) : "";
+  return nav + hd + `<div class="body" style="grid-template-columns:1fr 560px">
+    <div class="col"><div class="body" style="grid-template-columns:1.1fr 1fr"><div class="col">${sec("Agents", nodeNote, agentGraph(state, "page"))}</div><div class="col">${sec("Steps", "#174's step graph", stepGraph(state))}${sec("Design", "", design())}</div></div>
+      ${sec("Timeline", state === "run" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians", timeline(state, 1340))}</div>
+    <div class="col">${inspect}${auto}</div></div>`;
+}
+function mapFrame(W, open) {
+  const nav = `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span class="on">Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 3</span></div>`;
+  const H = 820, side = W >= 1600 || !open;
+  const slot = open ? `<div class="drw" style="width:560px">${workshop("verify", "panel")}</div>` : "";
+  const rail = open && !side ? `<div class="rail"><i class="d" title="Needs you"></i><i></i><i title="Gantt"></i><i></i></div>` : "";
+  const sidep = side ? `<div class="drw" style="width:360px"><div class="fmtabs"><span>Needs you 3</span><span>Messages</span><span class="on">Gantt</span><span>Windows</span><span>Doc</span></div>
+    <div class="gt"><div class="gt-r" style="font-size:11px;color:var(--ink-3)"><span>Legal · My Legal Requests</span><span>Nov 23 · Dec 6</span></div>
+    <div class="gt-r"><span><span class="k">ENTAPPS-998</span> Example ticket A</span><span class="bar" style="width:60%"></span></div>
+    <div class="gt-r hl"><span><span class="k"><i></i>ENTAPPS-999</span> Matter-type filter · <b style="color:var(--late)">plan to verify</b></span><span class="bar" style="width:80%;margin-left:15%"></span></div>
+    <div class="gt-r"><span><span class="k">ENTAPPS-997</span> Example ticket B</span><span class="bar" style="width:40%;margin-left:50%"></span></div></div></div>` : "";
+  const mapW = W - (open ? 560 : 0) - (side ? 360 : 0) - (rail ? 44 : 0);
+  const cx = Math.max(40, Math.round(mapW / 2 - 330));
+  const cards = `
+    <div class="card" style="left:${cx + 200}px;top:40px;width:260px"><span class="lv">Project manager</span><b>ENTAPPS-292 · My Legal Requests</b><span class="quiet">on track · working</span></div>
+    <div class="card" style="left:${cx}px;top:190px;width:230px"><span class="lv">Task lead</span><b>ENTAPPS-998 · Example ticket A</b><span class="quiet">on the loop · 2 of 3 merged</span></div>
+    <div class="card verify" style="left:${cx + 250}px;top:190px;width:250px"><span class="cdot" aria-hidden="true"></span><span class="lv">Task lead</span><b>ENTAPPS-999 · Matter-type filter</b><span class="dotw"><i></i>Plan to verify · r2</span><span class="strip"><i class="r"></i><i></i><i></i><i></i><i></i><span class="quiet" style="font-size:11px;margin-left:4px">5 steps · 2 at once</span></span></div>
+    <div class="card" style="left:${cx + 520}px;top:190px;width:200px"><span class="lv">Task lead</span><b>ENTAPPS-997 · Example ticket B</b><span class="quiet">no crew yet</span></div>
+    <div class="card" style="left:${cx + 290}px;top:340px;width:170px;border-left-color:var(--ink-3)"><span class="lv">Planner</span><b>r2 proposed</b><span class="quiet">waits on you</span></div>`;
+  const wires = `<svg class="mapwire" width="${mapW}" height="${H}"><path d="M${cx + 330},${82} C${cx + 330},140 ${cx + 115},140 ${cx + 115},190"/><path d="M${cx + 330},82 C${cx + 330},140 ${cx + 375},140 ${cx + 375},190"/><path d="M${cx + 330},82 C${cx + 330},140 ${cx + 620},140 ${cx + 620},190"/><path d="M${cx + 375},${290} L${cx + 375},340"/></svg>`;
+  return nav + `<div class="mapw" style="height:${H}px"><div class="map">${wires}${cards}</div>${slot}${rail}${sidep}</div>`;
+}
+
+// ── the page: controls and frames ───────────────────────────────────────────────────────
+const FOLD = { 1512: 862, 1920: 960 };
+let state = "verify", size = "all";
+function shot(label, note, W, html, fold) {
+  return `<div class="shot"><div class="shot-h"><b>${label}</b><span class="quiet">${note}</span><span class="quiet k"></span></div>
+    <div class="port"><div class="stage"><div class="frame" data-w="${W}" style="width:${W}px">${html}${fold ? `<div class="fold" style="top:${fold}px"><span>the first screen ends here (${W} × ${fold} visible)</span></div>` : ""}</div></div></div></div>`;
+}
+function render() {
+  const S = STATES[state];
+  const shots = [];
+  if (state === "map") {
+    if (size === "all" || size === "1512" || size === "panel") shots.push(shot("1512 · before the click", "the dot on the card and on the Gantt row", 1512, mapFrame(1512, false), FOLD[1512]));
+    if (size === "all" || size === "1512" || size === "panel") shots.push(shot("1512 · after clicking the dot", "the Workshop in the middle panel; the side panel folds to its rail (under 1600, as today)", 1512, mapFrame(1512, true), FOLD[1512]));
+    if (size === "all" || size === "1920") shots.push(shot("1920 · after clicking the dot", "map, middle panel and side panel all fit", 1920, mapFrame(1920, true), FOLD[1920]));
+  } else {
+    if (size === "all" || size === "panel") shots.push(shot("Middle panel · 560", "the drawer's slot on the flow map (400 to 900 wide); one column that scrolls", 560, workshop(state, "panel")));
+    if (state === "run" && (size === "all" || size === "panel")) shots.push(shot("Middle panel · after clicking Builder 1", "the terminal takes the slot; ← Workshop goes back", 560, `<div class="slot-h"><b>← Workshop</b><span class="mono">${KEY}</span><span class="sp"></span><span>Chat</span><span>×</span></div><div class="sec">${terminal()}</div>`));
+    if (size === "all" || size === "1512") shots.push(shot("1512 · the page", "/t/legal/ENTAPPS-999 on a 15\" MacBook", 1512, workshop(state, 1512), FOLD[1512]));
+    if (size === "all" || size === "1920") shots.push(shot("1920 · the page", "/t/legal/ENTAPPS-999 on a monitor", 1920, workshop1920(state), FOLD[1920]));
+  }
+  document.getElementById("out").innerHTML = `<section class="state-h"><h2>${S.h}</h2><p>${S.p}</p><ul class="look">${S.look.map((l) => `<li>${l}</li>`).join("")}</ul></section>${shots.join("")}`;
+  requestAnimationFrame(fitAll);
+}
+function fitAll() {
+  const fit = document.getElementById("fit").checked;
+  for (const sh of document.querySelectorAll(".shot")) {
+    const port = sh.querySelector(".port"), stage = sh.querySelector(".stage"), f = sh.querySelector(".frame");
+    const W = +f.dataset.w, A = port.clientWidth, k = fit ? Math.min(1, A / W) : 1;
+    f.style.transform = `scale(${k})`;
+    stage.style.width = `${W * k}px`;
+    stage.style.height = `${f.offsetHeight * k}px`;
+    sh.querySelector(".k").textContent = k < 1 ? `· shown at ${Math.round(k * 100)}%` : "· actual size";
+  }
+}
+// Hover linking: anything with a step in data-link lights every other with that step, in the same frame.
+document.addEventListener("pointerover", (e) => light(e.target));
+document.addEventListener("focusin", (e) => light(e.target));
+function light(t) {
+  const el = t.closest?.("[data-link]"), frame = t.closest?.(".frame");
+  document.querySelectorAll(".lit").forEach((x) => x.classList.remove("lit"));
+  if (!el || !frame || !el.dataset.link) return;
+  const mine = el.dataset.link.split(" ");
+  for (const x of frame.querySelectorAll("[data-link]")) if (x.dataset.link && x.dataset.link.split(" ").some((s) => mine.includes(s)) && (mine.length < 5 || x === el)) x.classList.add("lit");
+}
+function seg(id, opts, get, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
+  const sync = () => el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === get())));
+  el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.v); sync(); });
+  sync();
+}
+seg("g-state", Object.entries(STATES).map(([k, v]) => [k, v.name]), () => state, (v) => { state = v; render(); });
+seg("g-size", [["all", "All three"], ["panel", "Middle panel"], ["1512", "1512"], ["1920", "1920"]], () => size, (v) => { size = v; render(); });
+let theme = "auto";
+seg("g-theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], () => theme, (v) => { theme = v; if (v === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", v); });
+document.getElementById("fit").addEventListener("change", fitAll);
+window.addEventListener("resize", fitAll);
+render();
+</script>
+</body>
+</html>
