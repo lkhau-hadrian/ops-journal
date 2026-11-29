@@ -1,0 +1,238 @@
+// An epic's roadmap (gh#195, docs/pm-workshop.md): the PM's order of the epic's open tickets, what
+// each waits on, and its target start and end, approved by Lannon before Jira's dates are written.
+// Here are the rules only, pure and client-safe:
+//
+//   checkRoadmap   refuses a roadmap with a cycle, a ticket placed twice or not at all, a start
+//                  before what it waits on ends, or an in-progress start that moved (§2.3)
+//   layoutRoadmap  fills in the dates the PM didn't set: the PM's order, working days, at most
+//                  `wip` tickets in flight (§3.3)
+//   diffRoadmap    what moved against the last approved revision, for the ghost bars (§5.2)
+//
+// Dates are Jira's YYYY-MM-DD days; spans are working days (Monday to Friday), the end inclusive.
+import { findCycle, toVerify, type Finding, type Plan } from "./plan.ts";
+
+export type Day = string;
+/** What the date rule said for a row, in working days; propose fills it from ticketEstimate (F8). */
+export type RowEstimate = { days: number; p25: number | null; p75: number | null; text: string; history: boolean };
+/** With no estimate at all (§3.2's last rung): 5 working days, labelled. */
+export const FALLBACK_ESTIMATE: RowEstimate = { days: 5, p25: 3, p75: 10, text: "no history: 5 working days", history: false };
+
+export type RoadmapRow = {
+  key: string; // a ticket whose Epic Link is the epic
+  after: string[]; // the rows (or done tickets) it waits on
+  start: Day;
+  end: Day; // inclusive
+  why: string; // the PM's one line for its place
+  est?: RowEstimate;
+  set?: "pm"; // the PM set these dates by hand; `why` says why
+  locked?: Day; // in progress: its real start in Jira, which can't move
+};
+
+export type Roadmap = {
+  epic: string;
+  dept: string;
+  revision: number;
+  status: Plan["status"]; // the plan's four, so toVerify reads both
+  written: string; // ISO, when this revision was written
+  summary: string;
+  window: { start: Day | null; due: Day | null; from: "jira" | "lannon"; words?: string };
+  wip: 1 | 2 | 3; // tickets in flight at once
+  rows: RoadmapRow[]; // open tickets, in the PM's order
+  dropped: { key: string; because: string }[];
+  approved: { at: string; revision: number; words: string } | null;
+  changes: { at: string; revision: number; note: string; because?: string }[];
+  jira?: Record<string, { start: Day; end: Day; revision: number; at: string; how: "fields" | "line" }>; // what Approve wrote (§4.2)
+  warnings?: Finding[];
+  refused?: { at: string; findings: Finding[] };
+};
+
+/** A ticket under the epic as the board has it (a Task fits): actual dates are "" until they happen. */
+export type BoardTicket = { key: string; statusCategory: string; actualStart: string; actualEnd: string };
+/** What the check knows beyond the roadmap: the epic's tickets on the board, and the epic of any other ticket it names. */
+export type RoadmapCtx = { tickets: BoardTicket[]; elsewhere?: Record<string, string> };
+
+// ── working days ─────────────────────────────────────────────────────────────
+const DAY = 86_400_000;
+const ms = (d: Day) => Date.parse(`${d}T00:00:00Z`);
+const iso = (t: number): Day => new Date(t).toISOString().slice(0, 10);
+export const isDay = (x: unknown): x is Day => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(ms(x)) && iso(ms(x)) === x;
+export const isWorkday = (d: Day) => { const w = new Date(ms(d)).getUTCDay(); return w > 0 && w < 6; };
+/** The first working day on or after d. */
+export const workdayFrom = (d: Day): Day => { let t = ms(d); while (!isWorkday(iso(t))) t += DAY; return iso(t); };
+/** The first working day after d. */
+export const workdayAfter = (d: Day): Day => workdayFrom(iso(ms(d) + DAY));
+/** n working days on from d (d itself moved to a working day first); n = 0 is that day. */
+export function addWorkdays(d: Day, n: number): Day {
+  let t = ms(workdayFrom(d));
+  for (let i = 0; i < n; i++) t = ms(workdayAfter(iso(t)));
+  return iso(t);
+}
+/** Working days from a to b, both counted: a row's span. */
+export function workdays(a: Day, b: Day): number {
+  let n = 0;
+  for (let t = ms(a); t <= ms(b); t += DAY) if (isWorkday(iso(t))) n++;
+  return n;
+}
+/** How far b is from a in working days, signed: +3 is three working days later. */
+export const shift = (a: Day, b: Day): number => (a === b ? 0 : b > a ? workdays(iso(ms(a) + DAY), b) : -workdays(iso(ms(b) + DAY), a));
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmt = (d: Day) => { const t = new Date(ms(d)); return `${t.getUTCDate()} ${MON[t.getUTCMonth()]}`; };
+
+// ── the check ────────────────────────────────────────────────────────────────
+const err = (rule: string, text: string): Finding => ({ rule, level: "error", text });
+const warn = (rule: string, text: string): Finding => ({ rule, level: "warn", text });
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const isText = (x: unknown): x is string => typeof x === "string";
+const filled = (x: unknown): x is string => isText(x) && !!x.trim();
+const num = (x: unknown) => x === null || (typeof x === "number" && Number.isFinite(x));
+
+/** R-SHAPE: whether the JSON is a roadmap at all; the other rules only run on one that is. */
+function shape(raw: unknown): Finding[] {
+  if (!isObj(raw)) return [err("R-SHAPE", "the roadmap isn't a JSON object")];
+  if (!Array.isArray(raw.rows)) return [err("R-SHAPE", "the roadmap has no rows list")];
+  const out: Finding[] = [];
+  if (!filled(raw.epic)) out.push(err("R-SHAPE", "the roadmap has no epic"));
+  if (![1, 2, 3].includes(raw.wip as number)) out.push(err("R-SHAPE", `wip is ${JSON.stringify(raw.wip)}: tickets in flight at once is 1, 2 or 3`));
+  const w = raw.window;
+  if (!isObj(w) || !(w.start === null || isDay(w.start)) || !(w.due === null || isDay(w.due))) out.push(err("R-SHAPE", "the window isn't { start, due }, each a date or null"));
+  if (!Array.isArray(raw.dropped) || !raw.dropped.every((d) => isObj(d) && filled(d.key) && filled(d.because))) out.push(err("R-SHAPE", "dropped isn't a list of { key, because }, each with his words"));
+  raw.rows.forEach((r, n) => {
+    const name = isObj(r) && filled(r.key) ? r.key : `row ${n + 1}`;
+    if (!isObj(r)) return out.push(err("R-SHAPE", `${name} isn't an object`));
+    if (!filled(r.key)) out.push(err("R-SHAPE", `${name} has no key`));
+    if (!Array.isArray(r.after) || !r.after.every(isText)) out.push(err("R-SHAPE", `${name}'s after isn't a list of keys`));
+    for (const f of ["start", "end"] as const) if (!isDay(r[f])) out.push(err("R-SHAPE", `${name}'s ${f} isn't a date`));
+    if (!filled(r.why)) out.push(err("R-SHAPE", `${name} has no why: say why it's placed there`));
+    const e = r.est;
+    if (e !== undefined && !(isObj(e) && typeof e.days === "number" && e.days > 0 && num(e.p25) && num(e.p75) && isText(e.text))) out.push(err("R-SHAPE", `${name}'s est isn't { days, p25, p75, text }`));
+    if (r.set !== undefined && r.set !== "pm") out.push(err("R-SHAPE", `${name}'s set isn't "pm"`));
+    if (r.locked !== undefined && !isDay(r.locked)) out.push(err("R-SHAPE", `${name}'s locked isn't a date`));
+  });
+  return out;
+}
+
+/** Every finding on a roadmap (§2.3): any error refuses it; warnings are shown and kept. */
+export function checkRoadmap(raw: unknown, ctx: RoadmapCtx): Finding[] {
+  const bad = shape(raw);
+  if (bad.length) return bad;
+  const r = raw as Roadmap, out: Finding[] = [];
+  const board = new Map(ctx.tickets.map((t) => [t.key, t]));
+  const done = (k: string) => board.get(k)?.statusCategory === "done";
+  const keys = r.rows.map((x) => x.key), rowOf = new Map(r.rows.map((x) => [x.key, x]));
+
+  for (const x of r.rows) {
+    if (!board.has(x.key)) out.push(err("R-FOREIGN", `${x.key} isn't under ${r.epic}${ctx.elsewhere?.[x.key] ? ` (its epic is ${ctx.elsewhere[x.key]})` : ""}`));
+    else if (done(x.key)) out.push(err("R-DONE", `${x.key} is done: its dates are history, so it isn't placed`));
+  }
+  for (const k of new Set(keys.filter((k, i) => keys.indexOf(k) !== i))) out.push(err("R-ONCE", `${k} is placed twice`));
+  for (const d of r.dropped) if (rowOf.has(d.key)) out.push(err("R-ONCE", `${d.key} is both placed and dropped`));
+  for (const t of ctx.tickets) if (t.statusCategory !== "done" && !rowOf.has(t.key) && !r.dropped.some((d) => d.key === t.key)) out.push(err("R-MISSING", `${t.key} is under the epic and isn't on the roadmap: place it, or drop it with his words`));
+  for (const x of r.rows) for (const a of x.after) if (!rowOf.has(a) && !done(a)) out.push(err("R-AFTER", `${x.key} waits on ${a}, which isn't on this roadmap`));
+  const cycle = findCycle(r.rows.map((x) => ({ id: x.key, depends_on: x.after.filter((a) => rowOf.has(a)) })));
+  if (cycle) out.push(err("R-ACYCLIC", `the tickets go round in a circle: ${cycle.join(" → ")}`));
+  for (const x of r.rows) {
+    if (x.end < x.start) out.push(err("R-DATES", `${x.key} ends ${fmt(x.end)}, before it starts (${fmt(x.start)})`));
+    for (const a of x.after) {
+      const end = rowOf.get(a)?.end ?? (board.get(a)?.actualEnd || null);
+      if (end && x.start <= end) out.push(err("R-ORDER", `${x.key} waits on ${a}, which ends ${fmt(end)}, but starts ${fmt(x.start)}`));
+    }
+    const t = board.get(x.key);
+    if (t?.statusCategory === "inprogress" && t.actualStart && x.start !== t.actualStart) out.push(err("R-STARTED", `${x.key} started ${fmt(t.actualStart)}: its start can't move, only its end`));
+  }
+
+  // Warnings: shown and kept, never a refusal.
+  for (const x of r.rows) {
+    if (r.window.start && x.start < r.window.start) out.push(warn("R-WINDOW", `${x.key} starts ${fmt(x.start)}, before the epic's window (${fmt(r.window.start)})`));
+    if (r.window.due && x.end > r.window.due) out.push(warn("R-WINDOW", `${x.key} ends ${fmt(x.end)}, after the epic's due date (${fmt(r.window.due)})`));
+    const e = x.est, n = x.end >= x.start ? workdays(x.start, x.end) : 0;
+    if (e?.p25 != null && n < Math.round(e.p25)) out.push(warn("R-TIGHT", `${x.key} has ${n} day${n === 1 ? "" : "s"}; similar tickets took ${Math.round(e.p25)}${e.p75 != null ? ` to ${Math.round(e.p75)}` : " or more"}`));
+  }
+  const over = crowded(r.rows, r.wip);
+  if (over.length) out.push(warn("R-WIP", `${over[0].n} tickets in flight on ${fmt(over[0].day)}, with wip ${r.wip}${over.length > 1 ? ` (and ${over.length - 1} more working day${over.length === 2 ? "" : "s"})` : ""}`));
+  return out;
+}
+
+/** The working days with more than `wip` rows in flight, and how many. */
+function crowded(rows: Pick<RoadmapRow, "start" | "end">[], wip: number): { day: Day; n: number }[] {
+  const ok = rows.filter((x) => isDay(x.start) && isDay(x.end) && x.start <= x.end);
+  if (!ok.length) return [];
+  const from = ok.reduce((a, x) => (x.start < a ? x.start : a), ok[0].start), to = ok.reduce((a, x) => (x.end > a ? x.end : a), ok[0].end), out: { day: Day; n: number }[] = [];
+  for (let d = workdayFrom(from); d <= to; d = workdayAfter(d)) {
+    const n = ok.filter((x) => x.start <= d && d <= x.end).length;
+    if (n > wip) out.push({ day: d, n });
+  }
+  return out;
+}
+
+// ── the layout ───────────────────────────────────────────────────────────────
+/** A row as the PM drafts it: dates only where it set them. */
+export type DraftRow = Omit<RoadmapRow, "start" | "end"> & { start?: Day; end?: Day };
+
+/**
+ * The dates the PM didn't set (§3.3). Done tickets are left out: their dates are history. An
+ * in-progress row starts at its real start. A planned row starts on the first working day after
+ * what it waits on ends, at or after today and the window's start, with fewer than `wip` rows in
+ * flight on each of its days; rows are placed in the PM's order, what a row waits on first.
+ */
+export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; window: { start: Day | null }; tickets: BoardTicket[] }): RoadmapRow[] {
+  const board = new Map(o.tickets.map((t) => [t.key, t]));
+  const open = rows.filter((x) => board.get(x.key)?.statusCategory !== "done");
+  const keys = new Set(open.map((x) => x.key)), placed = new Map<string, RoadmapRow>();
+  const est = (x: DraftRow) => x.est ?? FALLBACK_ESTIMATE, len = (x: DraftRow) => Math.max(1, Math.round(est(x).days));
+  const now = workdayFrom(o.today);
+
+  // Fixed first: in progress at its real start, then the PM's own dates.
+  for (const x of open) {
+    const t = board.get(x.key)!;
+    if (t?.statusCategory === "inprogress" && t.actualStart) {
+      const byRule = addWorkdays(t.actualStart, len(x) - 1), end = x.set === "pm" && x.end ? x.end : byRule > now ? byRule : now;
+      placed.set(x.key, { ...x, est: est(x), start: t.actualStart, end: end < t.actualStart ? t.actualStart : end, locked: t.actualStart });
+    } else if (x.set === "pm" && x.start && x.end) placed.set(x.key, { ...x, est: est(x), start: x.start, end: x.end });
+  }
+  const inFlight = (d: Day) => [...placed.values()].filter((p) => p.start <= d && d <= p.end).length;
+  const ends = (k: string) => placed.get(k)?.end ?? (board.get(k)?.actualEnd || null);
+  let left = open.filter((x) => !placed.has(x.key));
+  while (left.length) {
+    // The first in the PM's order whose waits are placed (or done); a cycle takes the first left, and the check refuses it.
+    const x = left.find((y) => y.after.every((a) => !keys.has(a) || placed.has(a))) ?? left[0];
+    let d = [now, o.window.start ? workdayFrom(o.window.start) : now, ...x.after.map(ends).filter((e): e is Day => !!e).map(workdayAfter)].reduce((a, b) => (b > a ? b : a));
+    for (let i = 0; i < 2000; i++, d = workdayAfter(d)) {
+      let ok = true;
+      for (let k = 0, day = d; k < len(x); k++, day = workdayAfter(day)) if (inFlight(day) >= o.wip) { ok = false; break; }
+      if (ok) break;
+    }
+    placed.set(x.key, { ...x, est: est(x), start: d, end: addWorkdays(d, len(x) - 1) });
+    left = left.filter((y) => y !== x);
+  }
+  return open.map((x) => placed.get(x.key)!);
+}
+
+// ── the diff and the dot ─────────────────────────────────────────────────────
+export type RoadmapDiff = {
+  moved: { key: string; from: { start: Day; end: Day }; to: { start: Day; end: Day }; startDays: number; endDays: number }[];
+  added: string[];
+  dropped: { key: string; because: string }[];
+  window: { from: Day | null; to: Day | null } | null;
+};
+
+/** What moved from `base`, the last approved revision (what Jira has), to `next`; null with no approved revision (§5.2). */
+export function diffRoadmap(base: Pick<Roadmap, "rows" | "window"> | null, next: Pick<Roadmap, "rows" | "window" | "dropped">): RoadmapDiff | null {
+  if (!base) return null;
+  const was = new Map(base.rows.map((x) => [x.key, x]));
+  const moved = next.rows.flatMap((x) => {
+    const b = was.get(x.key);
+    return b && (b.start !== x.start || b.end !== x.end) ? [{ key: x.key, from: { start: b.start, end: b.end }, to: { start: x.start, end: x.end }, startDays: shift(b.start, x.start), endDays: shift(b.end, x.end) }] : [];
+  });
+  return {
+    moved,
+    added: next.rows.filter((x) => !was.has(x.key)).map((x) => x.key),
+    dropped: next.dropped.filter((d) => was.has(d.key)),
+    window: base.window.due !== next.window.due ? { from: base.window.due, to: next.window.due } : null,
+  };
+}
+
+/** The red dot on the PM's card (F6a's toVerify): a proposed revision waits on his approval. */
+export function roadmapToVerify(r: Pick<Roadmap, "status" | "revision" | "written" | "changes"> | null): { revision: number; since: string; words: string } | null {
+  const v = toVerify(r);
+  return v && { ...v, words: "Roadmap to verify" };
+}
