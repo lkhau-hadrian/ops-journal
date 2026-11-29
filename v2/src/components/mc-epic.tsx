@@ -12,6 +12,7 @@ import { deptColor } from "@v2/lib/depts";
 import { progressLine, type SubState } from "@v2/lib/mc-epics";
 import { dotWord } from "@v2/lib/status-dot";
 import { StatusDot } from "./status-dot";
+import { VerifyMark } from "./verify-mark";
 
 // A sub-issue's Builder as #200's LED reads it: stuck is a running seat that can't go on.
 const asDot = (st: SubState) => ({ state: st === "stuck" ? ("working" as const) : st, stuck: st === "stuck" });
@@ -26,6 +27,7 @@ export function EpicCard({ s, folded, onFold, pr }: { s: Seat; folded: boolean; 
         <span className="fm-c-lvl">Project manager</span>
         <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><StatusDot state={s.chat ? s.state : null} stuck={s.stuck} />{dotWord(s.chat ? s.state : null, s.stuck)}</span>
       </div>
+      {s.verify && <VerifyMark v={s.verify} />}
       <div className="fm-c-name wrap">{s.title}</div>
       <div className="fm-c-key">{s.task} · epic</div>
       <div className="fm-c-proj"><b>{progressLine(e)}</b></div>

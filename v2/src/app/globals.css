@@ -2199,3 +2199,22 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .rg-msg { flex-basis: 100%; font-size: 12.5px; color: var(--ink-2); }
 .rg .pv-frame { background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
 .rg-svg .bl.w-moved, .rg-svg .bl.w-new { fill: var(--bar); font-weight: 650; }
+
+/* The Director's Workshop (gh#260, director-workshop.tsx): #243's Gantt with a lane per epic. A lane's
+   head is its PM (light, epic, count), a button to it on the map; a link between lanes is blue. */
+.dw .rg-grp { align-items: stretch; padding: 4px 0 0; border-top: 1px solid var(--rule); text-transform: none; letter-spacing: 0; }
+.dw .rg-grp:first-child { border-top: 0; }
+.dw-lane { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-width: 0; padding: 0 8px 0 0; border: 0; background: none; color: var(--ink); font: 600 12px var(--f-body); text-align: left; cursor: pointer; }
+.dw-lane:hover .dw-t { text-decoration: underline; }
+.dw-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dw-lane b { flex: none; font: 700 12px var(--f-mono); }
+.dw-lane .dw-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dw-lane em { flex: none; margin-left: auto; font: 600 11px var(--f-mono); font-style: normal; color: var(--ink-3); }
+.dw-lane .vfy { flex: none; margin: 0; }
+.dw-pm { flex: none; display: inline-flex; align-items: center; font: 600 10px var(--f-body); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); }
+.rg-svg .arrow.cross { stroke: var(--now); stroke-width: 1.25; stroke-dasharray: 4 2; }
+.rg-svg .arrow.cross.lit { stroke-width: 2; stroke-dasharray: none; }
+.dw-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.dw-link { border: 0; padding: 0; background: none; color: var(--now); font: 700 12.5px var(--f-body); cursor: pointer; }
+.dw-link:hover { text-decoration: underline; }
+.dw-bp-none { margin: 0; padding: 14px; border: 1px dashed var(--rule); }

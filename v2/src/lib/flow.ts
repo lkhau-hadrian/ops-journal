@@ -27,6 +27,8 @@ import { OPS_HOME, listTickets } from "@/lib/store";
 import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
 import { readPrs, type Pr } from "@/lib/prs";
 import { issueSummary, prsByBranch } from "@/lib/plan-issue";
+import { roadmapToVerify } from "@/lib/roadmap";
+import { readRoadmapFile } from "@/lib/roadmap-store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
@@ -573,7 +575,9 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       const epic: McEpic = { number: e.issue.number, url: e.issue.url, done: e.issue.subs.done, total: Math.max(e.issue.subs.total, e.issue.subs.done + subs.length),
         working: subs.filter((x) => x.state === "working").length, subs, hidden: subs.length - e.shown.length, open: openEpics.has(e.issue.number) };
       const pid = projId(MC.id, `gh#${e.issue.number}`);
-      fill(pid, "project", head, MC.id, e.issue.title, `gh#${e.issue.number}`, readReport("pm", `gh#${e.issue.number}`), { epic, issue: { ...e.issue, ticket: null } });
+      // Its PM's light while its roadmap waits on Lannon (gh#260), as a task lead's plan lights it.
+      const rv = roadmapToVerify(readRoadmapFile(`gh#${e.issue.number}`));
+      fill(pid, "project", head, MC.id, e.issue.title, `gh#${e.issue.number}`, readReport("pm", `gh#${e.issue.number}`), { epic, issue: { ...e.issue, ticket: null }, ...(rv ? { verify: rv } : {}) });
       for (const i of e.shown) lead(i, pid);
     }
     // "Issues with no epic", a department's "No project": always drawn, folded like any project.

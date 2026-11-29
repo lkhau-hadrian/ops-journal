@@ -132,7 +132,8 @@ export type GLaid = {
 };
 
 /** Where everything sits on a track `width` px wide: a Monday-to-Sunday window round the work, today and the due date. */
-export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; wasDue?: Day | null; rowH: number; groupH: number; top?: number }): GLaid {
+/** `pending` (the Director's Workshop, gh#260): a row with no bar yet still shows what it waits on, at today on its row. */
+export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; wasDue?: Day | null; rowH: number; groupH: number; top?: number; pending?: boolean }): GLaid {
   const top = o.top ?? 26, rows = lines.filter(isRow), dates = rows.flatMap((x) => [x.start, x.end, x.planned?.start, x.planned?.end, x.ghost?.start, x.ghost?.end]).filter((x): x is Day => !!x);
   const first = [o.today, ...dates].reduce((a, x) => (x < a ? x : a)), last = [o.today, ...dates].reduce((a, x) => (x > a ? x : a));
   // The due date joins the axis unless it would squash the work into a sliver (within twice the work's own span).
@@ -164,10 +165,13 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
   const ticks = range.cols.filter((t) => new Date(t).getUTCDay() === 1).filter((_, i) => i % every === 0).map((t) => ({ x: ((t - from) / (to - from)) * W, label: fmt(new Date(t).toISOString().slice(0, 10)) }));
   // What a row waits on: from the end of that bar to the start of this one, an elbow.
   const end = new Map(laid.filter((l) => l.row).map((l) => [l.row!.key, l]));
-  const arrows = laid.flatMap((l) => (l.row && l.row.start && l.bars.length ? l.row.after.flatMap((a) => {
+  const barred = (l: (typeof laid)[number]) => !!(l.row?.start && l.bars.length);
+  const now = at(o.today) + dx / 2;
+  const arrows = laid.flatMap((l) => (l.row && (barred(l) || o.pending) ? l.row.after.flatMap((a) => {
     const p = end.get(a);
-    if (!p?.row?.end || !p.bars.length) return [];
-    const x1 = at(addDaysIso(p.row.end, 1)), y1 = p.y + p.h / 2, x2 = at(l.row!.start!), y2 = l.y + l.h / 2, mx = Math.min(x1 + 6, Math.max(x1 + 3, x2 - 3));
+    const from = p?.row?.end && p.bars.length ? at(addDaysIso(p.row.end, 1)) : o.pending && p?.row ? now : null;
+    if (from === null || !p) return [];
+    const x1 = from, y1 = p.y + p.h / 2, x2 = barred(l) ? at(l.row!.start!) : Math.max(now, x1) + 14, y2 = l.y + l.h / 2, mx = Math.min(x1 + 6, Math.max(x1 + 3, x2 - 3));
     return [{ from: a, to: l.row!.key, d: `M${r1(x1)},${r1(y1)} H${r1(mx)} V${r1(y2)} H${r1(x2 - 1)}` }];
   }) : []));
   return {
