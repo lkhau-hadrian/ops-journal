@@ -39,6 +39,8 @@ export type RoadmapIo = {
   /** The one write: service(dept).setPlan(key, p, { due: false }). */
   setPlan: (dept: string, key: string, p: { start: Day; end: Day }) => Promise<{ line?: true }>;
   decide: (d: Omit<Decision, "ts">) => void;
+  /** One message to the epic's project manager, through its inbox (its doorbell rings on the next beat). */
+  tellPm?: (text: string, key: string) => void;
 };
 
 const errorsOf = (f: Finding[]) => f.filter((x) => x.level === "error").map((x) => `- ${x.text}`).join("\n");
@@ -100,12 +102,14 @@ export async function propose(epic: string, raw: unknown, io: RoadmapIo): Promis
 }
 
 /** `ops roadmap change <EPIC> --because "<his words>"` (the PM, on his words): no Jira write; the PM redraws and proposes. */
-export function change(epic: string, because: string | undefined, io: RoadmapIo): Roadmap {
+export function change(epic: string, because: string | undefined, io: RoadmapIo, by: "pm" | "lannon" = "pm"): Roadmap {
   const words = because?.trim() || refuse(`say his words: ops roadmap change ${epic} --because "<his words>"`);
   const at = io.now(), cur = io.read() ?? refuse(`${epic} has no roadmap yet: propose one first`);
   const next: Roadmap = { ...cur, status: "changes", changes: [...cur.changes, { at, revision: cur.revision, note: words.slice(0, 1200), because: words.slice(0, 1200) }] };
   io.save(next);
-  io.decide({ key: epic, id: `roadmap-change:${epic}:${at}`, question: `Change ${epic}'s roadmap (r${cur.revision})`, options: [], recommend: null, choice: null, answer: words, by: "Lannon", from: "pm" });
+  io.decide({ key: epic, id: `roadmap-change:${epic}:${at}`, question: `Change ${epic}'s roadmap (r${cur.revision})`, options: [], recommend: null, choice: null, answer: words, by: "Lannon", from: by === "lannon" ? "Lannon, in the PM's Workshop" : "pm" });
+  // His button in the PM's Workshop (195-4): the PM hears it and redraws; when the PM ran it on his words, it already knows.
+  if (by === "lannon") io.tellPm?.(`[From Lannon · the PM's Workshop] He sent ${epic}'s roadmap r${cur.revision} back with a change: "${words}". It's in the decision log. Redraw your draft (~/.ops/drafts/${epic}/roadmap.json), then ops roadmap propose ${epic}; r${cur.revision + 1} replaces r${cur.revision} in the Workshop. Nothing is written to Jira until he approves.`, `roadmap-change:${epic}:r${cur.revision}:${at}`);
   return next;
 }
 
@@ -148,6 +152,7 @@ export async function approve(epic: string, revision: number, words: string, io:
     io.save(next);
   }
   const w = await owe(next, b, io);
+  if (cur.status !== "approved") io.tellPm?.(`[From Mission Control · not Lannon] Lannon approved ${epic}'s roadmap r${cur.revision}. Jira: ${w.wrote.length} ticket${w.wrote.length === 1 ? "" : "s"} written (Target start and Target end; Due date left alone)${w.failed.length ? `, ${w.failed.length} failed (${w.failed.map((f) => f.key).join(", ")}): run ops roadmap write ${epic} to write the rest` : ""}. Kicking off tickets stays his word.`, `roadmap-approved:${epic}:r${cur.revision}`);
   look(next, b, io);
   return { roadmap: next, ...w };
 }
@@ -201,6 +206,7 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
   const { firstDone } = await import("./scoreboard.ts");
   const { actualOf } = await import("./plan-time.ts");
   const { DEPARTMENTS } = await import("./departments.ts");
+  const inbox = await import("./inbox.ts");
   const svc = (dept: string) => service(dept) ?? refuse("Jira isn't configured: write your PAT to ~/.ops/jira.token");
   const now = () => new Date().toISOString();
   return {
@@ -230,5 +236,6 @@ export async function liveRoadmapIo(epic: string): Promise<RoadmapIo> {
     },
     setPlan: (dept, key, p) => svc(dept).setPlan(key, p, { due: false }),
     decide: (d) => { addDecision(d); },
+    tellPm: (text, key) => { const seat = inbox.seatOf({ role: "pm", scope: epic }); if (seat) inbox.post(seat, { kind: "roadmap", key, from: "the PM's Workshop", text }); },
   };
 }

@@ -2,7 +2,7 @@
 // progress line, and the day axis. The wireframes' epic, ENTAPPS-980, on Thu 10 Dec with r2 approved.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ganttRows, layoutGantt, progressOf, type GanttTicket, type GLine, type GRow, type RoadmapData } from "../roadmap-gantt.ts";
+import { ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GanttTicket, type GLine, type GRow, type RoadmapData } from "../roadmap-gantt.ts";
 import type { Roadmap, RoadmapRow } from "../../../../src/lib/roadmap.ts";
 
 const K = (n: number) => `ENTAPPS-${n}`;
@@ -102,4 +102,43 @@ test("layoutGantt: narrow weeks tick every second or fourth Monday", () => {
 test("layoutGantt: a due date far past the work is left off the axis (the header still says it)", () => {
   const l = layoutGantt(ganttRows(DATA({ roadmap: { ...R2, window: { ...R2.window, due: "2027-09-01" } } })), { width: 700, today: "2026-12-10", due: "2027-09-01", rowH: 26, groupH: 20 });
   assert.equal(l.due, null);
+});
+
+// Wed 2 Dec: Lannon's change — "Legal moved the deadline to 15 Jan. Add the FAR clause picker, and drop withdraw for now." r2 is proposed; r1 is approved.
+const R1: Roadmap = { ...R2, revision: 1, window: { start: null, due: "2026-12-18", from: "jira" }, dropped: [], approved: { at: "2026-11-29T00:02:00Z", revision: 1, words: "yes" },
+  rows: [row(985, "2026-11-24", "2026-12-01", [981]), row(999, "2026-11-27", "2026-12-01", [982]), row(986, "2026-12-02", "2026-12-04", [999]), row(987, "2026-12-02", "2026-12-07", [985]), row(988, "2026-12-07", "2026-12-14", [985, 986]), row(989, "2026-12-08", "2026-12-14", [987]), row(990, "2026-12-15", "2026-12-17", [983])] };
+const CHANGED = (): RoadmapData => DATA({
+  today: "2026-12-02", base: R1,
+  roadmap: { ...R2, status: "proposed", approved: R1.approved, changes: [{ at: "2026-12-02T19:00:00Z", revision: 1, note: "Legal moved the deadline to 15 Jan", because: "Legal moved the deadline to 15 Jan" }] },
+  tickets: DATA().tickets.map((t) => (["985", "986", "987"].includes(t.key.slice(8)) ? { ...t, statusCategory: t.key === K(985) ? "inprogress" : "todo", actualEnd: "", actualStart: t.key === K(985) ? "2026-11-24" : "" } : ["988", "989"].includes(t.key.slice(8)) ? { ...t, statusCategory: "todo", actualStart: "" } : t)),
+  kept: { [K(999)]: DATA().kept[K(999)] },
+});
+
+test("what moved (195-4): a ghost at each old date, the shift at the new bar, new and dropped, against the approved r1", () => {
+  const r = rowsOf(ganttRows(CHANGED())), at = (n: number) => r.find((x) => x.key === K(n))!;
+  assert.deepEqual([at(985).ghost, at(985).word], [{ start: "2026-11-24", end: "2026-12-01" }, "end +3 d · start kept · in progress"]);
+  assert.deepEqual([at(987).ghost, at(987).word, at(989).word], [{ start: "2026-12-02", end: "2026-12-07" }, "+3 d", "+3 d"]);
+  assert.deepEqual([at(986).ghost, at(988).ghost], [undefined, undefined], "986 and 988 didn't move");
+  assert.deepEqual([at(1010).tag, at(1010).word, at(1010).ghost], ["new", "new", undefined]);
+  assert.deepEqual([at(990).state, at(990).ghost], ["dropped", { start: "2026-12-15", end: "2026-12-17" }]);
+  assert.equal(movedLine(CHANGED()), "vs r1: 3 moved · 1 added · 1 dropped · due 18 Dec → 15 Jan · because “Legal moved the deadline to 15 Jan”");
+  const l = layoutGantt(ganttRows(CHANGED()), { width: 900, today: "2026-12-02", due: "2027-01-15", wasDue: "2026-12-18", rowH: 26, groupH: 20 });
+  const line = (n: number) => l.lines.find((x) => x.row?.key === K(n))!;
+  assert.deepEqual([line(987).bars[0].cls, line(990).bars.map((b) => b.cls)], ["ghost", ["ghost"]]);
+  assert.equal(l.was?.label, "was due 18 Dec");
+  // the same revision approved, or none approved yet: no ghosts
+  const none = rowsOf(ganttRows({ ...CHANGED(), base: null }));
+  assert.ok(none.every((x) => !x.ghost && !x.tag));
+  assert.equal(movedLine({ ...CHANGED(), base: null }), null);
+});
+
+test("treeSteps: done tickets are green leaves with their date; edges only between tickets on the tree", () => {
+  const t = treeSteps(ganttRows(DATA())), at = (n: number) => t.find((x) => x.id === K(n))!;
+  assert.deepEqual(at(987).box, { state: "done", word: "done 9 Dec" });
+  assert.deepEqual([at(988).box.state, at(1010).box], ["building", { state: "waiting", word: "after 988" }]);
+  assert.deepEqual(at(985).depends_on, [K(981)], "981 is done before the roadmap, kept on the tree: the edge stays");
+  assert.ok(t.every((x) => x.depends_on.every((d) => t.some((y) => y.id === d))));
+  assert.equal(t.some((x) => x.id === K(990)), false, "dropped tickets aren't on the tree");
+  const c = treeSteps(ganttRows(CHANGED()));
+  assert.deepEqual([c.find((x) => x.id === K(987))!.box.word, c.find((x) => x.id === K(1010))!.box.word], ["Δ after 985", "new · after 988"]);
 });

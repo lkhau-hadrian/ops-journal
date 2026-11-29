@@ -5,12 +5,16 @@
 // them, in progress solid to today and hatched to its end, planned hatched, blocked outlined red;
 // arrows for what waits on what, today in red, and the due date. The progress line under the header,
 // and an inspector for the row picked. It sits in the Workshop shell (#208's frame and section heads,
-// VerifyMark) and lays itself out by its own width. Read only: Approve and Change come with the tree
-// (195-4). The classes mirror the ticket timeline's and #272's coming bp-*, to move onto it.
+// VerifyMark) and lays itself out by its own width. 195-4: the same tickets as a tree beside it, what
+// moved against the last approved revision (ghost bars at the old dates, the shift at the new bar),
+// and Approve r<n> and Change… in the header (the shell's Proposal). The classes mirror the ticket
+// timeline's and #272's coming bp-*, to move onto it.
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
-import { fmt, ganttRows, layoutGantt, progressOf, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
+import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
 import { workdays } from "@/lib/roadmap";
+import { PlanGraph } from "./plan-view";
+import { ProposalActions, roadmapProposal } from "./proposal";
 import { VerifyMark } from "./verify-mark";
 import { Frame, Sec, useCols } from "./workshop";
 
@@ -18,6 +22,7 @@ import { Frame, Sec, useCols } from "./workshop";
 function useRoadmap(epic: string) {
   const [d, setD] = useState<RoadmapData | null>(null);
   const [err, setErr] = useState("");
+  const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true, timer = 0;
     const tick = async () => {
@@ -31,8 +36,8 @@ function useRoadmap(epic: string) {
     };
     void tick();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [epic]);
-  return { d, err };
+  }, [epic, n]);
+  return { d, err, reload: () => setN((x) => x + 1) };
 }
 
 /**
@@ -40,13 +45,14 @@ function useRoadmap(epic: string) {
  * opens that ticket's Workshop: `onTicket` (the map's slot) for a planned one, else its page.
  */
 export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat, onTicket }: { epicKey: string; title?: string; size: "panel" | "page"; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; onTicket?: (key: string) => void }) {
-  const { d, err } = useRoadmap(epicKey);
+  const { d, err, reload } = useRoadmap(epicKey);
+  const [msg, setMsg] = useState("");
   const [ref, cols] = useCols();
   const [lit, setLit] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const frame = (body: React.ReactNode) => <Frame size={size} kicker="The PM's Workshop" title={title ?? d?.epic.title} ticketKey={epicKey} href={href} color={color} onClose={onClose} onChat={onChat}>{body}</Frame>;
   if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the roadmap…"}</p>);
-  const lines = ganttRows(d), p = progressOf(d, lines), r = d.roadmap;
+  const lines = ganttRows(d), p = progressOf(d, lines), r = d.roadmap, moved = movedLine(d);
   const row = picked ? lines.find((x): x is GRow => "key" in x && x.key === picked) ?? null : null;
   const ticketHref = (k: string) => `/t/${d.epic.dept}/${k}`;
   const head = (
@@ -55,18 +61,27 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
       <span className="wk-line">{r ? `roadmap r${r.revision} · ${r.status}${r.approved && r.approved.revision !== r.revision ? ` · r${r.approved.revision} approved` : ""} · ${r.wip} at once` : "no roadmap yet"}</span>
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
+      {r && <ProposalActions p={roadmapProposal(epicKey, r)} hint={moved && r.status === "proposed" ? "Approve writes what moved to Jira; Due date stays" : undefined} onToast={setMsg} onDone={reload} />}
       {size === "panel" && d.epic.url && <a href={d.epic.url} target="_blank" rel="noreferrer" className="wk-link">Jira ↗</a>}
     </div>
   );
-  const progress = <div className={`rg-prog${p.late ? " late" : ""}`}><b>{p.count}</b><span className="rg-verdict">{p.verdict}</span>{p.finish && p.due && !p.late && <span className="quiet">finishing {fmt(p.finish)}</span>}</div>;
-  const gantt = <Sec h="Roadmap" note={r ? "solid: what happened · hatched: planned · arrows: waits on · click a row for its details" : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
+  const progress = (
+    <div className={`rg-prog${p.late ? " late" : ""}`}>
+      <b>{p.count}</b><span className="rg-verdict">{p.verdict}</span>{p.finish && p.due && !p.late && <span className="quiet">finishing {fmt(p.finish)}</span>}
+      {moved && <span className="rg-moved">{moved}</span>}
+      {msg && <span className="rg-msg" role="status">{msg}</span>}
+    </div>
+  );
+  const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, what Jira has` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
+  const steps = treeSteps(lines);
+  const tree = <Sec h="Tree" note="the same tickets: what waits on what"><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
   const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} /></Sec>;
   return frame(
     <div ref={ref} className={`wk rg c${cols}`}>
       {head}{progress}
-      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}</div><div className="wk-col wk-insp">{detail}</div></div>
-        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col wk-insp">{detail}</div></div></>
-        : <div className="wk-one">{gantt}{detail}</div>}
+      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}</div><div className="wk-col wk-insp">{tree}{detail}</div></div>
+        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col">{tree}</div><div className="wk-col wk-insp">{detail}</div></div></>
+        : <div className="wk-one">{gantt}{tree}{detail}</div>}
     </div>,
   );
 }
@@ -84,7 +99,7 @@ function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, tick
   }, []);
   const id = useId().replace(/[^A-Za-z0-9_-]/g, ""), hatch = `rg-h-${id}`, head = `rg-a-${id}`;
   const L = compact ? 172 : 300, rowH = compact ? 24 : 26, track = Math.max(compact ? 300 : 420, width - L);
-  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), rowH, groupH: 20 }) : null;
+  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf(d)?.window?.from ?? null, rowH, groupH: 20 }) : null;
   const on = (k: string) => k === lit || k === picked;
   return (
     <div ref={box} className={`rg-g${compact ? " s" : ""}`}>
@@ -111,12 +126,12 @@ function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, tick
               <g key={x.row.key} className={on(x.row.key) ? "lit" : undefined} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)} onClick={() => onPick(x.row!.key)}>
                 <title>{`${x.row.key} · ${x.row.title}${x.row.start && x.row.end ? ` · ${fmt(x.row.start)} – ${fmt(x.row.end)}` : ""}${x.row.word ? ` · ${x.row.word}` : ""}${x.row.est ? ` · ${x.row.est.text}` : ""}`}</title>
                 <rect className="row-bg" x={0} y={x.y} width={l.w} height={x.h} />
-                {x.row.state === "dropped" && <line className="struck" x1={4} x2={Math.min(l.w - 4, 160)} y1={x.y + x.h / 2} y2={x.y + x.h / 2} />}
-                {x.bars.map((b, i) => <rect key={i} className={`b-${b.cls}`} x={b.x} y={x.y + (b.cls === "plan" ? 4 : 7)} width={b.w} height={x.h - (b.cls === "plan" ? 8 : 14)} fill={b.cls === "est" ? `url(#${hatch})` : undefined} />)}
-                {x.row.word && <Word x={x.bars.length ? x.labelX : 8} y={x.y + x.h / 2 + 4} w={l.w} left={x.bars.length ? Math.min(...x.bars.map((b) => b.x)) - 5 : 8} cls={x.row.state} text={x.row.word.replace(/^done · /, "")} />}
+                {x.bars.map((b, i) => <rect key={i} className={`b-${b.cls}${b.cls === "est" && x.row!.tag === "new" ? " new" : ""}`} x={b.x} y={x.y + (b.cls === "plan" ? 4 : 7)} width={b.w} height={x.h - (b.cls === "plan" ? 8 : 14)} fill={b.cls === "est" ? `url(#${hatch})` : undefined} />)}
+                {x.row.word && <Word x={x.bars.length ? x.labelX : 8} y={x.y + x.h / 2 + 4} w={l.w} left={x.bars.length ? Math.min(...x.bars.map((b) => b.x)) - 5 : 8} cls={x.row.tag ?? x.row.state} text={x.row.word.replace(/^done · /, "")} />}
               </g>
             ))}
             {l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
+            {l.was && <><line className="due was" x1={l.was.x} x2={l.was.x} y1={18} y2={l.h - 18} /><text className="due-l was" x={l.was.x + 3} y={34}>{l.was.label}</text></>}
             {l.due && <><line className="due" x1={l.due.x} x2={l.due.x} y1={18} y2={l.h - 18} /><text className="due-l" x={l.due.x - 3} y={l.h - 5} textAnchor="end">{l.due.label}</text></>}
             <line className="today" x1={l.today.x} x2={l.today.x} y1={18} y2={l.h - 18} /><text className="today-l" x={l.today.x + 3} y={l.h - 5}>{l.today.label}</text>
           </svg>

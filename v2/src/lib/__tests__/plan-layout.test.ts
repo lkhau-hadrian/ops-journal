@@ -114,3 +114,13 @@ test("agents: four bands, left to right on a page and top to bottom in the panel
   assert.ok(b(tb, "lane:1").y > b(tb, "lead").y && b(tb, "lane:1").y === b(tb, "lane:2").y);
   assert.ok(tb.w < lr.w && tb.h > lr.h);
 });
+
+test("steps: maxRows splits a tall column side by side, and edges stay forward (gh#195's roadmap tree)", () => {
+  const steps = [...Array.from({ length: 7 }, (_, i) => ({ id: `A${i}`, depends_on: [] as string[] })), { id: "B", depends_on: ["A6"] }];
+  const l = layoutSteps(steps, { ...STEP_BOX, maxRows: 3 });
+  const at = (id: string) => l.boxes.find((b) => b.id === id)!;
+  assert.deepEqual(["A0", "A3", "A6", "B"].map((id) => [at(id).col, at(id).row]), [[0, 0], [1, 0], [2, 0], [3, 0]]);
+  assert.deepEqual(l.edges.map((e) => [e.from, e.to, !!e.back]), [["A6", "B", false]]);
+  // without it, as before: one column of seven
+  assert.equal(new Set(layoutSteps(steps).boxes.filter((b) => b.id.startsWith("A")).map((b) => b.col)).size, 1);
+});

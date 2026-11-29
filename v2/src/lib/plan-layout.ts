@@ -12,7 +12,7 @@ export type Laid = { boxes: LBox[]; edges: LEdge[]; w: number; h: number };
 export const STEP_BOX = { w: 164, h: 64 }, PART_BOX = { w: 136, h: 42 };
 const GAP_X = 56, GAP_Y = 18, PAD = 12;
 /** Box size and spacing: the full picture's by default; the map card's strip passes its own (tiny boxes, tight gaps). */
-export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number };
+export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number; maxRows?: number };
 
 type Node = { id: string; after: string[] }; // after: the nodes it comes after (a step's depends_on; a link's from)
 
@@ -58,6 +58,13 @@ function place(nodes: Node[], box: Spacing): { boxes: LBox[]; back: Set<string> 
     const sorted = ci === 0 ? c : [...c].sort((a, b) => key(a) - key(b) || order.get(a)! - order.get(b)!);
     sorted.forEach((id, r) => row.set(id, r));
   });
+  // A column taller than `maxRows` (many tickets that wait on nothing, gh#195's roadmap tree) splits into columns side by side.
+  if (box.maxRows && cols.some((c) => c.length > box.maxRows!)) {
+    const split: string[][] = [];
+    for (const c of cols) { const byRow = [...c].sort((a, b) => row.get(a)! - row.get(b)!); for (let i = 0; i < byRow.length; i += box.maxRows) split.push(byRow.slice(i, i + box.maxRows)); }
+    cols.length = 0;
+    split.forEach((c, ci) => { cols.push(c); c.forEach((id, r) => { col.set(id, ci); row.set(id, r); }); });
+  }
   // A long chain wraps (`wrap` columns a band) so a narrow panel keeps the text readable: band b holds
   // columns b*wrap … b*wrap+wrap-1, under the band before it; each band is as tall as its tallest column.
   const wrap = box.wrap && box.wrap > 0 ? box.wrap : Math.max(1, cols.length); // no wrap: one band of every column

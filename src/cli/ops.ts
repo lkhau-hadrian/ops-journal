@@ -1976,7 +1976,7 @@ const cmds: Record<string, (a: Args) => void> = {
           return out({ ok: true, epic, revision: x.roadmap.revision, status: x.roadmap.status, rows: x.roadmap.rows.length, warnings: x.warnings.map((w) => w.text), note: `r${x.roadmap.revision} is proposed and waits on Lannon's approval; nothing is written to Jira until he approves. Tell him in one line.` });
         }
         case "change": {
-          const x = r.change(epic, str(a.because), io);
+          const x = r.change(epic, str(a.because), io, a.by === "lannon" ? "lannon" : "pm");
           return out({ ok: true, epic, revision: x.revision, status: x.status, note: "His words are in the decision log. Redraw the draft, then ops roadmap propose; nothing is written to Jira until he approves." });
         }
         case "approve": {

@@ -2138,7 +2138,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .rg-prog b { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rg-verdict { color: var(--ok); font-weight: 650; } .rg-prog.late .rg-verdict { color: var(--late); }
 .rg-three { display: grid; grid-template-columns: minmax(0, 1fr) 620px; }
-.rg-two { display: grid; grid-template-columns: minmax(0, 560px); }
+.rg-two { display: grid; grid-template-columns: minmax(0, 1fr) 560px; }
 .rg-g { overflow-x: auto; min-width: 0; }
 .rg-in { position: relative; display: grid; }
 .rg-labels { position: relative; border-right: 1px solid var(--rule); }
@@ -2190,3 +2190,12 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .fm-epic-more:hover { color: var(--ink); border-color: var(--c); }
 .fm-p-mgrs a { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; text-decoration: none; }
 .fm-p-mgrs a:hover b { color: var(--c); }
+/* 195-4: what moved against the approved revision, and the tree beside the Gantt. */
+.rg-svg .b-ghost { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.rg-svg .b-est.new { stroke: var(--bar); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.rg-svg .due.was { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.rg-svg .due-l.was { fill: var(--ink-3); font-weight: 400; }
+.rg-moved { flex-basis: 100%; font-size: 12.5px; color: var(--bar); font-weight: 600; }
+.rg-msg { flex-basis: 100%; font-size: 12.5px; color: var(--ink-2); }
+.rg .pv-frame { background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+.rg-svg .bl.w-moved, .rg-svg .bl.w-new { fill: var(--bar); font-weight: 650; }
