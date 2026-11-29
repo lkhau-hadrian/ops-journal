@@ -56,7 +56,7 @@ import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
 import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
 import { prHold, restackDue } from "../lib/plan-stack.ts";
-import { APP_PATHS, aheadOf, appRepo, buildRelease, listReleases, readState, readUpdate, updateApp } from "../lib/app-release.ts";
+import { APP_PATHS, APP_PORT, aheadOf, appRepo, buildRelease, listReleases, readState, readUpdate, updateApp } from "../lib/app-release.ts";
 
 type Args = { _: string[]; [k: string]: string | string[] | boolean };
 function parse(argv: string[]): Args {
@@ -2877,14 +2877,17 @@ const cmds: Record<string, (a: Args) => void> = {
       return;
     }
     if (sub !== "update") die("usage: ops app update|status|build");
+    // Only Lannon's word updates the app (gh#211): a seat carries his words; the header's POST runs as him.
+    const seat = process.env.OPS_SEAT || process.env.OPS_ROLE || process.env.OPS_WORKER, because = str(a.because)?.trim();
+    if (seat && !because) die('only on Lannon\'s word: pass --because "<his words>". The app updates when he asks, never after a merge (restart the heartbeat instead)');
     const quiet = a.quiet === true;
     console.error(`ops: building Mission Control from ${repo} beside the running version…`);
-    void updateApp(repo, { from: str(a.from) ?? "ops app update", onLine: quiet ? undefined : (l) => process.stderr.write(l) }).then((r) => {
+    void updateApp(repo, { from: because ? `${seat ?? "you"}, on Lannon's word: "${because}"` : str(a.from) ?? "ops app update", onLine: quiet ? undefined : (l) => process.stderr.write(l) }).then((r) => {
       if (!r.ok) { console.error(`\nops: not updated, the running version keeps serving.\n${r.why}${r.log ? `\nfull log: ${r.log}` : ""}`); process.exitCode = 1; return; }
       out({ ok: true, serving: r.id, sha: r.sha, built_in_s: Math.round(r.ms / 1000), ...(r.dirty.length ? { note: `built with uncommitted changes in: ${r.dirty.join(", ")}` } : {}) });
     });
   },
-  doctor() {
+  async doctor() {
     // everything a fresh machine needs, checked in one place
     const has = (cmd: string) => { try { execSync(cmd, { stdio: "ignore" }); return true; } catch { return false; } };
     const [maj, min] = process.versions.node.split(".").map(Number);
@@ -2902,6 +2905,9 @@ const cmds: Record<string, (a: Args) => void> = {
     ];
     let ok = true;
     for (const [name, pass, note] of rows) { if (!pass) ok = false; console.log(`${pass ? "✓" : "✗"} ${name}${!pass && note ? "  → " + note : ""}`); }
+    // what the app port serves (gh#211); information only, never fails doctor
+    const live = await fetch(`http://127.0.0.1:${APP_PORT}/api/app`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json() as Promise<{ mode?: string; release?: string; ahead?: number }>).catch(() => null);
+    console.log(live?.release ? `✓ :${APP_PORT} is release ${live.release}, main ${live.ahead ?? "?"} ahead${live.ahead ? "  → Lannon updates from the header when he chooses" : ""}` : `· :${APP_PORT} is not a release  → ${live ? "a dev server" : "nothing answers"}`);
     if (!ok) process.exitCode = 1;
   },
 };
