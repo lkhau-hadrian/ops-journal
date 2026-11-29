@@ -23,7 +23,9 @@ import type { History } from "./prs.ts";
 import type { Ping } from "./pings.ts";
 import type { ChangeEvent } from "./types.ts";
 
-import type { Subject, Writeup } from "./framework.ts";
+import type { PartId, Subject, Writeup } from "./framework.ts";
+import type { WriteupInput } from "./docs.ts";
+import { DEPARTMENTS, slug } from "./departments.ts";
 
 export type FactSubject = Subject;
 
@@ -39,8 +41,10 @@ export type ScoreFact = { line: string; rows: Row[] };
 
 export type Facts = {
   subject: FactSubject;
-  /** The department it was read under, when known. */
+  /** The department it was read under, when known; its name and its epic as the board has them. */
   dept?: string;
+  name?: string;
+  epic?: string;
   stands?: StandsFact;
   needs?: NeedFact[];
   plan?: PlanFact;
@@ -94,6 +98,8 @@ export async function factsFor(subject: FactSubject, r: FactReaders, today = ptD
 
   // stands: a project's or department's own standing. A ticket's is the task lead's words (note §2.3, G8).
   const epic = s.kind === "ticket" ? place.row?.epic || undefined : s.kind === "project" ? s.id : undefined;
+  if (place.row?.title) f.name = place.row.title;
+  if (epic) f.epic = epic;
   const doc = place.dept ? r.doc(place.dept, epic) : null;
   if (s.kind !== "ticket" && doc?.standing) { const { outlook, why, by, at } = doc.standing; f.stands = { ...(outlook ? { outlook } : {}), ...(why ? { why } : {}), by, at }; }
 
@@ -157,6 +163,42 @@ export function factParts(f: Facts): Writeup["parts"] {
   if (f.dates) p.risks = { line: datesLine(f.dates) };
   if (f.score) p.score = { line: f.score.line, html: scoreHtml(f.score) };
   return p;
+}
+
+// ---- what `ops writeup` writes -------------------------------------------------------------------
+
+/** The parts Mission Control reads; stands and risks' lines are words, given by a seat. */
+export const FACT_PARTS: PartId[] = ["needs", "plan", "design", "changes", "decisions", "score"];
+export const WORD_PARTS: PartId[] = ["stands", "risks"];
+
+/** Which subject a word names: gh#N is an issue (a ticket); a Jira key is a project when the board has it as an epic, else a ticket; anything else a department. */
+async function subjectFor(word: string, r: FactReaders, kind?: Subject["kind"]): Promise<FactSubject> {
+  const w = word.trim();
+  if (isIssueKey(w)) return { kind: "ticket", id: planKeyOf(w) };
+  if (!/^[A-Za-z][A-Za-z0-9]+-\d+$/.test(w)) return { kind: "dept", id: DEPARTMENTS.find((d) => d.id === slug(w) || slug(d.name) === slug(w))?.id ?? slug(w) };
+  if (kind) return { kind, id: w.toUpperCase() };
+  for (const dept of await r.depts()) { const row = (await r.board(dept)).find((t) => t.key === w.toUpperCase()); if (row) return { kind: row.isEpic ? "project" : "ticket", id: row.key }; }
+  throw new Error(`${w.toUpperCase()} isn't on any department's board: say --ticket or --project`);
+}
+
+/**
+ * Everything `upsertWriteup` needs for one word: its facts as parts, the seat's words, its title,
+ * and its home (note §6.2): a ticket in its epic's project doc, a project in its own doc, either
+ * one in its department's doc when there's none, a department in its own; gh#N in mc.
+ */
+export async function writeupOf(word: string, r0: FactReaders, opts: { by: string; words?: Writeup["parts"]; kind?: Subject["kind"]; today?: string; issueTitle?: (n: number) => Promise<string | null> }): Promise<WriteupInput & { dept: string; missing: Facts["missing"] }> {
+  const boards = new Map<string, Promise<Ticket[]>>(), r: FactReaders = { ...r0, board: (d) => boards.get(d) ?? (boards.set(d, r0.board(d)), boards.get(d)!) };
+  const s = await subjectFor(word, r, opts.kind), f = await factsFor(s, r, opts.today);
+  if (!f.dept) throw new Error(`which department is ${s.id} in? ${f.missing.map((m) => m.why).join("; ") || "the board doesn't say"}`);
+  const num = issueOf(s.id), home = s.kind === "ticket" ? f.epic : s.kind === "project" ? s.id : undefined;
+  const title = s.kind === "dept" ? DEPARTMENTS.find((d) => d.id === s.id)?.name ?? s.id
+    : num ? `${s.id} ${(await opts.issueTitle?.(num).catch(() => null)) ?? ""}`.trim() : s.kind === "project" ? f.name ?? s.id : `${s.id} ${f.name ?? ""}`.trim();
+  const facts = factParts(f), gone = new Set(f.missing.map((m) => m.part));
+  if (s.kind === "ticket") delete facts.stands; // a ticket's stands is its task lead's words (note G8)
+  return {
+    dept: f.dept, missing: f.missing, subject: `${s.kind}:${s.id}`, title, by: opts.by, facts, words: opts.words ?? {},
+    read: FACT_PARTS.filter((id) => !gone.has(id)), ...(home ? { doc: projectDoc(f.dept, home)?.id, project: home } : {}), ...(s.kind !== "dept" ? { key: s.id } : {}),
+  };
 }
 
 // ---- each part's blocks, as HTML (the part's heading and line are framework.ts's) -------------

@@ -197,3 +197,83 @@ test("bad ink is cleaned, not saved: unknown kinds, missing sections, bad points
   assert.deepEqual(c[0], { id: "ok", kind: "pen", s: "a-b", pts: [[1, 2, 0.4]], color: "ink", w: 60, z: 0 });
   assert.throws(() => docs.readDoc("../etc", "x") ?? docs.docDir("../etc", "x"));
 });
+
+// ---- write-ups (gh#227): one living section per subject, his parts kept ----------------------
+
+const fwk = await import("../framework.ts");
+const facts = (merged: number) => ({ changes: { line: `${merged} PRs merged`, html: `<ul class="changes"><li data-ink="pr:litt#${400 + merged}">PR ${400 + merged}</li></ul>` }, decisions: { html: `<div class="dec"><div class="panel ask" data-ink="dec:1"><h3>Ship it</h3></div></div>` } });
+const wu = (o: Partial<Parameters<typeof docs.upsertWriteup>[1]> = {}) => docs.upsertWriteup("wu", { subject: "project:entapps-292", title: "My Legal Requests", by: "pm:ENTAPPS-292", facts: facts(1), read: ["needs", "changes", "decisions"], words: { stands: { status: "on track", line: "Two of three PRs merged" } }, ...o });
+
+test("upsertWriteup twice for project:ENTAPPS-292 gives one section with 2 versions, by subject, in chapter stand", () => {
+  docs.appendSection("wu", { title: "Status table", html: page("Status"), chapter: "stand", living: true });
+  const a = wu(), b = wu({ facts: facts(2) });
+  assert.equal(a.section.id, "wu-project-entapps-292");
+  assert.equal(b.section.id, a.section.id);
+  assert.deepEqual([a.made, b.made, b.wrote], [true, false, true]);
+  const m = docs.readDoc("wu", "wu")!, s = m.sections.filter((x) => x.subject === "project:ENTAPPS-292");
+  assert.equal(s.length, 1);
+  assert.deepEqual([s[0].kind, s[0].chapter, s[0].title, s[0].line, s[0].versions.length], ["living", "stand", "My Legal Requests", "Two of three PRs merged", 2]);
+  assert.deepEqual(kit.outline(m)[0].sections.map((x) => x.id), [kit.SUMMARY_ID, "wu-project-entapps-292", m.sections.find((x) => x.title === "Status table")!.id], "first in chapter 1, after the summary");
+  const html = docs.sectionHtml("wu", "wu", a.section.id)!;
+  assert.deepEqual(Object.keys(fwk.partsOf(html)), ["stands", "changes", "decisions"]);
+  assert.match(html, /PR 402/);
+  assert.deepEqual(s[0].versions[1].parts!.changes.by, "facts");
+  assert.deepEqual(s[0].versions[1].parts!.stands.by, "pm:ENTAPPS-292", "unchanged since v1: still its writer's");
+});
+
+test("the same facts again write no version", () => {
+  const r = wu({ facts: facts(2) });
+  assert.deepEqual([r.made, r.wrote], [false, false]);
+  assert.equal(r.section.versions.length, 2);
+});
+
+test("his edit wins: an agent's update keeps the parts he changed, and updates the rest around them", () => {
+  const sid = "wu-project-entapps-292", was = docs.sectionHtml("wu", "wu", sid)!;
+  const mine = fwk.withPart(was, "stands", { status: "at risk", line: "Legal hasn't sent the field list" });
+  // The browser re-serializes the page: other parts' markup differs, their words don't.
+  docs.editSection("wu", "wu", sid, mine.replace(/<li data-ink="pr:litt#402">/, `<li  data-ink='pr:litt#402'>`));
+  const own = docs.readDoc("wu", "wu")!.sections.find((x) => x.id === sid)!.versions.at(-1)!.parts!;
+  assert.deepEqual([own.stands.by, own.changes.by, own.decisions.by], ["lannon", "facts", "facts"], "markup alone isn't an edit");
+  const r = wu({ facts: facts(3), words: { stands: { status: "on track", line: "All merged" } } });
+  assert.deepEqual(r.kept, ["stands"]);
+  const now = fwk.partsOf(docs.sectionHtml("wu", "wu", sid)!);
+  assert.deepEqual(now.stands, { status: "at risk", line: "Legal hasn't sent the field list" });
+  assert.match(now.changes!.html!, /PR 403/);
+  assert.equal(r.section.versions.at(-1)!.parts!.stands.by, "lannon");
+  // A part he deleted stays deleted.
+  docs.editSection("wu", "wu", sid, fwk.withPart(docs.sectionHtml("wu", "wu", sid)!, "decisions", ""));
+  const again = wu({ facts: facts(3) });
+  assert.deepEqual(again.kept, ["stands", "decisions"]);
+  assert.equal("decisions" in fwk.partsOf(docs.sectionHtml("wu", "wu", sid)!), false);
+});
+
+test("on Lannon's word, a seat's edit is his too; a facts part read empty is removed unless it's his", () => {
+  const r0 = docs.upsertWriteup("wu", { subject: "ticket:ENTAPPS-310", title: "ENTAPPS-310 Intake form", by: "task-lead", facts: { needs: { html: "<ul><li>Pick one</li></ul>" }, changes: { html: "<ul><li>PR 1</li></ul>" } }, read: ["needs", "changes"] });
+  const sid = r0.section.id;
+  docs.editSection("wu", "wu", sid, fwk.withPart(docs.sectionHtml("wu", "wu", sid)!, "changes", { html: "<ul><li>PR 1, and the hotfix</li></ul>" }), "pm:ENTAPPS-292 on Lannon's word");
+  const r = docs.upsertWriteup("wu", { subject: "ticket:entapps-310", title: "x", by: "task-lead", facts: {}, read: ["needs", "changes"] });
+  assert.deepEqual(r.kept, ["changes"]);
+  assert.equal(r.section.versions.at(-2)!.parts!.changes.by, "lannon-word");
+  assert.deepEqual(Object.keys(fwk.partsOf(docs.sectionHtml("wu", "wu", sid)!)), ["changes"], "needs had nothing left: removed");
+});
+
+test("risks: a fresh dates line keeps the seat's risk words", () => {
+  const sub = "ticket:ENTAPPS-311";
+  docs.upsertWriteup("wu", { subject: sub, title: "ENTAPPS-311", by: "task-lead", facts: { risks: { line: "Due Fri 4 Dec" } }, words: { risks: { html: "<ul><li>Legal may cut scope</li></ul>" } } });
+  const r = docs.upsertWriteup("wu", { subject: sub, title: "ENTAPPS-311", by: "task-lead", facts: { risks: { line: "Due Fri 4 Dec · 2 days late" } } });
+  assert.deepEqual(fwk.partsOf(docs.sectionHtml("wu", "wu", r.section.id)!).risks, { line: "Due Fri 4 Dec · 2 days late", html: "<ul><li>Legal may cut scope</li></ul>" });
+});
+
+test("two write-ups for one subject: the oldest is updated, with a warning; one he deleted is refused", () => {
+  const first = docs.upsertWriteup("wu", { subject: "dept:wu", title: "WU", by: "director", words: { stands: { line: "one" } } });
+  docs.changeDoc("wu", "wu", (m) => { m.sections.push({ ...first.section, id: "wu-dept-wu-copy", added: "2999-01-01T00:00:00Z" }); });
+  fs.cpSync(path.join(docs.docDir("wu", "wu"), "s", first.section.id), path.join(docs.docDir("wu", "wu"), "s", "wu-dept-wu-copy"), { recursive: true });
+  const r = docs.upsertWriteup("wu", { subject: "dept:WU", title: "WU", by: "director", words: { stands: { line: "two" } } });
+  assert.equal(r.section.id, first.section.id);
+  assert.match(r.warning!, /^2 write-ups for dept:wu: updating the oldest, wu\/wu#s=wu-dept-wu$/);
+  docs.deleteSection("wu", "wu", first.section.id); docs.deleteSection("wu", "wu", "wu-dept-wu-copy");
+  assert.throws(() => docs.upsertWriteup("wu", { subject: "dept:wu", title: "WU", by: "director", words: { stands: { line: "three" } } }), /Lannon deleted the write-up for dept:wu/);
+  assert.throws(() => docs.subjectOf("person:greg"), /ticket:<KEY>, project:<EPIC> or dept:<id>/);
+  assert.equal(docs.subjectOf(" ticket:GH#223 "), "ticket:gh#223");
+  assert.equal(docs.writeupId("ticket:gh#223"), "wu-ticket-gh-223");
+});

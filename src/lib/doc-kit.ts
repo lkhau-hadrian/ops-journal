@@ -33,6 +33,7 @@ export function outline(m: Doc, deleted = false): Chapter[] {
   const live = m.sections.filter((s) => deleted || !s.deleted);
   return CHAPTERS.map((c, k) => {
     const own = live.filter((s) => chapterOf(s) === c.id);
+    if (c.id === "stand") own.sort((a, b) => Number(!!b.subject) - Number(!!a.subject)); // write-ups first, after the summary
     const named = m.project || c.id === "stand" ? [] : [...new Set(own.flatMap((s) => (s.project ? [s.project] : [])))];
     const groups = named.length ? [{ project: "", sections: own.filter((s) => !s.project) }, ...named.map((p) => ({ project: p, sections: own.filter((s) => s.project === p) }))].filter((g) => g.sections.length) : [];
     const sections = c.id === "stand" ? [m.summary ?? unsaved(m), ...own] : c.id === "open" ? [...waitingOf(m), ...(groups.length ? groups.flatMap((g) => g.sections) : own)] : groups.length ? groups.flatMap((g) => g.sections) : own;

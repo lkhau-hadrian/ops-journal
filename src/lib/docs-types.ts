@@ -14,8 +14,10 @@ export const CHAPTERS = Object.freeze([
 ] as const);
 export type ChapterId = (typeof CHAPTERS)[number]["id"];
 
-/** One saved text of a section. Every save is kept; restoring one adds a new version. */
-export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number };
+/** Who last changed a write-up part's text (gh#227): "lannon", "lannon-word" (a seat on his word), a seat, or "facts". `hash` is its visible text's fingerprint. */
+export type PartOwner = { hash: string; by: string };
+/** One saved text of a section. Every save is kept; restoring one adds a new version. A write-up's version says who owns each part. */
+export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number; parts?: Record<string, PartOwner> };
 
 export type Section = {
   id: string;
@@ -32,6 +34,8 @@ export type Section = {
   key?: string;
   /** One line on what it says, for the summary's timeline. */
   line?: string;
+  /** A write-up (gh#227): whom it is about, "ticket:<KEY>", "project:<EPIC>" or "dept:<id>". One living section per subject, in chapter stand. */
+  subject?: string;
   versions: SectionVersion[];
   /** Lannon deleted it: hidden from the doc, kept on disk with every version. */
   deleted?: string;

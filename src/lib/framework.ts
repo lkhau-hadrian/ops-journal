@@ -29,9 +29,13 @@ const blank = (s?: string) => !s?.trim();
 /** True when a part has something in it. */
 export const filled = (d?: PartData): d is PartData => !!d && !(blank(d.status) && blank(d.line) && blank(d.html));
 
+/** An outlook's chip (stands): on track and done green, at risk amber, blocked red; any other status in the kit's own colours. */
+const OUTLOOK: Record<string, string> = { "on track": "ok", done: "ok", "at risk": "warn", blocked: "bad" };
+const statusChip = (s: string) => (OUTLOOK[s.trim().toLowerCase()] ? `<span class="chip c-${OUTLOOK[s.trim().toLowerCase()]}">${esc(s)}</span>` : chip(s));
+
 /** A part's inside after its heading: the status chip and line, then its blocks. */
 function inside(d: PartData): string {
-  const status = blank(d.status) ? "" : chip(d.status!), line = blank(d.line) ? "" : `<span class="lede">${esc(d.line!)}</span>`;
+  const status = blank(d.status) ? "" : statusChip(d.status!), line = blank(d.line) ? "" : `<span class="lede">${esc(d.line!)}</span>`;
   return `${status || line ? `<p class="part-line">${status}${status && line ? " " : ""}${line}</p>` : ""}${blank(d.html) ? "" : d.html}`;
 }
 

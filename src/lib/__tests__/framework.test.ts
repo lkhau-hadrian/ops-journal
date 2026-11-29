@@ -2,7 +2,7 @@
 // parts read back and replaced one at a time without moving anything else.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PARTS, partsOf, renderWriteup, withPart, type PartData, type PartId, type Writeup } from "../framework.ts";
+import { PARTS, partHtml, partsOf, renderWriteup, withPart, type PartData, type PartId, type Writeup } from "../framework.ts";
 
 const EIGHT = ["stands", "needs", "plan", "design", "changes", "decisions", "risks", "score"];
 const ids = (html: string) => [...html.matchAll(/<section data-part="([^"]+)"/g)].map((m) => m[1]);
@@ -81,4 +81,10 @@ test("only top-level sections naming a real part are read", () => {
   const html = `<main><section data-part="bogus"><h2>X</h2></section><section data-part="plan"><h2>The plan of action</h2><section data-part="score"><h2>Scoreboard</h2>inner</section></section></main>`;
   assert.deepEqual(Object.keys(partsOf(html)), ["plan"]);
   assert.equal(partsOf(html).plan!.html, `<section data-part="score"><h2>Scoreboard</h2>inner</section>`);
+});
+
+test("an outlook's chip: on track and done green, at risk amber, blocked red; other statuses keep the kit's colours", () => {
+  const c = (status: string) => partHtml("stands", { status }).match(/class="chip (c-[a-z]+)"/)![1];
+  assert.deepEqual(["on track", "At risk", "blocked", "done", "In review"].map(c), ["c-ok", "c-warn", "c-bad", "c-ok", "c-wait"]);
+  assert.deepEqual(partsOf(partHtml("stands", { status: "at risk", line: "waits on Legal" })).stands, { status: "at risk", line: "waits on Legal" });
 });
