@@ -17,6 +17,7 @@ import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
 import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicket } from "../lib/docs.ts";
+import { livePeers, peersText } from "../lib/peers.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
@@ -235,7 +236,8 @@ function tick() {
     const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
     const hidden = hiddenBranches();
-    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden }, ops);
+    const peers = (epic: string) => { const x = livePeers(path.join(import.meta.dirname, "..", "..")); return peersText(x.plans, x.holds, x.waits, epic).join("\n"); };
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.

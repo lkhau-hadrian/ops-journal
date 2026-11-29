@@ -52,6 +52,8 @@ import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readD
 import * as plan from "../lib/plan-cli.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { livePeers, peersText } from "../lib/peers.ts";
+import { HOT_FILES, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { noteMerges, Refused as IssueRefused, startStep as startIssueStep, stepBrief as issueStepBrief, stepDone, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
@@ -695,6 +697,9 @@ function chainPicture(level: Lead, scope: string): string {
       L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
     }
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
+    // The plans on either side of this one (gh#259): the other PMs' current steps, and who holds the hot files.
+    const peers = livePeers(leadHome());
+    L.push("", "## The other project managers' plans (`ops roadmap all`)", "", ...peersText(peers.plans, peers.holds, peers.waits, scope));
   } else {
     // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
     const hidden = hiddenBranches();
@@ -1383,6 +1388,7 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
       return openTerminal(t.id, r.worktree, script, title).surface;
     },
     close: (surface) => closeAgentWindow(surface),
+    hot: hotFor(key),
   };
 }
 
@@ -1464,6 +1470,12 @@ function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): 
   return builderBrief(t, key, l, item, note, lines);
 }
 
+// The hot-file board (gh#259): a due step in Mission Control's repo that would build on a hot file
+// another of its plans holds waits, and the Director is told why.
+const hotFor = (key: string) => (inMc(key, leadHome()) ? hotGate(key, () => mcPlans(leadHome()), (w, why) => {
+  postInbox(seatOf({ role: "director", scope: MC_SCOPE })!, { kind: "hot-file", key: `hot:${w.key}:${w.step}:${w.file}`, from: "the hot-file board", text: `[Mission Control · the hot-file board · not Lannon] ${w.key} ${w.step} is due to start, but it ${why}. Let it through only if both can safely build on it at once; else it starts by itself when ${w.heldBy.key} ${w.heldBy.step} merges. \`${opsBinPath()} hot\` shows the board.` });
+}) : undefined);
+
 /** Runs the scheduler for a planned ticket and saves what it started (ops plan next, after approve and after a step frees). */
 function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: string[] } {
   const c = readCrew(key);
@@ -1481,6 +1493,7 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     // A step on approved work not merged yet starts on it (plan-git.ts): one head, or several merged by Mission Control.
     stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
+    hot: hotFor(key),
   });
   saveCrew(c);
   for (const id of r.started) {
@@ -1848,8 +1861,28 @@ const cmds: Record<string, (a: Args) => void> = {
   // ops roadmap propose|change|approve|write|show <EPIC> (gh#195, docs/pm-workshop.md §4): an epic's roadmap.
   // The PM proposes it and changes it on his words; only Lannon approves, and Approve writes each open
   // ticket's target dates to Jira once, leaving Due date alone (roadmap-cli.ts).
+  // ops hot [grant <file> <KEY> <step> --because "<the Director's words>"] (gh#259): the hot-file board.
+  // Which ticket holds flow-map.tsx, ops.ts and docs-reader.tsx now, which steps wait on them and why,
+  // and the Director's word letting one through anyway (a PM's, a task lead's or a Builder's isn't).
+  hot(a) {
+    if (a._[0] === "grant") {
+      const [, file, rawKey, step] = a._;
+      if (!file || !rawKey || !step) die('usage: ops hot grant <file> <KEY> <step> --because "<why both may build on it at once>"');
+      const role = process.env.OPS_ROLE, seat = process.env.OPS_SEAT || process.env.OPS_WORKER;
+      if (seat || (role && role !== "director" && role !== "vp")) die("letting a step build on a held hot file is the Director's word (or Lannon's): a project manager, task lead or Builder asks the Director");
+      const key = planKeyOf(rawKey);
+      try {
+        const g = grantHot({ file, key, step: step.toUpperCase(), because: str(a.because) ?? "", by: role ? `${role}.${process.env.OPS_CHAIN_SCOPE || MC_SCOPE}` : "lannon" });
+        return out({ ok: true, ...g, note: `${key} ${g.step} may start on ${path.basename(g.file)} now: it does on the next beat, or ops plan next ${key}` });
+      } catch (e) { return die((e as Error).message); }
+    }
+    const holds = holdsOf(mcPlans(leadHome())), b = readBoard();
+    return out({ files: HOT_FILES.map((f) => ({ file: f, heldBy: holds.filter((h) => h.file === f).map((h) => ({ key: h.key, step: h.step, since: h.since })) })), waits: b.waits, grants: b.grants });
+  },
   async roadmap(a) {
-    const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> [--file <draft>] [--because \"<his words>\"] [--revision <n>]";
+    const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> | all [--file <draft>] [--because \"<his words>\"] [--revision <n>]";
+    // ops roadmap all (gh#259): every live roadmap, each row as it stands today, and the hot files.
+    if (sub === "all") { const x = livePeers(leadHome()); return a.json === true ? out(x) : console.log(peersText(x.plans, x.holds, x.waits).join("\n")); }
     if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a roadmap is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
     const epic = (a._[0] ?? die(usage)).toUpperCase();
     if (!JIRA_KEY.test(epic)) die(`${epic} isn't a Jira key`);
