@@ -13,7 +13,8 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { OPS_HOME, newId } from "./store.ts";
-import { addSection, deptIdFor, lineOf, listDocs, readDoc, sectionHtml, upsertWriteup, writeupPreview, type WriteupInput } from "./docs.ts";
+import { addSection, deptIdFor, lineOf, listDocs, readDoc, saveInk, sectionHtml, upsertWriteup, writeupPreview, type WriteupInput } from "./docs.ts";
+import { cleanInk, newInkId } from "./doc-ink.ts";
 import { SUMMARY_ID, chapterOf, chip, esc, kitPage, openWaiting } from "./doc-kit.ts";
 import { DEPARTMENTS, deptOf } from "./departments.ts";
 import { jiraConfig } from "./jira.ts";
@@ -330,19 +331,30 @@ export async function buildReport(word: string, opts: { since?: string; today?: 
   return draft;
 }
 
+/**
+ * The marks he drew on the preview (gh#217), put on the section the report went into: each a new
+ * mark hooked on the same block, so it sits on the same words; nothing already there changes.
+ * Until the ink layer for any view lands (gh#216) they come with Add; then from report-on/<id>.
+ */
+function carryInk(raw: unknown, to: { dept: string; doc: string; section: string }): number {
+  const marks = cleanInk(raw).map((m): typeof m => (m.kind === "arrow" ? { ...m, id: newInkId(), from: { ...m.from, s: to.section }, to: { ...m.to, s: to.section } } : { ...m, id: newInkId(), s: to.section }));
+  if (marks.length) saveInk(to.dept, to.doc, marks); // no base: a save that only adds
+  return marks.length;
+}
+
 /** Add: the draft he previewed, once. A department's or project's updates its write-up (a new version, his own parts kept); a person's is one Meetings-and-notes section in each of its docs. */
-export function addReport(id: string): { added: { dept: string; doc: string; section: string }[]; missing: string[]; kept?: PartId[]; suggested?: PartId[]; wrote?: boolean } {
+export function addReport(id: string, opts: { ink?: unknown } = {}): { added: { dept: string; doc: string; section: string }[]; missing: string[]; kept?: PartId[]; suggested?: PartId[]; wrote?: boolean; inked: number } {
   const d = readDraft(id);
   if (d.added) throw new Error(`${d.title} was already added (${d.added.map((a) => `${a.dept}/${a.doc}`).join(", ")})`);
   if (!d.targets.length) throw new Error(`no running doc to add ${d.title} to${d.missing.length ? ` (${d.missing.join(", ")} has none)` : ""}`);
   if (d.writeup) {
     const r = upsertWriteup(d.writeup.dept, d.writeup), added = [{ dept: d.writeup.dept, doc: r.doc.id, section: r.section.id }];
     writeJson(draftFile(id), { ...d, added });
-    return { added, missing: [], kept: r.kept, suggested: r.suggested, wrote: r.wrote };
+    return { added, missing: [], kept: r.kept, suggested: r.suggested, wrote: r.wrote, inked: added.reduce((n, a) => n + carryInk(opts.ink, a), 0) };
   }
   const added = d.targets.map((t) => ({ dept: t.dept, doc: t.doc, section: addSection(t.dept, t.doc, { title: d.title, html: d.html, chapter: "notes", by: BY, line: d.line, note: "Report on…" }).id }));
   writeJson(draftFile(id), { ...d, added });
-  return { added, missing: d.missing };
+  return { added, missing: d.missing, inked: added.reduce((n, a) => n + carryInk(opts.ink, a), 0) };
 }
 
 // ---- the live readers ----------------------------------------------------------------------
