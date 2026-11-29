@@ -202,7 +202,7 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   c.plan.quiet = { lastMove: at };
   c.plan.waiting = { on: "approval", since: at };
   const ready = next.steps.filter((s) => !s.depends_on.length).length;
-  const line = `${next.steps.length} step${next.steps.length === 1 ? "" : "s"}, ${ready} can start at once${warnings.length ? `, ${warnings.length} warning${warnings.length === 1 ? "" : "s"}` : ""}`;
+  const line = `${next.steps.length} step${next.steps.length === 1 ? "" : "s"}, ${isIssueKey(c.key) ? "one at a time" : `${ready} can start at once`}${warnings.length ? `, ${warnings.length} warning${warnings.length === 1 ? "" : "s"}` : ""}`;
   log(c, `The Planner proposed ${c.key}'s plan r${next.revision}: ${line}. It waits on Lannon's approval.`);
   io.ping({ kind: "manager", title: `The plan for ${c.key} waits on you: r${next.revision}, ${line}`, body: next.summary.slice(0, 600) });
   io.lead(`[From the Planner · via Mission Control, not Lannon] The plan for ${c.key} is proposed (r${next.revision}: ${line}). It's on the map and in Needs you. Tell Lannon in one line; nothing is built until he approves it.`, `plan-proposed:${c.key}:r${next.revision}`);

@@ -96,7 +96,7 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       if (c.plan.ask) items.push({ ...base, id: `pq:${c.key}:${c.plan.ask.id}`, rank: 10, kind: "question", title: `The Planner has a question on the plan`, detail: c.plan.ask.question, since: c.plan.ask.asked, actions: [], ask: c.plan.ask, planner: true });
       if (p?.status === "proposed") {
         const ready = p.steps.filter((x) => !x.depends_on.length).length;
-        items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "plan", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${ready} can start at once${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
+        items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "plan", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${n === null ? `${ready} can start at once` : "one at a time"}${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
           detail: p.summary, since: p.written, steps: p.steps.map((x) => ({ id: x.id, title: x.title, subtask: x.subtask, depends_on: x.depends_on })),
           actions: [{ do: "plan-open", label: "Open the plan", url: n === null ? `/t/${dept ?? "legal"}/${c.key}?tab=plan` : `/flow?plan=${encodeURIComponent(c.key)}` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
       }
