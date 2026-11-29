@@ -1835,46 +1835,13 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .cvs-seg button:not(.on):hover { color: var(--ink); background: var(--sheet-2); }
 
 /* ── a big ticket's plan (gh#174): the step graph, the design, and the card that holds them ── */
-/* Square boxes and 1px rules (the Console look); every state is a word as well as a colour. */
-.pv-frame { overflow: auto; max-width: 100%; }
+/* Drawn in the blueprint look (v2/src/lib/blueprint.ts: bp-ground, bp-part, bp-wire…); these keep only the pictures' own layout. */
 /* A picture fits its column (the drawer at 560px shows all six steps), and never grows past its own size; below 0.6 of it the frame scrolls instead. */
-.pv-svg { display: block; width: 100%; height: auto; font-family: var(--f-body); }
-.pv-box { fill: var(--sheet); stroke: var(--rule); stroke-width: 1; }
-.pv-wire { fill: none; stroke: var(--ink-3); stroke-width: 1.25; }
-.pv-wire.back { stroke-dasharray: 4 3; }
-.pv-wire.lit { stroke: var(--ink); stroke-width: 1.75; }
-.pv-head { fill: var(--ink-3); }
-.pv-id { font: 700 10.5px var(--f-mono); fill: var(--ink); }
-.pv-sub { font-weight: 400; fill: var(--ink-3); }
-.pv-t { font: 500 11.5px var(--f-body); fill: var(--ink); }
-.pv-st { font: 700 9.5px var(--f-body); letter-spacing: .06em; text-transform: uppercase; fill: var(--ink-3); }
-.pv-verb { font: italic 500 10.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; }
-.pv-kind { font: 600 9px var(--f-mono); fill: var(--ink-3); letter-spacing: .04em; }
+.pv-frame { padding: 6px; }
 .pv-step.click { cursor: pointer; }
-.pv-step:focus-visible { outline: none; }
-.pv-step:focus-visible .pv-box, .pv-step.lit .pv-box { stroke: var(--ink); stroke-width: 1.75; }
-.pv-step.st-waiting .pv-box { stroke-dasharray: 4 3; }
-.pv-step.st-waiting .pv-t, .pv-step.st-waiting .pv-id { fill: var(--ink-3); }
-.pv-step.st-ready .pv-box { stroke: var(--ink); }
-.pv-step.st-building .pv-box { fill: var(--bar-soft); stroke: var(--bar); }
-.pv-step.st-building .pv-st { fill: var(--bar); }
-.pv-step.st-in-review .pv-box { fill: var(--sess-soft); stroke: var(--sess); }
-.pv-step.st-in-review .pv-st { fill: var(--sess); }
-.pv-step.st-approved .pv-box { stroke: var(--ok); stroke-width: 1.5; }
-.pv-step.st-approved .pv-st, .pv-step.st-done .pv-st { fill: var(--ok); }
-.pv-step.st-done .pv-box { fill: var(--ok-soft); stroke: var(--ok); }
-.pv-step.st-stuck .pv-box { fill: var(--late-soft); stroke: var(--late); stroke-width: 1.5; }
-.pv-step.st-stuck .pv-st { fill: var(--late); }
-.pv-step.st-building .pv-box { animation: pv-breathe 2.4s ease-in-out infinite; }
-@keyframes pv-breathe { 50% { stroke-opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { .pv-step.st-building .pv-box { animation: none; } }
-.pv-part .pv-box { fill: var(--sheet-2); }
-.pv-part.lit .pv-box { stroke: var(--ink); stroke-width: 1.75; fill: var(--sheet); }
-.pv-state .pv-box { fill: var(--sheet-2); }
-.pv-state.start .pv-box { stroke: var(--ink); }
 .pv-design { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .pv-machine { margin: 0; }
-.pv-machine figcaption, .pc h5 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 6px; }
+.pv-machine figcaption { margin: 0 0 6px; }
 .pv-none { font-size: 12.5px; color: var(--ink-3); }
 
 .pc { container-type: inline-size; border: 1px solid var(--rule); background: var(--sheet); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -1888,7 +1855,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .pc-fold { margin-left: auto; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 3px 9px; font: 600 12px var(--f-body); cursor: pointer; }
 .pc-sum { font-size: 13px; line-height: 1.45; max-width: 68ch; color: var(--ink); text-wrap: pretty; }
 /* Steps above, the design under: each picture gets the card's whole width, so neither shrinks to fit beside the other. */
-.pc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.pc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; border: 1px solid var(--rule); border-bottom: 0; }
 /* A machine and the parts sit side by side only when there's room for both at their own size. */
 @container (min-width: 1500px) { .pv-design { flex-direction: row; align-items: flex-start; gap: 28px; } .pv-design > * { flex: 1 1 0; min-width: 0; } }
 .pc-col { min-width: 0; }
