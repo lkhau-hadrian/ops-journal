@@ -1871,10 +1871,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .fm-panel .pc { margin-top: 4px; }
 .cvs-plan { padding: 2px 0; flex: none; }
 .ib-plan { margin-top: 8px; border: 1px solid var(--rule-soft); background: var(--sheet); padding: 4px; }
-.tc-plan { flex: 1; overflow: auto; padding: 18px 20px; background: var(--paper); }
-.tc-plan .pc { max-width: 1400px; padding: 16px 18px; }
-.ps-slot .cvs-body { gap: 10px; } .ps-slot .cvs-body > .pc { flex: none; }
-.ps-slot .pc { border: 0; padding: 0; }
 .fm-p-plan { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
 /* "Report on…" (#126 d): the preview over the whole page, the same box as End meeting's. */
 .ro-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(16 23 37 / .28); }
@@ -1889,7 +1885,6 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 @media (max-width: 760px) { .ro-end { inset: 12px; } }
 
 /* ── the plan's scoreboard (gh#174 piece 7): a row per step, numbers in tabular figures, 1px rules ── */
-.tc-plan { display: flex; flex-direction: column; gap: 16px; }
 .sc { max-width: 1400px; border: 1px solid var(--rule); background: var(--sheet); padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
 .sc-h h3 { font: 700 14px var(--f-display); }
 .sc-h p { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; max-width: 110ch; }
@@ -1991,3 +1986,40 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .pk-f button:hover { background: var(--sheet-2); }
 .pk-f button.pri { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
 .fm-card:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+
+/* ── the ticket Workshop (gh#193): agents, steps and design, the inspector; Console: 1px rules, square boxes ── */
+.wk-page { flex: 1; overflow: auto; background: var(--paper); }
+.wk { display: flex; flex-direction: column; min-width: 0; }
+.wk-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--sheet); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.wk-line { color: var(--ink-2); font-weight: 600; } .wk-h.s-proposed .wk-line { color: var(--ink); }
+.wk-bad { color: var(--late); font-weight: 600; }
+.wk-sp { flex: 1; }
+.wk-h button, .wk-detail button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 11px; font: 600 12.5px var(--f-body); cursor: pointer; }
+.wk-h button.pri, .wk-detail button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.wk-h button:disabled { opacity: .55; cursor: default; }
+.wk-link { font-size: 12.5px; color: var(--now); white-space: nowrap; text-decoration: none; } .wk-link:hover { text-decoration: underline; }
+.wk-h .pc-note { flex-basis: 100%; }
+/* The red dot (gh#193 §7): a revision waits on his word; red with its words, never colour alone. */
+.wk-verify { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--late); white-space: nowrap; }
+.wk-verify i { width: 9px; height: 9px; border-radius: 50%; background: var(--late); }
+.wk-two { display: grid; grid-template-columns: minmax(0, 1fr) 560px; }
+.wk-pad { padding: 14px 20px 0; margin: 0; }
+.wk-col { min-width: 0; background: var(--sheet); border-right: 1px solid var(--rule); } .wk-col:last-child { border-right: 0; }
+.wk-sec { padding: 12px 20px 16px; border-bottom: 1px solid var(--rule); background: var(--sheet); min-width: 0; }
+.wk-sec-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+.wk-sec-h h4 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin: 0; }
+.wk-sec-h span { font-size: 12px; color: var(--ink-3); }
+.wk-x { margin-left: auto; border: 0; background: none; color: var(--ink-3); font-size: 18px; line-height: 1; cursor: pointer; }
+.wk-insp { min-width: 0; }
+.wk-detail { padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.wk-sec .wk-detail { padding: 0; }
+.wk-detail p { margin: 0; }
+.wk-detail h5 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 6px 0 0; }
+.wk-detail button.pri { align-self: flex-start; }
+.wk-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px; }
+.wk-small, .wk-why { font-size: 12.5px; color: var(--ink-2); }
+.wk-score { padding: 16px 20px 24px; }
+/* In the map's middle panel: the slot's own padding, no inner rules down the sides. */
+.wk-slot .wk-body { padding-top: 0; gap: 0; }
+.wk-slot .wk-h { padding: 10px 0 12px; background: none; }
+.wk-slot .wk-sec { padding: 12px 0 14px; }

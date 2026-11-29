@@ -10,6 +10,7 @@ import type { Ask } from "@/lib/ask";
 import { planLine, type Box, type BoxState, type Finding, type Plan, type PlanSummary } from "@/lib/plan";
 import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type LBox } from "@v2/lib/plan-layout";
 import { AskOptions } from "./ask-options";
+import { planProposal, ProposalActions } from "./proposal";
 
 const WORD: Record<BoxState, string> = { waiting: "Waiting", ready: "Ready", building: "Building", "in review": "In review", approved: "Approved", done: "Done", stuck: "Stuck" };
 const KIND: Record<string, string> = { file: "file", module: "module", route: "route", ui: "screen", store: "store", cli: "command", seat: "seat", external: "outside" };
@@ -24,8 +25,10 @@ function twoLines(t: string, max: number): [string, string] {
 type Step = { id: string; title: string; subtask: string | null; depends_on: string[]; box?: Box };
 
 /** The step graph: each step a box with its id, title and state; an arrow from each step it waits on. */
-export function PlanGraph({ steps, lit, onLight, onStep, wrap }: { steps: Step[]; lit?: string | null; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; wrap?: number }) {
+export function PlanGraph({ steps, lit, also, onLight, onStep, wrap }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; wrap?: number }) {
   const l = layoutSteps(steps, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
+  // `also`: more steps lit at once (the Workshop lights a whole Builder lane, gh#193).
+  const isLit = (id: string) => lit === id || !!also?.includes(id);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
   const by = new Map(steps.map((s) => [s.id, s]));
   return (
@@ -34,14 +37,14 @@ export function PlanGraph({ steps, lit, onLight, onStep, wrap }: { steps: Step[]
         <defs>
           <marker id="pv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" className="pv-head" /></marker>
         </defs>
-        {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`pv-wire${e.back ? " back" : ""}${lit && (lit === e.from || lit === e.to) ? " lit" : ""}`} markerEnd="url(#pv-arrow)" />)}
+        {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`pv-wire${e.back ? " back" : ""}${isLit(e.from) || isLit(e.to) ? " lit" : ""}`} markerEnd="url(#pv-arrow)" />)}
         {steps.map((s) => {
           const b = at.get(s.id)!;
           const st = s.box?.state ?? "waiting";
           const [t1, t2] = twoLines(s.title, 24);
           const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
           return (
-            <g key={s.id} className={`pv-step st-${st.replace(" ", "-")}${lit === s.id ? " lit" : ""}${onStep ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
+            <g key={s.id} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
               onMouseEnter={() => onLight?.(s.id)} onMouseLeave={() => onLight?.(null)} onClick={onStep ? () => onStep(by.get(s.id)!) : undefined}
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
@@ -59,10 +62,10 @@ export function PlanGraph({ steps, lit, onLight, onStep, wrap }: { steps: Step[]
 }
 
 /** The design: parts in columns by their links (a verb on each), cycles as dashed return arcs, and a strip per state machine. */
-export function DesignPicture({ design, lit, onLight, wrap }: { design: Plan["design"]; lit?: string | null; onLight?: (step: string | null) => void; wrap?: number }) {
+export function DesignPicture({ design, lit, also, onLight, wrap }: { design: Plan["design"]; lit?: string | null; also?: string[]; onLight?: (step: string | null) => void; wrap?: number }) {
   const l = layoutDesign(design.parts, design.links, wrap);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
-  const litParts = new Set(design.parts.filter((p) => lit && p.steps?.includes(lit)).map((p) => p.id));
+  const litParts = new Set(design.parts.filter((p) => p.steps?.some((x) => x === lit || also?.includes(x))).map((p) => p.id));
   if (!design.parts.length && !design.machines.length) return <p className="pv-none">The Planner drew no design for this plan.</p>;
   return (
     <div className="pv-design">
@@ -157,13 +160,6 @@ export function usePlan(key: string | null, every = 5000) {
   return { got, err, reload: load };
 }
 
-async function post(key: string, body: unknown) {
-  const r = await fetch(`/api/plan/${encodeURIComponent(key)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const b = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
-  return b;
-}
-
 /**
  * The plan in one card: its line, the step graph and the design side by side (stacked when the
  * card is narrow), the check's warnings, the Planner's open question with its options, and
@@ -182,17 +178,10 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
     return () => ro.disconnect();
   }, [el]);
   const [open, setOpen] = useState(!compact);
-  const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState("");
   if (!got) return err ? <div className="pc pc-err">{err}</div> : <div className="pc pc-wait">Reading the plan…</div>;
   const p = got.plan;
   const steps: Step[] = p.steps.map((s) => ({ ...s, box: got.states[s.id] }));
   const line = planLine({ key: p.key, revision: p.revision, status: p.status, steps: steps.map((s) => ({ ...s, box: s.box! })), asking: !!got.planner?.ask });
-  const act = async (label: string, fn: () => Promise<unknown>) => {
-    setBusy(label);
-    try { await fn(); onToast?.(label); await reload(); } catch (e) { onToast?.(`Couldn't: ${(e as Error).message}`); }
-    setBusy("");
-  };
   const warns = (p.warnings ?? []);
   if (!p.revision) {
     return (
@@ -222,19 +211,7 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
           {got.planner?.ask && <AskOptions ask={got.planner.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={() => void reload()} />}
         </>
       )}
-      {p.status === "proposed" && (
-        <div className="pc-acts">
-          <button type="button" className="pri" disabled={!!busy || note !== null} onClick={() => void act(`Approved plan r${p.revision}. Nothing is built yet: steps start once the scheduler runs them`, () => post(ticketKey, { action: "approve", revision: p.revision }))}>Approve r{p.revision}</button>
-          <button type="button" disabled={!!busy} onClick={() => setNote(note === null ? "" : null)} aria-expanded={note !== null}>Change…</button>
-          <span className="quiet">Nothing is built until you approve.</span>
-        </div>
-      )}
-      {note !== null && (
-        <form className="pc-note" onSubmit={(e) => { e.preventDefault(); const t = note.trim(); if (t) void act("Sent to the Planner: it redraws, and the next revision replaces this one", () => post(ticketKey, { action: "change", note: t })).then(() => setNote(null)); }}>
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="What to change in the plan…" autoFocus onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.currentTarget.form as HTMLFormElement).requestSubmit(); }} />
-          <div><button type="submit" className="pri" disabled={!note.trim() || !!busy}>Send to the Planner</button><button type="button" onClick={() => setNote(null)}>Cancel</button><span className="quiet">⌘↵ sends</span></div>
-        </form>
-      )}
+      <ProposalActions p={planProposal(ticketKey, p)} hint="Nothing is built until you approve." onToast={onToast} onDone={() => void reload()} />
     </section>
   );
 }
