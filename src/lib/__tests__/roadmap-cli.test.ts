@@ -34,7 +34,7 @@ const R1_DRAFT = { summary: "Assign and filter first, then the views.", wip: 2, 
 /** A fake world: the roadmap and its revisions in memory, a board to change, and every Jira write counted. */
 function world(at = "2026-11-28T23:40:00.000Z") {
   let cur: Roadmap | null = null, kept: Kept = {};
-  const revs = new Map<number, Roadmap>(), writes: { key: string; start: string; end: string }[] = [], decided: Omit<Decision, "ts">[] = [], fail = new Set<string>();
+  const revs = new Map<number, Roadmap>(), writes: { key: string; start: string; end: string }[] = [], decided: Omit<Decision, "ts">[] = [], fail = new Set<string>(), told: string[] = [];
   const b = board(), clock = { at };
   const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
   const io: RoadmapIo = {
@@ -47,8 +47,9 @@ function world(at = "2026-11-28T23:40:00.000Z") {
     estimate: () => est(5),
     setPlan: async (_dept, key, p) => { if (fail.has(key)) throw new Error("Jira said 500"); writes.push({ key, ...p }); return {}; },
     decide: (d) => decided.push(d),
+    tellPm: (text) => told.push(text),
   };
-  return { io, b, writes, decided, fail, clock, cur: () => cur, kept: () => kept };
+  return { io, b, writes, decided, fail, told, clock, cur: () => cur, kept: () => kept };
 }
 const span = (r: Roadmap) => r.rows.map((x) => [x.key.slice(8), x.start, x.end]);
 
@@ -116,6 +117,23 @@ test("change, then r2: his words in the decision log, no write until Approve r2,
   assert.deepEqual(a.skipped.map((x) => [x.key.slice(8), x.why]), [["986", "written"], ["988", "written"]]);
   // 999 is kept as done, with what r1 planned for it
   assert.deepEqual(w.kept()[K(999)], { title: "Ticket 999", start: "2026-11-27", end: "2026-12-01", seen: "2026-12-02T19:20:00.000Z", planned: { start: "2026-11-27", end: "2026-12-01" } });
+});
+
+test("who hears: Lannon's Change from the Workshop reaches the PM's inbox; the PM's own doesn't; Approve tells it what was written", async () => {
+  const w = world();
+  await propose("ENTAPPS-980", R1_DRAFT, w.io);
+  change("ENTAPPS-980", "the PM ran this on his words", w.io);
+  assert.deepEqual([w.decided.length, w.decided[0].from, w.told.length], [1, "pm", 0]);
+  await propose("ENTAPPS-980", R1_DRAFT, w.io);
+  change("ENTAPPS-980", "Legal moved the deadline to 15 Jan", w.io, "lannon");
+  assert.deepEqual([w.decided.length, w.decided[1].from, w.told.length], [2, "Lannon, in the PM's Workshop", 1]);
+  assert.match(w.told[0], /sent ENTAPPS-980's roadmap r2 back with a change: "Legal moved the deadline to 15 Jan"/);
+  await propose("ENTAPPS-980", R1_DRAFT, w.io);
+  await approve("ENTAPPS-980", 3, "yes", w.io);
+  assert.equal(w.told.length, 2);
+  assert.match(w.told[1], /approved ENTAPPS-980's roadmap r3\. Jira: 6 tickets written \(Target start and Target end; Due date left alone\)/);
+  await approve("ENTAPPS-980", 3, "again", w.io);
+  assert.equal(w.told.length, 2, "a second approve tells no one");
 });
 
 test("a failed write: that row stays owed, the rest are written; write then sends only it; done tickets get none", async () => {

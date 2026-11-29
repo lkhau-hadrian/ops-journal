@@ -28,10 +28,11 @@ function twoLines(t: string, max: number): [string, string] {
 type Step = { id: string; title: string; subtask: string | null; depends_on: string[]; box?: Box };
 
 /** The step graph: each step a box with its id, title and state; an arrow from each step it waits on. */
-export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; onLink?: (from: string, to: string) => void; wrap?: number }) {
+export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap, words, maxRows }: { steps: Step[]; lit?: string | null; also?: string[]; onLight?: (id: string | null) => void; onStep?: (s: Step) => void; onLink?: (from: string, to: string) => void; wrap?: number; words?: boolean; maxRows?: number }) {
   // `onLink` (the Workshop's edit mode, gh#193): press on one step and let go on another, and the second waits on the first.
   const drag = useRef<string | null>(null);
-  const l = layoutSteps(steps, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
+  // `words`: each box shows its own word, not the state's; `maxRows`: a tall column splits (gh#195's roadmap tree). The plan card passes neither.
+  const l = maxRows ? layoutSteps(steps, { ...STEP_BOX, ...(wrap ? { wrap } : {}), maxRows }) : layoutSteps(steps, wrap ? { ...STEP_BOX, wrap } : STEP_BOX);
   // `also`: more steps lit at once (the Workshop lights a whole Builder lane, gh#193).
   const isLit = (id: string) => lit === id || !!also?.includes(id);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
@@ -54,10 +55,10 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap }: {
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
               <rect width={b.w} height={b.h} />
-              <text x={8} y={15} className="bp-id">{s.id}{s.subtask ? ` · ${s.subtask}` : ""}</text>
+              <text x={8} y={15} className="bp-id">{s.id}{s.subtask ? <tspan className="pv-sub"> · {s.subtask}</tspan> : null}</text>
               <text x={8} y={30} className="bp-s">{t1}</text>
               {t2 && <text x={8} y={43} className="bp-s">{t2}</text>}
-              {s.box && <text x={8} y={b.h - 7} className="bp-st">{WORD[st]}</text>}
+              {s.box && <text x={8} y={b.h - 7} className="bp-st">{words ? s.box.word : WORD[st]}</text>}
             </g>
           );
         })}

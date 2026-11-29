@@ -20,6 +20,13 @@ export const planProposal = (key: string, p: { status: string; revision: number 
   change: (note) => post(`/api/plan/${encodeURIComponent(key)}`, { action: "change", note }),
 });
 
+/** An epic's roadmap as a proposal (gh#195 195-4): its buttons post to /api/roadmap/<EPIC>, which runs ops roadmap as Lannon. */
+export const roadmapProposal = (epic: string, r: { status: string; revision: number }): Proposal => ({
+  kind: "roadmap", key: epic, status: r.status, revision: r.revision,
+  approve: (revision) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "approve", revision }),
+  change: (note) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "change", note }),
+});
+
 const WHO: Record<Proposal["kind"], string> = { plan: "the Planner", roadmap: "the project manager" };
 
 /** Approve r<n> and Change… while it's proposed, and the note box Change opens. Nothing while it isn't. */
@@ -27,15 +34,15 @@ export function ProposalActions({ p, hint, onToast, onDone }: { p: Proposal; hin
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (p.status !== "proposed") return null;
-  const act = async (done: string, fn: () => Promise<unknown>) => {
+  const act = async (done: string | ((res: unknown) => string), fn: () => Promise<unknown>) => {
     setBusy(true);
-    try { await fn(); onToast?.(done); setNote(null); onDone?.(); } catch (e) { onToast?.(`Couldn't: ${(e as Error).message}`); }
+    try { const res = await fn(); onToast?.(typeof done === "string" ? done : done(res)); setNote(null); onDone?.(); } catch (e) { onToast?.(`Couldn't: ${(e as Error).message}`); }
     setBusy(false);
   };
   return (
     <>
       <div className="pc-acts">
-        <button type="button" className="pri" disabled={busy || note !== null} onClick={() => void act(p.kind === "plan" ? `Approved plan r${p.revision}. Nothing is built yet: steps start once the scheduler runs them` : `Approved the roadmap r${p.revision}`, () => p.approve(p.revision))}>Approve r{p.revision}</button>
+        <button type="button" className="pri" disabled={busy || note !== null} onClick={() => void act(p.kind === "plan" ? `Approved plan r${p.revision}. Nothing is built yet: steps start once the scheduler runs them` : (res: unknown) => `Approved the roadmap r${p.revision}. ${(res as { note?: string } | null)?.note ?? "Its dates go to Jira; Due date is left alone."}`, () => p.approve(p.revision))}>Approve r{p.revision}</button>
         <button type="button" disabled={busy} onClick={() => setNote(note === null ? "" : null)} aria-expanded={note !== null}>Change…</button>
         {hint && <span className="quiet">{hint}</span>}
       </div>

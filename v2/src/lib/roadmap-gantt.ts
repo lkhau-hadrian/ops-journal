@@ -6,7 +6,7 @@
 // Pure and client-safe; the day maths is the tracker's (timeline.ts).
 import { addDays, barSpan, isWeekend, parseDay, weekStart, type Range } from "../../../src/components/pm/timeline.ts";
 import type { Finding, Verify } from "../../../src/lib/plan.ts";
-import { shift, type Day, type Kept, type Roadmap, type RowEstimate } from "../../../src/lib/roadmap.ts";
+import { diffRoadmap, shift, type Day, type Kept, type Roadmap, type RoadmapDiff, type RowEstimate } from "../../../src/lib/roadmap.ts";
 
 /** A ticket under the epic as the board has it: actual dates are "" until they happen. */
 export type GanttTicket = { key: string; title: string; url: string; statusCategory: string; actualStart: string; actualEnd: string; planStart: string; planEnd: string; blockedBy: string[] };
@@ -27,6 +27,8 @@ export type GRow = {
   planned: { start: Day; end: Day } | null; // a done ticket: what the approved roadmap planned
   after: string[]; word: string; why?: string; est?: RowEstimate; jira?: NonNullable<Roadmap["jira"]>[string];
   dot: Verify | null; plan: boolean; // its own plan waits on him; it has a plan at all
+  ghost?: { start: Day; end: Day }; // where the last approved revision had it (195-4): drawn dashed behind the new bar
+  tag?: "new" | "moved";
 };
 export type GLine = { group: string } | GRow;
 const isRow = (x: GLine): x is GRow => "key" in x;
@@ -35,9 +37,13 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 export const fmt = (d: Day, wd = false) => { const t = new Date(parseDay(d)); return `${wd ? `${WD[t.getUTCDay()]} ` : ""}${t.getUTCDate()} ${MON[t.getUTCMonth()]}`; };
 const early = (planned: Day, real: Day) => { const n = shift(planned, real); return n < 0 ? `${-n} d early` : n > 0 ? `${n} d late` : "on time"; };
 
+/** What moved from the last approved revision (what Jira has) to the one on screen; null when that's the same revision, or none is approved (§5.2). */
+export const diffOf = (d: Pick<RoadmapData, "roadmap" | "base">): RoadmapDiff | null => (d.roadmap && d.base && d.base.revision !== d.roadmap.revision ? diffRoadmap(d.base, d.roadmap) : null);
+const by1 = (n: number) => `${n > 0 ? "+" : ""}${n} d`;
+
 /** The Gantt's lines: "Done before this roadmap", the roadmap's own rows (done ones where they stood), dropped, then unplaced. */
 export function ganttRows(d: RoadmapData): GLine[] {
-  const by = new Map(d.tickets.map((t) => [t.key, t])), r = d.roadmap, base = d.base;
+  const by = new Map(d.tickets.map((t) => [t.key, t])), r = d.roadmap, base = d.base, diff = diffOf(d);
   const isDone = (k: string) => { const t = by.get(k); return t ? t.statusCategory === "done" : !!d.kept[k] && !d.kept[k].reopened; };
   const common = (k: string) => ({ key: k, title: by.get(k)?.title ?? d.kept[k]?.title ?? k, url: by.get(k)?.url ?? "", dot: d.plans[k] ?? null, plan: k in d.plans });
   const done = (k: string, after: string[] = []): GRow => {
@@ -71,10 +77,17 @@ export function ganttRows(d: RoadmapData): GLine[] {
     const over = state === "doing" && x.end < d.today ? shift(x.end, d.today) : 0;
     const word = state === "blocked" ? `blocked by ${open.join(", ")}` : state === "doing" ? (over ? `${over} d over` : x.locked ? `in progress since ${fmt(x.locked)}` : "in progress") : x.set === "pm" ? "set by the PM" : "";
     // In progress, the bar starts where the work really did.
-    return { ...common(k), state, start: state === "doing" ? t?.actualStart || x.start : x.start, end: x.end, planned: null, after: x.after, word, why: x.why, est: x.est, jira: r.jira?.[k] };
+    // What moved since the last approved revision: a ghost at the old dates, and the shift said at the new bar (§5.3).
+    const m = diff?.moved.find((y) => y.key === k), added = !!diff?.added.includes(k);
+    const shifted = m ? (m.startDays && state !== "doing" ? (m.startDays === m.endDays ? by1(m.endDays) : `start ${by1(m.startDays)} · end ${by1(m.endDays)}`) : `end ${by1(m.endDays)}${state === "doing" ? " · start kept" : ""}`) : "";
+    return { ...common(k), state, start: state === "doing" ? t?.actualStart || x.start : x.start, end: x.end, planned: null, after: x.after, word: added ? "new" : shifted ? [shifted, word].filter(Boolean).join(" · ") : word, why: x.why, est: x.est, jira: r.jira?.[k],
+      ...(m ? { ghost: m.from, tag: "moved" as const } : added ? { tag: "new" as const } : {}) };
   });
   const before = doneKeys.filter((k) => !placed.has(k)).map((k) => done(k));
-  const dropped = r.dropped.filter((x) => by.has(x.key) && !isDone(x.key)).map((x): GRow => ({ ...common(x.key), state: "dropped", start: null, end: null, planned: null, after: [], word: `dropped: “${x.because}”` }));
+  const dropped = r.dropped.filter((x) => by.has(x.key) && !isDone(x.key)).map((x): GRow => {
+    const was = diff?.dropped.some((y) => y.key === x.key) ? base?.rows.find((y) => y.key === x.key) : undefined;
+    return { ...common(x.key), state: "dropped", start: null, end: null, planned: null, after: [], word: `dropped: “${x.because}”`, ...(was ? { ghost: { start: was.start, end: was.end } } : {}) };
+  });
   const outside = d.tickets.filter((t) => t.statusCategory !== "done" && !placed.has(t.key)).map(unplanned);
   return [
     ...(before.length ? [{ group: "Done before this roadmap" }, ...before] : []),
@@ -106,7 +119,7 @@ export function progressOf(d: RoadmapData, lines: GLine[]): Progress {
 }
 
 // ── the drawing ──────────────────────────────────────────────────────────────
-export type GBar = { x: number; w: number; cls: "done" | "plan" | "est" | "work" | "over" | "blocked" | "jira" };
+export type GBar = { x: number; w: number; cls: "done" | "plan" | "est" | "work" | "over" | "blocked" | "jira" | "ghost" };
 export type GLaid = {
   w: number; h: number; range: Range;
   days: { x: number; w: number }[]; // the weekends, shaded
@@ -115,11 +128,12 @@ export type GLaid = {
   arrows: { from: string; to: string; d: string }[];
   today: { x: number; label: string };
   due: { x: number; label: string } | null;
+  was: { x: number; label: string } | null; // the due date the last approved revision had, when it moved
 };
 
 /** Where everything sits on a track `width` px wide: a Monday-to-Sunday window round the work, today and the due date. */
-export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; rowH: number; groupH: number; top?: number }): GLaid {
-  const top = o.top ?? 26, rows = lines.filter(isRow), dates = rows.flatMap((x) => [x.start, x.end, x.planned?.start, x.planned?.end]).filter((x): x is Day => !!x);
+export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; wasDue?: Day | null; rowH: number; groupH: number; top?: number }): GLaid {
+  const top = o.top ?? 26, rows = lines.filter(isRow), dates = rows.flatMap((x) => [x.start, x.end, x.planned?.start, x.planned?.end, x.ghost?.start, x.ghost?.end]).filter((x): x is Day => !!x);
   const first = [o.today, ...dates].reduce((a, x) => (x < a ? x : a)), last = [o.today, ...dates].reduce((a, x) => (x > a ? x : a));
   // The due date joins the axis unless it would squash the work into a sliver (within twice the work's own span).
   const dueIn = !!o.due && parseDay(o.due) - parseDay(first) <= 2 * Math.max(parseDay(last) - parseDay(first), 21 * 86_400_000);
@@ -131,7 +145,7 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
   let y = top;
   const laid = lines.map((x) => {
     if (!isRow(x)) { const l = { y, h: o.groupH, row: null, bars: [], labelX: 0 }; y += o.groupH; return l; }
-    const bars: GBar[] = [];
+    const bars: GBar[] = x.ghost ? [span(x.ghost.start, x.ghost.end, "ghost")] : [];
     if (x.state === "done" && x.start && x.end) { if (x.planned) bars.push(span(x.planned.start, x.planned.end, "plan")); bars.push(span(x.start, x.end, "done")); }
     else if ((x.state === "planned" || x.state === "blocked") && x.start && x.end) { bars.push(span(x.start, x.end, "est")); if (x.state === "blocked") bars.push(span(x.start, x.end, "blocked")); }
     else if (x.state === "doing" && x.start) {
@@ -160,7 +174,34 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
     w: W, h: y + 22, range, days, ticks, lines: laid, arrows,
     today: { x: at(o.today) + dx / 2, label: `today ${fmt(o.today)}` },
     due: o.due && dueIn ? { x: at(addDaysIso(o.due, 1)), label: `due ${fmt(o.due, true)}` } : null,
+    was: o.wasDue && o.wasDue !== o.due && o.wasDue >= new Date(from).toISOString().slice(0, 10) && o.wasDue < new Date(to).toISOString().slice(0, 10) ? { x: at(addDaysIso(o.wasDue, 1)), label: `was due ${fmt(o.wasDue)}` } : null,
   };
 }
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const addDaysIso = (d: Day, n: number): Day => new Date(addDays(parseDay(d), n)).toISOString().slice(0, 10);
+
+/** The line under the progress line when a revision differs from the approved one: what Approve would move in Jira, and his words. */
+export function movedLine(d: RoadmapData): string | null {
+  const diff = diffOf(d);
+  if (!diff || !d.base) return null;
+  const parts = [diff.moved.length && `${diff.moved.length} moved`, diff.added.length && `${diff.added.length} added`, diff.dropped.length && `${diff.dropped.length} dropped`,
+    diff.window && `due ${diff.window.from ? fmt(diff.window.from) : "none"} → ${diff.window.to ? fmt(diff.window.to) : "none"}`].filter(Boolean);
+  const because = d.roadmap?.changes.filter((c) => c.revision >= d.base!.revision).at(-1);
+  return `vs r${d.base.revision}: ${parts.length ? parts.join(" · ") : "no dates moved"}${because ? ` · because “${because.because ?? because.note}”` : ""}`;
+}
+
+/** The tree (§7.4): the Gantt's rows as #174's step boxes, done ones green leaves; edges only between tickets on it. */
+export type TreeStep = { id: string; title: string; subtask: null; depends_on: string[]; box: { state: "waiting" | "ready" | "building" | "done" | "stuck"; word: string } };
+export function treeSteps(lines: GLine[]): TreeStep[] {
+  const rows = lines.filter(isRow).filter((x) => x.state !== "dropped"), on = new Set(rows.map((x) => x.key)), done = new Set(rows.filter((x) => x.state === "done").map((x) => x.key));
+  return rows.map((x) => {
+    const open = x.after.filter((a) => on.has(a) && !done.has(a));
+    const box: TreeStep["box"] = x.state === "done" ? { state: "done", word: x.end ? `done ${fmt(x.end)}` : "done" }
+      : x.state === "doing" ? { state: "building", word: "in progress" }
+      : x.state === "blocked" ? { state: "stuck", word: x.word }
+      : open.length ? { state: "waiting", word: `after ${open.map((a) => a.replace(/^[A-Z]+-/, "")).join(", ")}` } : { state: "ready", word: "can start" };
+    if (x.tag === "new") box.word = `new · ${box.word}`;
+    else if (x.tag === "moved") box.word = `Δ ${box.word}`;
+    return { id: x.key, title: x.title, subtask: null, depends_on: x.after.filter((a) => on.has(a)), box };
+  });
+}
