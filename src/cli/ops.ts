@@ -51,6 +51,7 @@ import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
 import * as checks from "../lib/plan-check.ts";
+import { gatePing } from "../lib/auto-held.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
@@ -1217,7 +1218,8 @@ function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
       return git(l.worktree, "rev-parse", "HEAD");
     },
     baseOnMain: () => baseOnMain(l.worktree, l.base),
-    ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: p.subtask, title: p.title, body: p.body }),
+    // Through auto mode's gate (gh#193 193-7): with it on, what §8.1 holds goes to the Workshop's list.
+    ping: (p) => { gatePing(key, p, (q) => addPing({ kind: q.kind, key, dept: deptOf(t.id), subtask: q.subtask, title: q.title, body: q.body }), { mustAsk: !!l.items.find((i) => i.key === p.subtask)?.ask?.mustAsk }); },
     nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
     contract: (sub) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${sub}`, { fields: "description" }); return j ? parseContract(j.fields.description, sub, now()) : null; } catch { return null; } },
     head: () => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return null; } },
@@ -1481,7 +1483,7 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
     alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
     dropWorktree: (wt) => { try { const top = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").replace(/\/\.git$/, ""); git(top, "worktree", "remove", "--force", wt); } catch { /* already gone */ } },
-    ping: (p) => addPing({ kind: p.kind, key, dept: issue ? "mc" : deptOf(t.id), subtask: "plan", title: p.title, body: p.body }),
+    ping: (p) => { gatePing(key, p, (q) => addPing({ kind: q.kind, key, dept: issue ? "mc" : deptOf(t.id), subtask: "plan", title: q.title, body: q.body }), { mustAsk: !!c.plan?.ask?.mustAsk }); },
     answered: (kind) => { markSeenWhere({ key, subtask: "plan", kind }); },
     lead: (text, k) => { if (issue) return; const lead = seatOf({ role: "manager", key }); if (lead) postInbox(lead, { kind: "plan", key: k, text }); },
     decide: (d) => { addDecision({ ...d, key }); },
@@ -1807,6 +1809,28 @@ const cmds: Record<string, (a: Args) => void> = {
     const r = (() => { try { return plan.kickoff(c, { lead: by !== "workshop", because }, k, io); } catch (e) { if (e instanceof plan.Refused) die(e.message); throw e; } })();
     saveCrew(c);
     return out({ ok: true, key, hash: k.hash, file: store.kickoffFile(key), ...r, note: r.started ? "The Planner is reading, with the project manager's context. Its plan shows on the map once it proposes; nothing is built until Lannon approves." : "A Planner is already drawing this ticket: it has his words now. No second Planner opened." });
+  },
+  // ops auto <KEY> on|off --because "<his words>" (gh#193 193-7): auto mode's switch, per ticket. On, an
+  // approved plan runs without stopping for him: what §8.1 holds goes to the Workshop's list instead of
+  // Needs you. It never approves a plan, never merges, never holds a must-ask, a PR to merge or a seat
+  // only he can unstick; never on a Mission Control issue. Each switch is a line in the decision log.
+  async auto(a) {
+    const usage = 'usage: ops auto <JIRA-KEY> on|off --because "<his words>"';
+    const key = planKeyOf(a._[0] ?? die(usage)), v = a._[1];
+    if (v !== "on" && v !== "off") die(usage);
+    const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
+    if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't switch auto mode: Lannon from the Workshop, or the task lead or project manager on his word");
+    const { autoAllowed } = await import("../lib/auto.ts");
+    if (!autoAllowed(key)) die(`${key} is a Mission Control issue: auto mode is never on for one (Lannon reviews every one of their diffs himself)`);
+    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
+    const sender = currentSessionRole(), at = now(), on = v === "on";
+    const by = sender ? `${roleWord(sender) ?? sender}, on Lannon's word` : "Lannon";
+    const c = readCrew(key);
+    c.auto = { on, at, by, words: because.slice(0, 400) };
+    log(c, `${by} switched auto mode ${v} for ${key}: "${because.slice(0, 160)}". ${on ? "Once its plan is approved, it runs without stopping for him; a must-ask, a PR to merge and a seat only he can unstick still reach him, and approving and merging stay his." : "Every ping reaches him again, as before."}`);
+    saveCrew(c);
+    addDecision({ key, id: `auto:${at}`, question: `Auto mode on ${key}`, options: ["on", "off"], recommend: null, because, choice: on ? 0 : 1, answer: on ? "(a) on" : "(b) off", by: "Lannon", from: by, changes: on ? "pings §8.1 holds go to the Workshop, not Needs you" : "every ping reaches Needs you again" });
+    return out({ ok: true, key, auto: c.auto, note: on ? "Auto mode is on: once the plan is approved, it runs to PRs ready without stopping for you, except a must-ask question, a PR to merge, or a seat only you can unstick." : "Auto mode is off: every ping reaches you again." });
   },
   // ops plan — a big ticket's plan (gh#174, docs/plans-on-the-map.md). Lannon's commands take --because
   // (from the app, or the task lead with --by task-lead quoting him); the Planner's are propose and ask.

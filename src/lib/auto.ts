@@ -32,8 +32,12 @@ export const PING_CASES = [
 ] as const;
 export type PingCase = (typeof PING_CASES)[number];
 
-/** What auto mode holds back from his bell; everything else goes through, on or off. */
-const HELD: ReadonlySet<PingCase> = new Set<PingCase>(["question", "question-waited", "escalate", "stuck", "triage-late", "complete", "window"]);
+/**
+ * What auto mode holds back from his bell; everything else goes through, on or off. "Nobody triaged
+ * it" goes through for now: holding it waits on the stall ping (STALL_H), which isn't run yet, so a
+ * stuck seat nobody looked at still reaches him.
+ */
+const HELD: ReadonlySet<PingCase> = new Set<PingCase>(["question", "question-waited", "escalate", "stuck", "complete", "window"]);
 
 /** Hours with nothing moving, under auto mode, before he hears once that it stalled. */
 export const STALL_H = 3;
@@ -56,3 +60,34 @@ export function stallDue(on: boolean, lastMove: string, at: string, sent?: strin
 
 /** The words a PR opened under auto mode carries as its --because: his switch, not a new word from him. */
 export const autoWords = (a: AutoMode) => `Auto mode, switched on by ${a.by} at ${new Date(a.at).toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles", hour: "2-digit", minute: "2-digit", hour12: false })} PT (decision log): "${a.words.slice(0, 120)}"`;
+
+/** A ping as the loop, the plan and their beats raise it (loop-cli, loop-beat, plan-cli, plan-beat, plan-check). */
+export type RaisedPing = { kind: string; title: string; body?: string; subtask?: string };
+/** A ping auto mode held back, kept on the crew file for the Workshop's list. */
+export type HeldPing = RaisedPing & { at: string; case: PingCase };
+
+/**
+ * Which row of §8.1 a raised ping is, from its kind, its title and its body (the words each raiser
+ * writes). `mustAsk` is the question's own flag when the caller knows it. A question marked "Must ask"
+ * in its body (askBody's line) is one. Anything it can't place goes through: unknown is never held.
+ */
+export function pingCase(p: RaisedPing, mustAsk = false): PingCase {
+  const t = p.title, b = p.body ?? "";
+  const must = mustAsk || /Must ask: it waits for you/.test(b) || /must-ask question/.test(t);
+  const waited = / has waited on you /.test(t);
+  if (p.kind === "manager") return waited ? "plan-waited" : "plan";
+  if (p.kind === "complete") return /PR #\d+ open/.test(t) ? "merge" : /complete · report ready$/.test(t) ? "complete" : "stall";
+  if (p.kind === "question") {
+    if (waited) return /, approved by the Reviewer,/.test(t) ? "merge-waited" : must ? "must-ask-waited" : "question-waited";
+    if (must) return "must-ask";
+    return /^The task lead needs you on /.test(t) ? "escalate" : /needs you on /.test(t) ? "question" : "must-ask";
+  }
+  if (p.kind === "stuck") {
+    if (/: (at a permission prompt|at the trust-this-folder question|waiting for a login) for \d+ min/i.test(t)) return "dialog";
+    if (/'s window closed on /.test(t)) return "window";
+    if (/the task lead didn't triage it/.test(t)) return "triage-late";
+    if (/no task lead to triage it/.test(b)) return "stall"; // nobody to triage it: he hears
+    return "stuck";
+  }
+  return "stall";
+}

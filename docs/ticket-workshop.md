@@ -618,6 +618,14 @@ ready" without stopping for him.
 So with auto mode on, the pings he can get are a must-ask question, a PR to merge, and a seat that
 can't go on without him. Nothing else rings his bell for that ticket. That's AC-5.
 
+**As built in 193-7 (#239):** the switch and the gate, with no PRs. Opening a step's PR under auto
+mode is split out and waits on Lannon's explicit yes; until then an approved step waits on his word
+as today, and its "approved by the Reviewer, has waited on you" ping goes through. "Not triaged in
+30 min" also goes through for now: holding it waits on the stall ping, which isn't run yet.
+`pingCase` (auto.ts) places each raised ping on a row from the words its raiser writes; anything
+it can't place goes through. `gatePing` (auto-held.ts) wraps the five ping sites (`loopIo` and
+`planIo` in ops.ts, the loop, plan and checks beats in crew-beat.ts).
+
 ### 8.2 How it's built without touching the loop
 
 - **Its record.** `Crew` gains `auto?: { on: boolean; at: string; by: string; words: string }`.

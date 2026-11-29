@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { liveAgents } from "@/lib/agents-live";
+import { autoAllowed } from "@/lib/auto";
 import { readCrew } from "@/lib/crew";
 import { checkPlan, isIssueKey, planKeyOf, stepState } from "@/lib/plan";
 import { agentGraph, agentsOf, agentStates } from "@/lib/plan-agents";
@@ -55,6 +56,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     findings: plan.revision ? checkPlan(plan, { ...(started.length ? { started } : {}), ...(issue ? { issue: true } : {}) }) : [],
     revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     ask: c.plan?.ask ?? null,
+    auto: { allowed: autoAllowed(key), mode: c.auto ?? null, held: (c.held ?? []).slice(-20).reverse() },
     writeup: (() => { try { return findWriteup(`ticket:${key}`); } catch { return null; } })(),
   };
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });

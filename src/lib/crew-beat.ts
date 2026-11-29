@@ -26,6 +26,7 @@ import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { addDecision, type Decision } from "./decisions.ts";
 import { beatPlan } from "./plan-beat.ts";
 import { beatChecks, dueChecks } from "./plan-check.ts";
+import { gatePing } from "./auto-held.ts";
 import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { isIssueKey } from "./plan.ts";
@@ -269,7 +270,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     brief: () => "",
     openPr: () => { throw new Error("the beat never opens a PR"); },
     baseOnMain: () => ({ ok: true, basedOn: null }),
-    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: p.subtask, title: p.title, body: p.body }),
+    ping: (p) => { gatePing(c.key, p, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: q.subtask, title: q.title, body: q.body }), { mustAsk: !!l.items.find((i) => i.key === p.subtask)?.ask?.mustAsk }); },
     nudge: () => { /* the beat tells the task lead itself, below */ },
     prState: (n) => (slug ? prState(slug, n) : null),
     prsNaming: () => (slug ? prsIn(slug) : null),
@@ -367,7 +368,7 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat & { next?: boolean } {
       const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
       return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
     },
-    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: p.title, body: p.body }),
+    ping: (p) => { gatePing(c.key, p, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: q.title, body: q.body }), { mustAsk: !!c.plan.ask?.mustAsk }); },
     decide: (d) => { addDecision({ ...d, key: c.key }); },
     answered: (kind) => { markSeenWhere({ key: c.key, subtask: "plan", kind }); },
     lead: () => managerWindow(c.key),
@@ -399,7 +400,7 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
         return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
       },
       lead: (text, k) => { const lead = seatOf({ role: "manager", key: c.key }); if (lead) post(lead, { kind: "triage", key: k, text }); },
-      ping: (p) => addPing({ kind: "stuck", key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: p.title, body: p.body }),
+      ping: (p) => { gatePing(c.key, { kind: "stuck", ...p }, (q) => addPing({ kind: "stuck", key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: q.title, body: q.body })); },
     });
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);

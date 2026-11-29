@@ -6,6 +6,7 @@
 // → it says it's done → the manager assigns a reviewer agent → the reviewer approves or
 // sends it back with notes → on approval the manager gives a verdict with its evidence →
 // you merge (or stop it). Every step is a line in the log; nothing happens off the log.
+import type { AutoMode, HeldPing } from "./auto.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
@@ -61,7 +62,9 @@ export type LogLine = { ts: string; text: string; subtask?: string; worker?: str
 // loop: the two-seat build loop (see loop.ts), once the ticket has one; before that the
 // workers above are read as its history. plan: a big ticket's Planner and its clocks
 // (plan.ts, gh#174); the plan itself is ~/.ops/plans/<KEY>.json. A ticket has a loop or a plan.
-export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; plan?: PlanCrew; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
+export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; plan?: PlanCrew; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[];
+  /** Auto mode's switch (gh#193 193-7, auto.ts) and what it held back from Needs you, newest last. */
+  auto?: AutoMode; held?: HeldPing[] };
 
 const DIR = path.join(OPS_HOME, "crew");
 // The same name plan-store.ts gives a plan: a Jira key as it is, gh#191 as GH_191 (gh#191).

@@ -828,6 +828,7 @@ main { min-height: calc(100vh - 56px); }
 .fm-c-st.s-waiting, .fm-c-st.s-working { color: var(--ink); }
 .fm-c-name { font: 700 14.5px/1.25 var(--f-display); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 8px; align-items: baseline; }
 .fm-c-done { font: 600 11px var(--f-body); color: var(--ink-3); }
+.fm-c-auto { font: 600 10.5px var(--f-body); color: var(--now); border: 1px solid var(--now); padding: 0 4px; margin: 0 6px; letter-spacing: .02em; }
 .fm-c-task { font-size: 12.5px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .fm-c-task.one { -webkit-line-clamp: 1; font-size: 12px; }
 .k-manager .fm-c-task { -webkit-line-clamp: 2; }
@@ -2019,6 +2020,8 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-h button, .wk-detail button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 11px; font: 600 12.5px var(--f-body); cursor: pointer; }
 .wk-h button.pri, .wk-detail button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
 .wk-h button:disabled { opacity: .55; cursor: default; }
+.wk-h button.wk-auto { font-weight: 600; color: var(--ink-2); } .wk-h button.wk-auto.on { color: var(--now); border-color: var(--now); }
+.wk-held { border-top: 1px solid var(--rule); padding-top: 8px; } .wk-held h5 { margin: 0 0 4px; }
 .wk-link { font-size: 12.5px; color: var(--now); white-space: nowrap; text-decoration: none; } .wk-link:hover { text-decoration: underline; }
 .wk-h .pc-note { flex-basis: 100%; }
 .wk-two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
