@@ -37,6 +37,17 @@ export function ensureWorktree(top: string, key: string, step?: string, from?: s
   return { branch, worktree, base: !exists ? base : from && (() => { try { git(worktree, "merge-base", "--is-ancestor", from, "HEAD"); return true; } catch { return false; } })() ? base : mergeBase(worktree), made: true };
 }
 
+/**
+ * A check's worktree (gh#193 193-6): ~/repos/<repo>-<key>-c<n>, detached at the step's approved head,
+ * moved to the new head when it runs again. Its brief says read only; nothing here commits.
+ */
+export function checkWorktree(top: string, key: string, check: string, head: string): string {
+  const wt = loopWorktree(top, key, check);
+  if (fs.existsSync(wt)) git(wt, "checkout", "--quiet", "--detach", head);
+  else git(top, "worktree", "add", "--detach", wt, head);
+  return wt;
+}
+
 /** Where the branch forked from main: the review diff starts here. */
 export function mergeBase(worktree: string): string {
   try { return git(worktree, "merge-base", "origin/main", "HEAD"); } catch { return git(worktree, "rev-parse", "HEAD"); }

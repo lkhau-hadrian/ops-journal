@@ -104,6 +104,8 @@ export type PlanCrew = {
   stacks?: Record<StepId, Stack>;
   /** Milliseconds each step waited in line for the one Reviewer, all rounds together (plan-desk.ts drain). */
   deskWaits?: Record<StepId, number>;
+  /** Each check he added, run (gh#193 193-6, plan-check.ts): its seat, the head it judged, and its rounds. */
+  checks?: Record<string, CheckCrew>;
   /** The kick-off it started from (gh#193 193-4): its hash, and the brief section every fresh Planner window carries (kickoff.ts kickoffSection). */
   kickoff?: { at: string; by: KickoffBy; hash: string; brief: string };
   /** An issue's steps (gh#221): one at a time, each once the step before it has merged; never in `steps`, which the Jira loops beat. */
@@ -112,6 +114,17 @@ export type PlanCrew = {
 
 /** An issue's step at work (gh#221, plan-issue.ts): its own branch from origin/main in the issue's worktree, the Builder's window, its word that it's built, and its PR. */
 export type IssueStep = { branch: string; worktree: string; at: string; base?: string; surface?: string | null; done?: { at: string; summary: string }; pr?: { number: number; url: string; merged?: string; closed?: boolean } };
+
+/** A check's run: running on its step's approved head, or what it said of that head (pass holds for that head only); rerun starts it again. */
+export type CheckCrew = {
+  state: "running" | "passed" | "failed" | "rerun";
+  head: string;
+  at: string;
+  seat: PlannerSeat;
+  quiet?: Quiet;
+  triage?: { at: string; pinged?: string };
+  rounds: { verdict: "pass" | "fail"; at: string; head: string; notes: string }[];
+};
 
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
 export type Stack = { base: string; on: { step: StepId; head: string }[]; at: string; restacks?: { at: string; from: string; to: string; why: string; tag: string; same: boolean }[] };
@@ -279,7 +292,20 @@ export type PlanRun = {
   steps: Record<StepId, Loop>;
   desk?: DeskView;
   stuck?: Record<StepId, string>; // closed as blocked, or what it waits on won't merge cleanly
+  checks?: Record<string, { state: string; head: string }>; // each check's run (plan-check.ts): what it said of which head
 };
+
+/**
+ * What still holds a step back from what waits on it (gh#193 193-6): its blocking checks that haven't
+ * passed on the head the Reviewer approved. A pass holds for that head only; a step merged, or closed
+ * as already done, holds nothing back. A plan with no checks: nothing, as before.
+ */
+export function checksHolding(plan: Pick<Plan, "agents">, run: PlanRun, step: StepId, i: Item | undefined): string[] {
+  const cs = (plan.agents?.checks ?? []).filter((c) => c.after === step && c.blocks);
+  if (!cs.length || !i || i.state === "merged" || i.state === "closed") return [];
+  const head = i.rounds.filter((r) => r.verdict === "approved").at(-1)?.head;
+  return cs.filter((c) => { const r = run.checks?.[c.id]; return !(r?.state === "passed" && !!head && r.head === head); }).map((c) => c.id);
+}
 
 /** The step's one item: its sub-task, else the loop's only one. */
 export const itemOf = (step: PlanStep, l: Loop | undefined): Item | undefined => l && (l.items.find((i) => !!step.subtask && i.key.toUpperCase() === step.subtask) ?? l.items[0]);
@@ -317,9 +343,11 @@ const nth = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10
  * all draw from. Before approval nothing is built, so a step is waiting (on its steps) or ready
  * (starts on approval); after, ready means it starts as soon as a Builder is free.
  */
-export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): Record<StepId, Box> {
+export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"]; agents?: Plan["agents"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): Record<StepId, Box> {
   const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
-  const doneFor = on === "merged" ? landed : doneForDependents;
+  const base = on === "merged" ? landed : doneForDependents;
+  // Done for what waits on it: as before, and its blocking checks passed on its approved head (193-6).
+  const doneOf = (d: StepId) => base(items.get(d)) && !checksHolding(plan, run, d, items.get(d)).length;
   const stuck = new Map(plan.steps.map((s) => [s.id, stuckWhy(s.id, items.get(s.id), run)]));
   const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.get(s.id)).length;
   const live = !plan.status || plan.status === "approved";
@@ -329,11 +357,13 @@ export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"] 
     const why = stuck.get(s.id);
     if (why) { out[s.id] = { state: "stuck", word: "stuck", why, ...(i?.pr ? { pr: i.pr.number } : {}) }; continue; }
     if (!i || i.state === "queued") {
-      const open = s.depends_on.filter((d) => !doneFor(items.get(d)) || !!stuck.get(d));
+      const open = s.depends_on.filter((d) => !doneOf(d) || !!stuck.get(d));
       const st = open.filter((d) => stuck.get(d));
       // Waiting only for a merge (approved, its PR not in yet): say so, so the box isn't read as stuck.
       const merge = on === "merged" && open.length && open.every((d) => doneForDependents(items.get(d)) && !stuck.get(d));
-      out[s.id] = open.length ? { state: "waiting", word: merge ? `waits for ${list(open)} to merge` : `waits on ${list(open)}${st.length ? ` (${list(st)} stuck)` : ""}` }
+      // A step held only by a check is named by the check: "waits on S2, C1".
+      const names = open.flatMap((d) => (base(items.get(d)) && !stuck.get(d) ? [...(merge ? [d] : []), ...checksHolding(plan, run, d, items.get(d))] : [d]));
+      out[s.id] = open.length ? { state: "waiting", word: merge ? `waits for ${list(open)} to merge` : `waits on ${list([...new Set(names)])}${st.length ? ` (${list(st)} stuck)` : ""}` }
         : { state: "ready", word: !live ? "starts on approval" : busy < cap ? "ready · starting" : "ready · waits for a free Builder" };
       continue;
     }
@@ -390,16 +420,17 @@ const landed = (i: Item | undefined) => !!i && (i.state === "merged" || (i.state
  * Reviewer's approval, its dependents stacked on its branch) or "merged" (its work is on main, so a
  * dependent starts from main; the rule until stacking lands).
  */
-export function nextSteps(plan: Pick<Plan, "steps" | "status">, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): { start: StepId[]; ready: StepId[]; busy: number } {
+export function nextSteps(plan: Pick<Plan, "steps" | "status"> & { agents?: Plan["agents"] }, run: PlanRun = { steps: {} }, cap = DEFAULT_CAP, on: "approved" | "merged" = "approved"): { start: StepId[]; ready: StepId[]; busy: number } {
   const items = new Map(plan.steps.map((s) => [s.id, itemOf(s, run.steps[s.id])]));
-  const doneFor = on === "merged" ? landed : doneForDependents;
+  const base = on === "merged" ? landed : doneForDependents;
+  const doneOf = (d: StepId) => base(items.get(d)) && !checksHolding(plan, run, d, items.get(d)).length;
   const stuck = new Set(plan.steps.filter((s) => stuckWhy(s.id, items.get(s.id), run)).map((s) => s.id));
   const busy = plan.steps.filter((s) => atWork(items.get(s.id)) && !stuck.has(s.id)).length;
   if (plan.status !== "approved") return { start: [], ready: [], busy };
-  const depth = tailDepth(plan.steps, (id) => doneFor(items.get(id)));
+  const depth = tailDepth(plan.steps, doneOf);
   const order = new Map(plan.steps.map((s, n) => [s.id, n]));
   const ready = plan.steps
-    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneFor(items.get(d)) && !stuck.has(d)))
+    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneOf(d) && !stuck.has(d)))
     .map((s) => s.id)
     .sort((a, b) => depth.get(b)! - depth.get(a)! || order.get(a)! - order.get(b)!);
   const n = Math.max(0, cap - busy);
@@ -423,7 +454,7 @@ export type PlanSummary = {
 };
 
 export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false, on: "approved" | "merged" = "approved"): PlanSummary {
-  const boxes = stepState(p, run, DEFAULT_CAP, on);
+  const boxes = stepState(p, run, p.agents?.cap ?? DEFAULT_CAP, on);
   return {
     key: p.key, revision: p.revision, status: p.status, written: p.written, summary: p.summary,
     steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, depends_on: s.depends_on, box: boxes[s.id] })),

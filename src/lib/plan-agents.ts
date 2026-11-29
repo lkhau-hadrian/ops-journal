@@ -239,7 +239,7 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { ke
 
 export type AgentState = BoxState | "idle";
 /** What a check has done so far on its step's approved head (piece 7 keeps it on the crew file). */
-export type CheckRun = { state: "running" | "passed" | "failed"; at: string };
+export type CheckRun = { state: "running" | "passed" | "failed" | "rerun"; at: string };
 
 /** Every node's state and words, from the step boxes (stepState), the plan's status, the desk and the checks. */
 export function agentStates(

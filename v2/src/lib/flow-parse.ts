@@ -21,10 +21,10 @@ export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epi
 export const agentId = (workerId: string) => `agent:${workerId}`;
 /** A planned ticket's or issue's Planner or step seat (gh#174, gh#191): seat:ENTAPPS-221:planner, seat:gh#191:S2:builder. */
 /** The run a plan's pictures draw from, out of its crew record: each started step's loop, what's stuck, and the one Reviewer. */
-export const planRunOf = (c: PlanCrew | undefined): PlanRun => ({ steps: c?.steps ?? {}, stuck: c?.stuck, ...(c?.desk ? { desk: { on: c.desk.on, line: c.desk.line } } : {}) });
+export const planRunOf = (c: PlanCrew | undefined): PlanRun => ({ steps: c?.steps ?? {}, stuck: c?.stuck, ...(c?.checks ? { checks: c.checks } : {}), ...(c?.desk ? { desk: { on: c.desk.on, line: c.desk.line } } : {}) });
 /** What a Planner's leaf says it's doing, a Jira ticket's or an issue's (gh#220). */
 export const plannerTask = (p: Pick<Plan, "status" | "revision">, asking: boolean) => p.status === "proposed" ? `r${p.revision} proposed · waits on you` : p.status === "changes" ? `redrawing after your change to r${p.revision}` : asking ? "asking you" : p.revision ? `redrawing r${p.revision + 1}` : "reading and drawing";
-export const PLAN_SEAT = /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/;
+export const PLAN_SEAT = /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer)|C[1-9]\d*:check)$/; // a check's seat too (gh#193 193-6)
 /** The seat a Mission Control segment sits in: the VP, a director (by department), a project
  *  manager (its epic's project seat, so the project lights up as that agent), a manager (its
  *  ticket) or an agent. Null for Lannon's own sessions, which are labelled elsewhere. */
