@@ -20,15 +20,26 @@ import { isIssueKey, type Box, type BoxState, type DeskView, type Finding, type 
 
 export type CheckId = string;
 export const CHECK_ID = /^C[1-9]\d*$/;
-export const CHECK_KINDS = ["verify", "review"] as const;
-export const CHECK_WORD: Record<Check["kind"], string> = { verify: "verifier", review: "second reviewer" };
+/**
+ * A check's role is an open list (gh#193 193-5): any short lowercase name, hyphenated (researcher,
+ * architect, test-writer, security-review…). CHECK_KINDS are the ones Mission Control knows, each
+ * with its word and default brief: the editor lists them, so a kind added here (gh#289) appears there
+ * with no other change. Any other role name passes the check and reads as its own name.
+ */
+export const CHECK_ROLE = /^[a-z][a-z0-9-]{1,31}$/;
+export const CHECK_KINDS: Record<string, { word: string; brief: string }> = {
+  verify: { word: "verifier", brief: "Open the step's approved head and check what its criteria say: the screens at 1512 and 1920, light and dark, for a UI step" },
+  review: { word: "second reviewer", brief: "A second look at the step's criteria, in a conversation of its own, after the shared Reviewer" },
+};
+/** A role in words: "verifier", "second reviewer", or the name itself ("security review"). */
+export const checkWord = (kind: string) => CHECK_KINDS[kind]?.word ?? kind.replace(/-/g, " ");
 export const CAPS = [1, 2, 3] as const;
 export const RUNNERS = ["steps", "one-branch"] as const;
 
 /** A seat he or the Planner adds: it runs once `after` is approved by the Reviewer, on that approved head. */
 export type Check = {
   id: CheckId;
-  kind: (typeof CHECK_KINDS)[number]; // a verifier with its own brief, or a second reviewer scoring the step's criteria
+  kind: string; // its role: verify, review, or any other (CHECK_ROLE); its brief says what it does
   after: StepId;
   brief: string;
   criteria: string[];
@@ -90,7 +101,7 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
     const name = isObj(c) && isText(c.id) && c.id.trim() ? c.id : `check ${n + 1}`;
     if (!isObj(c)) return out.push(err("O-SHAPE", `${name} isn't an object`));
     for (const f of ["id", "after", "brief"] as const) if (!isText(c[f])) out.push(err("O-SHAPE", `${name}'s ${f} isn't text`));
-    if (!CHECK_KINDS.includes(c.kind as Check["kind"])) out.push(err("O-SHAPE", `${name}'s kind isn't ${CHECK_KINDS.join(" or ")}`));
+    if (!isText(c.kind) || !CHECK_ROLE.test(c.kind)) out.push(err("O-SHAPE", `${name}'s kind isn't a role name: lowercase, hyphens for spaces (verify, review, security-review)`));
     if (!texts(c.criteria)) out.push(err("O-SHAPE", `${name}'s criteria isn't a list of text`));
     if (c.blocks !== undefined && typeof c.blocks !== "boolean") out.push(err("O-SHAPE", `${name}'s blocks isn't true or false`));
     if (c.by !== undefined && c.by !== "planner" && c.by !== "lannon") out.push(err("O-SHAPE", `${name}'s by isn't planner or lannon`));
@@ -174,7 +185,7 @@ export function editWords(before: Pick<Plan, "steps" | "agents"> & { key?: strin
   let top = topCheck(agentsOf(before).checks);
   const said: string[] = [];
   for (const e of edits) {
-    if (e.op === "add-check") said.push(`added C${++top}, a ${CHECK_WORD[e.check.kind]} after ${e.check.after}`);
+    if (e.op === "add-check") said.push(`added C${++top}, a ${checkWord(e.check.kind)} after ${e.check.after}`);
     else if (e.op === "check") said.push(`changed ${e.id}`);
     else if (e.op === "remove-check") said.push(`removed ${e.id}`);
     else if (e.op === "cap") said.push(`Builders at once ${cap0} → ${e.cap}`);
@@ -204,7 +215,7 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { ke
     { id: "planner", kind: "planner", label: "Planner", steps: [] },
     ...Array.from({ length: o.cap }, (_, i) => ({ id: laneId(i + 1), kind: "lane" as const, label: `Builder ${i + 1}`, steps: p.steps.filter((s) => laneOf(s.id) === i + 1).map((s) => s.id) })),
     ...(one ? [] : [{ id: "reviewer", kind: "reviewer" as const, label: "Reviewer", steps: p.steps.map((s) => s.id) }]),
-    ...o.checks.map((c) => ({ id: checkNode(c.id), kind: "check" as const, label: `${c.id} · ${CHECK_WORD[c.kind]}`, steps: [c.after] })),
+    ...o.checks.map((c) => ({ id: checkNode(c.id), kind: "check" as const, label: `${c.id} · ${checkWord(c.kind)}`, steps: [c.after] })),
     { id: "you", kind: "you", label: "You", steps: [] },
   ];
   const edges = new Map<string, AgentEdge>();

@@ -9,7 +9,7 @@ import { layoutAgents } from "@v2/lib/plan-layout";
 import { nodeDot, type WorkshopData } from "@v2/lib/workshop";
 import { StatusDot } from "./status-dot";
 
-export function AgentGraph({ d, dir, lit, picked, onHover, onPick }: { d: WorkshopData; dir: "lr" | "tb"; lit: string[]; picked: string | null; onHover: (node: string | null) => void; onPick: (node: string) => void }) {
+export function AgentGraph({ d, dir, lit, picked, fresh = [], onHover, onPick }: { d: WorkshopData; dir: "lr" | "tb"; lit: string[]; picked: string | null; fresh?: string[]; onHover: (node: string | null) => void; onPick: (node: string) => void }) {
   const l = layoutAgents(d.graph.nodes, d.graph.edges, dir);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
   const box = useRef<HTMLDivElement>(null);
@@ -39,10 +39,10 @@ export function AgentGraph({ d, dir, lit, picked, onHover, onPick }: { d: Worksh
           const b = at.get(n.id)!, a = d.agents[n.id] ?? { state: "idle", word: "" }, seat = d.seats[n.id];
           const dot = nodeDot(n.kind, a.state, seat);
           return (
-            <button key={n.id} type="button" className={`wk-node k-${n.kind} st-${a.state.replace(" ", "-")}${on.has(n.id) ? " lit" : ""}${picked === n.id ? " sel" : ""}`}
+            <button key={n.id} type="button" className={`wk-node k-${n.kind} st-${a.state.replace(" ", "-")}${on.has(n.id) ? " lit" : ""}${picked === n.id ? " sel" : ""}${fresh.includes(n.id) ? " new" : ""}`}
               style={{ left: b.x, top: b.y, width: b.w, height: b.h }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(n.id)} onBlur={() => onHover(null)} onClick={() => onPick(n.id)}
               title={seat ? `${n.label}: ${a.word}. Click to open its ${seat.live ? "live terminal" : "session"}` : `${n.label}: ${a.word}`}>
-              <span className="wk-n-h"><StatusDot dot={dot} /><b>{n.label}</b>{seat && <i className={`wk-n-term${seat.live ? " live" : ""}`}>{seat.live ? "terminal" : "session"}</i>}</span>
+              <span className="wk-n-h"><StatusDot dot={dot} /><b>{n.label}</b>{seat && <i className={`wk-n-term${seat.live ? " live" : ""}`}>{seat.live ? "terminal" : "session"}</i>}{fresh.includes(n.id) && <i className="wk-n-term wk-new">new</i>}</span>
               <span className="wk-n-w">{seat?.live && seat.stuck ? `stuck: ${seat.stuck}` : a.word}</span>
             </button>
           );

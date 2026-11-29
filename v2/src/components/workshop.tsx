@@ -9,9 +9,9 @@
 // 1920 (the inspector its own column, the panel's width). Read only, except Approve and Change,
 // which are /api/plan's as before. Client component.
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { linked, type Focus } from "@/lib/plan-agents";
-import { planLine, toVerify, type Plan } from "@/lib/plan";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { agentGraph, agentStates, checkNode, checkWord, linked, type Focus } from "@/lib/plan-agents";
+import { planLine, stepState, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
 import type { WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
@@ -25,6 +25,7 @@ import { Timeline } from "./workshop-time";
 import { VerifyMark } from "./verify-mark";
 import { KickoffView } from "./workshop-kickoff";
 import { Inked, planInk } from "./ink-layer";
+import { CheckForm, EditBar, linkEdit, useEdits, WaitsOn, type Edits } from "./workshop-edit";
 import { WriteupPane } from "./writeup-pane";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
@@ -77,9 +78,16 @@ function useLinked(d: WorkshopData | null) {
  * `auto` is the slot auto mode's switch takes (gh#193 §8).
  */
 export function Workshop({ ticketKey, title, href, due, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
-  const { d, err, none, reload } = useWorkshop(ticketKey);
+  const { d: saved, err, none, reload } = useWorkshop(ticketKey);
+  const ed = useEdits(saved?.plan ?? null);
+  // While he edits, every pane draws the draft: its agents, steps and boxes from the pure rules (193-5).
+  const d = useMemo(() => {
+    if (!saved || !ed.on || !ed.draft) return saved;
+    const states = stepState(ed.draft), graph = agentGraph(ed.draft, saved.forecast.lanes);
+    return { ...saved, plan: ed.draft, states, graph, agents: agentStates(ed.draft, states, graph) };
+  }, [saved, ed.on, ed.draft]);
   const [ref, cols] = useCols();
-  const { focus, setFocus, lit } = useLinked(d);
+  const { focus, setFocus, lit } = useLinked(d ?? null);
   const [picked, setPicked] = useState<Pick>(null);
   const [tab, setTab] = useState<"steps" | "pick">("steps");
   const [seatOpen, setSeatOpen] = useState(false);
@@ -100,12 +108,12 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
   const lightStep = (id: string | null) => setFocus(id ? { kind: "step", id } : null);
   const stepsAndDesign = (
     <>
-      <Sec h="Steps" note="what waits on what · click a step for its details"><PlanGraph steps={steps} lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} wrap={cols === 1 ? 3 : undefined} /></Sec>
+      <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><PlanGraph steps={steps} lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
       <Sec h="Design"><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} /></Sec>
     </>
   );
-  const graph = <Sec h="Agents" note={cols === 1 ? "click one to open its session" : "click an agent to open its session in place"}><AgentGraph d={d} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
-  const detail = picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
+  const graph = <Sec h="Agents" note={cols === 1 ? "click one to open its session" : "click an agent to open its session in place"}><AgentGraph d={d} fresh={ed.on ? (p.agents?.checks ?? []).filter((c) => !saved!.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : []} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
+  const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
   const inspector = seatPane || detail;
   const head = (
     <div className={`wk-h s-${p.status}`}>
@@ -113,7 +121,8 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
       <span className="wk-line">{line}</span>
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
-      <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />
+      {!ed.on && <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />}
+      {!ed.on && p.status === "proposed" && <button type="button" onClick={() => { ed.start(); setPicked(null); setSeatOpen(false); }} title="Add a verifier or a second reviewer, set the Builders at once, or drag a step's dependency; saved as the next revision, still yours to approve">Edit</button>}
       {auto}
       {size === "page" && href && <Link href={`${href}?view=stages`} className="wk-link">Jira stages ↗</Link>}
     </div>
@@ -126,6 +135,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
       <Inked view={planInk(ticketKey)} host={`workshop-${size}`} draws={["step:", "part:", "state:", "score:"]}>
       <div ref={ref} className={`wk c${cols}`}>
         {head}
+        {ed.on && <EditBar ed={ed} plan={saved!.plan} onSave={async (note) => { const e = await saveEdits(ticketKey, saved!.plan.revision, ed.edits, note); if (!e) { toast(`Saved as r${saved!.plan.revision + 1}: approve it when you're ready`); ed.stop(); reload(); } return e; }} />}
         {cols === 1 ? (
           <div className="wk-one">{graph}{picked && <Sec h={label} onClear={() => setPicked(null)}>{detail}</Sec>}{stepsAndDesign}{time}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
         ) : cols === 2 ? (
@@ -233,6 +243,27 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
       {n.steps.length > 0 && n.kind !== "reviewer" && <p className="wk-small">Steps: {n.steps.join(" → ")}</p>}
       {seat ? <button type="button" className="pri" onClick={onSeat}>Open its {seat.live ? "terminal" : "session"}</button>
         : <p className="quiet wk-small">{n.kind === "you" ? "Every PR opens and merges on your word." : "Not running: it opens from the plan when its step is ready, never by hand."}</p>}
+    </div>
+  );
+}
+
+/** Saves his edits as the next revision (POST /api/plan, ops plan edit); null, or the refusal with every reason. */
+async function saveEdits(key: string, revision: number, edits: Edits["edits"], note: string): Promise<string | null> {
+  const r = await fetch(`/api/plan/${encodeURIComponent(key)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "edit", revision, edits, note }) }).catch(() => null);
+  if (r?.ok) return null;
+  const b = await r?.json().catch(() => ({}));
+  return b?.error ?? "Mission Control didn't answer";
+}
+
+/** The inspector while he edits: a picked step's waits, a picked check's form, or a new check. */
+function EditInspector({ ed, plan, picked }: { ed: Edits; plan: Plan; picked: Pick }) {
+  const check = picked?.kind === "node" && picked.id.startsWith("check:") ? plan.agents?.checks.find((c) => checkNode(c.id) === picked.id) : undefined;
+  const step = picked?.kind === "step" ? plan.steps.find((s) => s.id === picked.id) : undefined;
+  return (
+    <div className="wk-detail">
+      {step ? <WaitsOn key={step.id} step={step} steps={plan.steps} onSet={(deps) => ed.tryEdit({ op: "depends", step: step.id, depends_on: deps })} />
+        : check ? <><h5>{check.id} · {checkWord(check.kind)}</h5><CheckForm key={check.id} steps={plan.steps} check={check} onChange={(patch) => ed.tryEdit({ op: "check", id: check.id, ...patch })} onRemove={() => ed.tryEdit({ op: "remove-check", id: check.id })} /></>
+        : <><h5>Add a check</h5><CheckForm steps={plan.steps} onAdd={(c) => ed.tryEdit({ op: "add-check", check: c })} /><p className="quiet wk-small">Click a check on the graph to change or remove it; click a step for what it waits on.</p></>}
     </div>
   );
 }

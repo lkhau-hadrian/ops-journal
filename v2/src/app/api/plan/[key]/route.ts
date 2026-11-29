@@ -34,7 +34,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     score: plan.status === "approved" && c.plan ? planScore(plan, c.plan, c.log, (url) => readHistory(url)) : null }, { headers: { "Cache-Control": "no-store" } });
 }
 
-// POST { action: "approve", revision } | { action: "change", note } → Lannon's buttons on the plan.
+// POST { action: "approve", revision } | { action: "change", note } | { action: "edit", revision, edits, note } → Lannon's buttons on the plan.
 // They run `ops plan …` from this checkout, the same command the task lead would type; the words
 // on approve say he pressed it. A preview (OPS_PREVIEW) never acts.
 export async function POST(req: Request, ctx: Ctx) {
@@ -42,10 +42,12 @@ export async function POST(req: Request, ctx: Ctx) {
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
   const key = await keyOf(ctx);
   if (!okKey(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
-  const b = (await req.json().catch(() => null)) as { action?: string; revision?: number; note?: string } | null;
+  const b = (await req.json().catch(() => null)) as { action?: string; revision?: number; note?: string; edits?: unknown[] } | null;
   let args: string[];
   if (b?.action === "approve" && Number.isInteger(b.revision) && b.revision! > 0) args = ["approve", key, "--revision", String(b.revision), "--because", `Lannon pressed Approve on plan r${b.revision} in Mission Control`];
   else if (b?.action === "change" && b.note?.trim()) args = ["change", key, b.note.trim().slice(0, 1200), "--because", "Lannon sent a change from Mission Control"];
+  // His own edits in the Workshop (gh#193 193-5): ops plan edit checks them; a refusal comes back with every reason.
+  else if (b?.action === "edit" && Number.isInteger(b.revision) && b.revision! > 0 && Array.isArray(b.edits) && b.edits.length) args = ["edit", key, "--revision", String(b.revision), "--edits", JSON.stringify(b.edits).slice(0, 20_000), "--note", (b.note ?? "").trim().slice(0, 600), "--because", `Lannon edited plan r${b.revision} in the Workshop`];
   else return NextResponse.json({ error: "bad request" }, { status: 400 });
   // The app's own process isn't a seat: these run as Lannon.
   const env = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin`, OPS_SEAT: "", OPS_WORKER: "", OPS_ROLE: "" };

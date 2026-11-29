@@ -8,6 +8,7 @@
 // lands. Client component: layout from timeline.ts.
 import { useEffect, useId, useRef, useState } from "react";
 import { endOfDayPT, layoutTime } from "@v2/lib/timeline";
+import { checkWord } from "@/lib/plan-agents";
 import type { WorkshopData } from "@v2/lib/workshop";
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "") : "");
@@ -27,7 +28,7 @@ export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: stri
   const stuck = new Set(Object.entries(d.states).filter(([, b]) => b.state === "stuck").map(([id]) => id));
   const l = width ? layoutTime(f, { now, due: due ? endOfDayPT(due) : null, width, stuck }) : null;
   const on = new Set(lit);
-  const title = (id: string) => d.plan.steps.find((s) => s.id === id)?.title ?? (d.plan.agents?.checks.find((c) => c.id === id) ? `${id} · ${d.plan.agents.checks.find((c) => c.id === id)!.kind === "verify" ? "verifier" : "second reviewer"}` : id);
+  const title = (id: string) => d.plan.steps.find((s) => s.id === id)?.title ?? (d.plan.agents?.checks.find((c) => c.id === id) ? `${id} · ${checkWord(d.plan.agents.checks.find((c) => c.id === id)!.kind)}` : id);
   const bottom = l ? l.top + l.rows.length * l.rowH : 0;
   return (
     <div ref={box} className="wk-tlf">

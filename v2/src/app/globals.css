@@ -2142,6 +2142,28 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-words { width: 100%; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 8px; font: 13px/1.4 var(--f-body); resize: vertical; }
 .wk-detail > button.pri:disabled { opacity: .55; cursor: progress; }
 @media (min-width: 1060px) { .wk-page .wk-kick { grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); align-items: stretch; } .wk-page .wk-kick > .wk-sec + .wk-sec { border-left: 1px solid var(--rule); } }
+/* Editing before approve (193-5): the bar under the header, the check form, refusals inline, what's new dashed in the accent. */
+.wk-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.wk-slot .wk-edit { padding: 10px 0; background: none; }
+.wk-edit button { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 4px 11px; font: 600 12.5px var(--f-body); cursor: pointer; }
+.wk-edit button.pri { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.wk-edit button:disabled { opacity: .5; cursor: default; }
+.wk-cap { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.wk-cap button { padding: 2px 9px; } .wk-cap button + button { margin-left: -7px; }
+.wk-cap button.on { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.wk-note-in { flex: 1 1 260px; min-width: 0; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 5px 8px; font: 13px var(--f-body); }
+.wk-edits { flex-basis: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.wk-edits li { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--bar); color: var(--ink); padding: 1px 4px 1px 8px; font-size: 12px; }
+.wk-edits .wk-x { font-size: 15px; padding: 0 2px; border: 0; background: none; }
+.wk-refused { flex-basis: 100%; margin: 0; color: var(--late); font-size: 12.5px; border-left: 2px solid var(--late); padding-left: 8px; }
+.wk-form { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.wk-form legend { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 6px; }
+.wk-form label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); }
+.wk-form :is(select, textarea, input.fld) { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 5px 8px; font: 13px var(--f-body); }
+.wk-form .wk-row, .wk-row { display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.pv-step.link { cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.wk-node.new { border-style: dashed; border-color: var(--bar); border-width: 1.5px; }
+.wk-n-term.wk-new { color: var(--bar); }
 /* The PM's Workshop (gh#195 195-3): the epic's Gantt in the blueprint look of the wireframes, the same parts as the timeline's (.wk-tl) and #272's coming bp-*. */
 .rg-prog { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 7px 20px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); font-size: 13px; }
 .wk-slot .rg-prog { padding: 7px 0; background: none; }

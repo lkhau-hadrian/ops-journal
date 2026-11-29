@@ -10,6 +10,8 @@
 //            scheduler starts what may start (plan-run.ts)
 //   change   also on a running plan: started steps keep going, nothing new starts until it's approved again
 //   skip     Lannon says this big ticket needs no plan: it goes on today's loop
+//   edit     his own reshaping before he approves (gh#193 193-5): checks, the cap, dependencies, as the
+//            next revision through the same check as any proposal; approving it is still his button
 //   kickoff  the kick-off (gh#193 193-4): the PM's or the Workshop's one trigger; the payload saved, and
 //            one Planner opened with it in its brief, or the Planner already drawing told his new words
 //
@@ -21,6 +23,9 @@ import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
 import type { Decision } from "./decisions.ts";
 import type { Msg } from "./inbox.ts";
 import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
+import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
+/** His edits as the CLI reads them (plan-agents.ts Edit). */
+export type EditList = Edit[];
 import { subtasksOnApprove } from "./plan-run.ts";
 
 export class Refused extends Error {}
@@ -278,6 +283,39 @@ export function change(c: Planned, note: string, b: { lead: boolean; because?: s
   const text = `Lannon sent plan r${cur.revision} back with a change: "${note.trim()}" —${keep} Redraw it (your draft is ~/.ops/drafts/${c.key}/plan.json), then propose again; r${cur.revision + 1} replaces r${cur.revision} on the map.`;
   wakePlanner(c, io, text, { kind: "plan-change", key: `plan-change:${c.key}:r${cur.revision}:${at}`, seat: c.plan.planner!.id });
   return next;
+}
+
+/**
+ * `ops plan edit <KEY> --revision <n> --edits <json>` (Lannon, gh#193 193-5): his edits to exactly the
+ * revision he sees, while it's proposed (a Change, a redraw or an approval in between refuses them).
+ * They go through readPlan, the same check as every proposal (a cycle, a check with no criteria, a cap
+ * outside 1–3 are refused with their reasons, and nothing is saved); a pass is r+1, proposed, with his
+ * note and the edits on its change record. Approving it stays his. The Planner hears it in its window
+ * when that's open; its next brief lists every change either way.
+ */
+export function edit(c: Planned, revision: number, edits: Edit[], note: string, b: { lead: boolean; because?: string }, io: PlanIo): { plan: Plan; warnings: Finding[] } {
+  word(b, "edits a plan");
+  if (!edits.length) refuse("no edits: add a check, change the cap or a step's dependencies first");
+  const at = io.now?.() ?? new Date().toISOString();
+  const cur = io.read() ?? refuse(`${c.key} has no plan yet`);
+  if (cur.status === "changes") refuse(`the Planner is redrawing r${cur.revision}: edit r${cur.revision + 1} when it comes`);
+  if (cur.status !== "proposed") refuse(`${c.key}'s plan is ${cur.status === "approved" ? `running (r${cur.revision}): send a Change instead` : "still being drawn"}: edits are for a proposed plan`);
+  if (revision !== cur.revision) refuse(`r${cur.revision} is on the map now: look at it, then edit r${cur.revision}`);
+  const { plan: drawn, problems } = applyEdits(cur, edits);
+  if (problems.length) refuse(`the edits name what isn't there: ${problems.join("; ")}`);
+  const { plan: read, findings } = readPlan(drawn, ctxOf(io, c));
+  if (!read) return refuse(refusal(findings)!.replace(/^the plan is refused/, "the edit is refused"));
+  const words = note.trim() || editWords(cur, edits);
+  const warnings = findings.filter((f) => f.level === "warn");
+  const next: Plan = { ...cur, ...read, revision: cur.revision + 1, status: "proposed", written: at, warnings, refused: undefined,
+    changes: [...cur.changes, { at, revision: cur.revision, note: words.slice(0, 1200), by: "lannon-edit", edits }] };
+  io.save(next);
+  c.plan.waiting = { on: "approval", since: at };
+  c.plan.quiet = { lastMove: at };
+  log(c, `${by(b)} edited ${c.key}'s plan r${cur.revision} into r${next.revision}: ${editWords(cur, edits).slice(0, 300)}. It waits on his approval.`);
+  const seat = c.plan.planner;
+  if (seat && io.alive(seat.surface)) io.tell(seat.surface!, `Lannon edited plan r${cur.revision} into r${next.revision} himself: ${editWords(cur, edits)}${note.trim() ? ` ("${note.trim()}")` : ""}. r${next.revision} is on the map; start from it if he sends you a Change.`, { kind: "plan-change", key: `plan-edit:${c.key}:r${next.revision}`, seat: seat.id });
+  return { plan: next, warnings };
 }
 
 /**

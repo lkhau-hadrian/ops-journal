@@ -1,7 +1,7 @@
 // Who runs a plan (gh#193): the orchestration's rules, his edits, the agent graph and what lights together.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentGraph, agentStates, applyEdits, checkAgents, editWords, linked, widest, type Check } from "../plan-agents.ts";
+import { agentGraph, agentStates, applyEdits, checkAgents, checkWord, editWords, linked, widest, type Check } from "../plan-agents.ts";
 import { agentsOf, checkPlan, readPlan, refusal, type Box, type Plan, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id}.ts`], depends_on, criteria: [`${id} passes`], size: { est: "S", loc: 100 } });
@@ -32,7 +32,7 @@ test("the cap, ids and where a check sits are refused with their reasons", () =>
 
 test("an orchestration that isn't one is refused on its shape alone", () => {
   assert.deepEqual(texts(checkPlan(plan(3)), "O-SHAPE"), ["the agents aren't { cap, checks }"]);
-  assert.deepEqual(texts(checkPlan(plan({ cap: 2, checks: [{ ...check(), kind: "audit", criteria: "x" }] })), "O-SHAPE"), ["C1's kind isn't verify or review", "C1's criteria isn't a list of text"]);
+  assert.deepEqual(texts(checkPlan(plan({ cap: 2, checks: [{ ...check(), kind: "Audit Trail!", criteria: "x" }] })), "O-SHAPE"), ["C1's kind isn't a role name: lowercase, hyphens for spaces (verify, review, security-review)", "C1's criteria isn't a list of text"]);
 });
 
 test("the cap that can never fill is a warning, never a refusal", () => {
@@ -147,4 +147,11 @@ test("F5: three independent steps at cap 2 are two Builder lanes and one Reviewe
   assert.deepEqual(lanes.map((n) => n.steps), [["S1", "S3"], ["S2"]]);
   assert.equal(g3.nodes.filter((n) => n.kind === "reviewer").length, 1);
   for (const s of three) { const lane = lanes.find((n) => n.steps.includes(s.id))!; assert.ok(g3.edges.some((e) => e.from === lane.id && e.to === "reviewer"), s.id); }
+});
+
+test("193-5: a check's role is an open list: any role name passes, known ones read in words, others as their name", () => {
+  for (const kind of ["researcher", "architect", "test-writer", "security-review"]) assert.deepEqual(checkPlan(plan({ cap: 2, checks: [check({ kind })] })), [], kind);
+  assert.deepEqual([checkWord("verify"), checkWord("review"), checkWord("security-review")], ["verifier", "second reviewer", "security review"]);
+  assert.equal(editWords({ steps: five }, [{ op: "add-check", check: { kind: "security-review", after: "S3", brief: "b", criteria: ["c"] } }]), "added C1, a security review after S3");
+  assert.equal(agentGraph({ steps: five, revision: 1, agents: { runner: "steps", cap: 2, checks: [check({ kind: "test-writer" })] } }).nodes.find((n) => n.kind === "check")!.label, "C1 · test writer");
 });

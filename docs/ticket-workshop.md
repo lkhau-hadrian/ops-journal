@@ -220,7 +220,7 @@ that is fixed by how #174 runs, so the plan carries only what can vary:
 export type CheckId = string;                      // "C1", "C2", … unique in the plan
 export type Check = {
   id: CheckId;
-  kind: "verify" | "review";                       // a verifier with its own brief, or a second reviewer scoring the step's criteria
+  kind: string;                                    // its role, an open list (CHECK_ROLE): verify and review are known (a verifier with its own brief, a second reviewer scoring the step's criteria); researcher, architect, test-writer, security-review… pass as their own names
   after: StepId;                                   // it runs once this step is approved by the Reviewer, on that approved head
   brief: string;                                   // what it does, in words; he can edit it
   criteria: string[];                              // what it passes on; a "review" check starts from the step's own
