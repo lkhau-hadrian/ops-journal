@@ -44,7 +44,7 @@ import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from ".
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
-import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
+import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, writeupPreview, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
@@ -1737,7 +1737,8 @@ const cmds: Record<string, (a: Args) => void> = {
       const gh = (n: number) => new Promise<string | null>((ok) => execFile("gh", ["issue", "view", String(n), "--json", "title", "-q", ".title"], { timeout: 20_000 }, (e, o) => ok(e ? null : o.trim() || null)));
       const w = await ff.writeupOf(word, await ff.liveFactReaders(), { by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you", words, kind: a.ticket === true ? "ticket" : a.project === true ? "project" : undefined, issueTitle: gh });
       for (const m of w.missing) console.error(`left out ${m.part}: ${m.why}`);
-      if (a.dry === true) { const { PARTS, renderWriteup } = await import("../lib/framework.ts"); const parts = { ...w.facts, ...w.words }; return out({ ok: true, dry: true, subject: w.subject, dept: w.dept, doc: w.doc ?? null, title: w.title, parts: PARTS.map((p) => p.id).filter((id) => id in parts), html: renderWriteup({ subject: { kind: w.subject.split(":")[0] as "ticket", id: w.subject.slice(w.subject.indexOf(":") + 1) }, title: w.title, parts }) }); }
+      // --dry: the page the section would become (writeupPreview: the write the real one makes, his parts kept), nothing written (gh#232).
+      if (a.dry === true) { const { partsOf } = await import("../lib/framework.ts"); const pv = writeupPreview(w.dept, w); return out({ ok: true, dry: true, subject: w.subject, dept: w.dept, doc: pv.doc, section: pv.section, title: w.title, parts: Object.keys(partsOf(pv.html)), kept: pv.kept, suggested: pv.suggested, changed: pv.changed, html: pv.html }); }
       const r = upsertWriteup(w.dept, w);
       if (r.warning) console.error(r.warning);
       out({ ok: true, subject: w.subject, doc: `${r.doc.dept}/${r.doc.id}`, section: r.section.id, made: r.made, wrote: r.wrote, version: r.section.versions.at(-1)!.n, kept: r.kept, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });

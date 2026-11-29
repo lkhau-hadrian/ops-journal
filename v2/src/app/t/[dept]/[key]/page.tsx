@@ -10,6 +10,8 @@ import { readPlanFile } from "@/lib/plan-store";
 import { Workshop } from "@v2/components/workshop";
 import { PmWorkshop } from "@v2/components/roadmap-gantt";
 import { service } from "@/lib/pm/service";
+import { WriteupPane } from "@v2/components/writeup-pane";
+import { findWriteup } from "@/lib/docs";
 import { MC_REPO, openIssues } from "@/lib/gh-issues";
 import { openPrsOf } from "@/lib/pr-groups";
 import { readPrs } from "@/lib/prs";
@@ -19,6 +21,7 @@ import { runningTickets } from "@/lib/store";
 // One ticket, opened from the Gantt or the map. An epic is its PM's Workshop (gh#195): the roadmap's Gantt. A planned one is its Workshop (gh#193): the agents,
 // the steps and design, the inspector and the scoreboard, with Jira's stages behind ?view=stages.
 // Any other: its build loop as a workspace (the first tab, when it's on the loop), and its stage map.
+// Any ticket shows its living write-up (gh#232): in the Workshop's pane, or under ?tab=writeup.
 // The header names each open PR for it (its key or a sub-task's) and who that PR waits on, in the
 // words its row on /prs uses (#77).
 export default async function TicketPage({ params, searchParams }: { params: Promise<{ dept: string; key: string }>; searchParams: Promise<{ tab?: string; view?: string }> }) {
@@ -52,7 +55,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   // A planned ticket (gh#174) opens on its Workshop; its stage map is a link away.
   const planned = !!crew.plan && !crew.plan.skipped && !!readPlanFile(t.key);
   // An unplanned ticket off the loop can be kicked off from its page (gh#193 193-4): the Workshop opens on the kick-off.
-  const view = planned ? (shown === "stages" ? "map" : "workshop") : shown === "kickoff" && !onLoop ? "workshop" : tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
+  const view = planned ? (shown === "stages" ? "map" : "workshop") : shown === "kickoff" && !onLoop ? "workshop" : tab === "writeup" ? "writeup" : tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
   const base = `/t/${d.id}/${t.key}`;
   const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
   return (
@@ -76,12 +79,15 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         <nav className="tc-tabs" aria-label="Views">
           <Link href={`${base}?tab=loop`} className={view === "loop" ? "on" : ""}>Workspace</Link>
           <Link href={`${base}?tab=map`} className={view === "map" ? "on" : ""}>Stage map</Link>
+          <Link href={`${base}?tab=writeup`} className={view === "writeup" ? "on" : ""}>Write-up</Link>
           {!onLoop && <Link href={`${base}?view=kickoff`} className={view === "workshop" ? "on" : ""}>Kick off</Link>}
           {!onLoop && <span className="quiet">{hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
         </nav>
       )}
       {view === "workshop"
         ? <Workshop size="page" ticketKey={t.key} title={t.title} href={base} due={t.planEnd || null} color={d.color} />
+        : view === "writeup"
+        ? <div className="tc-wu"><WriteupPane at={(() => { try { return findWriteup(`ticket:${t.key}`); } catch { return null; } })()} ticketKey={t.key} /></div>
         : view === "loop"
         ? <LoopWorkspace dept={d.id} ticketKey={t.key} subtasks={steps.map((s) => ({ key: s.key, title: s.title, status: s.status }))} />
         : <LiveMap ticket={ticket} dept={d.id} proposals={proposals} managerSession={managerSession} />}
