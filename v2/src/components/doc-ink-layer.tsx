@@ -5,9 +5,9 @@
 // an arrow from one section to another links them. Saved about 400 ms after the pen lifts, merged
 // by mark with what's drawn elsewhere (#204: the doc may be open in two places); a failed save
 // says so and tries again, and leaving the page sends what's unsaved.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DOC_W, HEX, INKS, STICKY, addPt, arrowCurve, inkHit, linePath, newInkId, sectionAt, shifted, strokeOutline, takeMerged, withForeign, type Box, type Ink, type InkColor, type Layout, type Pt, type StrokePt } from "@/lib/doc-ink";
-import { anchorEnd, anchorOn, boundsOf, inColumn, wantsWords, withWords, type PageView, type Shown } from "@/lib/ink-anchor";
+import { anchorEnd, anchorOn, boundsOf, inColumn, putOn, tickSpots, wantsWords, withWords, type PageView, type Shown, type TickSpot } from "@/lib/ink-anchor";
 import type { Words, WordsAsk } from "@/lib/ink-blocks";
 
 export type Tool = "read" | "pen" | "hl" | "sticky" | "rect" | "ellipse" | "arrow" | "erase";
@@ -180,9 +180,14 @@ const PEN = 3.2, HL = 18; // a pen's and a highlighter's width, in the page's ow
  * and hooked on the block under it as the pen lifts (lib/ink-anchor.ts), so it stays on its words
  * however the page reflows. `words` asks a page for the words under a stroke.
  */
-export function InkLayer({ ink, layout, height, scale, tool, visible, navy, viewOf, shown, words }: {
+/**
+ * `full`: where a mark opens in full view (in the middle panel, a tick opens it there, gh#214);
+ * `reveal`: scrolls the pane to a column y, for an address naming a mark (#m=<id>), which pulses.
+ */
+export function InkLayer({ ink, layout, height, scale, tool, visible, navy, viewOf, shown, words, full, reveal }: {
   ink: InkStore; layout: Layout; height: number; scale: number; tool: Tool; visible: boolean; navy?: string[];
   viewOf: (s: string) => PageView | null; shown: Shown; words?: (s: string, q: WordsAsk) => Promise<Words | null>;
+  full?: (markId: string) => string; reveal?: (y: number) => void;
 }) {
   // On a navy page the dark "ink" colour is drawn white, so a stroke reads on either ground.
   const hex = (c: InkColor, s?: string) => (c === "ink" && s && navy?.includes(s) ? "#ffffff" : HEX[c]);
@@ -190,6 +195,31 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const marks = shown.marks;
+  // Ticks (gh#214): a mark too small to read here, or margin writing with no room beside its block,
+  // is a solid tick on its block; one whose words are gone, a hollow one on the block before. A tick
+  // opens full view from the middle panel; anywhere else, and always for a hollow one, a card.
+  const spots = useMemo(() => tickSpots(shown.ticks, ink.shapes, viewOf), [shown.ticks, ink.shapes, viewOf]);
+  const [card, setCard] = useState<string | null>(null);
+  const open = card ? spots.find((x) => x.key === card) : undefined;
+  const tap = (sp: TickSpot) => { if (!sp.hollow && full) window.open(full(sp.ids[0]), "_blank", "noopener"); else setCard(card === sp.key ? null : sp.key); };
+  // An address naming a mark (#m=<id>): its section first (so its page loads), then the mark a third of the way down, pulsing once.
+  const [pulse, setPulse] = useState<Box | null>(null);
+  const wanted = useRef<string | null>(typeof window === "undefined" ? null : new URLSearchParams(location.hash.slice(1)).get("m")), sought = useRef(false);
+  useEffect(() => {
+    const id = wanted.current;
+    if (!id || !reveal) return;
+    const m = marks.find((x) => x.id === id);
+    if (m) {
+      wanted.current = null;
+      const b = boundsOf(m), pad = 10 / scale;
+      reveal(b.y);
+      requestAnimationFrame(() => setPulse({ x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad }));
+      setTimeout(() => setPulse(null), 2600);
+      return;
+    }
+    const i = ink.shapes.find((x) => x.id === id), l = i && layout.find((x) => x.id === (i.kind === "arrow" ? i.from.s : i.s));
+    if (l && !sought.current) { sought.current = true; reveal(l.top); }
+  }, [marks, ink.shapes, layout, reveal, scale]);
   const topZ = () => ink.shapes.reduce((z, s) => Math.max(z, s.z), 0) + 1;
 
   const at = (e: { clientX: number; clientY: number }): Pt => {
@@ -327,6 +357,13 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
           </foreignObject>
         );
       })}
+      {pulse && <rect className="dx-pulse" x={pulse.x} y={pulse.y} width={pulse.w} height={pulse.h} fill="none" strokeWidth={3 / scale} />}
+      {visible && spots.map((sp) => <TickMark key={sp.key} sp={sp} scale={scale} color={HEX[ink.shapes.find((i) => i.id === sp.ids[0])?.color ?? "ink"]} onTap={() => tap(sp)} />)}
+      {visible && open && (
+        <TickCard sp={open} scale={scale} marks={open.ids.flatMap((id) => { const m = ink.shapes.find((i) => i.id === id); return m ? [m] : []; })} full={full} onClose={() => setCard(null)}
+          onDelete={(id) => ink.set((c) => c.filter((x) => x.id !== id))}
+          onPut={(id) => { const b = open.block ? viewOf(open.s)?.blocks.find((x) => x.k === open.block) : undefined; if (b) ink.set((c) => c.map((x) => (x.id === id ? putOn(x, b) : x))); }} />
+      )}
       {live && (live.kind === "pen"
         ? <path d={strokeOutline(live.pts, PEN * live.u)} fill={HEX[ink.color]} />
         : <path d={linePath(live.pts)} stroke={HEX[ink.color === "ink" ? "yellow" : ink.color]} strokeWidth={HL * live.u} strokeLinecap="round" fill="none" opacity={0.38} />)}
@@ -334,5 +371,67 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
         : <ellipse cx={box.x + box.w / 2} cy={box.y + box.h / 2} rx={box.w / 2} ry={box.h / 2} stroke={HEX[ink.color]} strokeWidth={2.6} fill="none" strokeDasharray="6 4" />)}
       {arrow && (() => { const c = arrowCurve(arrow.a, arrow.b); return <g stroke={HEX[ink.color]} strokeWidth={2.6} fill="none" strokeDasharray="6 4"><path d={c.d} /><path d={c.head} strokeDasharray="none" /></g>; })()}
     </svg>
+  );
+}
+
+/** A tick: an 18 px tag on screen at its block's right edge, "✎ 3" (solid) or "✎?" (hollow: the words it was on have changed). */
+function TickMark({ sp, scale, color, onTap }: { sp: TickSpot; scale: number; color: string; onTap: () => void }) {
+  // In the margin just past its block's edge, moved in only as far as the page's edge makes it (a ragged line's end is rarely there).
+  const label = sp.hollow ? `✎?${sp.ids.length > 1 ? ` ${sp.ids.length}` : ""}` : `✎ ${sp.ids.length}`, w = 14 + label.length * 7;
+  const room = (sp.max - sp.x) * scale, dx = Math.min(4, room - w - 2) + (sp.beside ? w + 4 : 0) - (sp.beside && room < 2 * w + 8 ? 2 * w + 8 : 0);
+  const title = sp.hollow ? `${sp.ids.length === 1 ? "A mark" : `${sp.ids.length} marks`}: the text this was on has changed. Tap to see it.` : `${sp.ids.length === 1 ? "A mark" : `${sp.ids.length} marks`} too small to read here. Tap to open it.`;
+  return (
+    <g className={`dx-tick${sp.hollow ? " gone" : ""}`} transform={`translate(${sp.x} ${sp.y}) scale(${1 / scale})`} role="button" tabIndex={0} aria-label={title}
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onTap(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTap(); } }}>
+      <title>{title}</title>
+      <rect x={dx} y={-9} width={w} height={18} />
+      <rect x={dx} y={-9} width={3} height={18} fill={color} stroke="none" />
+      <text x={dx + w / 2 + 1} y={4}>{label}</text>
+    </g>
+  );
+}
+
+/** A mark on its own, fitted into a small box: what a tick stands for, at a glance. */
+function Thumb({ m }: { m: Ink }) {
+  const b = boundsOf(m), pad = 8 + ("w" in m ? m.w : 3), vb = `${b.x - pad} ${b.y - pad} ${Math.max(b.w, 1) + 2 * pad} ${Math.max(b.h, 1) + 2 * pad}`;
+  return (
+    <svg viewBox={vb} width={96} height={60} preserveAspectRatio="xMidYMid meet" aria-hidden="true" className="dx-thumb">
+      {m.kind === "pen" && <path d={strokeOutline(m.pts, m.w)} fill={HEX[m.color]} />}
+      {m.kind === "hl" && <path d={linePath(m.pts)} stroke={HEX[m.color]} strokeWidth={m.w} strokeLinecap="round" fill="none" opacity={0.38} />}
+      {m.kind === "arrow" && (() => { const c = arrowCurve(m.from, m.to); return <g stroke={HEX[m.color]} strokeWidth={2.6} fill="none"><path d={c.d} /><path d={c.head} /></g>; })()}
+      {(m.kind === "rect" || m.kind === "sticky") && <rect x={m.box.x} y={m.box.y} width={m.box.w} height={m.box.h} fill={m.kind === "sticky" ? STICKY[m.color] : "none"} stroke={HEX[m.color]} strokeWidth={2.6} />}
+      {m.kind === "ellipse" && <ellipse cx={m.box.x + m.box.w / 2} cy={m.box.y + m.box.h / 2} rx={m.box.w / 2} ry={m.box.h / 2} fill="none" stroke={HEX[m.color]} strokeWidth={2.6} />}
+    </svg>
+  );
+}
+
+const KIND: Record<Ink["kind"], string> = { pen: "Pen", hl: "Highlight", sticky: "Note", rect: "Box", ellipse: "Oval", arrow: "Arrow" };
+/** The card a tick opens: each mark on its own, the words it was on, and for one whose words are gone, Put it here or Delete. Nothing goes by itself. */
+function TickCard({ sp, scale, marks, full, onClose, onDelete, onPut }: { sp: TickSpot; scale: number; marks: Ink[]; full?: (id: string) => string; onClose: () => void; onDelete: (id: string) => void; onPut: (id: string) => void }) {
+  const h = 58 + marks.length * 84 + (full ? 30 : 0);
+  return (
+    <g transform={`translate(${Math.min(sp.x, sp.max)} ${sp.y}) scale(${1 / scale})`}>
+      <foreignObject x={-312} y={14} width={312} height={h}>
+        <div className="dx-tcard" role="dialog" aria-label="Marks at this spot" onPointerDown={(e) => e.stopPropagation()}>
+          <header><b>{sp.hollow ? "The text these were on has changed" : `${marks.length} mark${marks.length === 1 ? "" : "s"} too small to read here`}</b><button type="button" onClick={onClose} aria-label="Close">×</button></header>
+          <ul>
+            {marks.map((m) => {
+              const q = m.kind === "arrow" ? m.from.at?.q : m.at?.q;
+              return (
+                <li key={m.id}>
+                  <Thumb m={m} />
+                  <div>
+                    <span>{KIND[m.kind]}{"text" in m && m.text ? `: ${m.text.slice(0, 40)}` : ""}</span>
+                    {q && <em title={q}>was on “{q.slice(0, 48)}{q.length > 48 ? "…" : ""}”</em>}
+                    {sp.hollow && <p>{sp.block && m.kind !== "arrow" && <button type="button" onClick={() => onPut(m.id)}>Put it here</button>}<button type="button" onClick={() => { if (confirm("Delete this mark? Undo brings it back.")) onDelete(m.id); }}>Delete</button></p>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {full && <a href={full(marks[0]?.id ?? "")} target="_blank" rel="noopener noreferrer">Open in full view ↗</a>}
+        </div>
+      </foreignObject>
+    </g>
   );
 }

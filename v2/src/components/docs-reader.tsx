@@ -282,10 +282,13 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
       const l = at.get(sid);
       if (!l) return null;
       const u = flows(sid) ? 1 / scale : 1, w = Math.round(PAGE_W / u), p = pages[sid], ready = !!p && Math.abs(p.w - w) <= 2;
-      return { top: l.top, w, h: l.h / u, u, x0: BORDER, ready, blocks: ready ? p.list.map((b) => ({ ...b, x: b.x + BORDER })) : [], rects: lines[sid] };
+      // f: screen px per page px, so a mark shown below 0.4 of the size it was drawn is a tick (gh#214).
+      return { top: l.top, w, h: l.h / u, u, f: u * scale, x0: BORDER, ready, blocks: ready ? p.list.map((b) => ({ ...b, x: b.x + BORDER })) : [], rects: lines[sid] };
     };
   }, [layout, flows, scale, pages, lines]);
   const shown = useMemo(() => placeAll(ink.shapes, viewOf), [ink.shapes, viewOf]);
+  // A mark named in the address (#m=<id>, from a tick in the middle panel): scrolled to a third of the way down.
+  const reveal = useCallback((y: number) => { const el = pane.current; if (el) el.scrollTo({ top: lead + y * scale - el.clientHeight / 3 }); }, [lead, scale]);
   // A page's word-marks, asked where their words are now, once per change of its blocks or its marks.
   const sentRects = useRef(new Map<string, string>());
   useEffect(() => {
@@ -562,7 +565,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                   flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={justHere.get(r.s.id) ?? freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : liveTok[r.s.id] ?? ""}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
-              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} />
+              <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} full={panel ? (id) => `/docs/${at.dept}/${at.doc}#m=${id}` : undefined} reveal={reveal} />
               {jobs.filter(([k]) => !got[k]).map(([k, d]) => (
                 <iframe key={k} className="dx-measure" aria-hidden="true" tabIndex={-1} title="" src={`${base}/s/${d.s}?v=${d.v}&as=${d.as}&look=${look}&m=1`}
                   ref={(el) => { if (el?.contentWindow) meas.current.set(k, el.contentWindow); }} style={{ height: (heights[d.s] ?? 6000) + 400 }}
