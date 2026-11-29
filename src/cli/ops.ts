@@ -37,13 +37,14 @@ import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal,
 import { current as loopCurrent, find as loopFind, fromWorkers, loopOf, render as renderLoop, type Item, type Loop, type SeatRole } from "../lib/build-loop.ts";
 import { historyNow } from "../lib/prs.ts";
 import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../lib/scoreboard.ts";
+import { PARTS, isPart, partsOf, type PartData, type PartId } from "../lib/framework.ts";
 import * as loop from "../lib/loop-cli.ts";
 import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } from "../lib/criteria.ts";
 import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
-import { appendSection, upsertWriteup, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
+import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
@@ -2083,12 +2084,37 @@ const cmds: Record<string, (a: Args) => void> = {
       const all = standings(a._[0] ? dept() : undefined), owe = all.filter((x) => x.state !== "current");
       return out({ running: all.length, current: all.length - owe.length, notWritten: owe.filter((x) => x.state === "not written").length, behind: owe.filter((x) => x.state === "behind").length, docs: all });
     }
+    // ops doc show <dept> <doc> <section> [--part <id>] (gh#230): one section, or one part of a write-up, as it reads now.
+    if (sub === "show" && a._[2]) {
+      const d = dept(), doc = slugOf(a._[1]), sid = a._[2], m = readDoc(d, doc) ?? die(`no doc ${d}/${doc}`);
+      const s = m.sections.find((x) => x.id === sid) ?? die(`no section ${sid} in ${d}/${doc}: ops doc show ${d} ${doc} lists them`);
+      const html = docSectionHtml(d, doc, sid) ?? die(`${sid} has no text`), last = s.versions.at(-1)!, parts = partsOf(html);
+      const one = (id: PartId) => ({ part: id, owner: last.parts?.[id]?.by ?? null, ...parts[id], text: partText(parts[id]) });
+      if (str(a.part)) { const id = isPart(a.part) ? a.part : die(`no part "${String(a.part)}": ${PARTS.map((p) => p.id).join(", ")}`); return out(id in parts ? { ok: true, section: sid, version: last.n, ...one(id) } : { ok: true, section: sid, version: last.n, part: id, absent: true }); }
+      return out({ ok: true, section: sid, title: s.title, version: last.n, ...(s.subject ? { subject: s.subject, parts: PARTS.filter((p) => p.id in parts).map((p) => one(p.id)) } : { html }) });
+    }
+    // ops doc edit <dept> <doc> <section> --part <id> (--html <file> | --line "…" | --outlook <word> | --remove) --because "<his words>" (gh#230):
+    // one part of a write-up, as Lannon asked. From a seat it needs his words; the part is his from then on.
+    if (sub === "edit") {
+      const usage = 'usage: ops doc edit <dept> <doc> <section> --part <id> (--html <file> | --line "…" | --outlook <word> | --remove) --because "<his words>"';
+      const d = dept(), doc = slugOf(a._[1] ?? die(usage)), sid = a._[2] ?? die(usage);
+      const id = isPart(a.part) ? a.part : die(a.part === undefined ? `which part? --part ${PARTS.map((p) => p.id).join("|")}` : `no part "${String(a.part)}": ${PARTS.map((p) => p.id).join(", ")}`);
+      const seat = process.env.OPS_SEAT || process.env.OPS_ROLE || process.env.OPS_WORKER, because = str(a.because)?.trim();
+      if (seat && !because) die(`on Lannon's word only: pass --because "<his words>", quoting what he asked. Nothing was changed.`);
+      const file = str(a.html), given: PartData = { ...(file ? { html: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`) } : {}), ...(str(a.line) ? { line: str(a.line) } : {}), ...(str(a.outlook) ? { status: str(a.outlook) } : {}) };
+      if (a.remove !== true && !Object.keys(given).length) die(`what's the new text? --html <file>, --line "…", --outlook <word>, or --remove. ${usage}`);
+      const by = seat ? `${seat} on Lannon's word` : "lannon";
+      try {
+        const r = editPart(d, doc, sid, id, a.remove === true ? null : given, by, because);
+        return out({ ok: true, doc: `${d}/${doc}`, section: sid, part: id, wrote: r.wrote, version: r.section.versions.at(-1)!.n, by, ...(because ? { because } : {}), open: `${DOCS_URL}/docs/${d}/${doc}#s=${sid}` });
+      } catch (e) { die(`${(e as Error).message}. Nothing was changed.`); }
+    }
     if (sub === "show") {
       const d = dept(), m = a._[1] ? readDoc(d, slugOf(a._[1])) : runningDoc(d, slugOf(str(a.doc) ?? d));
       // The doc as it reads: its five chapters, each with its entries.
       return m ? out({ ...m, summary: undefined, sections: undefined, chapters: outline(m).map((c) => ({ n: c.n, chapter: c.id, title: c.title, entries: c.sections.map((s) => ({ id: s.id, title: s.title, kind: s.kind, added: s.added, by: s.by, versions: s.versions.length, ...(s.project ? { project: s.project } : {}) })) })) }) : die("no such doc");
     }
-    die("usage: ops doc append|stand|standing|waiting|log|snapshot|kit|list|new|start-all|board|suggest|show|pdf");
+    die("usage: ops doc append|stand|standing|waiting|log|snapshot|kit|list|new|start-all|board|suggest|show|edit|pdf");
   },
   // ops agent — the crew. Every step writes a line to the ticket's crew log.
   //   ops agent hand <SUB-TASK>                       you: give a sub-task to a worker agent
