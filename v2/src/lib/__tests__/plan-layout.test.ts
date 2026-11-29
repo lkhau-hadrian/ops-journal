@@ -99,3 +99,18 @@ test("no box ever sits above the frame: a two-step column beside one-step ones s
     assert.ok(Math.max(...l.boxes.map((b) => b.y + b.h)) <= l.h, `wrap ${wrap}: bottom is inside`);
   }
 });
+
+test("agents: four bands, left to right on a page and top to bottom in the panel; a repeated label drawn once", async () => {
+  const { layoutAgents, AGENT_BOX } = await import("../plan-layout.ts");
+  const nodes = [{ id: "lead", kind: "lead" }, { id: "planner", kind: "planner" }, { id: "lane:1", kind: "lane" }, { id: "lane:2", kind: "lane" }, { id: "reviewer", kind: "reviewer" }, { id: "you", kind: "you" }];
+  const edges = [{ from: "lead", to: "lane:1", label: "step brief" }, { from: "lead", to: "lane:2", label: "step brief" }, { from: "reviewer", to: "lane:1", label: "changes", back: true }, { from: "lead", to: "planner", label: "kick-off payload" }];
+  const lr = layoutAgents(nodes, edges, "lr"), b = (l: typeof lr, id: string) => l.boxes.find((x) => x.id === id)!;
+  assert.deepEqual(["planner", "lead", "lane:1", "reviewer", "you"].map((id) => b(lr, id).col), [0, 0, 1, 2, 3]);
+  assert.ok(b(lr, "planner").y < b(lr, "lead").y, "the Planner sits over the task lead");
+  assert.equal(b(lr, "lane:1").x, b(lr, "lead").x + AGENT_BOX.w + 76);
+  assert.deepEqual(lr.edges.map((e) => e.label ?? null), ["step brief", null, "changes", "kick-off payload"]);
+  assert.ok(lr.edges[2].back && lr.edges[2].d.startsWith(`M${b(lr, "reviewer").x},`), "a return leaves the side facing its box");
+  const tb = layoutAgents(nodes, edges, "tb");
+  assert.ok(b(tb, "lane:1").y > b(tb, "lead").y && b(tb, "lane:1").y === b(tb, "lane:2").y);
+  assert.ok(tb.w < lr.w && tb.h > lr.h);
+});

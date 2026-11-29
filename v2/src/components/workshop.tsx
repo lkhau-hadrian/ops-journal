@@ -1,20 +1,28 @@
 "use client";
-// The ticket Workshop (gh#193 §6, docs/ticket-workshop.md; F6b): one place for a planned ticket.
-// Its header (the plan's state, the red dot while it waits on Lannon, Approve and Change, a slot
-// for auto mode's switch), #174's steps and design linked by hover, and an inspector: the plan as
-// proposed, or the step picked (its criteria, branch, PR and rounds: the Workspace tab's facts).
-// It lays itself out by its own width: one column in the map's middle panel, the inspector beside
-// on a page. Read only, except Approve and Change, which are /api/plan's as before. Client component.
+// The ticket Workshop (gh#193 §6, docs/ticket-workshop.md; F6b, 193-2): one place for a planned
+// ticket. Its header (the plan's state, the red dot while it waits on Lannon, Approve and Change, a
+// slot for auto mode's switch), the agent graph, #174's steps and design, and an inspector, linked:
+// hovering a step lights its lane and its checks, hovering a lane lights its steps (plan-agents.ts
+// linked). Clicking an agent opens its session in place (#152's terminal, or its chat); clicking a
+// step shows its criteria, branch, PR and rounds (the Workspace tab's facts). It lays itself out by
+// its own width: one column in the map's middle panel, two at 1512 (the right one tabbed), three at
+// 1920 (the inspector its own column, the panel's width). Read only, except Approve and Change,
+// which are /api/plan's as before. Client component.
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { linked, type Focus } from "@/lib/plan-agents";
 import { planLine, toVerify, type Plan } from "@/lib/plan";
+import type { SeatState } from "@v2/lib/status-dot";
 import type { WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
+import { Conversation } from "./conversation";
 import { DesignPicture, PlanGraph } from "./plan-view";
 import { PlanScoreboard } from "./plan-score";
 import { planProposal, ProposalActions } from "./proposal";
+import { TerminalPane } from "./terminal";
+import { AgentGraph } from "./workshop-graph";
 
-type Pick = { kind: "step"; id: string } | null;
+type Pick = { kind: "node" | "step"; id: string } | null;
 
 /** /api/workshop/<KEY>, asked again 4 s after each answer, never while one is out or the tab is hidden. */
 function useWorkshop(key: string) {
@@ -38,23 +46,23 @@ function useWorkshop(key: string) {
   return { d, err, reload: () => setN((x) => x + 1) };
 }
 
-/** Its own width: 1 column (the middle panel), 2 on a page. */
+/** Its own width: 1, 2 or 3 columns. */
 function useCols(): [React.RefCallback<HTMLElement>, number] {
   const [cols, setCols] = useState(1);
   const ro = useRef<ResizeObserver | null>(null);
   const ref = useCallback((el: HTMLElement | null) => {
     ro.current?.disconnect();
     if (!el) return;
-    ro.current = new ResizeObserver(([e]) => { const w = e.contentRect.width; setCols(w >= 1060 ? 2 : 1); });
+    ro.current = new ResizeObserver(([e]) => { const w = e.contentRect.width; setCols(w >= 1700 ? 3 : w >= 1060 ? 2 : 1); });
     ro.current.observe(el);
   }, []);
   return [ref, cols];
 }
 
-/** The panes' one hover state: the step under the pointer or the focus, lit in the steps and in the design. */
-function useLinked() {
-  const [focus, setFocus] = useState<string | null>(null);
-  return { focus, setFocus, lit: { steps: focus ? [focus] : [] } };
+/** The three panes' one hover state: what's under the pointer or the focus, and everything that lights with it. */
+function useLinked(d: WorkshopData | null) {
+  const [focus, setFocus] = useState<Focus | null>(null);
+  return { focus, setFocus, lit: d ? linked(focus, d.graph, d.states) : { steps: [], nodes: [], rows: [] } };
 }
 
 /**
@@ -65,24 +73,33 @@ function useLinked() {
 export function Workshop({ ticketKey, title, href, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
   const { d, err, reload } = useWorkshop(ticketKey);
   const [ref, cols] = useCols();
-  const { focus, setFocus, lit } = useLinked();
+  const { focus, setFocus, lit } = useLinked(d);
   const [picked, setPicked] = useState<Pick>(null);
+  const [tab, setTab] = useState<"steps" | "pick">("steps");
+  const [seatOpen, setSeatOpen] = useState(false);
   const toast = onToast ?? (() => {});
   if (!d) return <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}><p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p></Frame>;
   const p = d.plan, verify = toVerify(p);
-  const pickStep = (id: string) => setPicked({ kind: "step", id });
+  const pickNode = (id: string) => { setPicked({ kind: "node", id }); setTab("pick"); setSeatOpen(!!d.seats[id]); };
+  const pickStep = (id: string) => { setPicked({ kind: "step", id }); setTab("pick"); setSeatOpen(false); };
+  const seat = picked?.kind === "node" ? d.seats[picked.id] : undefined;
+  const label = picked ? (picked.kind === "node" ? d.graph.nodes.find((n) => n.id === picked.id)?.label ?? picked.id : picked.id) : "";
+  const seatPane = seat && seatOpen && <SeatPane key={seat.segmentId} label={`${label} · ${ticketKey}`} seat={seat} color={color} state={d.agents[picked!.id]} onBack={() => setSeatOpen(false)} />;
+  // The middle panel: an open seat takes the whole slot, with the way back.
+  if (size === "panel" && seatPane) return seatPane;
 
   const line = planLine({ key: p.key, revision: p.revision, status: p.status, steps: p.steps.map((s) => ({ ...s, box: d.states[s.id] })), asking: !!d.ask });
   const steps = p.steps.map((s) => ({ ...s, box: d.states[s.id] }));
-  const lightStep = (id: string | null) => setFocus(id);
+  const lightStep = (id: string | null) => setFocus(id ? { kind: "step", id } : null);
   const stepsAndDesign = (
     <>
-      <Sec h="Steps" note="what waits on what · click a step for its details"><PlanGraph steps={steps} lit={focus} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} wrap={cols === 1 ? 3 : undefined} /></Sec>
+      <Sec h="Steps" note="what waits on what · click a step for its details"><PlanGraph steps={steps} lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} wrap={cols === 1 ? 3 : undefined} /></Sec>
       <Sec h="Design"><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} /></Sec>
     </>
   );
-  const label = picked ? picked.id : "";
-  const inspector = picked ? <Inspector d={d} picked={picked} /> : <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
+  const graph = <Sec h="Agents" note={cols === 1 ? "click one to open its session" : "click an agent to open its session in place"}><AgentGraph d={d} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
+  const detail = picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
+  const inspector = seatPane || detail;
   const head = (
     <div className={`wk-h s-${p.status}`}>
       {verify && <span className="wk-verify" title={`Since ${verify.since.slice(0, 16).replace("T", " ")}`}><i aria-hidden="true" />{verify.words}</span>}
@@ -100,9 +117,13 @@ export function Workshop({ ticketKey, title, href, size, color, auto, onClose, o
       <div ref={ref} className={`wk c${cols}`}>
         {head}
         {cols === 1 ? (
-          <div className="wk-one">{picked && <Sec h={label} onClear={() => setPicked(null)}>{inspector}</Sec>}{stepsAndDesign}{!picked && <Sec h="The plan">{inspector}</Sec>}</div>
+          <div className="wk-one">{graph}{picked && <Sec h={label} onClear={() => setPicked(null)}>{detail}</Sec>}{stepsAndDesign}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
+        ) : cols === 2 ? (
+          <div className="wk-two"><div className="wk-col">{graph}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
+            <div className="wk-col"><div className="wk-tabs" role="tablist"><button type="button" role="tab" aria-selected={tab === "steps" || !picked} className={tab === "steps" || !picked ? "on" : ""} onClick={() => setTab("steps")}>Steps and design</button>{picked && <button type="button" role="tab" aria-selected={tab === "pick"} className={tab === "pick" ? "on" : ""} onClick={() => setTab("pick")}>{label}</button>}</div>
+              {tab === "steps" || !picked ? stepsAndDesign : <div className="wk-insp">{inspector}</div>}</div></div>
         ) : (
-          <div className="wk-two"><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp">{picked && <div className="wk-sec-h wk-pad"><h4>{label}</h4><button type="button" className="wk-x" onClick={() => setPicked(null)} aria-label="Back to the plan">×</button></div>}{inspector}</div></div>
+          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp">{inspector}</div></div>
         )}
         {score}
       </div>
@@ -132,6 +153,25 @@ const Sec = ({ h, note, onClear, children }: { h: string; note?: string; onClear
   <section className="wk-sec"><div className="wk-sec-h"><h4>{h}</h4>{note && <span>{note}</span>}{onClear && <button type="button" className="wk-x" onClick={onClear} aria-label="Close the details">×</button>}</div>{children}</section>
 );
 
+/** An agent's session in place: its live terminal when it has one, else its chat (#152's two panes). */
+function SeatPane({ label, seat, color, state, onBack }: { label: string; seat: WorkshopData["seats"][string]; color?: string | null; state?: { state: string; word: string }; onBack: () => void }) {
+  const [kind, setKind] = useState<"terminal" | "chat" | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/term/${seat.ticketId}/${seat.segmentId}`, { cache: "no-store" }).then((r) => r.json()).then((t: { kind: string }) => { if (alive) setKind(t.kind === "none" ? "chat" : "terminal"); }).catch(() => { if (alive) setKind("chat"); });
+    return () => { alive = false; };
+  }, [seat.ticketId, seat.segmentId]);
+  // The header's state as the map reads a seat: at work, waiting on you, idle; off when its window is shut.
+  const live: { state: SeatState; stuck: string | null } = { state: !seat.live ? "off" : state?.state === "building" || state?.state === "in review" ? "working" : state?.state === "waiting" ? "waiting" : "idle", stuck: state?.state === "stuck" ? state.word : null };
+  return (
+    <div className="wk-seat">
+      {kind === "terminal" ? <TerminalPane label={label} ticketId={seat.ticketId} segmentId={seat.segmentId} color={color} seat={live} onChat={() => setKind("chat")} onClose={onBack} onPlan={onBack} />
+        : kind === "chat" ? <Conversation label={label} ticketId={seat.ticketId} segmentId={seat.segmentId} onClose={onBack} onPlan={onBack} color={color} onTerminal={() => setKind("terminal")} />
+        : <p className="pc-wait">Opening its session…</p>}
+    </div>
+  );
+}
+
 /** Nothing picked: the plan itself, as the Planner proposed it, and its open question. */
 function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticketKey: string; onToast: (t: string) => void; onDone: () => void }) {
   const p = d.plan, warns = p.warnings ?? [], errs = d.findings.filter((f) => f.level === "error");
@@ -149,23 +189,37 @@ function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticket
 }
 
 const VERDICT: Record<string, string> = { approved: "approved", changes: "sent back" };
-/** A step picked: what it is, what it's held to, and where its loop stands. */
-function Inspector({ d, picked }: { d: WorkshopData; picked: NonNullable<Pick> }) {
-  const s = d.plan.steps.find((x) => x.id === picked.id) as Plan["steps"][number] | undefined, f = d.steps[picked.id], b = d.states[picked.id];
-  if (!s) return null;
+/** A step or an agent picked: what it is, what it's held to, and where it stands. */
+function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable<Pick>; onSeat: () => void }) {
+  if (picked.kind === "step") {
+    const s = d.plan.steps.find((x) => x.id === picked.id) as Plan["steps"][number] | undefined, f = d.steps[picked.id], b = d.states[picked.id];
+    if (!s) return null;
+    return (
+      <div className="wk-detail">
+        <p><b>{s.id} · {s.title}</b> <span className="quiet">{s.subtask ?? "sub-task made on approve"}</span></p>
+        <p className="wk-small">{b?.word}{b?.why ? `: ${b.why}` : ""} · {s.size.est}{s.size.loc ? ` ~${s.size.loc} lines` : ""}{s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""}</p>
+        <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
+        {(s.do_not_touch ?? []).length > 0 && <><h5>Do not touch</h5><ul className="wk-list">{s.do_not_touch!.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
+        {s.changes.length > 0 && <><h5>Changes</h5><ul className="wk-list mono">{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
+        {f ? <>
+          <h5>Its loop</h5>
+          <p className="wk-small mono">{f.branch} · {f.worktree}</p>
+          {f.pr && <p className="wk-small"><a href={f.pr.url} target="_blank" rel="noreferrer">PR #{f.pr.number}</a></p>}
+          {f.rounds.length > 0 && <ol className="wk-list">{f.rounds.map((r, i) => <li key={i}><b>{VERDICT[r.verdict] ?? r.verdict}</b> {r.at.slice(5, 16).replace("T", " ")}{r.notes && <span className="quiet"> · {r.notes.slice(0, 240)}</span>}</li>)}</ol>}
+        </> : <p className="quiet wk-small">Not started: its Builder opens when everything it waits on is approved.</p>}
+      </div>
+    );
+  }
+  const n = d.graph.nodes.find((x) => x.id === picked.id), a = d.agents[picked.id], seat = d.seats[picked.id];
+  if (!n) return null;
+  const check = n.kind === "check" ? d.plan.agents?.checks.find((c) => `check:${c.id}` === n.id) : undefined;
   return (
     <div className="wk-detail">
-      <p><b>{s.id} · {s.title}</b> <span className="quiet">{s.subtask ?? "sub-task made on approve"}</span></p>
-      <p className="wk-small">{b?.word}{b?.why ? `: ${b.why}` : ""} · {s.size.est}{s.size.loc ? ` ~${s.size.loc} lines` : ""}{s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""}</p>
-      <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
-      {(s.do_not_touch ?? []).length > 0 && <><h5>Do not touch</h5><ul className="wk-list">{s.do_not_touch!.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
-      {s.changes.length > 0 && <><h5>Changes</h5><ul className="wk-list mono">{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
-      {f ? <>
-        <h5>Its loop</h5>
-        <p className="wk-small mono">{f.branch} · {f.worktree}</p>
-        {f.pr && <p className="wk-small"><a href={f.pr.url} target="_blank" rel="noreferrer">PR #{f.pr.number}</a></p>}
-        {f.rounds.length > 0 && <ol className="wk-list">{f.rounds.map((r, i) => <li key={i}><b>{VERDICT[r.verdict] ?? r.verdict}</b> {r.at.slice(5, 16).replace("T", " ")}{r.notes && <span className="quiet"> · {r.notes.slice(0, 240)}</span>}</li>)}</ol>}
-      </> : <p className="quiet wk-small">Not started: its Builder opens when everything it waits on is approved.</p>}
+      <p><b>{n.label}</b> <span className="quiet">{a?.word}</span></p>
+      {check && <><p className="wk-small">{check.brief}</p><h5>It passes on</h5><ol className="wk-list">{check.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol></>}
+      {n.steps.length > 0 && n.kind !== "reviewer" && <p className="wk-small">Steps: {n.steps.join(" → ")}</p>}
+      {seat ? <button type="button" className="pri" onClick={onSeat}>Open its {seat.live ? "terminal" : "session"}</button>
+        : <p className="quiet wk-small">{n.kind === "you" ? "Every PR opens and merges on your word." : "Not running: it opens from the plan when its step is ready, never by hand."}</p>}
     </div>
   );
 }

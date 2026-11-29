@@ -6,7 +6,7 @@
 export type LPt = { x: number; y: number };
 export type LBox = { id: string; x: number; y: number; w: number; h: number; col: number; row: number };
 /** A wire: its SVG path, its ends, and (on the design) whether it runs back against the columns. */
-export type LEdge = { from: string; to: string; d: string; back?: boolean; label?: string; at?: LPt };
+export type LEdge = { from: string; to: string; d: string; back?: boolean; label?: string; at?: LPt; anchor?: "start" | "end" };
 export type Laid = { boxes: LBox[]; edges: LEdge[]; w: number; h: number };
 
 export const STEP_BOX = { w: 164, h: 64 }, PART_BOX = { w: 136, h: 42 };
@@ -168,4 +168,64 @@ export function layoutMachine(m: { start: string; states: string[]; moves: { fro
     }
   }
   return { states, moves, w: Math.max(0, ...states.map((b) => b.x + b.w)) + PAD, h: lowest + PAD };
+}
+
+// ── the Workshop's agent graph (gh#193 §3.2) ──────────────────────────────────
+
+export const AGENT_BOX = { w: 168, h: 64 };
+/** Which band each kind of agent sits in: left to right on a page, top to bottom in the middle panel. */
+const BAND: Record<string, number> = { planner: 0, lead: 0, lane: 1, reviewer: 2, check: 3, you: 3 };
+
+/**
+ * The agents laid out in four bands: the task lead and the Planner, the Builder lanes, the Reviewer,
+ * then the checks and You. "lr" puts the bands in columns (a page), "tb" in rows (the middle panel).
+ * A wire leaves the side facing the box it goes to; a return (changes, a failed check) runs a few px
+ * off its pair, dashed. A label that repeats (every lane's "step brief") is drawn once.
+ */
+export function layoutAgents(nodes: { id: string; kind: string }[], edges: { from: string; to: string; label: string; back?: boolean }[], dir: "lr" | "tb"): Laid {
+  const { w, h } = AGENT_BOX, gMain = dir === "lr" ? 76 : 58, gCross = dir === "lr" ? 22 : 18;
+  const bands: string[][] = [[], [], [], []];
+  for (const n of nodes) bands[BAND[n.kind] ?? 3].push(n.id);
+  // The Planner over the task lead (lr); in the panel, the task lead first and the Planner beside it,
+  // far enough apart for the two labels between them. The lanes hang from the task lead.
+  bands[0].sort((a, b) => (a === "planner" ? -1 : b === "planner" ? 1 : 0) * (dir === "lr" ? 1 : -1));
+  const cross = dir === "lr" ? h : w, main = dir === "lr" ? w : h;
+  const gap = (bi: number) => (dir === "tb" && bi === 0 ? 110 : gCross);
+  const len = (n: number, bi: number) => n * cross + (n - 1) * gap(bi);
+  const longest = Math.max(...bands.map((b, bi) => len(b.length, bi)));
+  const boxes: LBox[] = [];
+  bands.forEach((ids, bi) => {
+    const start = PAD + (longest - len(ids.length, bi)) / 2;
+    ids.forEach((id, r) => {
+      const m = PAD + bi * (main + gMain), c = start + r * (cross + gap(bi));
+      boxes.push({ id, x: dir === "lr" ? m : c, y: dir === "lr" ? c : m, w, h, col: bi, row: r });
+    });
+  });
+  const at = new Map(boxes.map((b) => [b.id, b]));
+  const said = new Set<string>();
+  const out: LEdge[] = [];
+  for (const e of edges) {
+    const a = at.get(e.from), b = at.get(e.to);
+    if (!a || !b || a === b) continue;
+    const off = e.back ? 7 : 0, ac = { x: a.x + w / 2, y: a.y + h / 2 }, bc = { x: b.x + w / 2, y: b.y + h / 2 };
+    // Across bands, along the bands' axis; within one band, across it.
+    const alongX = dir === "lr" ? a.col !== b.col : a.col === b.col;
+    let d: string, mid: LPt, anchor: LEdge["anchor"];
+    if (alongX) {
+      const s = Math.sign(bc.x - ac.x) || 1, p1 = { x: ac.x + (s * w) / 2, y: ac.y + off }, p2 = { x: bc.x - (s * w) / 2, y: bc.y + off }, k = (p2.x - p1.x) / 2;
+      d = `M${p1.x},${p1.y} C${p1.x + k},${p1.y} ${p2.x - k},${p2.y} ${p2.x},${p2.y}`;
+      mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 + (e.back ? 13 : -5) };
+    } else {
+      const s = Math.sign(bc.y - ac.y) || 1, p1 = { x: ac.x + off, y: ac.y + (s * h) / 2 }, p2 = { x: bc.x + off, y: bc.y - (s * h) / 2 }, k = (p2.y - p1.y) / 2;
+      d = `M${p1.x},${p1.y} C${p1.x},${p1.y + k} ${p2.x},${p2.y - k} ${p2.x},${p2.y}`;
+      // A pair along one wire (the task lead and the Planner): the way there on its left, the way back on its
+      // right. A wire past a band (a check back to its lane) is labelled near its start, clear of the band's boxes.
+      const t = Math.abs(a.col - b.col) > 1 ? 0.2 : 0.5;
+      mid = { x: p1.x + (p2.x - p1.x) * t + (e.back ? 6 : -6), y: p1.y + (p2.y - p1.y) * t + 4 };
+      anchor = e.back ? "start" : "end";
+    }
+    const label = e.label && !said.has(e.label) ? (said.add(e.label), e.label) : undefined;
+    out.push({ from: e.from, to: e.to, d, at: mid, ...(anchor ? { anchor } : {}), ...(e.back ? { back: true } : {}), ...(label ? { label } : {}) });
+  }
+  return { boxes, edges: out, ...size(boxes) };
 }
