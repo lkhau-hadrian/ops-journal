@@ -36,6 +36,7 @@ import { Drawer } from "./drawer";
 import { DocPanel, type DocDraft } from "./doc-panel";
 import { PlanStrip } from "./plan-view";
 import { Workshop } from "./workshop";
+import { PmWorkshop } from "./roadmap-gantt";
 import { planLine } from "@/lib/plan";
 import { ReportOn } from "./report-on";
 import { StatusDot } from "./status-dot";
@@ -113,6 +114,8 @@ export function FlowMap() {
   // Needs you opens an issue's plan here, /flow?plan=gh%23191 (gh#220): an issue has no ticket page.
   const [planKey, setPlanKey] = useState<string | null>(() => kept?.planKey ?? (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("plan")));
   useEffect(() => { try { localStorage.setItem("mc-v3-slot", slot); } catch { /* storage blocked: the choice lasts this visit */ } }, [slot]);
+  // A project manager's Workshop in the slot (gh#195): clicking its card opens the epic's roadmap first, its chat a click away.
+  const [roadmapKey, setRoadmapKey] = useState<string | null>(null);
   // Whether the open seat has a terminal to show, asked of the app (it reads the seat's record and
   // tmux): any seat, a director, a PM, a builder or an issue's leaf, the same way.
   const [hasTerm, setHasTerm] = useState<{ seg: string; yes: boolean } | null>(null);
@@ -159,6 +162,7 @@ export function FlowMap() {
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
     // A task lead opens its Workshop (gh#193): its plan, or with none and off the loop, the kick-off; its chat is a toggle away.
     setPlanKey(s && (s.kind === "manager" || s.kind === "planner" || s.kind === "issue") && s.plan ? s.plan.key : s?.kind === "manager" && !s.loop ? s.title : null);
+    setRoadmapKey(s?.kind === "project" && s.project?.epic ? s.project.epic : null);
     setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
   // Sessions open in the app only (gh#164): after a launch or resume from here, or "Show terminal"
@@ -552,7 +556,8 @@ export function FlowMap() {
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
+        chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
+          : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
           ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
           : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
         side={<>
@@ -570,7 +575,7 @@ export function FlowMap() {
           ) : picked?.kind === "issue" ? (
             <IssuePanel key={picked.id} s={picked} onPlan={() => picked.plan && setPlanKey(picked.plan.key)} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked?.kind === "project" ? (
-            <ProjectPanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
+            <ProjectPanel key={picked.id} s={picked} onWorkshop={picked.project?.epic && roadmapKey !== picked.project.epic ? () => setRoadmapKey(picked.project!.epic!) : undefined} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked ? (
             <SeatPanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: picked.title, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} gantts={flow.gantts} onGantt={(d) => { setGanttDept(d); setSide("gantt"); }} onKickoff={picked.kind === "manager" ? () => setPlanKey(picked.title) : undefined} />
@@ -783,7 +788,7 @@ const shortDay = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("e
 // The side panel for a project: what it is, its task leads (worst first), and the way to its group on the Gantt.
 // A project with a live project manager is that agent too: the panel shows its state and
 // report, opens its chat, or starts it (Lannon's call: `ops lead pm <EPIC>` behind the app).
-function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast, onNote, onLand }: { onNote?: () => void; onLand: (r: unknown) => void; s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, talking, onTalk, toast, onNote, onLand, onWorkshop }: { onWorkshop?: () => void; onNote?: () => void; onLand: (r: unknown) => void; s: Seat; now: number; byId: Map<string, Seat>; folded: boolean; onFold: () => void; onClose: () => void; onPick: (id: string) => void; onGantt: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
   const p = s.project!;
   const r = s.report;
   const [busy, setBusy] = useState("");
@@ -812,6 +817,7 @@ function ProjectPanel({ s, now, byId, folded, onFold, onClose, onPick, onGantt, 
         {p.epic && !s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act(`Reopening the ${p.epic} project manager`, () => post("/api/resume", { ticket: sess.ticketId, segment: sess.segmentId }).then(onLand))}>Reopen it</button>}
         {s.live && sess && s.stuck && s.canAnswer && <button type="button" className="fm-pri" disabled={!!busy} onClick={() => void act(`Answered the prompt for ${s.title}`, () => post(`/api/session/${sess.ticketId}/${sess.segmentId}`, { answerPrompt: true }))}>Answer the prompt</button>}
         {s.live && sess && <button type="button" disabled={!!busy} onClick={() => void act("Showing its terminal", () => showTerm(sess, onLand))}>Show terminal</button>}
+        {onWorkshop && <button type="button" onClick={onWorkshop} title="The epic's roadmap: its tickets in order, their dates, and the done ones kept">Its Workshop</button>}
         <button type="button" className={p.epic && (s.live || sess) ? undefined : "fm-pri"} onClick={onGantt}>On the Gantt →</button>
         {onNote && <button type="button" onClick={onNote} title="A sticky beside this card, connected to it: its send icon files it in this project's running doc">Add note</button>}
         <button type="button" onClick={onFold}>{folded ? "Show its task leads" : "Fold its task leads away"}</button>

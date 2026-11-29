@@ -18,6 +18,7 @@ import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts"
 import { beatAllCrews } from "../lib/crew-beat.ts";
 import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicket } from "../lib/docs.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
+import { keepFromBoard, readRoadmapFile, roadmapKeys } from "../lib/roadmap-store.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
@@ -253,6 +254,16 @@ function tick() {
     try {
       for (const d of depts) { boardOf(d); const changed = refreshBoards(d, rowsOf.get(d) ?? []); if (changed.length) console.log(`[docs] board facts: ${changed.join(", ")}`); }
     } catch (e) { console.error("docs board refresh failed:", e); }
+    // The PM's Workshop keeps each epic's done tickets past the board's 90 days (gh#195 §6.1): written only when one turns done or reopens.
+    try {
+      for (const epic of roadmapKeys()) {
+        const dept = readRoadmapFile(epic)?.dept;
+        if (!dept) continue;
+        boardOf(dept);
+        const rows = (rowsOf.get(dept) ?? []).filter((t) => t.epic === epic && !t.isEpic) as unknown as Parameters<typeof keepFromBoard>[1];
+        if (rows.length && keepFromBoard(epic, rows, new Date().toISOString())) console.log(`[roadmap] ${epic}: done tickets kept`);
+      }
+    } catch (e) { console.error("roadmap keep failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
   // After Thursday's triage, each write-up's version as of then is tagged by name (gh#229): last week one click away.

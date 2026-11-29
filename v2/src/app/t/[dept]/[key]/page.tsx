@@ -8,13 +8,15 @@ import { LoopWorkspace } from "@v2/components/loop-workspace";
 import { readCrew } from "@/lib/crew";
 import { readPlanFile } from "@/lib/plan-store";
 import { Workshop } from "@v2/components/workshop";
+import { PmWorkshop } from "@v2/components/roadmap-gantt";
+import { service } from "@/lib/pm/service";
 import { MC_REPO, openIssues } from "@/lib/gh-issues";
 import { openPrsOf } from "@/lib/pr-groups";
 import { readPrs } from "@/lib/prs";
 import { expireVanished } from "@/lib/segment";
 import { runningTickets } from "@/lib/store";
 
-// One ticket, opened from the Gantt or the map. A planned one is its Workshop (gh#193): the agents,
+// One ticket, opened from the Gantt or the map. An epic is its PM's Workshop (gh#195): the roadmap's Gantt. A planned one is its Workshop (gh#193): the agents,
 // the steps and design, the inspector and the scoreboard, with Jira's stages behind ?view=stages.
 // Any other: its build loop as a workspace (the first tab, when it's on the loop), and its stage map.
 // The header names each open PR for it (its key or a sub-task's) and who that PR waits on, in the
@@ -26,6 +28,20 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const d = deptById(dept);
   if (!d?.source) notFound();
   expireVanished(runningTickets()); // a closed window shows as ended, not live
+  const board = await service(d.source)?.board().catch(() => null);
+  const epic = board?.epics.find((e) => e.key === key.toUpperCase()) ?? board?.tasks.find((t) => t.key === key.toUpperCase() && t.isEpic);
+  if (epic) return (
+    <div className="tc" style={{ "--dept": d.color } as React.CSSProperties}>
+      <header className="tc-head">
+        <Link href={d.id === "legal" ? "/" : `/d/${d.id}`} className="tc-back">← {d.name} Gantt</Link>
+        <span className="tc-key">{epic.key}</span>
+        <h1>{epic.title}</h1>
+        <span className="tc-fact">{epic.planEnd ? `Due ${new Date(epic.planEnd + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : "No due date"}</span>
+        <a href={epic.url} target="_blank" rel="noreferrer" className="tc-jira">Open in Jira ↗</a>
+      </header>
+      <PmWorkshop size="page" epicKey={epic.key} title={epic.title} color={d.color} />
+    </div>
+  );
   const lc = await lifecycle(d.source, key.toUpperCase(), { all: false }).catch(() => null);
   if (!lc) notFound();
   const { ticket, proposals, managerSession } = mapTicket(lc);

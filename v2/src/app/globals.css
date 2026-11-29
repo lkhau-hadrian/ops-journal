@@ -2137,3 +2137,51 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-words { width: 100%; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 8px; font: 13px/1.4 var(--f-body); resize: vertical; }
 .wk-detail > button.pri:disabled { opacity: .55; cursor: progress; }
 @media (min-width: 1060px) { .wk-page .wk-kick { grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); align-items: stretch; } .wk-page .wk-kick > .wk-sec + .wk-sec { border-left: 1px solid var(--rule); } }
+/* The PM's Workshop (gh#195 195-3): the epic's Gantt in the blueprint look of the wireframes, the same parts as the timeline's (.wk-tl) and #272's coming bp-*. */
+.rg-prog { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 7px 20px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.wk-slot .rg-prog { padding: 7px 0; background: none; }
+.rg-prog b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.rg-verdict { color: var(--ok); font-weight: 650; } .rg-prog.late .rg-verdict { color: var(--late); }
+.rg-three { display: grid; grid-template-columns: minmax(0, 1fr) 620px; }
+.rg-two { display: grid; grid-template-columns: minmax(0, 560px); }
+.rg-g { overflow-x: auto; min-width: 0; }
+.rg-in { position: relative; display: grid; }
+.rg-labels { position: relative; border-right: 1px solid var(--rule); }
+.rg-grp { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 0 3px; font: 700 10px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.rg-l { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; padding-right: 8px; min-width: 0; font-size: 12.5px; }
+.rg-l.lit { background: var(--bar-soft); }
+.rg-k { flex: none; font: 600 11px var(--f-mono, ui-monospace, Menlo, monospace); color: var(--ink-2); text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
+.rg-k:hover { color: var(--now); text-decoration: underline; }
+.rg-l .vfy { flex: none; }
+.rg-t { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: var(--ink); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rg-l.st-dropped .rg-t { text-decoration: line-through; color: var(--ink-3); }
+.rg-l.st-done .rg-t { color: var(--ink-2); }
+.rg-svg { display: block; font-family: var(--f-body); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+.rg-svg text { fill: var(--ink); }
+.rg-svg .wkend { fill: var(--sheet-2); opacity: .8; }
+.rg-svg .grid { stroke: var(--rule); }
+.rg-svg .tick { font-size: 10px; fill: var(--ink-3); }
+.rg-svg .hatch { stroke: var(--ink-3); stroke-width: 1.2; }
+.rg-svg .row-bg { fill: transparent; cursor: pointer; }
+.rg-svg .lit .row-bg { fill: var(--bar-soft); opacity: .6; }
+.rg-svg .b-done { fill: var(--ok); }
+.rg-svg .b-plan { fill: none; stroke: var(--ok); stroke-width: 1; stroke-dasharray: 2 2; }
+.rg-svg .b-est { stroke: var(--ink-3); stroke-width: 1; }
+.rg-svg .b-work { fill: var(--bar); }
+.rg-svg .b-over { fill: var(--late); }
+.rg-svg .b-blocked { fill: none; stroke: var(--late); stroke-width: 1.5; stroke-dasharray: 4 2; }
+.rg-svg .b-jira { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.rg-svg .struck { stroke: var(--ink-3); stroke-dasharray: 4 3; }
+.rg-svg .bl { font-size: 10.5px; fill: var(--ink-2); paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; stroke-linejoin: round; }
+.rg-svg .bl.w-done { fill: var(--ok); font-weight: 650; }
+.rg-svg .bl.w-blocked { fill: var(--late); font-weight: 650; }
+.rg-svg .bl.w-dropped { fill: var(--ink-3); font-style: italic; }
+.rg-svg .arrow { fill: none; stroke: var(--ink-3); stroke-width: 1; }
+.rg-svg .arrow.lit { stroke: var(--ink); stroke-width: 1.5; }
+.rg-svg .ahead { fill: var(--ink-3); }
+.rg-svg .today { stroke: var(--late); stroke-width: 1; }
+.rg-svg .today-l { font-size: 10.5px; font-weight: 650; fill: var(--late); }
+.rg-svg .due { stroke: var(--ok); stroke-width: 1.5; }
+.rg-svg .due-l { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
+.rg-st { text-transform: capitalize; } .rg-st.st-done { color: var(--ok); } .rg-st.st-blocked { color: var(--late); }
+.rg-acts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
