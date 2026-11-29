@@ -31,6 +31,7 @@ import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { hiddenBranches } from "../lib/branches.ts";
+import { saveBoardCache } from "../lib/board-cache.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -222,6 +223,7 @@ async function tick() {
           const b = JSON.parse(raw) as { tasks: BoardTicket[]; epics?: BoardTicket[] };
           rowsOf.set(dept, [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))]);
           boards.set(dept, b.tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
+          try { saveBoardCache(dept, rowsOf.get(dept)!, { from: "http://localhost:3010", every: interval }); } catch (e) { console.error(`[board] ${dept}: cache not written:`, e); } // ops reads it (gh#320)
         } catch { boards.set(dept, []); }
       }
       return boards.get(dept)!;

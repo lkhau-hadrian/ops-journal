@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Report } from "../chain.ts";
 import type { DocMeta, Section } from "../docs-types.ts";
 import { assemble } from "../kickoff.ts";
-import { names, readKickoffParts, type KickoffReaders } from "../kickoff-read.ts";
+import { names, readKickoffParts, SlowSource, type KickoffReaders, type Timing } from "../kickoff-read.ts";
 import type { Ping } from "../pings.ts";
 
 const sec = (id: string, o: Partial<Section>): Section => ({ id, title: id, kind: "log", added: "2026-11-20T10:00:00Z", by: "pm", versions: [], ...o });
@@ -34,8 +34,8 @@ test("a key is named whole: ENTAPPS-214 is not ENTAPPS-2140", () => {
   assert.equal(names("XENTAPPS-214", ["ENTAPPS-214"]), false);
 });
 
-test("193-4: the PM's part is its own records on the ticket and its sub-tasks, newest first; what's deleted, seen or about others stays out", () => {
-  const p = readKickoffParts("ENTAPPS-214", where, r);
+test("193-4: the PM's part is its own records on the ticket and its sub-tasks, newest first; what's deleted, seen or about others stays out", async () => {
+  const p = await readKickoffParts("ENTAPPS-214", where, r);
   assert.deepEqual(p.pm.doc.map((d) => [d.title, d.url]), [["Scan notes", "/docs/legal/entapps-292#s=s2"], ["Box folders", "/docs/legal/entapps-292#s=s1"]]);
   assert.deepEqual(p.pm.standing, { headline: "On track; the folder work is next", outlook: "on track", at: "2026-11-28T18:00:00Z" });
   assert.deepEqual(p.pm.waiting, [{ what: "ENTAPPS-214: which folders first", on: "Legal", from: "doc" }, { what: "The task lead needs you on ENTAPPS-214", on: "Lannon", from: "needs-you" }]);
@@ -45,15 +45,44 @@ test("193-4: the PM's part is its own records on the ticket and its sub-tasks, n
   assert.deepEqual(p.subtasks[0].criteria, ["AC-1: lists them"]);
 });
 
-test("193-4: a ticket in no project has no PM part to read, said as empty, never guessed", () => {
-  const p = readKickoffParts("ENTAPPS-214", { dept: "legal", epic: null }, r);
+test("193-4: a ticket in no project has no PM part to read, said as empty, never guessed", async () => {
+  const p = await readKickoffParts("ENTAPPS-214", { dept: "legal", epic: null }, r);
   assert.deepEqual([p.pm.epic, p.pm.doc, p.pm.standing, p.pm.report], [null, [], null, []]);
   assert.equal(p.pm.waiting.length, 1, "Needs you still says what waits on him for it");
 });
 
-test("193-4 AC: the same records give the same hash, whoever kicks it off", () => {
-  const ctx = readKickoffParts("ENTAPPS-214", where, r);
+test("193-4 AC: the same records give the same hash, whoever kicks it off", async () => {
+  const ctx = await readKickoffParts("ENTAPPS-214", where, r);
   const pm = assemble({ key: "ENTAPPS-214", at: "2026-11-29T10:00:00Z", by: "pm", words: "let's work on 214", ...ctx });
-  const ws = assemble({ key: "ENTAPPS-214", at: "2026-11-29T10:04:00Z", by: "workshop", words: "Lannon pressed Kick off in the Workshop", ...readKickoffParts("ENTAPPS-214", where, r) });
+  const ws = assemble({ key: "ENTAPPS-214", at: "2026-11-29T10:04:00Z", by: "workshop", words: "Lannon pressed Kick off in the Workshop", ...(await readKickoffParts("ENTAPPS-214", where, r)) });
   assert.equal(pm.hash, ws.hash);
+});
+
+const wait = <T>(ms: number, v: T) => new Promise<T>((ok) => setTimeout(() => ok(v), ms));
+
+test("gh#320: the sources run at once, each timed by name, and where it sits can be a read of its own", async () => {
+  const times: Timing[] = [];
+  const slowish: KickoffReaders = { ...r, ticket: async (k) => { await wait(80, 0); return r.ticket(k); }, subtasks: async (k) => { await wait(80, 0); return r.subtasks(k); } };
+  const t0 = performance.now();
+  const p = await readKickoffParts("ENTAPPS-214", () => wait(80, where), slowish, { onTime: (t) => times.push(t) });
+  assert.ok(performance.now() - t0 < 200, "the board, the ticket and its sub-tasks wait together, not one after another");
+  assert.equal(p.pm.epic, "ENTAPPS-292");
+  assert.deepEqual(times.map((t) => t.source).sort(), ["boards", "prs", "records", "subtasks", "ticket"]);
+  assert.ok(times.every((t) => !t.late && t.label));
+});
+
+test("gh#320: a source past its budget fails the read by name and its time, never an empty error", async () => {
+  const times: Timing[] = [];
+  const stuck: KickoffReaders = { ...r, ticket: () => new Promise(() => {}) };
+  await assert.rejects(readKickoffParts("ENTAPPS-214", where, stuck, { budgets: { ticket: 50 }, onTime: (t) => times.push(t) }), (e: unknown) => {
+    assert.ok(e instanceof SlowSource);
+    assert.equal(e.source, "ticket");
+    assert.match(e.message, /^Jira: the ticket didn't answer in 0\.\d s$/);
+    return true;
+  });
+  assert.deepEqual(times.filter((t) => t.late).map((t) => t.source), ["ticket"]);
+});
+
+test("gh#320: OPS_KICKOFF_SLOW=jira makes Jira's sources never answer, so the timeout names Jira", async () => {
+  await assert.rejects(readKickoffParts("ENTAPPS-214", where, r, { slow: "jira", budgets: { ticket: 30, subtasks: 30 } }), /Jira: /);
 });
