@@ -16,7 +16,7 @@ import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
-import { refreshBoards, snappedToday, snapshotDocs, type BoardTicket } from "../lib/docs.ts";
+import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicket } from "../lib/docs.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
@@ -253,6 +253,8 @@ function tick() {
     } catch (e) { console.error("docs board refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
+  // After Thursday's triage, each write-up's version as of then is tagged by name (gh#229): last week one click away.
+  try { for (const t of tagThursday()) console.log(`[docs] ${t.tag}: ${t.doc}#s=${t.section} v${t.n}`); } catch (e) { console.error("thursday tags failed:", e); }
   try { if (!snappedToday()) { const sn = snapshotDocs(); console.log(`[docs] snapshot: ${sn.files} files → ${sn.path}${sn.dropped.length ? ` (dropped ${sn.dropped.join(", ")})` : ""}`); } } catch (e) { console.error("docs snapshot failed:", e); }
   // Every live seat that can't reach the model, or was woken and never answered (revive.ts, gh#114):
   // a carry-on typed, or Lannon told. Before the doorbells, so the ones rung below are judged next beat.

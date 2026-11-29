@@ -430,6 +430,48 @@ export function dismissSuggestion(dept: string, doc: string, sid: string, part: 
   });
 }
 
+// ---- Thursday snapshots (gh#229, note §7): last week's write-up one click away -------------------
+
+const PT = "America/Los_Angeles";
+const ptParts = (t: number) => Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: PT, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false, weekday: "short" }).formatToParts(t).map((x) => [x.type, x.value]));
+/** The instant a Pacific day's hour starts, daylight saving or not. */
+const ptAt = (ymd: string, hour: number) => { const [y, m, d] = ymd.split("-").map(Number); let t = Date.UTC(y, m - 1, d, hour + 8); t += (hour - Number(ptParts(t).hour) % 24) * 3600_000; return t; };
+const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The last Thursday triage at or before `at`: Thursday 15:00 Pacific, and its tag. */
+export function lastThursday(at = new Date()): { cutoff: number; tag: string } {
+  const t = at.getTime(), p = ptParts(t), back = (WEEKDAY.indexOf(p.weekday) - 4 + 7) % 7;
+  const day = (ymd: string, k: number) => new Date(Date.parse(`${ymd}T12:00:00Z`) - k * 86_400_000).toISOString().slice(0, 10);
+  let thu = day(`${p.year}-${p.month}-${p.day}`, back);
+  if (t < ptAt(thu, 15)) thu = day(thu, 7);
+  const d = new Date(`${thu}T12:00:00Z`);
+  return { cutoff: ptAt(thu, 15), tag: `as of Thu ${d.getUTCDate()} ${MONTH[d.getUTCMonth()]}` };
+}
+
+/**
+ * Tags every living write-up with the last Thursday triage: the version that was newest at
+ * Thursday 15:00 Pacific gets "as of Thu 26 Nov", so a late beat still tags what stood then.
+ * Idempotent by tag; no version is written; a write-up made after the triage has nothing to tag.
+ */
+export function tagThursday(at = new Date()): { doc: string; section: string; n: number; tag: string }[] {
+  const { cutoff, tag } = lastThursday(at), out: { doc: string; section: string; n: number; tag: string }[] = [];
+  for (const r of listDocs().filter((d) => d.status === "running")) {
+    const m = readDoc(r.dept, r.id);
+    const due = (m?.sections ?? []).filter((s) => s.subject && !s.deleted && !s.versions.some((v) => v.tags?.includes(tag)) && s.versions.some((v) => Date.parse(v.at) <= cutoff));
+    if (!due.length) continue;
+    changeDoc(r.dept, r.id, (doc) => {
+      for (const s of doc.sections.filter((x) => due.some((d) => d.id === x.id))) {
+        if (s.versions.some((v) => v.tags?.includes(tag))) continue;
+        const v = s.versions.filter((x) => Date.parse(x.at) <= cutoff).at(-1);
+        if (!v) continue;
+        v.tags = [...(v.tags ?? []), tag];
+        out.push({ doc: `${r.dept}/${r.id}`, section: s.id, n: v.n, tag });
+      }
+    });
+  }
+  return out;
+}
+
 /** Brings an earlier text back, as a new version on top (the history only ever grows). */
 export function restoreVersion(dept: string, doc: string, sid: string, n: number, by = "lannon"): Section {
   const html = sectionHtml(dept, doc, sid, n);
