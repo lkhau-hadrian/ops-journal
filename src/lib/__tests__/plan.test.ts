@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newLoop, type Item, type ItemState, type Loop } from "../build-loop.ts";
-import { checkPlan, findCycle, nextSteps, planLine, readPlan, refusal, stepState, summarizePlan, tailDepth, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
+import { checkPlan, findCycle, nextSteps, planLine, readPlan, refusal, stepState, summarizePlan, tailDepth, toVerify, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = [], o: Partial<PlanStep> = {}): PlanStep =>
   ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id.toLowerCase()}.ts`], depends_on, criteria: [`npm test: ${id} passes`], size: { est: "S", loc: 100 }, ...o });
@@ -240,4 +240,12 @@ test("the map's line for a plan: drawing, proposed with how many start at once, 
   assert.equal(line({ status: "approved" }, run), "plan r1 approved · 1 building · 1 of 3 approved");
   const s = summarizePlan({ ...base, revision: 1, status: "approved", steps: ps, warnings: [{ rule: "P-SIZE", level: "warn", text: "x" }] } as Plan, run);
   assert.deepEqual([s.warnings, s.refused, s.steps.map((x) => x.box.state)], [1, 0, ["approved", "ready", "building"]]);
+});
+
+test("AC-2: the red dot shows while a revision is proposed, in his words after his own edit, and clears on Approve or Change", () => {
+  const p = { status: "proposed" as Plan["status"], revision: 2, written: "2026-11-28T21:40:00Z", changes: [] as Plan["changes"] };
+  assert.deepEqual(toVerify(p), { revision: 2, since: "2026-11-28T21:40:00Z", words: "Plan to verify" });
+  assert.equal(toVerify({ ...p, revision: 3, changes: [{ at: "x", revision: 2, note: "a verifier after S2", by: "lannon-edit", edits: [] }] })!.words, "Your r3 · approve to start");
+  for (const status of ["approved", "changes", "drafting"] as const) assert.equal(toVerify({ ...p, status }), null);
+  assert.equal(toVerify(null), null);
 });
