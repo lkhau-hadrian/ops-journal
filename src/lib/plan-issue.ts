@@ -102,6 +102,8 @@ export type IssueIo = {
   /** Opens the step's Builder with its brief; its window. */
   wake: (s: PlanStep, r: IssueStep) => string | null;
   close?: (surface: string | null) => void;
+  /** Why the step can't start yet: a hot file it changes is held by another ticket (hot-files.ts, gh#259). `fresh` the first time it's said. */
+  hot?: (s: PlanStep) => { why: string; fresh: boolean } | null;
   now?: () => string;
 };
 
@@ -111,6 +113,8 @@ export function startStep(c: Planned, p: Plan, io: IssueIo): StepId | null {
   if (!id) return null;
   const at = io.now?.() ?? new Date().toISOString();
   const s = p.steps.find((x) => x.id === id)!, branch = issueStepBranch(issueOf(c.key)!, s);
+  const held = io.hot?.(s);
+  if (held) { if (held.fresh) log(c, `${id} of ${c.key}'s plan ${held.why}`); return null; }
   let where: { worktree: string; base: string };
   try { where = io.branch(s, branch); } catch (e) {
     (c.plan.stuck ??= {})[id] = `its branch couldn't be made: ${(e as Error).message.slice(0, 200)}`;
