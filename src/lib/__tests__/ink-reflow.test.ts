@@ -91,13 +91,13 @@ test("placeAll: a hooked mark waits for its page's blocks; one whose words are g
   const m = draw([[300, 190], [420, 200]], full);
   const old: Ink = { id: "o", kind: "pen", s: "sec", pts: [[50, 50, 0.5], [60, 60, 0.5]], color: "ink", w: 3.2, z: 1 };
   const waiting: PageView = { ...panel, ready: false, blocks: [] };
-  assert.deepEqual(placeAll([m], one(waiting)), { marks: [], hidden: 0 }, "not ready: neither drawn nor counted");
+  assert.deepEqual(placeAll([m], one(waiting)), { marks: [], hidden: 0, ticks: [] }, "not ready: neither drawn nor counted");
   const gone: PageView = { ...panel, blocks: [panel.blocks[0]] };
-  assert.deepEqual(placeAll([m], one(gone)), { marks: [], hidden: 1 });
+  assert.deepEqual(placeAll([m], one(gone)), { marks: [], hidden: 1, ticks: [{ id: "p1", s: "sec", block: "main:0>h2:0", why: "gone" }] });
   // A mark from before blocks (no `at`) on a page kept at full width: exactly where placed() put it, ready or not.
   const kept = placeAll([old], one({ ...full, ready: false, blocks: [] }));
-  assert.deepEqual(kept, { marks: [placed(old, [{ id: "sec", top: 100, h: 600 }])!], hidden: 0 });
-  assert.deepEqual(placeAll([m], () => null), { marks: [], hidden: 0 }, "a section not on this view: nothing");
+  assert.deepEqual(kept, { marks: [placed(old, [{ id: "sec", top: 100, h: 600 }])!], hidden: 0, ticks: [] });
+  assert.deepEqual(placeAll([m], () => null), { marks: [], hidden: 0, ticks: [] }, "a section not on this view: nothing");
 });
 
 test("a highlight whose words wrap in the panel is a band per line, in the column", () => {

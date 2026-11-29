@@ -269,24 +269,24 @@ export function placeOn(i: Ink, viewOf: (s: string) => View | null | undefined):
 
 /** A section's page as the layer sees it (gh#212): placed by its blocks once its frame has said where they are (`ready`). */
 export type PageView = View & { ready: boolean };
-export type Shown = { marks: (Ink & { bands?: StrokePt[][] })[]; hidden: number };
+export type Tick = { id: string; s: string; block: string | null; why: "gone" | "tiny" | "margin" };
+export type Shown = { marks: (Ink & { bands?: StrokePt[][] })[]; hidden: number; ticks: Tick[] };
 /**
  * Every mark placed on the pages as they are now, in the column. A mark hooked on a block waits
  * for its page's blocks; one whose block is gone, or margin writing with no room beside its
  * block, isn't drawn over other words: it's counted in `hidden` (piece 5 draws it as a tick).
  */
 export function placeAll(shapes: Ink[], viewOf: (s: string) => PageView | null): Shown {
-  const marks: Shown["marks"] = [];
-  let hidden = 0;
+  const marks: Shown["marks"] = [], ticks: Tick[] = [];
   for (const i of shapes) {
     const ends = i.kind === "arrow" ? [i.from, i.to] : [i];
     if (ends.some((e) => e.at && !viewOf(e.s)?.ready)) continue;
     const r = placeOn(i, viewOf);
     if (!r) continue;
-    if (r.at === "tick") hidden++;
+    if (r.at === "tick") ticks.push({ id: r.id, s: r.s, block: r.block, why: r.why });
     else marks.push(r.bands ? { ...r.mark, bands: r.bands } : r.mark);
   }
-  return { marks, hidden };
+  return { marks, hidden: ticks.length, ticks };
 }
 
 /** A page laid out at the column's width, out of sight, as it was when ink was drawn on it (gh#213): its size and blocks, in its section's space. */
@@ -305,4 +305,39 @@ export function convertOld(i: Ink, pageOf: (s: string) => Measured | null): Ink 
   if (i.at) return i;
   const p = pageOf(i.s);
   return p ? { ...anchorOn(i, p), lw: i.lw ?? PAGE_W } : null;
+}
+
+/**
+ * Where ticks go (gh#214): one per block, just past the right edge of its first line (`max`: the
+ * page's right edge, which the tick never crosses), in the column.
+ * Marks too small to read here or with no room beside their block share a solid tick; marks
+ * whose words are gone get a hollow one of their own, on the block before where they were
+ * (goneNear), so it never reads as a note on what follows. `ids` newest first; `z` the newest's.
+ */
+export type TickSpot = { key: string; s: string; block: string | null; x: number; y: number; max: number; ids: string[]; hollow: boolean; beside?: boolean };
+export function tickSpots(ticks: Tick[], shapes: Ink[], viewOf: (s: string) => View | null | undefined): TickSpot[] {
+  const z = new Map(shapes.map((i) => [i.id, i.z])), spots = new Map<string, TickSpot>();
+  for (const t of ticks) {
+    const v = viewOf(t.s);
+    if (!v) continue;
+    const hollow = t.why === "gone", key = `${t.s}|${t.block ?? ""}|${hollow ? "gone" : "here"}`;
+    const had = spots.get(key);
+    if (had) { had.ids.push(t.id); continue; }
+    const b = t.block ? v.blocks.find((x) => x.k === t.block) : undefined, u = v.u ?? 1, x0 = v.x0 ?? 0;
+    // The block's right edge and the middle of its first line; with no block, the page's top right.
+    const right = b ? b.x + b.w : x0 + v.w, mid = b ? b.y + Math.min(b.lh ?? 24, b.h) / 2 : 12;
+    spots.set(key, { key, s: t.s, block: t.block, x: x0 + (right - x0) * u, y: v.top + mid * u, max: x0 + v.w * u, ids: [t.id], hollow });
+  }
+  // A solid tick and a hollow one on the same block sit side by side (`beside`: the hollow one moves left), not on top of each other.
+  const out = [...spots.values()];
+  for (const sp of out) { sp.ids.sort((a, b) => (z.get(b) ?? 0) - (z.get(a) ?? 0)); if (sp.hollow && spots.has(sp.key.replace(/\|gone$/, "|here"))) sp.beside = true; }
+  return out;
+}
+
+/** A mark whose words are gone, put on the block its tick sits at (gh#214, "Put it here"): the same spot of that block, its words forgotten. */
+export function putOn(i: Ink, b: BlockBox): Ink {
+  if (i.kind === "arrow" || !i.at) return i;
+  const a = i.at, rest = { ...i, at: { k: b.k, t: b.t, q: b.q.slice(0, 80), bx: a.bx, by: a.by, bw: a.bw, bh: a.bh } };
+  delete (rest as { end?: BlockAt }).end;
+  return rest;
 }
