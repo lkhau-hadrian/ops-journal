@@ -24,6 +24,8 @@ export type GhIssue = {
   parent: number | null;
   /** A big issue (a "Build in pieces" heading, or the plan label): Plan first is its pre-picked start (gh#220). Only this is kept of its body. */
   big: boolean;
+  /** Its own sub-issues, open and closed (gh's subIssuesSummary): an issue with any is an epic (gh#248). */
+  subs: { done: number; total: number };
 };
 
 const TTL_MS = 2 * 60_000;
@@ -42,18 +44,18 @@ export function openIssues(now = Date.now()): { issues: GhIssue[]; at: number; e
 
 function refresh(c: Cache) {
   c.busy = true;
-  execFile("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,url,labels,assignees,milestone,createdAt,updatedAt,body"], { cwd: MC_REPO, timeout: 30_000, maxBuffer: 4 << 20 }, (err, stdout) => {
+  execFile("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,url,labels,assignees,milestone,createdAt,updatedAt,parent,subIssuesSummary,body"], { cwd: MC_REPO, timeout: 30_000, maxBuffer: 4 << 20 }, (err, stdout) => {
     c.busy = false; c.at = Date.now();
     if (err) { c.error = "gh couldn't list this repo's issues (offline, or run gh auth login)"; return; }
     try { c.issues = parseIssues(stdout); c.error = null; } catch { c.error = "gh's answer couldn't be read"; }
   });
 }
 
-type Raw = { number: number; title: string; url: string; body?: string; labels?: { name: string }[]; assignees?: { login: string }[]; milestone?: { title?: string } | null; createdAt: string; updatedAt: string; parent?: { number: number } | null };
+type Raw = { number: number; title: string; url: string; body?: string; labels?: { name: string }[]; assignees?: { login: string }[]; milestone?: { title?: string } | null; createdAt: string; updatedAt: string; parent?: { number: number } | null; subIssuesSummary?: { completed?: number; total?: number } | null };
 
 /** gh's JSON as leaves, oldest issue first (the order they were raised). */
 export function parseIssues(json: string): GhIssue[] {
   return (JSON.parse(json) as Raw[])
-    .map((i) => ({ number: i.number, title: i.title, url: i.url, labels: (i.labels ?? []).map((l) => l.name), assignee: i.assignees?.[0]?.login ?? "", milestone: i.milestone?.title ?? null, createdAt: i.createdAt, updatedAt: i.updatedAt, parent: i.parent?.number ?? null, big: bigIssue(i.body, (i.labels ?? []).map((l) => l.name)) }))
+    .map((i) => ({ number: i.number, title: i.title, url: i.url, labels: (i.labels ?? []).map((l) => l.name), assignee: i.assignees?.[0]?.login ?? "", milestone: i.milestone?.title ?? null, createdAt: i.createdAt, updatedAt: i.updatedAt, parent: i.parent?.number ?? null, big: bigIssue(i.body, (i.labels ?? []).map((l) => l.name)), subs: { done: i.subIssuesSummary?.completed ?? 0, total: i.subIssuesSummary?.total ?? 0 } }))
     .sort((a, b) => a.number - b.number);
 }
