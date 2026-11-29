@@ -56,6 +56,7 @@ import { defaultStart, shoot, shotEvidence } from "../lib/check-shot.ts";
 import { gatePing } from "../lib/auto-held.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { readBoardCache } from "../lib/board-cache.ts";
 import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
 import { HOT_FILES, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
@@ -632,16 +633,41 @@ function docLine(dept: string | null, epic?: string | null): string | null {
   const flag = lineOf(d) === dept ? "" : ` --doc ${lineOf(d)}`;
   return `Your running doc is "${d.title}" (${DOCS_URL}/docs/${d.dept}/${d.id}). When Lannon asks for an HTML report, a digest, a plan or a write-up, build it as you would, then add it there with \`${opsBinPath()} doc append ${dept}${flag} --chapter <stand|decisions|changes|notes|open> --title "…" --html <file>\` and reply with the link it prints. A new stand-alone file only when he says "new doc".`;
 }
+const toRow = (t: BoardRow): BoardRow => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, blockedBy: t.blockedBy ?? [], planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" });
+const rowsOfBoard = (raw: string) => { const b = JSON.parse(raw) as { tasks: BoardRow[]; epics?: BoardRow[] }; return [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))].map(toRow); };
+/** A board from the heartbeat's cache (gh#320), when it's fresh and from this app. */
+function cachedBoard(dept: string): boolean {
+  const rows = readBoardCache<BoardRow>(dept, BOARD_URL);
+  if (rows) boardCache.set(dept, rows.map(toRow));
+  return !!rows;
+}
 function boardRows(dept: string): BoardRow[] {
-  if (!boardCache.has(dept)) {
-    try {
-      const raw = execFileSync("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${dept}/board`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-      const b = JSON.parse(raw) as { tasks: BoardRow[]; epics?: BoardRow[] };
-      const rows = [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))];
-      boardCache.set(dept, rows.map((t) => ({ key: t.key, title: t.title, status: t.status, statusCategory: t.statusCategory, owner: t.owner ?? "", epic: t.epic ?? "", isEpic: !!t.isEpic, blockedBy: t.blockedBy ?? [], planStart: t.planStart ?? "", planEnd: t.planEnd ?? "" })));
-    } catch { boardCache.set(dept, []); }
+  if (!boardCache.has(dept) && !cachedBoard(dept)) {
+    try { boardCache.set(dept, rowsOfBoard(execFileSync("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${dept}/board`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))); } catch { boardCache.set(dept, []); }
   }
   return boardCache.get(dept)!;
+}
+/** The board row for a key and its department (gh#320): cached boards first, the rest read at once, done as
+ *  soon as the first department (in board order, as deptOfKey) that has it and every one before it have answered. */
+async function boardRowOf(key: string): Promise<{ row: (BoardRow & { dept: string }) | null; answered: number }> {
+  const depts = Object.keys(DEPT_NAMES);
+  for (const d of depts) if (!boardCache.has(d)) cachedBoard(d);
+  const stop = new AbortController();
+  const found = () => { const i = depts.findIndex((d) => !boardCache.has(d) || boardCache.get(d)!.some((r) => r.key === key)); return i < 0 ? null : boardCache.has(depts[i]) ? depts[i] : undefined; };
+  const reads = depts.filter((d) => !boardCache.has(d)).map((d) => new Promise<void>((done) => {
+    execFile("curl", ["-sS", "-m", "60", `${BOARD_URL}/api/pm/${d}/board`], { encoding: "utf8", maxBuffer: 64 << 20, signal: stop.signal }, (e, out) => {
+      if (!stop.signal.aborted) { try { boardCache.set(d, e ? [] : rowsOfBoard(out)); } catch { boardCache.set(d, []); } }
+      done();
+    });
+  }));
+  let dept = found();
+  if (dept === undefined) await new Promise<void>((done) => { for (const r of reads) void r.then(() => { if (found() !== undefined) done(); }); });
+  stop.abort();
+  dept = found();
+  const answered = depts.filter((d) => boardCache.get(d)?.length).length;
+  const rows = dept ? boardCache.get(dept)!.filter((r) => r.key === key) : [];
+  const row = rows.find((r) => !r.isEpic) ?? rows[0];
+  return { row: row && dept ? { ...row, dept } : null, answered };
 }
 const allRows = () => Object.keys(DEPT_NAMES).flatMap((d) => boardRows(d).map((r) => ({ ...r, dept: d })));
 /** A ticket's project: the epic Jira links it to, or null. */
@@ -1817,17 +1843,26 @@ const cmds: Record<string, (a: Args) => void> = {
   // ~/.ops/plans/<KEY>.kickoff.json, and one Planner opens with it; a second kick-off reaches the
   // Planner already drawing. A project manager only its own epic's tickets, as ops tell; a task lead
   // only its own; never a seat. --dry prints the payload and opens nothing (the Workshop's preview).
+  // --timings prints each source's time on stderr, --progress the same as JSON lines (gh#320).
   async kickoff(a) {
-    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry]'));
+    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry] [--timings|--progress]'));
     if (!JIRA_KEY.test(key)) die(isIssueKey(key) ? `${key} is an issue: it plans with ops launch ${key} --plan` : `${key} isn't a Jira key`);
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't kick off a plan: the project manager, the task lead, or Lannon from the Workshop");
-    const sender = currentSessionRole(), epic = epicOf(key), dept = deptOfKey(key);
-    if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(!allRows().length ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
+    const sender = currentSessionRole();
     if (sender === "manager" && process.env.OPS_LAUNCH_JIRA && planKeyOf(process.env.OPS_LAUNCH_JIRA) !== key) die(`you're ${process.env.OPS_LAUNCH_JIRA}'s task lead: a task lead only kicks off its own ticket`);
     const by = a.by === "pm" || a.by === "task-lead" || a.by === "workshop" ? a.by : sender === "pm" ? "pm" : sender === "manager" ? "task-lead" : "workshop";
-    const [{ readKickoffParts }, { assemble }, store] = await Promise.all([import("../lib/kickoff-read.ts"), import("../lib/kickoff.ts"), import("../lib/plan-store.ts")]);
-    const k = assemble({ key, at: now(), by, words: because, ...readKickoffParts(key, { dept, epic }) });
+    const [{ readKickoffParts, SOURCES, SlowSource }, { assemble }, store] = await Promise.all([import("../lib/kickoff-read.ts"), import("../lib/kickoff.ts"), import("../lib/plan-store.ts")]);
+    // Where it sits, read beside Jira and gh (gh#320); --timings says each source's time, --progress the same as JSON lines for the Workshop.
+    const board = boardRowOf(key);
+    const where = async () => { const { row } = await board; return { dept: row?.dept ?? null, epic: row && !row.isEpic ? row.epic || null : null }; };
+    if (a.progress === true) console.error(JSON.stringify({ sources: SOURCES }));
+    const onTime = (t: { label: string; ms: number; late?: true }) => console.error(a.progress === true ? JSON.stringify({ progress: t }) : `${t.label.padEnd(30)} ${String(t.ms).padStart(6)} ms${t.late ? "  (too slow)" : ""}`);
+    const parts = await readKickoffParts(key, where, undefined, { onTime: a.timings === true || a.progress === true ? onTime : undefined, slow: process.env.OPS_KICKOFF_SLOW || undefined })
+      .catch((e: unknown) => die(e instanceof SlowSource ? `${e.message}: the kick-off can't be read without it` : String(e)));
+    const { epic } = await where(), { answered } = await board;
+    if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
+    const k = assemble({ key, at: now(), by, words: because, ...parts });
     if (a.dry === true) return out({ ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, open: readCrew(key).plan?.planner ? "the Planner already drawing hears it" : "a Planner opens" });
     const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`);
     const c = readCrew(key);

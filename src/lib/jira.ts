@@ -5,7 +5,7 @@
 // a shell profile. The base URL comes from JIRA_URL or $OPS_HOME/jira.url.
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { OPS_HOME } from "./store.ts";
 
 export type JiraIssue = {
@@ -52,6 +52,25 @@ export function jiraGet<T>(pathname: string, query: Record<string, string | numb
   fs.writeFileSync(hdr, `header = "Authorization: Bearer ${cfg.token}"\nheader = "Accept: application/json"\n`, { mode: 0o600 });
   try {
     const raw = execFileSync("curl", ["-sS", "-m", "20", "-K", hdr, "-w", "\n%{http_code}", url], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const nl = raw.lastIndexOf("\n");
+    const body = raw.slice(0, nl), code = Number(raw.slice(nl + 1));
+    if (code === 401 || code === 403) throw new Error(`Jira ${code}: token rejected for ${pathname} (expired PAT, or no browse permission on that project)`);
+    if (code < 200 || code >= 300) throw new Error(`Jira ${code} on ${pathname}: ${body.slice(0, 200)}`);
+    return JSON.parse(body) as T;
+  } finally {
+    try { fs.unlinkSync(hdr); } catch { /* already gone */ }
+  }
+}
+
+/** jiraGet without blocking (gh#320), so a few reads run at once: its own header file per call, the same errors. */
+export async function jiraGetAsync<T>(pathname: string, query: Record<string, string | number> = {}, root = "/rest/api/2"): Promise<T> {
+  const cfg = jiraConfig();
+  if (!cfg) throw new Error("Jira not configured: set JIRA_URL + JIRA_TOKEN, or write ~/.ops/jira.url and ~/.ops/jira.token");
+  const qs = new URLSearchParams(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)]))).toString();
+  const hdr = path.join(OPS_HOME, `.curl-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  fs.writeFileSync(hdr, `header = "Authorization: Bearer ${cfg.token}"\nheader = "Accept: application/json"\n`, { mode: 0o600 });
+  try {
+    const raw = await new Promise<string>((ok, no) => execFile("curl", ["-sS", "-m", "20", "-K", hdr, "-w", "\n%{http_code}", `${cfg.url}${root}${pathname}${qs ? `?${qs}` : ""}`], { encoding: "utf8", maxBuffer: 32 << 20 }, (e, out) => (e ? no(e) : ok(out))));
     const nl = raw.lastIndexOf("\n");
     const body = raw.slice(0, nl), code = Number(raw.slice(nl + 1));
     if (code === 401 || code === 403) throw new Error(`Jira ${code}: token rejected for ${pathname} (expired PAT, or no browse permission on that project)`);

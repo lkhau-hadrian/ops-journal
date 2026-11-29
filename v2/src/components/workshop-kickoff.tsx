@@ -2,19 +2,52 @@
 // The Workshop before a plan (gh#193 193-4): the kick-off. It shows the payload the Planner will get,
 // read now from the project manager's own records (GET /api/kickoff/<KEY>, ops kickoff --dry), takes
 // his words, and Kick off starts one Planner with it (POST, ops kickoff --by workshop). Telling the PM
-// "let's work on <KEY>" sends the same payload. An issue's (gh#311) is Plan first: the brief its Planner opens with. Client component: types only.
+// "let's work on <KEY>" sends the same payload. An issue's (gh#311) is Plan first: the brief its Planner opens with.
+// While it reads, each source shows as it answers (gh#320, ?progress=1), and a slow one by name. Client component: types only.
 import { useEffect, useState } from "react";
 import type { Kickoff } from "@/lib/kickoff";
 
 type Got = { payload: Kickoff; file: string; open: string } | { brief: string; cwd: string } | { error: string };
+type Src = { label: string; ms?: number; late?: true };
+
+/** The kick-off's sources, each with its time once it answers (gh#320). */
+function Sources({ srcs, stopped }: { srcs: Src[]; stopped?: boolean }) {
+  if (!srcs.length) return null;
+  return (
+    <ul className="wk-srcs">
+      {srcs.map((x) => <li key={x.label} className={x.late ? "late" : x.ms === undefined ? "wait" : ""}><span>{x.label}</span><span className="mono">{x.late ? `too slow, ${(x.ms! / 1000).toFixed(1)} s` : x.ms === undefined ? (stopped ? "not read" : "waiting…") : `${x.ms} ms`}</span></li>)}
+    </ul>
+  );
+}
 
 export function KickoffView({ ticketKey, onDone, onToast }: { ticketKey: string; onDone: () => void; onToast: (t: string) => void }) {
   const [got, setGot] = useState<Got | null>(null);
+  const [srcs, setSrcs] = useState<Src[]>([]);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    fetch(`/api/kickoff/${encodeURIComponent(ticketKey)}`, { cache: "no-store" }).then((r) => r.json()).then((b) => { if (alive) setGot(b); }).catch(() => { if (alive) setGot({ error: "Couldn't reach Mission Control" }); });
+    const take = (l: string) => {
+      const j = JSON.parse(l) as { sources?: Record<string, string>; progress?: { label: string; ms: number; late?: true }; done?: Got; error?: string };
+      if (j.sources) setSrcs(Object.values(j.sources).map((label) => ({ label })));
+      if (j.progress) { const p = j.progress; setSrcs((xs) => xs.map((x) => (x.label === p.label ? { label: x.label, ms: p.ms, ...(p.late ? { late: true as const } : {}) } : x))); }
+      if (j.done) setGot(j.done);
+      else if ("error" in j) setGot({ error: j.error || "The kick-off stopped without saying why" });
+    };
+    (async () => {
+      const r = await fetch(`/api/kickoff/${encodeURIComponent(ticketKey)}?progress=1`, { cache: "no-store" });
+      if (!r.body || !(r.headers.get("content-type") ?? "").includes("ndjson")) { const b = await r.json(); if (alive) setGot(b); return; }
+      const read = r.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await read.read();
+        if (!alive) { void read.cancel(); return; }
+        buf += dec.decode(value, { stream: !done });
+        for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) take(l); }
+        if (done) break;
+      }
+      if (buf.trim()) take(buf.trim());
+    })().catch(() => { if (alive) setGot((g) => g ?? { error: "Couldn't reach Mission Control" }); });
     return () => { alive = false; };
   }, [ticketKey]);
   const go = async () => {
@@ -26,8 +59,8 @@ export function KickoffView({ ticketKey, onDone, onToast }: { ticketKey: string;
     onToast(b.note ?? "Kicked off: the Planner is reading");
     onDone();
   };
-  if (!got) return <p className="pc-wait">Reading the project manager&apos;s records…</p>;
-  if ("error" in got) return <p className="pc-err">{got.error}</p>;
+  if (!got) return <div><p className="pc-wait">Reading the project manager&apos;s records…</p><Sources srcs={srcs} /></div>;
+  if ("error" in got) return <div><p className="pc-err">{got.error}</p><Sources srcs={srcs} stopped /></div>;
   if ("brief" in got) return (
     <div className="wk-kick">
       <section className="wk-sec">
