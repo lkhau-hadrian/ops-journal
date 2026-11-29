@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { lookOf, withSkin } from "@/lib/doc-skin";
 import { DEFAULT_NAME, lasted, meetingPlan, meetingTitle, type MeetingPlan, type Sticky } from "@v2/lib/meeting";
 import type { useSketch } from "./sketch-layer";
+import { PreviewFrame } from "./preview-frame";
 
 type Sketch = ReturnType<typeof useSketch>;
 type Page = { dept: string; doc: string; docTitle: string; look: string | null; ids: string[]; title: string; html: string };
@@ -112,7 +113,7 @@ export function MeetingBanner({ sketch, nameOf, onEnded }: { sketch: Sketch; nam
                   {end.pages.map((pg) => (
                     <section key={`${pg.dept}/${pg.doc}`} className="mt-page">
                       <h3><span>Meetings and notes · a new section in</span>{pg.docTitle}<em>{plural(pg.ids.length, "note")}</em></h3>
-                      <div className="dx-add-prev"><span className="dx-add-new">New section</span><iframe title={`Preview for ${pg.docTitle}`} srcDoc={withSkin(pg.html, lookOf(pg.look))} sandbox="" /></div>
+                      <div className="dx-add-prev"><span className="dx-add-new">New section</span><PreviewFrame title={`Preview for ${pg.docTitle}`} html={withSkin(pg.html, lookOf(pg.look))} /></div>
                     </section>
                   ))}
                 </div>

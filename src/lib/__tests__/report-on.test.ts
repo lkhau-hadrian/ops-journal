@@ -175,6 +175,29 @@ test("a project fills its own doc's write-up; a person's stays a dated section i
   for (const a of added) { const sec = docs.readDoc(a.dept, a.doc)!.sections.find((x) => x.id === a.section)!; assert.equal(kit.chapterOf(sec), "notes"); assert.equal(sec.title, "Report on Greg Harezlak, Wed 25 Nov"); }
 });
 
+test("marks drawn on the preview go onto the section the report went into, on the same block; the doc's own ink stays", async () => {
+  const at = { k: "main>div:0>h3:0", t: "0a1b2c3d", q: "EntApps Data Service", bx: 10, by: 4, bw: 300, bh: 28, w: "EntApps Data Service" };
+  const pen = { id: "i_prev1", kind: "pen", s: "preview", pts: [[20, 30, 0.5], [180, 34, 0.5]], color: "red", w: 3, z: 1, at };
+  const box = { id: "i_prev2", kind: "rect", s: "preview", box: { x: 12, y: 60, w: 200, h: 40 }, text: "", color: "blue", z: 2, at: { ...at, k: "main>div:1>h3:0", q: "Grist one-pager", w: undefined } };
+  docs.saveInk("entapps", "entapps", [{ id: "i_theirs", kind: "pen", s: "where-things-stand", pts: [[1, 1, 0.5], [2, 2, 0.5]], color: "ink", w: 3, z: 1 }]);
+  const draft = await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-29" });
+  const res = r.addReport(draft.id, { ink: [pen, box] });
+  assert.equal(res.inked, 2);
+  const wu = res.added[0].section, ink = docs.readInk("entapps", "entapps").shapes, sOf = (m: (typeof ink)[number]) => (m.kind === "arrow" ? m.from.s : m.s);
+  const on = ink.filter((m) => sOf(m) === wu);
+  assert.deepEqual(on.map((m) => m.kind), ["pen", "rect"]);
+  assert.deepEqual(on.map((m) => (m.kind === "arrow" ? null : m.at?.q)), ["EntApps Data Service", "Grist one-pager"], "each on the words it was drawn on");
+  assert.ok(on.every((m) => m.id !== "i_prev1" && m.id !== "i_prev2"), "new marks, not the preview's");
+  assert.ok(ink.some((m) => m.id === "i_theirs"), "the doc's own ink stays");
+  assert.equal(r.addReport((await r.buildReport("entapps", { readers, ask, rules, today: "2026-11-30" })).id).inked, 0, "no marks, nothing carried");
+
+  // A person's report: the marks go onto each dated section it went into.
+  const g = await r.buildReport("Greg", { readers, ask, rules, today: "2026-11-29" });
+  const gr = r.addReport(g.id, { ink: [pen] });
+  assert.equal(gr.inked, 2);
+  for (const a of gr.added) assert.equal(docs.readInk(a.dept, a.doc).shapes.filter((m) => sOf(m) === a.section).length, 1);
+});
+
 test("a banned person, an unknown word or a bad --since writes nothing", async () => {
   BOARDS.entapps.push(T("ENTAPPS-800", { owner: "Christen Romero", title: "Review" }));
   const before = snapshot(), files = fs.readdirSync(process.env.OPS_REPORTS_ON!).length;
