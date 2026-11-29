@@ -24,3 +24,21 @@ export const dotWord = (state: SeatState | null | undefined, stuck?: string | bo
 /** The chat's status line (gh#149) read as a seat: a step under way is working, done and quiet are idle. */
 export const chatDot = (state: "thinking" | "running" | "writing" | "done" | "stuck" | "quiet" | "starting"): Dot =>
   state === "stuck" ? "stuck" : state === "done" || state === "quiet" ? "idle" : "working";
+
+/** The map header's buckets (gh#310): open windows by the LED they show, so each number matches the cards. */
+export type Lit = "working" | "waiting" | "idle" | "stuck" | "done";
+type SeatLike = { kind: string; live: boolean; state: SeatState; stuck?: string | null; pr?: PrLike | null };
+
+/** Which bucket a seat's card falls in: none for you or a closed window; an open window closing reads as idle. */
+export const seatLit = (s: SeatLike): Lit | null => {
+  if (!s.live || s.kind === "you") return null;
+  const d = dotOf(s.state, s.stuck, prReady(s.pr));
+  return d === "off" || d === "none" ? "idle" : d;
+};
+
+/** How many open windows sit in each bucket; they add up to every open window but yours. */
+export const headerCounts = (seats: SeatLike[]): Record<Lit, number> => {
+  const n: Record<Lit, number> = { working: 0, waiting: 0, idle: 0, stuck: 0, done: 0 };
+  for (const s of seats) { const l = seatLit(s); if (l) n[l]++; }
+  return n;
+};

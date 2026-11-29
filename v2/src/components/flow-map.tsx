@@ -43,7 +43,7 @@ import { ReportOn } from "./report-on";
 import { StatusDot } from "./status-dot";
 import { usePeek } from "./seat-peek";
 import { VerifyMark } from "./verify-mark";
-import { dotWord, prReady } from "@v2/lib/status-dot";
+import { dotWord, headerCounts, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
 import { EpicCard, EpicPanel } from "./mc-epic";
 import { issueDoor } from "@v2/lib/workshop-doors";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
@@ -159,8 +159,9 @@ export function FlowMap() {
   const draftDone = useCallback(() => setDocDraft(null), []);
   const [ganttDept, setGanttDept] = useState<string>(kept?.ganttDept ?? "legal");
   const [ask, setAsk] = useState(false);
+  const [lit, setLit] = useState<Lit | null>(null); // a header bucket picked: its cards stay lit (gh#310)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setAsk((v) => !v); } };
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setAsk((v) => !v); } else if (e.key === "Escape") setLit(null); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -446,7 +447,14 @@ export function FlowMap() {
   // The map's seat whose conversation the slot shows: its live window and state, for the terminal.
   const seatOf = (c: NonNullable<typeof chat>) => flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId) ?? null;
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
-  const counts = { live: flow.seats.filter((s) => s.live && s.kind !== "you").length, working: flow.seats.filter((s) => s.state === "working").length, waiting: flow.seats.filter((s) => s.state === "waiting").length, stuck: flow.seats.filter((s) => s.stuck).length };
+  const counts = headerCounts(flow.seats);
+  const lighting = lit && counts[lit] ? lit : null;
+  // One header bucket: its LED and number, a toggle that lights its cards.
+  const bucket = (l: Lit, word: string, className?: string) => counts[l] > 0 ? (
+    <button type="button" className={`fm-lit${lighting === l ? " on" : ""}${className ? ` ${className}` : ""}`} aria-pressed={lighting === l} onClick={() => setLit((v) => (v === l ? null : l))} title={lighting === l ? "Show every card again (Esc)" : `Light the ${word} cards on the map`}>
+      <StatusDot dot={l} /><b>{counts[l]}</b> {word}
+    </button>
+  ) : null;
   const picked = sel ? byId.get(sel) ?? null : null;
   // The project a seat sits under (itself, or up through its task lead), for its project's doc.
   const epicOf = (s: Seat): string | null => { for (let x: Seat | undefined = s, i = 0; x && i < 6; x = x.parent ? byId.get(x.parent) : undefined, i++) if (x.kind === "project") return x.project?.epic ?? null; return null; };
@@ -493,7 +501,7 @@ export function FlowMap() {
           {seats.map((s) => {
             const p = pos(s.id), c = sizeOf(s.id, s.kind);
             const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
-            const dim = !!litPath && !litPath.has(s.id);
+            const dim = (!!litPath && !litPath.has(s.id)) || (!!lighting && seatLit(s) !== lighting);
             return (
               <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
@@ -513,10 +521,11 @@ export function FlowMap() {
         {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} ties={ties} />}
         <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
           <div className="fm-sum">
-            <b>{counts.live} running</b>
-            <span className="@max-6xl:hidden">{counts.working ? <><StatusDot dot="working" />{counts.working} working</> : "none working"}</span>
-            <span><StatusDot dot="waiting" />{counts.waiting} asking you</span>
-            {counts.stuck > 0 && <span className="fm-stuck"><StatusDot dot="stuck" />{counts.stuck} stuck</span>}
+            {counts.working ? bucket("working", "working", "@max-6xl:hidden") : <span className="@max-6xl:hidden">none working</span>}
+            {bucket("waiting", "asking you")}
+            {bucket("stuck", "stuck", "fm-stuck")}
+            {bucket("done", "ready to merge", "@max-6xl:hidden")}
+            {bucket("idle", "idle", "@max-6xl:hidden")}
             <span className="quiet @max-7xl:hidden">{messages.length} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
           </div>
           <div className="fm-ctl">

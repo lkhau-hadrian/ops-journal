@@ -840,6 +840,10 @@ main { min-height: calc(100vh - 56px); }
 .fm-sum, .fm-ctl { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
 .fm-sum { overflow: hidden; }
 .fm-sum b { color: var(--ink); }
+.fm-lit { border: 1px solid transparent; background: none; padding: 1px 4px; font: inherit; color: inherit; cursor: pointer; }
+.fm-lit:hover { border-color: var(--rule); }
+.fm-lit.on { border-color: var(--ink); background: var(--ink); color: var(--sheet); }
+.fm-lit.on b { color: inherit; }
 .fm-ctl { gap: 8px; flex: none; }
 .fm-seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
 .fm-seg button { border: 0; background: none; padding: 3px 8px; font: 600 12px var(--f-body); color: var(--ink-2); cursor: pointer; }
