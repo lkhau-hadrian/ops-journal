@@ -57,7 +57,7 @@ test("AC: approving a 3-step plan wakes only S1's Builder, on its own branch fro
   assert.ok(c.plan.started?.S1, "started: a Change can't rewrite it");
   assert.equal(startStep(c, p, b.io), null, "one at a time: nothing else starts while S1 is unmerged");
   assert.deepEqual(words(issueBoxes(p, c.plan)), { S1: "building", S2: "waits on S1", S3: "waits on S1" });
-  const brief = stepBrief({ n: 191, title: "Plan first", url: "https://github.com/x/y/issues/191", p, s: p.steps[0], r: c.plan.issue!.S1, ops: "ops" });
+  const brief = stepBrief({ n: 191, title: "Plan first", url: "https://github.com/x/y/issues/191", p, s: p.steps[0], r: c.plan.issue!.S1, ops: "ops", context: [] });
   assert.match(brief, /^You're the Builder for step S1 of Mission Control's GitHub issue #191/);
   assert.match(brief, /- AC-1: npm test: S1 passes\n- DNT-1: plan-run\.ts/);
   assert.match(brief, /on branch issue\/191-s1-step-s1, made from origin\/main/);

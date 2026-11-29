@@ -15,6 +15,9 @@ const OPS_HOME = path.join(HOME, ".ops"), BIN = path.join(HOME, "bin"), TM = pat
 const OPS = path.join(import.meta.dirname, "..", "ops.ts");
 const REPO = path.join(HOME, "app");
 for (const d of [BIN, OPS_HOME, TM, path.join(HOME, "repos")]) fs.mkdirSync(d, { recursive: true });
+// The Planner's context file for each planned ticket here (gh#291): no step's Builder starts without it.
+const CONTEXT = "## Files that matter\n- src/app.ts\n\n## Conventions\n- Pure helpers\n\n## How to run the checks\n- npm test\n\n## What's decided\n- Filters are AND\n";
+for (const k of ["BIG-1", "GH_191"]) { fs.mkdirSync(path.join(OPS_HOME, "drafts", k), { recursive: true }); fs.writeFileSync(path.join(OPS_HOME, "drafts", k, "context.md"), CONTEXT); }
 const fake = (name: string, body: string) => { fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(BIN, name), 0o755); };
 const sub = (k: string, name: string, done = false) => `{"key":"${k}","fields":{"summary":"${name}","status":{"name":"${done ? "Done" : "To Do"}","statusCategory":{"key":"${done ? "done" : "new"}"}}}}`;
 // BIG-1 has three open sub-tasks; SMALL-1 two. A sub-task resolves to its parent.
@@ -96,6 +99,7 @@ test("AC-1: ops plan start opens the Planner and nothing else, in a read-only wo
   assert.match(brief, /- BIG-11 API filter \[To Do\]\n {4}- AC-1: it works/, "each sub-task with its criteria");
   assert.match(brief, /- BIG-14 Old work \[Done\] \(done: no step needed\)/);
   assert.match(brief, /plan propose BIG-1 --file ~\/\.ops\/drafts\/BIG-1\/plan\.json/);
+  assert.match(brief, /write ~\/\.ops\/drafts\/BIG-1\/context\.md[\s\S]*## Files that matter[\s\S]*## What's decided/, "the Planner is asked for the ticket's context file (gh#291)");
   assert.match(brief, /plan ask BIG-1 "<the question, one line>" --options/, "#171's question, on the Planner's command");
   assert.match(planFile().status, /^drafting$/);
   // Still refused at hand: nothing is built until he approves.
@@ -169,6 +173,7 @@ test("approve is Lannon's, pinned to the revision on the map; it makes the missi
   assert.match(brief, /You are the Builder for step S1 of BIG-1's plan r2, which Lannon approved: "Step S1" \(sub-task BIG-11\)/);
   assert.match(brief, /S2 \("Step S2"\) waits on it/);
   assert.doesNotMatch(brief, /the ticket's one branch/, "never the ticket-wide Builder's words");
+  assert.match(brief, /----- context\.md -----\n## Files that matter\n- src\/app\.ts[\s\S]*Filters are AND\n----- end of context\.md -----/, "the step's Builder carries the ticket's context, whole (gh#291)");
   // hand stays refused; the loop's own commands run on the step's loop.
   assert.match(refused(["agent", "hand", "BIG-12"]), /BIG-12 is step S3 of BIG-1's plan r2: it starts by itself once everything it waits on is done \(S2\)/);
   assert.match(refused(["agent", "done", "BIG-13", "--report", "/x"]), /BIG-13 isn't a step that has started on BIG-1's plan/);
