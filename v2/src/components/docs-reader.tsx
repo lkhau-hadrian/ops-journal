@@ -21,6 +21,7 @@ import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
+import { BEFORE_RELOAD, keep, take, type BeforeReload } from "@v2/lib/view-keep";
 
 const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
@@ -157,9 +158,34 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   // brief (#150); an address naming a chapter or an entry still lands there, and the brief offers
   // the way back to where he left off.
   const restored = useRef(false);
+  // An update's reload (#210): the section he was reading, how far into it (doc units from its
+  // top: a long section's height is only estimated until its page reports), and the raw scroll,
+  // handed over by the page before; it wins over the address, once.
+  type Handed = { id: string | null; off: number; top: number };
+  const keepAs = `doc:${at.dept}/${at.doc}`;
+  const [handed] = useState(() => (typeof window === "undefined" ? null : take<Handed>(keepAs, location.pathname + location.search)));
+  // Held there while pages report their heights (until the layout has been still 2 s, at most 10 s), or until he scrolls himself.
+  const pin = useRef<(Handed & { until: number; cap: number }) | null>(null);
+  const toPin = useCallback(() => {
+    const el = pane.current, p = pin.current;
+    if (!el || !p) return;
+    if (Date.now() > p.until) { pin.current = null; return; }
+    p.until = Math.min(p.cap, Date.now() + 2000);
+    const l = p.id ? layout.find((x) => x.id === p.id) : null;
+    el.scrollTo({ top: l ? lead + (l.top + p.off - 80) * scale : p.top });
+  }, [layout, lead, scale]);
+  useEffect(() => { toPin(); }, [toPin]);
+  useEffect(() => {
+    const el = pane.current;
+    if (!el) return;
+    const mine = () => { pin.current = null; };
+    for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"]) el.addEventListener(ev, mine, { passive: true });
+    return () => { for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"]) el.removeEventListener(ev, mine); };
+  }, [!!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the pane appears once the doc has loaded
   useEffect(() => {
     const el = pane.current;
     if (!el || !doc || restored.current || !rail) return;
+    if (handed) { restored.current = true; pin.current = { ...handed, until: Date.now() + 2000, cap: Date.now() + 10_000 }; toPin(); return; }
     // The address names a chapter (#decisions) or an entry (#s=<id>; a bare id is how links were written before chapters).
     const hash = decodeURIComponent(location.hash.slice(1));
     const target = hash && layout.find((l) => l.id === (hash.startsWith("s=") ? hash.slice(2) : hash));
@@ -174,10 +200,21 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     return () => clearTimeout(t);
   }, [doc, rail, layout, rows, scale, lead, at.dept, at.doc]); // eslint-disable-line react-hooks/exhaustive-deps -- at is a new object on every render of the page above
   const place = rail?.state.places[keyOf(at)];
+  // Before an update's reload: his place goes over, and the ink is saved first (the reload waits for it).
+  const flushInk = ink.flush;
+  useEffect(() => {
+    const save = (e: Event) => {
+      const el = pane.current, r = reading.current;
+      if (el) keep(keepAs, location.pathname + location.search, { id: r && el.scrollTop > lead ? r.id : null, off: r?.off ?? 0, top: el.scrollTop } satisfies Handed);
+      (e as BeforeReload).detail?.wait(flushInk());
+    };
+    window.addEventListener(BEFORE_RELOAD, save);
+    return () => window.removeEventListener(BEFORE_RELOAD, save);
+  }, [keepAs, lead, flushInk]);
   const leftAt = place?.section && place.section !== SUMMARY_ID ? doc?.sections.find((s) => s.id === place.section && !s.deleted) : undefined;
   const backTo = () => { const l = leftAt && layout.find((x) => x.id === leftAt.id); if (l && pane.current) pane.current.scrollTo({ top: lead + l.top * scale + (place?.scroll ?? 0), behavior: "smooth" }); };
   // Picking up a pen lays the pages out at the ink's width again (or back): the page he was reading stays where it was on screen.
-  const reading = useRef<{ id: string; f: number } | null>(null);
+  const reading = useRef<{ id: string; f: number; off: number } | null>(null);
   const wasFlow = useRef<boolean | null>(null);
   useLayoutEffect(() => {
     if (!paneW) return; // the pane's width isn't known yet: nothing has been laid out
@@ -194,7 +231,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     const on = () => {
       const y = (el.scrollTop - lead) / scale + 80;
       const cur = [...layout].reverse().find((l) => l.top - band <= y) ?? layout[0];
-      if (cur && el.scrollTop > lead) reading.current = { id: cur.id, f: Math.max(0, Math.min(1, (y - cur.top) / (cur.h || 1))) };
+      if (cur && el.scrollTop > lead) reading.current = { id: cur.id, f: Math.max(0, Math.min(1, (y - cur.top) / (cur.h || 1))), off: y - cur.top };
       // The chapter whose heading he has passed, and its entry in view (none while he is on an empty chapter's heading).
       const head = [...rows].reverse().find((r) => r.kind === "chapter" && r.top <= y) ?? rows[0];
       const chapter = head?.kind === "chapter" ? head.c.id : "", section = cur && chapterOfId.get(cur.id) === chapter ? cur.id : "";
