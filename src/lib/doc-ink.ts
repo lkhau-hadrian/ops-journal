@@ -149,6 +149,42 @@ export function inkDiff(before: Ink[], after: Ink[]): { added: Ink[]; changed: I
   };
 }
 
+/** What the history says about a save's base (#204): the ids removed after it, and whether a copy of a mark is one the view loaded rather than made. */
+export type SinceBase = { removed: Set<string>; loaded: (m: Ink) => boolean };
+/**
+ * A view's save merged into the file, by mark (#204): the doc can be open in two places, and
+ * neither may lose the other's ink. A mark in the file the view didn't send was drawn elsewhere:
+ * kept. One the view erased goes. One removed since the view's base stays removed, however stale
+ * the view. Changed on both sides, the view's wins; but a view sending back the copy it loaded
+ * (it didn't touch it) never undoes an edit made elsewhere. With no base (a page from before this
+ * change) a save can only add: it erases nothing and brings back nothing ever removed.
+ */
+export function mergeInk(file: Ink[], sent: Ink[], base: number | null, since: SinceBase, erased: string[] = []): Ink[] {
+  const out = new Map(file.map((m) => [m.id, m]));
+  const gone = new Set(base === null ? [] : erased);
+  for (const id of gone) out.delete(id);
+  for (const m of sent) {
+    if (gone.has(m.id) || since.removed.has(m.id)) continue;
+    const had = out.get(m.id);
+    if (!had || (JSON.stringify(had) !== JSON.stringify(m) && !since.loaded(m))) out.set(m.id, m);
+  }
+  return [...out.values()];
+}
+/**
+ * What a view holds once its save comes back merged: the merged set, with what it did since it
+ * sent (drawn, changed or erased while the save was out) on top, so nothing it did is undone.
+ */
+export function takeMerged(merged: Ink[], sent: Ink[], now: Ink[]): Ink[] {
+  const d = inkDiff(sent, now), mine = new Map([...d.added, ...d.changed].map((m) => [m.id, m])), out = new Set(d.removed);
+  const kept = merged.filter((m) => !out.has(m.id)).map((m) => mine.get(m.id) ?? m);
+  return [...kept, ...d.added.filter((m) => !kept.some((k) => k.id === m.id))];
+}
+/** An undo or redo step in a view that took marks from elsewhere: those it can't undo (they stay), those erased elsewhere stay gone. */
+export function withForeign(step: Ink[], now: Ink[], foreign: Set<string>, gone: Set<string>): Ink[] {
+  const has = new Set(step.map((m) => m.id));
+  return [...step.filter((m) => !gone.has(m.id)), ...now.filter((m) => foreign.has(m.id) && !has.has(m.id))];
+}
+
 /** What a block's key may be (lib/ink-blocks.ts): its data-ink, its #id, or its path as tag:index steps. */
 export const INK_KEY = /^[\w#:>./@-]{1,200}$/;
 /** A mark's block, checked: a bad one is dropped (the mark keeps its section anchor), never the mark. */

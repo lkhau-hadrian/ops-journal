@@ -48,7 +48,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "nu
 export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added = 0, railOpen = true, onRail }: { at: DocRef; rail: Rail | null; reloadRail: () => void; panel?: boolean; onClose?: () => void; onPick?: (r: DocRef) => void; added?: number; railOpen?: boolean; onRail?: () => void }) {
   const router = useRouter();
   const [doc, setDoc] = useState<DocMeta | null>(null);
-  const [inkInit, setInkInit] = useState<Ink[] | null>(null);
+  const [inkInit, setInkInit] = useState<{ shapes: Ink[]; rev: number } | null>(null);
   const [tool, setTool] = useState<Tool>("read");
   const [inkOn, setInkOn] = useState(true);
   const [navy, setNavy] = useState<string[]>([]); // sections on navy: ink drawn in "ink" shows white there
@@ -74,8 +74,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const base = `/api/docs/${at.dept}/${at.doc}`;
 
   const load = useCallback(() => fetch(base, { cache: "no-store" }).then(async (r) => { if (!r.ok) throw new Error((await r.json()).error); return r.json(); })
-    .then((j: { doc: DocMeta; ink: { shapes: Ink[] }; navy?: string[]; heights?: DocHeights; brief?: Brief | null }) => {
-      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink.shapes); setBrief(j.brief ?? null);
+    .then((j: { doc: DocMeta; ink: { shapes: Ink[]; rev: number }; navy?: string[]; heights?: DocHeights; brief?: Brief | null }) => {
+      setDoc(j.doc); setNavy(j.navy ?? []); setInkInit((cur) => cur ?? j.ink); setBrief(j.brief ?? null);
       // Each section's last measured height comes with the doc, so it lays out before any frame loads.
       setHeights((cur) => ({ ...Object.fromEntries(Object.entries(j.heights ?? {}).map(([id, v]) => [id, v.h])), ...cur }));
     }).catch((e) => setErr(String(e.message ?? e))), [base]);

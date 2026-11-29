@@ -23,7 +23,7 @@ import { readJson, writeFileAtomic, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, now } from "./store.ts";
 import { DEPARTMENTS, prettyName } from "./departments.ts";
-import { cleanInk, inkDiff, type Ink } from "./doc-ink.ts";
+import { cleanInk, inkDiff, mergeInk, type Ink, type SinceBase } from "./doc-ink.ts";
 import { briefOf } from "./doc-brief.ts";
 import { SUMMARY_ID, WAITING_ID, chapterOf, clearedAs, isChapter, lineOfHtml, pagesOf, sameWords, summaryPage, waitingPage } from "./doc-kit.ts";
 import { keyOf, post, seatOf } from "./inbox.ts";
@@ -720,17 +720,47 @@ export function readInk(dept: string, doc: string): { shapes: Ink[]; rev: number
   try { const r = readJson<{ shapes: unknown; rev?: number }>(inkFile(dept, doc)); return { shapes: cleanInk(r.shapes), rev: r.rev ?? 0 }; } catch { return { shapes: [], rev: 0 }; }
 }
 /**
- * Saves a doc's ink whole, as the reader has it after a stroke. Under the doc's ink lock; each
- * save appends what changed to ink.log.jsonl, so the history keeps every stroke ever drawn.
+ * What a doc's ink history says about a save from `base` (#204): the ids removed after it, and
+ * each mark as it was then, so a copy a view loaded is told apart from one it changed (an undo
+ * back to an older version is a change). With no base: every id ever removed, any version saved.
  */
-export function saveInk(dept: string, doc: string, shapes: unknown): { rev: number; count: number } {
+function sinceBase(dept: string, doc: string, base: number | null): SinceBase {
+  const removed = new Set<string>(), seen = new Map<string, Set<string>>();
+  let lines: string[] = [];
+  try { lines = fs.readFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), "utf8").split("\n"); } catch { /* no log yet */ }
+  for (const l of lines) {
+    let e: { rev?: number; added?: unknown[]; changed?: unknown[]; removed?: unknown[] };
+    try { e = l.trim() ? JSON.parse(l) : null; } catch { continue; }
+    if (!e || typeof e.rev !== "number") continue;
+    if (base === null || e.rev > base) for (const id of e.removed ?? []) if (typeof id === "string") removed.add(id);
+    if (base !== null && e.rev > base) continue;
+    for (const m of cleanInk([...(e.added ?? []), ...(e.changed ?? [])])) {
+      const v = base === null ? seen.get(m.id) ?? new Set<string>() : new Set<string>(); // with a base, only the latest as of it
+      v.add(JSON.stringify(m)); seen.set(m.id, v);
+    }
+  }
+  return { removed, loaded: (m) => !!seen.get(m.id)?.has(JSON.stringify(m)) };
+}
+/**
+ * Saves a view's ink, merged by mark into what the file holds (mergeInk), under the doc's ink
+ * lock: the doc can be open in two places, and neither loses the other's marks. `base` is the
+ * rev the view last had, `removed` the ids it erased since; with no base the save only adds.
+ * Each save appends what changed to ink.log.jsonl, so the history keeps every stroke ever drawn.
+ * Returns the merged set, for the view to take.
+ */
+export function saveInk(dept: string, doc: string, shapes: unknown, opts: { base?: unknown; removed?: unknown } = {}): { rev: number; shapes: Ink[] } {
   if (!readDoc(dept, doc)) throw new Error(`no doc ${dept}/${doc}`);
-  const next = cleanInk(shapes);
+  const sent = cleanInk(shapes);
+  const erased = Array.isArray(opts.removed) ? opts.removed.filter((x): x is string => typeof x === "string" && x.length <= 40).slice(0, 5000) : [];
   return withLock(inkFile(dept, doc), () => {
-    const cur = readInk(dept, doc), d = inkDiff(cur.shapes, next), rev = cur.rev + 1;
-    if (!d.added.length && !d.changed.length && !d.removed.length) return { rev: cur.rev, count: next.length };
+    const cur = readInk(dept, doc);
+    // A base the file never had (it was reset, or the number is bad) is no base: the save only adds.
+    const base = typeof opts.base === "number" && Number.isInteger(opts.base) && opts.base >= 0 && opts.base <= cur.rev ? opts.base : null;
+    const next = mergeInk(cur.shapes, sent, base, sinceBase(dept, doc, base), erased);
+    const d = inkDiff(cur.shapes, next), rev = cur.rev + 1;
+    if (!d.added.length && !d.changed.length && !d.removed.length) return { rev: cur.rev, shapes: cur.shapes };
     writeJson(inkFile(dept, doc), { rev, at: now(), shapes: next });
     fs.appendFileSync(path.join(docDir(dept, doc), "ink.log.jsonl"), JSON.stringify({ rev, at: now(), ...d }) + "\n");
-    return { rev, count: next.length };
+    return { rev, shapes: next };
   });
 }
