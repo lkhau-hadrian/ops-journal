@@ -44,11 +44,11 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
-      else if (a.do === "plan-approve") { await post(`/api/plan/${it.key}`, { action: "approve", revision: a.revision }); onToast(`Approved plan r${a.revision}. Nothing is built yet: steps start once the scheduler runs them`); }
+      else if (a.do === "plan-approve") { await post(`/api/plan/${encodeURIComponent(it.key!)}`, { action: "approve", revision: a.revision }); onToast(`Approved plan r${a.revision}. Nothing is built yet: steps start once the scheduler runs them`); }
       else if (a.do === "plan-change") {
         if (open !== it.id) { setOpen(it.id); setText(""); setBusy(""); return; }
         const t = text.trim(); if (!t) { setBusy(""); return; }
-        await post(`/api/plan/${it.key}`, { action: "change", note: t });
+        await post(`/api/plan/${encodeURIComponent(it.key!)}`, { action: "change", note: t });
         onToast("Sent to the Planner: it redraws, and the next revision replaces this one"); setOpen(null); setText("");
       }
       else if (a.do === "tell") {

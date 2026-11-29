@@ -4,7 +4,7 @@
 // a WezTerm window as before. Run against a scratch HOME and ~/.ops, a tmux server of its own
 // (mc-test-*), and a fake claude and wezterm on PATH: no real window or Claude ever starts.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,4 +96,65 @@ test("OPS_TMUX=0: ops launch opens a WezTerm window, as before", () => {
   const s = spawns();
   assert.equal(s.length, 1);
   assert.match(s[0], /^cli spawn --new-window --cwd \S+ -- zsh -lic /);
+});
+
+// ── gh#220: Plan first. A fake gh serves three issues: a small one, a big one, and #191 itself ──
+
+const GH = path.join(HOME, "gh-bin");
+fs.mkdirSync(GH);
+const issue = (n: number, title: string, body: string, labels: string[] = []) => fs.writeFileSync(path.join(GH, `${n}.json`), JSON.stringify({ number: n, title, body, url: `https://github.com/x/y/issues/${n}`, labels: labels.map((name) => ({ name })), state: "OPEN" }));
+issue(7, "Fix a word", "The button says Sumbit.\n\n## Acceptance criteria\n- it says Submit");
+issue(8, "A big one", "## What to build\nLots.\n\n## Build in pieces\nThis is big.");
+issue(9, "Labelled big", "Small body.", ["plan"]);
+issue(191, "Plan first for issues", "## Acceptance criteria\n- ops launch gh#191 --plan opens a Planner");
+fs.writeFileSync(path.join(GH, "gh"), `#!/bin/sh\n[ "$1 $2" = "issue view" ] && exec cat ${JSON.stringify(GH)}/"$3".json\nexit 1\n`);
+fs.chmodSync(path.join(GH, "gh"), 0o755);
+const launch = (args: string[]) => {
+  const r = execFileSync("node", ["--no-warnings", OPS, "launch", ...args], { encoding: "utf8", env: { ...env, PATH: `${GH}:${env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
+  return JSON.parse(r) as Record<string, unknown> & { brief: string; cwd: string };
+};
+
+test("gh#220 AC: ops launch gh#191 --plan --dry is its Planner, in the -191-plan worktree, with the Planner's brief", () => {
+  const r = launch(["gh#191", "--plan", "--dry"]);
+  assert.deepEqual([r.planner, r.key, r.because], [true, "gh#191", "Lannon launched #191 with Plan first"]);
+  assert.ok(r.cwd.endsWith("-191-plan"), r.cwd);
+  assert.match(r.brief, /^You're the Planner for Mission Control's GitHub issue #191: "Plan first for issues"/);
+  assert.match(r.brief, /- AC-1: ops launch gh#191 --plan opens a Planner/, "the issue's criteria, as parseContract reads them");
+  assert.match(r.brief, /"subtask": null,/, "the same draft shape, no sub-task");
+  assert.match(r.brief, /plan propose gh#191 --file ~\/\.ops\/drafts\/GH_191\/plan\.json/);
+  assert.ok(!fs.existsSync(r.cwd), "a dry run makes no worktree");
+});
+
+test("gh#220 AC: a small issue launches exactly as today; it never plans unless asked", () => {
+  const r = launch(["gh#7", "--dry"]);
+  assert.equal(r.planner, undefined);
+  assert.deepEqual(Object.keys(r), ["ok", "dry", "issue", "ticket_id", "cwd", "branch", "brief", "env", "npm_ci", "command", "criteria"], "today's fields, in today's order");
+  assert.ok(r.cwd.endsWith("-007"));
+  assert.equal(r.branch, "issue/7-fix-a-word");
+  assert.equal(r.brief, [
+    `You're starting a session from Mission Control on its own GitHub issue #7: "Fix a word".`,
+    "", "https://github.com/x/y/issues/7", "", "The issue:", "The button says Sumbit.\n\n## Acceptance criteria\n- it says Submit",
+    "", "Its acceptance criteria and do-not-touch, as Mission Control read them (the project manager reviews the PR against each, pass, fail or n/a):", "- AC-1: it says Submit", "When you stop, say for each one what shows it met.",
+    "", `This worktree (${r.cwd}) and its branch (issue/7-fix-a-word) are this issue's alone; other issues run in their own at the same time.`,
+    "Never git commit unless Lannon says so: he reviews every diff in GitHub Desktop first.",
+    "", "Start by saying in two lines what you understand the issue needs, then ask whether to begin.",
+  ].join("\n"));
+  assert.equal(launch(["gh#7", "--plan", "--dry"]).planner, true, "--plan plans even a small one");
+});
+
+test("gh#220 AC: a Build in pieces heading or the plan label plans first; --no-plan builds", () => {
+  assert.equal(launch(["gh#8", "--dry"]).planner, true);
+  assert.equal(launch(["gh#9", "--dry"]).planner, true);
+  const b = launch(["gh#8", "--no-plan", "--dry"]);
+  assert.deepEqual([b.planner, b.branch], [undefined, "issue/8-a-big-one"]);
+  assert.ok(b.cwd.endsWith("-008"));
+});
+
+test("gh#220: a big issue already under way (its worktree is there) launches as today, and says --plan would plan it", () => {
+  const wt = launch(["gh#8", "--no-plan", "--dry"]).cwd;
+  fs.mkdirSync(wt, { recursive: true });
+  const r = spawnSync("node", ["--no-warnings", OPS, "launch", "gh#8", "--dry"], { encoding: "utf8", env: { ...env, PATH: `${GH}:${env.PATH}` } });
+  assert.equal(JSON.parse(r.stdout).planner, undefined);
+  assert.match(r.stderr, /#8 is big but already under way, so it launches as today: ops launch gh#8 --plan to plan it first/);
+  fs.rmSync(wt, { recursive: true });
 });

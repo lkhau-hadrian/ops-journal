@@ -36,6 +36,12 @@ export function planKeyOf(ref: string): string {
   const m = ISSUE_REF.exec(ref.trim());
   return m ? `gh#${m[1]}` : ref.trim().toUpperCase();
 }
+/** The issue number a plan key names, or null for a Jira key. */
+export const issueOf = (key: string): number | null => { const m = ISSUE_REF.exec(key.trim()); return m ? Number(m[1]) : null; };
+/** A big issue plans first (gh#220): its body has a "Build in pieces" heading, or it carries the `plan` label. */
+export function bigIssue(body: string | null | undefined, labels: string[]): boolean {
+  return labels.some((l) => l.trim().toLowerCase() === "plan") || /^\s{0,3}#{1,6}\s*build in pieces\b/im.test(body ?? "");
+}
 
 export type PlanStep = {
   id: StepId;

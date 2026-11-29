@@ -141,7 +141,7 @@ export function usePlan(key: string | null, every = 5000) {
   const [err, setErr] = useState("");
   const load = useCallback(async () => {
     if (!key) return;
-    const r = await fetch(`/api/plan/${key}`, { cache: "no-store" }).catch(() => null);
+    const r = await fetch(`/api/plan/${encodeURIComponent(key)}`, { cache: "no-store" }).catch(() => null);
     if (!r) { setErr("Couldn't reach Mission Control"); return; }
     const b = await r.json().catch(() => null);
     if (!r.ok) { setErr(b?.error ?? `HTTP ${r.status}`); return; }
@@ -158,7 +158,7 @@ export function usePlan(key: string | null, every = 5000) {
 }
 
 async function post(key: string, body: unknown) {
-  const r = await fetch(`/api/plan/${key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`/api/plan/${encodeURIComponent(key)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const b = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
   return b;

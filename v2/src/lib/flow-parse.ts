@@ -9,6 +9,7 @@ export type Parsed = { from: string; to: string; dir: Dir; kind: Kind; text: str
 
 /** Seat ids on the map. */
 import { DEPARTMENTS, slug } from "../../../src/lib/departments.ts";
+import type { Plan, PlanCrew, PlanRun } from "../../../src/lib/plan.ts";
 export const YOU = "you", VP = "vp";
 export const dirId = (dept: string) => `dir:${dept}`;
 export const mgrId = (key: string) => `mgr:${key}`;
@@ -19,6 +20,10 @@ export const mgrId = (key: string) => `mgr:${key}`;
 export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epic}` : `proj:none:${dept}`);
 export const agentId = (workerId: string) => `agent:${workerId}`;
 /** A planned ticket's or issue's Planner or step seat (gh#174, gh#191): seat:ENTAPPS-221:planner, seat:gh#191:S2:builder. */
+/** The run a plan's pictures draw from, out of its crew record: each started step's loop, what's stuck, and the one Reviewer. */
+export const planRunOf = (c: PlanCrew | undefined): PlanRun => ({ steps: c?.steps ?? {}, stuck: c?.stuck, ...(c?.desk ? { desk: { on: c.desk.on, line: c.desk.line } } : {}) });
+/** What a Planner's leaf says it's doing, a Jira ticket's or an issue's (gh#220). */
+export const plannerTask = (p: Pick<Plan, "status" | "revision">, asking: boolean) => p.status === "proposed" ? `r${p.revision} proposed · waits on you` : p.status === "changes" ? `redrawing after your change to r${p.revision}` : asking ? "asking you" : p.revision ? `redrawing r${p.revision + 1}` : "reading and drawing";
 export const PLAN_SEAT = /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/;
 /** The seat a Mission Control segment sits in: the VP, a director (by department), a project
  *  manager (its epic's project seat, so the project lights up as that agent), a manager (its

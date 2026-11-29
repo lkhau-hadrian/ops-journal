@@ -33,7 +33,7 @@ import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { kept } from "./shared";
-import { YOU, VP, PLAN_SEAT, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
+import { YOU, VP, PLAN_SEAT, chainSeatOf, planRunOf, plannerTask, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
 export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
@@ -446,7 +446,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const c = readCrew(key);
     // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
     const desk = c.plan?.desk;
-    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, !!c.plan?.ask, STARTS_ON);
+    mgr.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
     // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
     if (desk && (desk.on || desk.line.length)) {
       const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;
@@ -465,8 +465,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const id = `seat:${key}:planner`;
     const a = liveOf(id);
     if (p.status === "approved" && !a?.live) continue;
-    const task = p.status === "proposed" ? `r${p.revision} proposed · waits on you` : p.status === "changes" ? `redrawing after your change to r${p.revision}` : c.plan?.ask ? "asking you" : p.revision ? `redrawing r${p.revision + 1}` : "reading and drawing";
-    fill(id, "planner", mgr.id, mgr.dept, "Planner", task, null, { plan: mgr.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
+    fill(id, "planner", mgr.id, mgr.dept, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: mgr.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
   }
 
   // Your own sessions: the ones the chain messaged, or running.
@@ -508,9 +507,15 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const on = segs.find((g) => agentBySeg.get(g.id)?.live);
       const last = on ?? segs[0];
       const live = last ? agentBySeg.get(last.id) : undefined;
-      add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
+      const leaf = add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
         live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "", report: null,
         chat: t && last ? { ticketId: t.id, segmentId: last.id } : undefined, issue: { ...i, ticket: t?.id ?? null } });
+      // An issue on a plan (gh#220): its plan on the leaf, as a task lead carries one, and its Planner under it while the plan is drawn or waits on you.
+      const key = `gh#${i.number}`, p = planned.has(key) ? readPlanFile(key) : null;
+      if (!p) continue;
+      const c = readCrew(key), pid = `seat:${key}:planner`;
+      leaf.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
+      if (p.status !== "approved" || liveOf(pid)?.live) fill(pid, "planner", leaf.id, MC.id, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: leaf.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
     }
   }
   // Every leaf's open PR, from open to merge (#77): a task lead's by its Jira key, an issue's by gh#N.

@@ -13,6 +13,8 @@ import { readCrew, type Worker } from "@/lib/crew";
 import { current } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readPlanFile } from "@/lib/plan-store";
+import { issueOf } from "@/lib/plan";
+import { openIssues } from "@/lib/gh-issues";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
@@ -86,15 +88,17 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     }
     // A big ticket's plan (gh#174): its Planner's open question, and the plan waiting on his approval. Neither ever defaults to an approval.
     if (c.plan && !c.plan.skipped) {
-      const dept = deptOf(c.key);
+      // One of Mission Control's own issues (gh#220): its title from GitHub, and its plan opens on the map beside its leaf (it has no ticket page).
+      const n = issueOf(c.key);
+      const dept = n === null ? deptOf(c.key) : "mc";
       const p = readPlanFile(c.key);
-      const base = { who: "Planner", seat: `seat:${c.key}:planner`, key: c.key, ticket: titleOf(c.key), subtask: null, dept };
+      const base = { who: "Planner", seat: `seat:${c.key}:planner`, key: c.key, ticket: n === null ? titleOf(c.key) : openIssues(at).issues.find((i) => i.number === n)?.title ?? `#${n}`, subtask: null, dept };
       if (c.plan.ask) items.push({ ...base, id: `pq:${c.key}:${c.plan.ask.id}`, rank: 10, kind: "question", title: `The Planner has a question on the plan`, detail: c.plan.ask.question, since: c.plan.ask.asked, actions: [], ask: c.plan.ask, planner: true });
       if (p?.status === "proposed") {
         const ready = p.steps.filter((x) => !x.depends_on.length).length;
         items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "plan", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${ready} can start at once${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
           detail: p.summary, since: p.written, steps: p.steps.map((x) => ({ id: x.id, title: x.title, subtask: x.subtask, depends_on: x.depends_on })),
-          actions: [{ do: "plan-open", label: "Open the plan", url: `/t/${dept ?? "legal"}/${c.key}?tab=plan` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
+          actions: [{ do: "plan-open", label: "Open the plan", url: n === null ? `/t/${dept ?? "legal"}/${c.key}?tab=plan` : `/flow?plan=${encodeURIComponent(c.key)}` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
       }
     }
     // The Builder's question on the item on the branch (the build loop, ask.ts), or the task lead's from a triage it escalated (gh#172).
