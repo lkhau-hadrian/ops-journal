@@ -1,7 +1,7 @@
 // Who runs a plan (gh#193): the orchestration's rules, his edits, the agent graph and what lights together.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentGraph, agentStates, applyEdits, checkAgents, checkWord, editWords, linked, widest, type Check } from "../plan-agents.ts";
+import { agentGraph, agentStates, applyEdits, checkAgents, checkWord, editWords, linked, readAgents, widest, type Check, type Orchestration } from "../plan-agents.ts";
 import { agentsOf, checkPlan, readPlan, refusal, type Box, type Plan, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id}.ts`], depends_on, criteria: [`${id} passes`], size: { est: "S", loc: 100 } });
@@ -154,4 +154,73 @@ test("193-5: a check's role is an open list: any role name passes, known ones re
   assert.deepEqual([checkWord("verify"), checkWord("review"), checkWord("security-review")], ["verifier", "second reviewer", "security review"]);
   assert.equal(editWords({ steps: five }, [{ op: "add-check", check: { kind: "security-review", after: "S3", brief: "b", criteria: ["c"] } }]), "added C1, a security review after S3");
   assert.equal(agentGraph({ steps: five, revision: 1, agents: { runner: "steps", cap: 2, checks: [check({ kind: "test-writer" })] } }).nodes.find((n) => n.kind === "check")!.label, "C1 · test writer");
+});
+
+// ---- gh#289: the kinds tests, security and integrate; a check before a step, or at the end -----
+
+const T1 = check({ id: "C1", kind: "tests", after: undefined, before: "S2", brief: "Write failing tests from S2's criteria", criteria: ["each criterion has a failing test"] });
+const S1 = check({ id: "C2", kind: "security", after: "S3", brief: "The threat list, file and line for each finding", criteria: ["no finding left open"] });
+const I1 = check({ id: "C3", kind: "integrate", after: "end", brief: "The full suite and the story's criteria on the top of the stack", criteria: ["npm test passes on the stack"] });
+const SEEDED = plan({ cap: 2, checks: [T1, S1, I1] });
+
+test("a seeded plan with a test writer before S2, a security reviewer after S3 and an integration check at the end passes", () => {
+  assert.deepEqual(checkPlan(SEEDED).filter((f) => f.level === "error"), []);
+  const saved = readAgents(SEEDED.agents as Orchestration).checks;
+  assert.deepEqual(saved.map((c) => [c.id, c.kind, c.before ?? null, c.after ?? null]), [["C1", "tests", "S2", null], ["C2", "security", null, "S3"], ["C3", "integrate", null, "end"]]);
+  assert.deepEqual(["tests", "security", "integrate"].map(checkWord), ["test writer", "security reviewer", "integration check"]);
+  // An unknown role still passes, in any of the three places (193-5's open list).
+  for (const at of [{ after: "S2" }, { after: undefined, before: "S2" }, { after: "end" }]) assert.deepEqual(checkPlan(plan({ cap: 2, checks: [check({ kind: "researcher", ...at })] })).filter((f) => f.level === "error"), [], JSON.stringify(at));
+});
+
+test("each new rule refuses with its reason", () => {
+  assert.deepEqual(texts(checkPlan(plan({ cap: 2, checks: [check({ after: undefined, before: "S9" })] })), "O-BEFORE"), ["C1 runs before S9, which isn't a step"]);
+  const f = checkPlan(plan({ cap: 2, checks: [check({ id: "C2", after: undefined }), check({ id: "C3", after: "S1", before: "S2" })] }));
+  assert.deepEqual(texts(f, "O-SHAPE"), ['C2 needs one place: after a step (or "end"), or before a step', 'C3 needs one place: after a step (or "end"), or before a step']);
+  const one = checkPlan(plan({ runner: "one-branch", cap: 1, checks: [I1, check({ id: "C4" })] }));
+  assert.deepEqual(texts(one, "O-END"), ["C3 runs at the end, but a one-branch plan is one branch: its PR is the end, with no steps' branches to bring together"]);
+  assert.deepEqual(texts(one, "O-RUNNER"), ["C4 can't run: a one-branch plan has one Builder and no checks"], "an after-step check on one branch: as before");
+  const single = checkPlan(plan({ cap: 1, checks: [{ ...I1 }] }, [step("S1")]));
+  assert.deepEqual(texts(single, "O-INTEGRATE"), ["C3 is an integration check, but the plan has one step: there's nothing to bring together"]);
+  assert.match(refusal(single)!, /^the plan is refused/);
+});
+
+test("the agent graph draws a check before a step and one at the end, and the end check stands between the Reviewer and you", () => {
+  const g = agentGraph({ ...SEEDED, revision: 2 } as never, { S2: 1, S3: 2 });
+  const node = (id: string) => g.nodes.find((n) => n.id === id)!;
+  assert.deepEqual([node("check:C1").label, node("check:C1").at, node("check:C1").steps], ["C1 · test writer", "before", ["S2"]]);
+  assert.deepEqual([node("check:C2").label, node("check:C2").at], ["C2 · security reviewer", undefined], "after a step: as before");
+  assert.deepEqual([node("check:C3").label, node("check:C3").at, node("check:C3").steps], ["C3 · integration check", "end", ["S1", "S2", "S3", "S4", "S5"]]);
+  const edge = (from: string, to: string) => g.edges.find((e) => e.from === from && e.to === to)?.label;
+  assert.equal(edge("lead", "check:C1"), "S2's criteria");
+  assert.equal(edge("check:C1", "lane:1"), "passes: S2 starts on it");
+  assert.equal(edge("reviewer", "check:C3"), "every step approved");
+  assert.equal(edge("check:C3", "you"), "passes: PR ready");
+  assert.equal(edge("check:C3", "lead"), "fails: to triage");
+  assert.equal(edge("reviewer", "you"), undefined, "the PR waits on the integration check");
+  assert.equal(edge("reviewer", "check:C2"), "approved S3");
+  assert.equal(agentGraph({ ...plan({ cap: 2, checks: [check()] }), revision: 1 } as never).edges.find((e) => e.from === "reviewer" && e.to === "you")?.label, "PR ready", "with no end check, as before");
+});
+
+test("the new nodes' states and what lights: a test writer waits for its step's turn, the integration check for every step", () => {
+  const g = agentGraph({ ...SEEDED, revision: 2 } as never);
+  const box = (state: Box["state"]): Box => ({ state, word: state });
+  const boxes = Object.fromEntries(["S1", "S2", "S3", "S4", "S5"].map((s) => [s, box("waiting")])) as Record<string, Box>;
+  const st = (b: Record<string, Box>) => agentStates({ ...SEEDED, status: "approved", revision: 2 } as never, b, g);
+  assert.deepEqual([st(boxes)["check:C1"].word, st(boxes)["check:C3"].word], ["waits for S2's turn", "waits for every step"]);
+  assert.equal(st({ ...boxes, S2: box("ready") })["check:C1"].word, "starts now");
+  const all = Object.fromEntries(Object.keys(boxes).map((s) => [s, box("approved")])) as Record<string, Box>;
+  assert.equal(st(all)["check:C3"].word, "starts now");
+  assert.equal(agentStates({ ...SEEDED, status: "approved", revision: 2 } as never, all, g, undefined, { C3: { state: "failed", at: "x" } })["check:C3"].word, "failed: to triage");
+  assert.deepEqual(linked({ kind: "node", id: "check:C3" }, g).steps, ["S1", "S2", "S3", "S4", "S5"]);
+  assert.deepEqual(linked({ kind: "step", id: "S4" }, g).nodes.filter((n) => n.startsWith("check:")), [], "hovering one step doesn't light the end check");
+});
+
+test("his edits place a check before a step or at the end, in one place at a time, and say so", () => {
+  const p = plan({ cap: 2, checks: [check()] });
+  const e = applyEdits(p as never, [{ op: "add-check", check: { kind: "tests", before: "S4", brief: "b", criteria: ["c"] } }, { op: "check", id: "C1", after: "end" }]);
+  const cs = agentsOf(e.plan as never).checks;
+  assert.deepEqual(cs.map((c) => [c.id, c.kind, c.before ?? null, c.after ?? null]), [["C1", "verify", null, "end"], ["C2", "tests", "S4", null]]);
+  const moved = applyEdits(e.plan as never, [{ op: "check", id: "C1", before: "S3" }]).plan;
+  assert.deepEqual(agentsOf(moved as never).checks.map((c) => [c.before ?? null, c.after ?? null])[0], ["S3", null], "moved before a step: no longer at the end");
+  assert.equal(editWords(p as never, [{ op: "add-check", check: { kind: "integrate", after: "end", brief: "b", criteria: ["c"] } }]), "added C2, an integration check at the end");
 });

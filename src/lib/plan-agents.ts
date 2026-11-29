@@ -3,8 +3,9 @@
 // who works is fixed by how #174 runs (one task lead, one Planner, one shared Reviewer, a Builder
 // seat per step); a plan carries only what can vary: how many Builders at once, and the checks.
 //
-//   checkAgents  refuses an orchestration with a cap outside 1–3, a check after no step, a check
-//                with no criteria or no brief (the O- rules); warns when the cap can never fill
+//   checkAgents  refuses an orchestration with a cap outside 1–3, a check placed at no step, a check
+//                with no criteria or no brief, an end check on one branch, an integration check
+//                with one step (the O- rules); warns when the cap can never fill
 //   applyEdits   his edits (add, change, remove a check; the cap; a step's dependencies), pure:
 //                the result goes through checkPlan like any proposal, and is saved as r+1
 //   agentGraph   the nodes and who hands what to whom, drawn from the plan: edges aren't stored,
@@ -30,17 +31,33 @@ export const CHECK_ROLE = /^[a-z][a-z0-9-]{1,31}$/;
 export const CHECK_KINDS: Record<string, { word: string; brief: string }> = {
   verify: { word: "verifier", brief: "Open the step's approved head and check what its criteria say: the screens at 1512 and 1920, light and dark, for a UI step" },
   review: { word: "second reviewer", brief: "A second look at the step's criteria, in a conversation of its own, after the shared Reviewer" },
+  // The kinds the evidence supports (gh#288, gh#289): a test writer before a step, a security reviewer after one, an integration check at the end.
+  tests: { word: "test writer", brief: "Before the step's Builder starts: write failing tests from its criteria, which its Builder then makes pass" },
+  security: { word: "security reviewer", brief: "The step's diff against a fixed threat list (injection and exec, authz, SSRF, secrets, Host and Origin, path traversal): a file and line for each finding, no style" },
+  integrate: { word: "integration check", brief: "Once every step is approved: the full suite and the story's criteria on the top of the stack, and the steps' diffs side by side for choices that conflict" },
 };
 /** A role in words: "verifier", "second reviewer", or the name itself ("security review"). */
 export const checkWord = (kind: string) => CHECK_KINDS[kind]?.word ?? kind.replace(/-/g, " ");
+export const END = "end" as const;
+/** The step a check sits at (after or before it); null for one at the end. */
+export const checkStep = (c: Pick<Check, "after" | "before">): StepId | null => c.before ?? (c.after === END ? null : c.after ?? null);
+/** The step a check runs after, or null: one before a step or at the end isn't run after a step (its runner is #288's later work). */
+export const afterStep = (c: Pick<Check, "after">): StepId | null => (c.after && c.after !== END ? c.after : null);
+/** Where a check sits, in words: "after S2", "before S2", "at the end". */
+export const whereWord = (c: Pick<Check, "after" | "before">) => (c.before ? `before ${c.before}` : c.after === END ? "at the end" : `after ${c.after}`);
 export const CAPS = [1, 2, 3] as const;
 export const RUNNERS = ["steps", "one-branch"] as const;
 
-/** A seat he or the Planner adds: it runs once `after` is approved by the Reviewer, on that approved head. */
+/**
+ * A seat he or the Planner adds, at one place (gh#289): `after` a step, once the Reviewer approves it,
+ * on that approved head; `before` a step, before its Builder starts (a test writer); or `after: "end"`,
+ * once every step is approved (an integration check). A plan from before gh#289 has `after` a step only.
+ */
 export type Check = {
   id: CheckId;
-  kind: string; // its role: verify, review, or any other (CHECK_ROLE); its brief says what it does
-  after: StepId;
+  kind: string; // its role: verify, review, tests, security, integrate, or any other (CHECK_ROLE); its brief says what it does
+  after?: StepId | typeof END;
+  before?: StepId;
   brief: string;
   criteria: string[];
   blocks: boolean; // the steps waiting on `after` wait for it to pass too
@@ -100,7 +117,9 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
   raw.checks.forEach((c, n) => {
     const name = isObj(c) && isText(c.id) && c.id.trim() ? c.id : `check ${n + 1}`;
     if (!isObj(c)) return out.push(err("O-SHAPE", `${name} isn't an object`));
-    for (const f of ["id", "after", "brief"] as const) if (!isText(c[f])) out.push(err("O-SHAPE", `${name}'s ${f} isn't text`));
+    for (const f of ["id", "brief"] as const) if (!isText(c[f])) out.push(err("O-SHAPE", `${name}'s ${f} isn't text`));
+    for (const f of ["after", "before"] as const) if (c[f] !== undefined && !isText(c[f])) out.push(err("O-SHAPE", `${name}'s ${f} isn't text`));
+    if ((c.after === undefined) === (c.before === undefined)) out.push(err("O-SHAPE", `${name} needs one place: after a step (or "end"), or before a step`));
     if (!isText(c.kind) || !CHECK_ROLE.test(c.kind)) out.push(err("O-SHAPE", `${name}'s kind isn't a role name: lowercase, hyphens for spaces (verify, review, security-review)`));
     if (!texts(c.criteria)) out.push(err("O-SHAPE", `${name}'s criteria isn't a list of text`));
     if (c.blocks !== undefined && typeof c.blocks !== "boolean") out.push(err("O-SHAPE", `${name}'s blocks isn't true or false`));
@@ -112,15 +131,20 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
   // One branch (a GitHub issue's plan): one Builder takes the steps in turn, and nothing else runs.
   const one = raw.runner === "one-branch" || issue;
   if (one && raw.cap !== 1 && (CAPS as readonly number[]).includes(raw.cap)) out.push(err("O-CAP", `the cap is ${raw.cap}, but a one-branch plan has one Builder: the cap is 1`));
-  if (one) for (const c of checks) out.push(err("O-RUNNER", `${c.id} can't run: a one-branch plan has one Builder and no checks`));
+  for (const c of one ? checks : []) out.push(c.after === END
+    ? err("O-END", `${c.id} runs at the end, but a one-branch plan is one branch: its PR is the end, with no steps' branches to bring together`)
+    : err("O-RUNNER", `${c.id} can't run: a one-branch plan has one Builder and no checks`));
   const ids = new Set<string>(), stepIds = new Set(steps.map((s) => s.id));
   for (const c of checks) {
     if (!CHECK_ID.test(c.id)) out.push(err("O-IDS", `${c.id} isn't a check id: name checks C1, C2, …`));
     if (ids.has(c.id)) out.push(err("O-IDS", `two checks are called ${c.id}`));
     ids.add(c.id);
-    if (!stepIds.has(c.after)) out.push(err("O-AT", `${c.id} runs after ${c.after}, which isn't a step`));
-    if (!c.criteria.some((x) => x.trim())) out.push(err("O-CRITERIA", `${c.id} has no criteria: say what it passes on`, c.after));
-    if (!c.brief.trim()) out.push(err("O-BRIEF", `${c.id} has no brief: say what it does`, c.after));
+    const at = checkStep(c) ?? undefined;
+    if (c.before !== undefined && !stepIds.has(c.before)) out.push(err("O-BEFORE", `${c.id} runs before ${c.before}, which isn't a step`));
+    if (c.after !== undefined && c.after !== END && !stepIds.has(c.after)) out.push(err("O-AT", `${c.id} runs after ${c.after}, which isn't a step`));
+    if (c.kind === "integrate" && steps.length < 2) out.push(err("O-INTEGRATE", `${c.id} is an integration check, but the plan has one step: there's nothing to bring together`, at));
+    if (!c.criteria.some((x) => x.trim())) out.push(err("O-CRITERIA", `${c.id} has no criteria: say what it passes on`, at));
+    if (!c.brief.trim()) out.push(err("O-BRIEF", `${c.id} has no brief: say what it does`, at));
   }
   // The cap can never fill: only when the steps don't go round in a circle (D-ACYCLIC says that).
   const r = reach(steps);
@@ -134,14 +158,14 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
 /** The orchestration as saved, once it passes: blocks defaults to true, by to the Planner. */
 export const readAgents = (raw: Orchestration): Orchestration => ({
   runner: raw.runner ?? "steps", cap: raw.cap, ...(raw.why ? { why: raw.why } : {}),
-  checks: raw.checks.map((c) => ({ id: c.id, kind: c.kind, after: c.after, brief: c.brief.trim(), criteria: c.criteria.filter((x) => x.trim()), blocks: c.blocks ?? true, by: c.by ?? "planner" })),
+  checks: raw.checks.map((c) => ({ id: c.id, kind: c.kind, ...(c.before !== undefined ? { before: c.before } : { after: c.after }), brief: c.brief.trim(), criteria: c.criteria.filter((x) => x.trim()), blocks: c.blocks ?? true, by: c.by ?? "planner" })),
 });
 
 // ── his edits, before he approves (§5) ──────────────────────────────────────────
 
 export type Edit =
-  | { op: "add-check"; check: Pick<Check, "kind" | "after" | "brief" | "criteria"> & { blocks?: boolean } }
-  | { op: "check"; id: CheckId; kind?: Check["kind"]; after?: StepId; brief?: string; criteria?: string[]; blocks?: boolean }
+  | { op: "add-check"; check: Pick<Check, "kind" | "after" | "before" | "brief" | "criteria"> & { blocks?: boolean } }
+  | { op: "check"; id: CheckId; kind?: Check["kind"]; after?: StepId | typeof END; before?: StepId; brief?: string; criteria?: string[]; blocks?: boolean }
   | { op: "remove-check"; id: CheckId }
   | { op: "cap"; cap: number }
   | { op: "depends"; step: StepId; depends_on: StepId[] };
@@ -162,11 +186,12 @@ export function applyEdits<P extends Pick<Plan, "steps" | "agents"> & { key?: st
   const problems: string[] = [];
   let top = topCheck(checks);
   for (const e of edits) {
-    if (e.op === "add-check") checks.push({ id: `C${++top}`, kind: e.check.kind, after: e.check.after, brief: e.check.brief, criteria: [...e.check.criteria], blocks: e.check.blocks ?? true, by: "lannon" });
+    if (e.op === "add-check") checks.push({ id: `C${++top}`, kind: e.check.kind, ...(e.check.before !== undefined ? { before: e.check.before } : { after: e.check.after }), brief: e.check.brief, criteria: [...e.check.criteria], blocks: e.check.blocks ?? true, by: "lannon" });
     else if (e.op === "check") {
       const c = checks.find((x) => x.id === e.id);
       if (!c) { problems.push(`there's no check ${e.id} to change`); continue; }
-      Object.assign(c, Object.fromEntries(Object.entries({ kind: e.kind, after: e.after, brief: e.brief, criteria: e.criteria, blocks: e.blocks }).filter(([, v]) => v !== undefined)));
+      Object.assign(c, Object.fromEntries(Object.entries({ kind: e.kind, after: e.after, before: e.before, brief: e.brief, criteria: e.criteria, blocks: e.blocks }).filter(([, v]) => v !== undefined)));
+      if (e.after !== undefined) delete c.before; else if (e.before !== undefined) delete c.after; // a check sits in one place
     } else if (e.op === "remove-check") {
       if (!checks.some((x) => x.id === e.id)) { problems.push(`there's no check ${e.id} to remove`); continue; }
       checks = checks.filter((x) => x.id !== e.id);
@@ -185,7 +210,7 @@ export function editWords(before: Pick<Plan, "steps" | "agents"> & { key?: strin
   let top = topCheck(agentsOf(before).checks);
   const said: string[] = [];
   for (const e of edits) {
-    if (e.op === "add-check") said.push(`added C${++top}, a ${checkWord(e.check.kind)} after ${e.check.after}`);
+    if (e.op === "add-check") { const w = checkWord(e.check.kind); said.push(`added C${++top}, ${/^[aeiou]/.test(w) ? "an" : "a"} ${w} ${whereWord(e.check)}`); }
     else if (e.op === "check") said.push(`changed ${e.id}`);
     else if (e.op === "remove-check") said.push(`removed ${e.id}`);
     else if (e.op === "cap") said.push(`Builders at once ${cap0} → ${e.cap}`);
@@ -197,7 +222,8 @@ export function editWords(before: Pick<Plan, "steps" | "agents"> & { key?: strin
 // ── the agent graph (§3.2) ──────────────────────────────────────────────────────
 
 export type NodeKind = "lead" | "planner" | "lane" | "reviewer" | "check" | "you";
-export type AgentNode = { id: string; kind: NodeKind; label: string; steps: StepId[] };
+/** `at`: a check before its step, or at the end (its steps are then every step); absent, after its step. */
+export type AgentNode = { id: string; kind: NodeKind; label: string; steps: StepId[]; at?: "before" | "end" };
 export type AgentEdge = { from: string; to: string; label: string; back?: boolean };
 export const laneId = (n: number) => `lane:${n}`;
 export const checkNode = (id: CheckId) => `check:${id}`;
@@ -215,7 +241,9 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { ke
     { id: "planner", kind: "planner", label: "Planner", steps: [] },
     ...Array.from({ length: o.cap }, (_, i) => ({ id: laneId(i + 1), kind: "lane" as const, label: `Builder ${i + 1}`, steps: p.steps.filter((s) => laneOf(s.id) === i + 1).map((s) => s.id) })),
     ...(one ? [] : [{ id: "reviewer", kind: "reviewer" as const, label: "Reviewer", steps: p.steps.map((s) => s.id) }]),
-    ...o.checks.map((c) => ({ id: checkNode(c.id), kind: "check" as const, label: `${c.id} · ${checkWord(c.kind)}`, steps: [c.after] })),
+    // Its place shows in its word ("waits for S2's turn", "waits for every step") and its wires; the label stays short.
+    ...o.checks.map((c): AgentNode => ({ id: checkNode(c.id), kind: "check", label: `${c.id} · ${checkWord(c.kind)}`,
+      ...(c.before ? { steps: [c.before], at: "before" as const } : c.after === END ? { steps: p.steps.map((s) => s.id), at: "end" as const } : { steps: [c.after!] }) })),
     { id: "you", kind: "you", label: "You", steps: [] },
   ];
   const edges = new Map<string, AgentEdge>();
@@ -228,12 +256,27 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { ke
     add({ from: laneId(i), to: "reviewer", label: "diff of the step" });
     add({ from: "reviewer", to: laneId(i), label: "changes", back: true });
   }
+  let gate = false; // an end check that blocks stands between the Reviewer and you
   for (const c of o.checks) {
-    add({ from: "reviewer", to: checkNode(c.id), label: `approved ${c.after}` });
-    add({ from: checkNode(c.id), to: laneId(laneOf(c.after)), label: `fails: ${c.after} back`, back: true });
-    if (c.blocks) for (const s of p.steps.filter((x) => x.depends_on.includes(c.after))) add({ from: checkNode(c.id), to: laneId(laneOf(s.id)), label: `passes: ${s.id} may start` });
+    const n = checkNode(c.id);
+    if (c.before) {
+      // Before a step: the task lead hands it the step's criteria; what it writes is what the step's Builder starts on.
+      add({ from: "lead", to: n, label: `${c.before}'s criteria` });
+      add({ from: n, to: laneId(laneOf(c.before)), label: c.blocks ? `passes: ${c.before} starts on it` : `for ${c.before}` });
+    } else if (c.after === END) {
+      // At the end: every step approved, then it runs on the top of the stack; a fail goes to the task lead (triage).
+      add({ from: "reviewer", to: n, label: "every step approved" });
+      add({ from: n, to: "lead", label: "fails: to triage", back: true });
+      if (c.blocks) { gate = true; add({ from: n, to: "you", label: "passes: PR ready" }); }
+    } else {
+      const s0 = c.after!;
+      add({ from: "reviewer", to: n, label: `approved ${s0}` });
+      add({ from: n, to: laneId(laneOf(s0)), label: `fails: ${s0} back`, back: true });
+      if (c.blocks) for (const s of p.steps.filter((x) => x.depends_on.includes(s0))) add({ from: n, to: laneId(laneOf(s.id)), label: `passes: ${s.id} may start` });
+    }
   }
-  add(one ? { from: laneId(1), to: "you", label: "the PR, on your word" } : { from: "reviewer", to: "you", label: "PR ready" });
+  if (one) add({ from: laneId(1), to: "you", label: "the PR, on your word" });
+  else if (!gate) add({ from: "reviewer", to: "you", label: "PR ready" });
   return { nodes, edges: [...edges.values()] };
 }
 
@@ -263,9 +306,14 @@ export function agentStates(
       const line = desk?.line.length ?? 0;
       out[n.id] = desk?.on ? { state: "in review", word: `reviewing ${desk.on}${line ? ` · ${line} in line` : ""}` } : { state: "idle", word: "idle" };
     } else if (n.kind === "check") {
-      const id = n.id.slice("check:".length), r = checks[id], after = n.steps[0];
-      out[n.id] = r?.state === "running" ? { state: "building", word: `running on ${after}` } : r?.state === "passed" ? { state: "done", word: "passed" } : r?.state === "failed" ? { state: "waiting", word: `failed: ${after} back to its Builder` }
-        : st(after) === "approved" || st(after) === "done" ? { state: "ready", word: "starts now" } : { state: "waiting", word: `waits for ${after}` };
+      const id = n.id.slice("check:".length), r = checks[id], s0 = n.steps[0];
+      const done = (s: StepId) => st(s) === "approved" || st(s) === "done";
+      out[n.id] = r?.state === "running" ? { state: "building", word: n.at === "end" ? "running on the top of the stack" : `running ${n.at === "before" ? "for" : "on"} ${s0}` }
+        : r?.state === "passed" ? { state: "done", word: "passed" }
+        : r?.state === "failed" ? { state: "waiting", word: n.at === "end" ? "failed: to triage" : n.at === "before" ? `failed: ${s0} waits` : `failed: ${s0} back to its Builder` }
+        : n.at === "end" ? (n.steps.length && n.steps.every(done) ? { state: "ready", word: "starts now" } : { state: "waiting", word: "waits for every step" })
+        : n.at === "before" ? (st(s0) === "ready" ? { state: "ready", word: "starts now" } : st(s0) === "waiting" || !st(s0) ? { state: "waiting", word: `waits for ${s0}'s turn` } : { state: "done", word: `${s0} under way` })
+        : done(s0) ? { state: "ready", word: "starts now" } : { state: "waiting", word: `waits for ${s0}` };
     } else {
       const prs = p.steps.filter((s) => st(s.id) === "approved" && boxes[s.id].pr).length;
       out[n.id] = prs ? { state: "waiting", word: `${prs} PR${prs === 1 ? "" : "s"} to merge` } : { state: "idle", word: "each merge is your word" };
@@ -281,11 +329,11 @@ export function linked(f: Focus | null, graph: { nodes: AgentNode[] }, boxes: Re
   const checks = graph.nodes.filter((n) => n.kind === "check");
   const lane = (s: StepId) => graph.nodes.find((n) => n.kind === "lane" && n.steps.includes(s))?.id;
   const ofStep = (s: StepId) => {
-    const cs = checks.filter((c) => c.steps[0] === s);
+    const cs = checks.filter((c) => c.at !== "end" && c.steps[0] === s);
     const nodes = [lane(s), ...cs.map((c) => c.id), boxes[s]?.state === "in review" ? "reviewer" : undefined].filter((x): x is string => !!x);
     return { steps: [s], nodes, rows: [s, ...cs.map((c) => c.id.slice("check:".length))] };
   };
-  const ofCheck = (nodeId: string) => { const c = checks.find((x) => x.id === nodeId)!, s = c.steps[0]; return { steps: [s], nodes: [nodeId, lane(s)].filter((x): x is string => !!x), rows: [nodeId.slice("check:".length), s] }; };
+  const ofCheck = (nodeId: string) => { const c = checks.find((x) => x.id === nodeId)!; return { steps: c.steps, nodes: [nodeId, ...new Set(c.steps.map(lane))].filter((x): x is string => !!x), rows: [nodeId.slice("check:".length), ...c.steps] }; };
   if (f.kind === "step") return ofStep(f.id);
   if (f.kind === "row") return CHECK_ID.test(f.id) && checks.some((c) => c.id === checkNode(f.id)) ? ofCheck(checkNode(f.id)) : ofStep(f.id);
   const n = graph.nodes.find((x) => x.id === f.id);
