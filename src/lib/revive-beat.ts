@@ -29,7 +29,7 @@ const SHELL = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh)$/;
 
 /** The line that brings a seat's conversation back in its window, as ops launched it: the env its
  *  SessionStart hook binds by (ops.ts launchEnv), and a loop seat's denies (as ops resume gives them). */
-function resumeOf(w: { t: Ticket; g: Segment }): string {
+export function resumeOf(w: { t: Ticket; g: Segment }): string {
   const g = w.g;
   const env = { OPS_BIN: path.join(import.meta.dirname, "../../bin/ops"), OPS_LAUNCH_TICKET: w.t.id, OPS_LAUNCH_JIRA: g.jira_key ?? "", OPS_LAUNCH_SUB: g.jira_subtask ?? "", OPS_ROLE: g.role ?? "", OPS_CHAIN_SCOPE: g.chain_scope ?? "", OPS_WORKER: g.worker_id ?? "", OPS_SEAT: g.seat_id ?? "", OPS_RESUMED_FROM: "" };
   return resumeLine({ cwd: g.cwd, session: g.session_id!, env, deny: g.seat_id || g.worker_id ? SEAT_DENY : null });

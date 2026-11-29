@@ -29,6 +29,8 @@ export type Life = {
   /** A spinner with nothing new in its transcript (gh#199): when Escape and a carry-on went in, the
    *  last write it was stuck after, and the ping for a second hang within the hour. */
   hang?: { at: string; stall: string; pinged?: string };
+  /** Its last turn ended on an API error, but its screen said not to act (gh#297): why, logged once a reason, so a miss can be read later. */
+  held?: { why: string; at: string };
 };
 /** signedOut: the one Needs you line for every seat at a sign-in screen at once (Claude's login is the machine's, not a seat's). */
 export type LifeFile = { seats: Record<string, Life>; signedOut?: { since: string; pinged?: string } };
