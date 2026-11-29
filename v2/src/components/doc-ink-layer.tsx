@@ -126,6 +126,21 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
 ];
 
 /** `hidden`: marks not drawn here, their words gone or no room beside them (gh#212): said, so none goes missing unseen. */
+// Pen first (gh#215): a finger scrolls, only a pen or (until a pen has been seen) a mouse draws.
+// "Pen only" switches on by itself the first time a pen touches the ink, and says so once; it's
+// kept per machine, and a switch he turned off stays off. Every ink view on the page shares it.
+const PEN_KEY = "mc-ink-pen-only", PEN_EV = "mc:pen-only";
+const readPen = (): string | null => { try { return localStorage.getItem(PEN_KEY); } catch { return null; } };
+export function usePenOnly(): [boolean, (on: boolean, auto?: boolean) => void] {
+  const [on, setOn] = useState(() => readPen() === "1");
+  useEffect(() => { const f = (e: Event) => setOn((e as CustomEvent<{ on: boolean }>).detail.on); window.addEventListener(PEN_EV, f); return () => window.removeEventListener(PEN_EV, f); }, []);
+  const set = useCallback((v: boolean, auto = false) => {
+    try { localStorage.setItem(PEN_KEY, v ? "1" : "0"); } catch { /* storage blocked: for this visit */ }
+    window.dispatchEvent(new CustomEvent(PEN_EV, { detail: { on: v, auto } }));
+  }, []);
+  return [on, set];
+}
+
 export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: { tool: Tool; setTool: (t: Tool) => void; inkOn: boolean; setInkOn: (v: boolean) => void; ink: InkStore; hidden?: number }) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -140,6 +155,15 @@ export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: 
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, [ink, setTool]);
+  const [penOnly, setPenOnly] = usePenOnly();
+  // The one time Pen only switched itself on: said here for a few seconds.
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const f = (e: Event) => { if ((e as CustomEvent<{ auto: boolean }>).detail.auto) { setSaid(true); clearTimeout(t); t = setTimeout(() => setSaid(false), 7000); } };
+    window.addEventListener(PEN_EV, f);
+    return () => { window.removeEventListener(PEN_EV, f); clearTimeout(t); };
+  }, []);
   const words: Record<Status, string> = { saved: "Saved", saving: "Saving…", unsaved: "Saving…", failed: "Not saved, retrying" };
   return (
     <div className="dx-ink" role="toolbar" aria-label="Ink">
@@ -160,6 +184,8 @@ export function InkToolbar({ tool, setTool, inkOn, setInkOn, ink, hidden = 0 }: 
         <button type="button" onClick={ink.redo} disabled={!ink.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M13 5l4 4-4 4M17 9H8a5 5 0 000 10h2" /></svg></button>
       </div>
       <label className="dx-toggle"><input type="checkbox" checked={inkOn} onChange={(e) => setInkOn(e.target.checked)} /> Show ink</label>
+      <label className="dx-toggle" title="Only a pen draws: a mouse or trackpad no longer leaves a line, and a finger always scrolls"><input type="checkbox" checked={penOnly} onChange={(e) => setPenOnly(e.target.checked)} /> Pen only</label>
+      {said && <span className="dx-pentoast" role="status">Pen only is on: your mouse no longer draws. Untick it here to draw with the mouse again.</span>}
       {inkOn && hidden > 0 && <span className="dx-hidden" title="Their words have changed since, or there's no room beside them at this size. Open the full view to see them.">{hidden} mark{hidden === 1 ? "" : "s"} not shown here</span>}
       <span className={`dx-saved ${ink.status}`} role="status" aria-live="polite">{words[ink.status]}</span>
     </div>
@@ -194,6 +220,27 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   const svg = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [penOnly, setPenOnly] = usePenOnly();
+  // While a pen is down the pane doesn't move under it, whatever a resting hand does.
+  const held = useRef<(() => void) | null>(null);
+  const hold = () => {
+    const el = svg.current?.closest(".dx-pane") as HTMLElement | null;
+    if (!el || held.current) return;
+    const top = el.scrollTop, left = el.scrollLeft, keep = () => { el.scrollTop = top; el.scrollLeft = left; };
+    el.addEventListener("scroll", keep);
+    held.current = () => el.removeEventListener("scroll", keep);
+  };
+  const release = () => { held.current?.(); held.current = null; };
+  useEffect(() => () => release(), []);
+  // iPad: a Pencil's touch would scroll the page (the layer lets a finger pan); cancelled, so the Pencil draws.
+  useEffect(() => {
+    const el = svg.current;
+    if (!el || !visible || tool === "read") return;
+    const stylus = (e: TouchEvent) => { for (const t of Array.from(e.changedTouches)) if ((t as Touch & { touchType?: string }).touchType === "stylus") { e.preventDefault(); return; } };
+    el.addEventListener("touchstart", stylus, { passive: false });
+    el.addEventListener("touchmove", stylus, { passive: false });
+    return () => { el.removeEventListener("touchstart", stylus); el.removeEventListener("touchmove", stylus); };
+  }, [visible, tool]);
   const marks = shown.marks;
   // Ticks (gh#214): a mark too small to read here, or margin writing with no room beside its block,
   // is a solid tick on its block; one whose words are gone, a hollow one on the block before. A tick
@@ -249,10 +296,17 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   const add = (m: Ink | null) => { if (!m) return; ink.set((c) => [...c, m]); wordsFor(m); };
 
   const down = (e: React.PointerEvent) => {
-    if (!visible || tool === "read" || e.button > 0) return;
+    // The pen's eraser end erases, whatever tool is on; a finger scrolls (the browser has it); while
+    // a stroke is down every other pointer (a palm, a second pen) is ignored; with Pen only, so is a mouse.
+    const eraser = e.pointerType === "pen" && (e.button === 5 || (e.buttons & 32) !== 0);
+    if (!visible || tool === "read" || (e.button > 0 && !eraser) || e.pointerType === "touch" || draft) return;
+    if (e.pointerType === "pen" && readPen() === null) setPenOnly(true, true);
+    if (penOnly && e.pointerType === "mouse") return;
     const p = at(e);
     e.preventDefault();
-    svg.current!.setPointerCapture(e.pointerId);
+    try { svg.current!.setPointerCapture(e.pointerId); } catch { /* a pointer the browser doesn't track: the stroke still draws */ }
+    if (e.pointerType === "pen") hold();
+    if (eraser) { setPen(ink.base, sectionAt(p.y, layout)); setDraft({ kind: "erase", pointer: e.pointerId }); eraseAt(p); return; }
     setPen(ink.base, sectionAt(p.y, layout));
     if (tool === "pen" || tool === "hl") setDraft({ kind: tool, pts: [[p.x, p.y, pressure(e)]], pointer: e.pointerId, u: unitAt(p.y) });
     else if (tool === "rect" || tool === "ellipse" || tool === "arrow") setDraft({ kind: tool, a: p, b: p, pointer: e.pointerId });
@@ -279,8 +333,10 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
     else setDraft({ ...draft, b: at(e) } as Draft);
   };
   const up = (e: React.PointerEvent) => {
+    if (draft && draft.pointer !== e.pointerId) return; // another pointer while a stroke is down: not this stroke's end
     setPen(ink.base, null);
-    if (!draft || draft.pointer !== e.pointerId) return;
+    release();
+    if (!draft) return;
     const d = draft;
     setDraft(null);
     if (d.kind === "pen" || d.kind === "hl") {
@@ -313,6 +369,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   };
   // Dragging a note (any tool but the eraser): from its own pointerdown.
   const grab = (e: React.PointerEvent, id: string) => {
+    if (e.pointerType === "touch") return; // a finger on a note scrolls, as anywhere else
     if (tool === "erase") { e.stopPropagation(); ink.set((c) => c.filter((x) => x.id !== id)); return; }
     if (tool !== "read" && tool !== "sticky") return;
     e.stopPropagation();
@@ -328,7 +385,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
   const drag = draft?.kind === "drag" ? draft : null;
 
   return (
-    <svg ref={svg} className={`dx-inksvg t-${tool}${visible ? "" : " off"}`} width={DOC_W} height={height} viewBox={`0 0 ${DOC_W} ${height}`}
+    <svg ref={svg} className={`dx-inksvg t-${tool}${visible ? "" : " off"}${draft ? " inking" : ""}`} width={DOC_W} height={height} viewBox={`0 0 ${DOC_W} ${height}`}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Your ink on this doc">
       {visible && [...marks].sort((a, b) => a.z - b.z).map((m0) => {
         const m = drag && drag.id === m0.id ? shifted(m0, drag.by.x, drag.by.y) : m0;
