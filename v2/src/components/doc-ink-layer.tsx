@@ -5,7 +5,7 @@
 // an arrow from one section to another links them. Saved about 400 ms after the pen lifts, merged
 // by mark with what's drawn elsewhere (#204: the doc may be open in two places); a failed save
 // says so and tries again, and leaving the page sends what's unsaved.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DOC_W, HEX, INKS, STICKY, addPt, arrowCurve, inkHit, linePath, newInkId, sectionAt, shifted, strokeOutline, takeMerged, withForeign, type Box, type Ink, type InkColor, type Layout, type Pt, type StrokePt } from "@/lib/doc-ink";
 import { anchorEnd, anchorOn, boundsOf, inColumn, wantsWords, withWords, type PageView, type Shown } from "@/lib/ink-anchor";
 import type { Words, WordsAsk } from "@/lib/ink-blocks";
@@ -19,7 +19,17 @@ export type InkStore = {
   undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean;
   color: InkColor; setColor: (c: InkColor) => void;
   flush: () => Promise<void>;
+  /** The doc's ink drawn elsewhere since (#205): fetched when the doc's stamp says the ink's rev moved, and taken in the way a save's reply is. */
+  pull: (rev: number) => Promise<void>;
+  base: string;
 };
+
+// Which section a pen is down on, per doc (#205): a section's page waits for pen-up before it swaps to a newer version.
+const penOn = new Map<string, string | null>(), penSubs = new Set<() => void>();
+const setPen = (base: string, sid: string | null) => { if ((penOn.get(base) ?? null) === sid) return; penOn.set(base, sid); penSubs.forEach((f) => f()); };
+const subPen = (f: () => void) => { penSubs.add(f); return () => { penSubs.delete(f); }; };
+/** The section a pen is down on in this doc, or null. */
+export const usePenOn = (base: string) => useSyncExternalStore(subPen, () => penOn.get(base) ?? null, () => null);
 
 /**
  * A doc's ink, its undo stack, and the save: debounced, retried, and sent on the way out. Each
@@ -84,6 +94,13 @@ export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | n
   const undo = useCallback(() => { const p = past.current.pop(); if (!p) return; future.current.push(cur.current); set(withForeign(p, cur.current, foreign.current, gone.current), false); stacks(); }, [set]);
   const redo = useCallback(() => { const f = future.current.pop(); if (!f) return; past.current.push(cur.current); set(withForeign(f, cur.current, foreign.current, gone.current), false); stacks(); }, [set]);
   const flush = useCallback(async () => { clearTimeout(timer.current); if (dirty.current) await save(); else if (inflight.current) await inflight.current; }, [save]);
+  // Not while a save is due or out: its reply merges the other view's marks anyway.
+  const pull = useCallback(async (at: number) => {
+    if (!seeded.current || at === rev.current || dirty.current || inflight.current) return;
+    const j = (await fetch(`${base}/ink`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { shapes?: Ink[]; rev?: number } | null;
+    if (!j || !Array.isArray(j.shapes) || typeof j.rev !== "number" || j.rev <= rev.current || dirty.current || inflight.current) return;
+    take(j.shapes, j.rev, acked.current);
+  }, [base]); // eslint-disable-line react-hooks/exhaustive-deps -- take reads only refs
 
   // Leaving or hiding the page: whatever is unsaved goes in one beacon.
   useEffect(() => {
@@ -94,7 +111,7 @@ export function useInk(base: string, initial: { shapes: Ink[]; rev: number } | n
     return () => { window.removeEventListener("pagehide", out); document.removeEventListener("visibilitychange", vis); out(); };
   }, [base]);
 
-  return { shapes, status, ready, set, undo, redo, canUndo: hist.undo, canRedo: hist.redo, color, setColor, flush };
+  return { shapes, status, ready, set, undo, redo, canUndo: hist.undo, canRedo: hist.redo, color, setColor, flush, pull, base };
 }
 
 const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
@@ -206,6 +223,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
     const p = at(e);
     e.preventDefault();
     svg.current!.setPointerCapture(e.pointerId);
+    setPen(ink.base, sectionAt(p.y, layout));
     if (tool === "pen" || tool === "hl") setDraft({ kind: tool, pts: [[p.x, p.y, pressure(e)]], pointer: e.pointerId, u: unitAt(p.y) });
     else if (tool === "rect" || tool === "ellipse" || tool === "arrow") setDraft({ kind: tool, a: p, b: p, pointer: e.pointerId });
     else if (tool === "erase") { setDraft({ kind: "erase", pointer: e.pointerId }); eraseAt(p); }
@@ -231,6 +249,7 @@ export function InkLayer({ ink, layout, height, scale, tool, visible, navy, view
     else setDraft({ ...draft, b: at(e) } as Draft);
   };
   const up = (e: React.PointerEvent) => {
+    setPen(ink.base, null);
     if (!draft || draft.pointer !== e.pointerId) return;
     const d = draft;
     setDraft(null);

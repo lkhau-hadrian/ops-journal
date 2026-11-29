@@ -22,7 +22,9 @@ import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Box, type Ink, type Layout } from "@/lib/doc-ink";
 import { boundsOf, convertOld, findBlock, placeAll, wantsWords, withWords, type BlockBox, type Measured, type PageView } from "@/lib/ink-anchor";
 import { cleanBlocks, cleanRects, cleanWords, type Words, type WordsAsk } from "@/lib/ink-blocks";
-import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
+import { InkLayer, InkToolbar, useInk, usePenOn, type Tool } from "./doc-ink-layer";
+import { useDocStamp } from "./doc-poll";
+import { JUST_NOW_MS, heldFrame, type Frame } from "@v2/lib/doc-stamp";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
 import { BEFORE_RELOAD, keep, take, type BeforeReload } from "@v2/lib/view-keep";
 
@@ -163,6 +165,37 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     return { layout, rows, total: Math.max(0, y - GAP) };
   }, [chapters, heights, flowH, flows, scale, band]);
   const chapterOfId = useMemo(() => new Map(chapters.flatMap((c) => c.sections.map((s) => [s.id, c.id] as const))), [chapters]);
+
+  // The doc's stamp, every 4 s while shown (#205): a section with a new version reloads alone (its
+  // frame's src carries v=), the page he's reading stays put on screen, another view's ink is
+  // folded in, and the band says "Updated · just now" for two minutes.
+  const [justNow, setJustNow] = useState<Record<string, { by: string; at: number }>>({});
+  const anchor = useRef<{ id: string; top: number; until: number } | null>(null);
+  useDocStamp(base, (st, ch) => {
+    if (ch.load || ch.updated.length) {
+      const r = reading.current, l = r && layout.find((x) => x.id === r.id);
+      if (l && pane.current && pane.current.scrollTop > lead) anchor.current = { id: l.id, top: l.top, until: Date.now() + 10_000 };
+    }
+    if (ch.load) void load();
+    if (ch.live) setLiveTok(st.live);
+    if (ch.ink) void ink.pull(st.inkRev);
+    if (ch.updated.length) { const t = Date.now(); setJustNow((cur) => ({ ...cur, ...Object.fromEntries(ch.updated.map((u) => [u.id, { by: u.by, at: t }])) })); }
+  });
+  useEffect(() => {
+    const ats = Object.values(justNow).map((j) => j.at);
+    if (!ats.length) return;
+    const t = setTimeout(() => setJustNow((cur) => Object.fromEntries(Object.entries(cur).filter(([, j]) => Date.now() - j.at < JUST_NOW_MS))), Math.max(0, Math.min(...ats) + JUST_NOW_MS - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [justNow]);
+  const justHere = useMemo(() => new Map(Object.entries(justNow).map(([id, j]) => [id, `Updated · just now${j.by ? ` · ${j.by}` : ""}`])), [justNow]);
+  // A page above the one he's reading grew or shrank with its new version: the scroll moves by as much, so what he reads stays where it was.
+  useLayoutEffect(() => {
+    const a = anchor.current, el = pane.current;
+    if (!a || !el) return;
+    if (Date.now() > a.until) { anchor.current = null; return; }
+    const l = layout.find((x) => x.id === a.id);
+    if (l && l.top !== a.top) { el.scrollTop += (l.top - a.top) * scale; a.top = l.top; }
+  }, [layout, scale]);
 
   // Where each page's blocks are (gh#212, lib/ink-blocks.ts), as its own frame reports them: from
   // no other frame, and checked. Its marks' words are asked for again whenever its blocks change.
@@ -526,7 +559,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
                 <div key={r.key} className="dx-chsub" style={{ top: r.top, height: SUB }}>{r.name}</div>
               ) : (
                 <SectionBlock key={r.s.id} s={r.s} top={r.top} band={band} bandPx={bandPx} scale={scale} h={heights[r.s.id]} base={base} look={look} cover={current(r.s.id)} first={!r.prev} last={!r.next}
-                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : liveTok[r.s.id] ?? ""}
+                  flow={flows(r.s.id) ? flowH[r.s.id] ?? (heights[r.s.id] ?? UNSEEN) * scale : undefined} asDrawn={reflow && old.has(r.s.id)} onWin={onWin} fresh={justHere.get(r.s.id) ?? freshHere.get(r.s.id)} redo={r.s.id === SUMMARY_ID ? `${doc.cleared?.length ?? 0}${doc.cleared?.at(-1)?.at ?? ""}` : liveTok[r.s.id] ?? ""}
                   onMove={(by) => swap(r.s.id, by < 0 ? r.prev : r.next)} onAct={act} onPdf={() => savePdf([r.s.id])} />
               ))}
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} viewOf={viewOf} shown={shown} words={words} />
@@ -562,11 +595,17 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState(""); // the page (src) the frame has finished loading
   const newest = s.versions.at(-1)?.n ?? 0; // 0: chapter 1's summary, shown from the doc before its first save
-  const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}${redo && `.${encodeURIComponent(redo)}`}&look=${look}`; // look: reload when the doc's look changes
+  // look: reload when the doc's look changes; at: when chapter 1's summary is rewritten as the same version.
+  const srcOf = (v: number) => `${base}/s/${s.id}?v=${v}&r=${nonce}${redo && `.${encodeURIComponent(redo)}`}${v === newest ? `&at=${encodeURIComponent(s.versions.at(-1)?.at ?? "")}` : ""}&look=${look}`;
+  // While he edits this page, or a pen is down on it (#205), it stays as it is: a newer version shows on Save, Cancel or pen-up.
+  const pen = usePenOn(base) === s.id, hold = editing || pen, want = srcOf(viewing ?? newest);
+  const [kept, setKept] = useState<Frame>({ src: want, n: newest });
+  const held = heldFrame(kept, { src: want, n: newest }, hold), src = held.show.src, newer = editing && held.newer;
+  useEffect(() => { if (!hold) setKept({ src: want, n: newest }); }, [hold, want, newest]);
   const send = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ mc: 1, ...m }, "*");
   useEffect(() => { onWin(s.id, frame.current?.contentWindow ?? null); return () => onWin(s.id, null); }, [s.id, onWin]);
 
-  const startEdit = () => { setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
+  const startEdit = () => { setViewing(null); setKept({ src: srcOf(newest), n: newest }); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
   const cancel = () => { setEditing(false); setNonce((n) => n + 1); };
   const save = () => new Promise<void>((done) => {
     const on = (e: MessageEvent) => {
@@ -629,7 +668,8 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
             ))}
           </ol>
         )}
-        {viewing && <p className="dx-viewing">Showing version {viewing} of {newest}. <button type="button" onClick={() => setViewing(null)}>Back to the latest</button></p>}
+        {newer && <p className="dx-viewing" role="status">A newer version arrived (v{newest}). It shows when you save or cancel, and both stay in History.</p>}
+        {viewing && !newer && <p className="dx-viewing">Showing version {viewing} of {newest}. <button type="button" onClick={() => setViewing(null)}>Back to the latest</button></p>}
        </div>
       </div>
       {/* One frame either way, so moving between the two widths never reloads the page. */}
