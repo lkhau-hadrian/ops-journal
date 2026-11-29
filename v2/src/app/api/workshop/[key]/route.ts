@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { liveAgents } from "@/lib/agents-live";
 import { readCrew } from "@/lib/crew";
-import { checkPlan, DEFAULT_CAP, isIssueKey, planKeyOf, stepState } from "@/lib/plan";
-import { agentGraph, agentStates } from "@/lib/plan-agents";
+import { checkPlan, isIssueKey, planKeyOf, stepState } from "@/lib/plan";
+import { agentGraph, agentsOf, agentStates } from "@/lib/plan-agents";
 import { issueBoxes, issueRun, prsByBranch } from "@/lib/plan-issue";
 import { STARTS_ON, startedSteps } from "@/lib/plan-run";
 import { MC_REPO } from "@/lib/gh-issues";
@@ -33,7 +33,7 @@ export async function GET(_req: Request, ctx: Ctx) {
   const c = readCrew(key);
   const issue = isIssueKey(key), prOf = issue ? prsByBranch(readPrs(MC_REPO).prs) : undefined;
   const loops = issue ? issueRun(plan, c.plan, prOf).steps : c.plan?.steps ?? {}, desk = c.plan?.desk;
-  const run = { steps: loops, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
+  const run = { steps: loops, stuck: c.plan?.stuck, checks: c.plan?.checks, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
   const started = c.plan && !c.plan.skipped ? startedSteps(c as Parameters<typeof startedSteps>[0]) : [];
   const steps: Record<string, StepFacts> = {}, actual: Record<string, Actual> = {};
   for (const [id, l] of Object.entries(loops)) {
@@ -41,7 +41,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     if (i) actual[id] = actualOf(i, firstDone(c.log, i.key));
     if (i) steps[id] = { branch: l.branch, worktree: l.worktree, state: i.state, started: i.started ?? null, pr: i.pr ? { number: i.pr.number, url: i.pr.url } : null, rounds: i.rounds.map((r) => ({ verdict: r.verdict, at: r.at, notes: (r.notes ?? "").slice(0, 600) })) };
   }
-  const at = new Date().toISOString(), states = issue ? issueBoxes(plan, c.plan, prOf) : stepState(plan, run, DEFAULT_CAP, STARTS_ON);
+  const at = new Date().toISOString(), states = issue ? issueBoxes(plan, c.plan, prOf) : stepState(plan, run, agentsOf(plan).cap, STARTS_ON);
   // The Builder lanes: the forecast's (plan-time.ts), from the pool of past steps (pool-read.ts, a minute old at most).
   const f = forecast(plan, { now: at, pool: readPool(), repo: repoName(Object.values(loops)[0]?.repo), actual });
   const graph = agentGraph(plan, f.lanes), open = openSurfaces();
@@ -50,7 +50,7 @@ export async function GET(_req: Request, ctx: Ctx) {
   for (const s of Object.values(seats)) { const a = live.get(s.segmentId); if (a) { s.state = a.state; s.stuck = a.stuck; } }
   const body: WorkshopData = {
     at, key, plan, steps, states, graph, seats, forecast: f,
-    agents: agentStates(plan, states, graph, desk ? { on: desk.on, line: desk.line } : undefined),
+    agents: agentStates(plan, states, graph, desk ? { on: desk.on, line: desk.line } : undefined, c.plan?.checks ?? {}),
     findings: plan.revision ? checkPlan(plan, { ...(started.length ? { started } : {}), ...(issue ? { issue: true } : {}) }) : [],
     revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     ask: c.plan?.ask ?? null,

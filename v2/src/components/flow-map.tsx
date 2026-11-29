@@ -59,7 +59,7 @@ const STATE_TIP: Record<Seat["state"] | "none", string> = {
   none: "No session yet: nothing has been started on it",
 };
 const HEALTH: Record<string, string> = { "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", planner: "Planner", builder: "Builder", reviewer: "Reviewer", worker: "Agent", session: "Your session", issue: "GitHub issue" };
+const LEVEL: Record<Seat["kind"], string> = { you: "You · CTO", vp: "VP", director: "Director", project: "Project manager", manager: "Task lead", planner: "Planner", builder: "Builder", reviewer: "Reviewer", check: "Check", worker: "Agent", session: "Your session", issue: "GitHub issue" };
 const RANGES = [{ id: "1h", ms: 3_600_000, label: "1 hour" }, { id: "6h", ms: 6 * 3_600_000, label: "6 hours" }, { id: "24h", ms: 86_400_000, label: "24 hours" }, { id: "3d", ms: 3 * 86_400_000, label: "3 days" }];
 const STORE = "mc-v3-flow-layout";
 const SIZES = "mc-v3-flow-sizes";

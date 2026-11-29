@@ -13,15 +13,15 @@ export type Size = { w: number; h: number };
 /** Default card sizes by kind; a card may be taller (its text) or any size (dragged). */
 export const CARD: Record<string, Size> = {
   you: { w: 260, h: 64 }, vp: { w: 400, h: 112 }, director: { w: 320, h: 112 }, project: { w: 280, h: 100 }, manager: { w: 260, h: 126 },
-  planner: { w: 216, h: 86 }, builder: { w: 216, h: 86 }, reviewer: { w: 216, h: 86 }, worker: { w: 224, h: 72 }, session: { w: 224, h: 72 }, issue: { w: 260, h: 96 },
+  planner: { w: 216, h: 86 }, builder: { w: 216, h: 86 }, reviewer: { w: 216, h: 86 }, check: { w: 216, h: 86 }, worker: { w: 224, h: 72 }, session: { w: 224, h: 72 }, issue: { w: 260, h: 96 },
 };
 export const cardOf = (kind: string) => CARD[kind] ?? CARD.manager;
 export const MIN_CARD: Size = { w: 160, h: 56 };
 export const MAX_CARD: Size = { w: 720, h: 600 };
 const isCrew = (k: string) => k === "worker" || k === "session";
-/** A task lead's seats, one fixed row under it: the Planner (a big ticket's, gh#174), then Builder, then Reviewer. */
-const isSeat = (k: string) => k === "planner" || k === "builder" || k === "reviewer";
-const SEAT_ORDER: Record<string, number> = { planner: 0, builder: 1, reviewer: 2 };
+/** A task lead's seats, one fixed row under it: the Planner (a big ticket's, gh#174), then Builder, then Reviewer, then its checks (gh#193). */
+const isSeat = (k: string) => k === "planner" || k === "builder" || k === "reviewer" || k === "check";
+const SEAT_ORDER: Record<string, number> = { planner: 0, builder: 1, reviewer: 2, check: 3 };
 const SEAT_GAP = 10, SEAT_DROP = 28;
 
 const TRUNK = 56, PROJ_GAP = 40, PROJ_DROP = 44, ROW_GAP = 36, CREW_GAP = 14, CREW_STEP_GAP = 10, DEPT_GAP = 120, CREW_IN = 22;

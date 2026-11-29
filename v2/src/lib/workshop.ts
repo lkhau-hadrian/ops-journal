@@ -82,7 +82,8 @@ export function seatsOf(key: string, graph: { nodes: AgentNode[] }, boxes: Recor
       // The step in it now, else the last one in it that had a window.
       const now = n.steps.find((s) => ["building", "in review", "stuck"].includes(boxes[s]?.state ?? ""));
       set(n.id, (now && pick(builder(now))) || [...n.steps].reverse().map((s) => pick(builder(s))).find(Boolean) || null);
-    } else if (n.kind === "reviewer") {
+    } else if (n.kind === "check") set(n.id, pick(`seat:${key}:${n.id.slice("check:".length)}:check`));
+    else if (n.kind === "reviewer") {
       const on = desk?.on ? pick(steps[desk.on]?.seats.reviewer.id ?? `seat:${key}:${desk.on}:reviewer`) : null;
       const any = [...bySeat.keys()].filter((s) => /:reviewer$/.test(s)).map(pick).filter((x): x is NodeSeat => !!x).sort((a, b) => Number(b.live) - Number(a.live))[0] ?? null;
       set(n.id, on ?? any);

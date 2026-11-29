@@ -25,6 +25,7 @@ import { deptOfProject } from "./departments.ts";
 import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { addDecision, type Decision } from "./decisions.ts";
 import { beatPlan } from "./plan-beat.ts";
+import { beatChecks, dueChecks } from "./plan-check.ts";
 import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { isIssueKey } from "./plan.ts";
@@ -388,12 +389,24 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     // The one Reviewer: a desk whose step left review (settled on GitHub, closed) frees; the next in line is woken through ops.
     deskBeat(c, { close: (s) => { if (s) closePane(s, open); }, alive: (s) => !!s && open.has(s) }); // ops does the waking, below
     const r = beatPlanFor(c, open);
+    // The checks he added (gh#193 193-6): a closed window, quiet, the task lead's triage, then Lannon.
+    beatChecks(c, {
+      alive: (s) => !!s && open.has(s),
+      tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: `${c.key} check`, via: "the heartbeat" }, { ring: "must" }),
+      lastActive: (seat) => {
+        const g = listTickets().flatMap((t) => t.segments).filter((x) => x.seat_id === seat).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+        const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
+        return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
+      },
+      lead: (text, k) => { const lead = seatOf({ role: "manager", key: c.key }); if (lead) post(lead, { kind: "triage", key: k, text }); },
+      ping: (p) => addPing({ kind: "stuck", key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: p.title, body: p.body }),
+    });
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);
     // Only call ops when a stacked step's base moved, a step may start, or the Reviewer may move on (it runs git, makes worktrees, opens windows).
     const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
     // An issue's next step: only once the one at work has merged (plan-beat.ts said so).
-    if (p && (isIssueKey(c.key) ? r.next : restackDueNow || dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
+    if (p && (isIssueKey(c.key) ? r.next : restackDueNow || dueSteps(c, p).length || dueChecks(p, c.plan).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
     return { key: r.key, lines: r.lines, told: r.told, closed: r.closed, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.

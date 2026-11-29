@@ -16,6 +16,7 @@ import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
 import { summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
+import { checkWord } from "@/lib/plan-agents";
 import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
@@ -36,7 +37,7 @@ import { readInbox } from "./inbox";
 import { kept } from "./shared";
 import { YOU, VP, PLAN_SEAT, chainSeatOf, planRunOf, plannerTask, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "worker" | "session" | "issue";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "check" | "worker" | "session" | "issue";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -464,6 +465,12 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const bid = sl.seats.builder.id;
       const a = liveOf(bid);
       fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
+    }
+    // Each check he added while it runs (gh#193 193-6): a leaf under the task lead, beside the step Builders.
+    for (const [cid, run] of Object.entries(c.plan?.checks ?? {})) {
+      if (run.state !== "running") continue;
+      const ch = p.agents?.checks.find((x) => x.id === cid), live = liveOf(run.seat.id);
+      fill(run.seat.id, "check", mgr.id, mgr.dept, `${cid} · ${checkWord(ch?.kind ?? "check")}`, `after ${ch?.after ?? "?"} · on ${run.head.slice(0, 7)}`, null, live ? {} : { live: false, state: "off" as const });
     }
     const id = `seat:${key}:planner`;
     const a = liveOf(id);

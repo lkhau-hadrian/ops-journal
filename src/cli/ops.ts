@@ -40,7 +40,7 @@ import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } fr
 import { PARTS, isPart, partsOf, type PartData, type PartId } from "../lib/framework.ts";
 import * as loop from "../lib/loop-cli.ts";
 import { listCriteria, parseContract, parseScore, sheetVerdict, type Contract } from "../lib/criteria.ts";
-import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
+import { baseOnMain, checkWorktree, ensureWorktree, pushBranch, repoSlug, resetToMain } from "../lib/loop-git.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
@@ -50,6 +50,7 @@ import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
+import * as checks from "../lib/plan-check.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
@@ -1489,6 +1490,17 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     try { loop.wake(v, "builder", v.loop.items[0], loopIo(t, key, v.loop)); saveCrew(c2); }
     catch (e) { log(c2, `${id}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 200)}. ops plan next ${key} tries again.`, null, v.loop.items[0].key); saveCrew(c2); }
   }
+  // The checks he added (gh#193 193-6): each starts once its step is approved, in its own window on that approved head.
+  const c3 = readCrew(key) as plan.Planned;
+  if (projRepo && fs.existsSync(projRepo) && checks.dueChecks(p, c3.plan).length) {
+    const top = git(projRepo, "rev-parse", "--show-toplevel");
+    checks.startChecks(c3, p, {
+      worktree: (id, head) => checkWorktree(top, key, id, head),
+      spawn: (brief, wt, seat) => spawnClaude(t, wt, brief, `${t.id} · ${key} · ${seat.split(":")[2]} check`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: seat }),
+      brief: (ch, head, wt) => checks.checkBrief(key, ch, p.steps.find((s) => s.id === ch.after)!, head, wt, opsBinPath()),
+    });
+    saveCrew(c3);
+  }
   return r;
 }
 
@@ -2238,6 +2250,28 @@ const cmds: Record<string, (a: Args) => void> = {
         if (a.dry !== true) saveCrew(x.crew);
         console.error(renderLoop(l));
         return out({ ok: true, dry: a.dry === true, key: x.key, loop: l });
+      }
+      // ops agent check <KEY> <C1> pass|fail|rerun|false-alarm --notes "…" (gh#193 193-6): a check's word on its
+      // step's approved head, from its own window; or the task lead's triage of a stuck one (rerun, false-alarm).
+      if (sub === "check") {
+        const x = sel(a._[0]) ?? die('usage: ops agent check <JIRA-KEY> <C1> pass|fail|rerun|false-alarm --notes "…"');
+        const id = (a._[1] ?? die("which check? C1, C2, …")).toUpperCase(), v = a._[2] as checks.Verdict;
+        if (!["pass", "fail", "rerun", "false-alarm"].includes(v)) die("say pass, fail, rerun or false-alarm");
+        const seat = process.env.OPS_SEAT ?? "";
+        if ((v === "pass" || v === "fail") && seat && seat !== checks.checkSeatId(x.key, id)) die(`only ${id}'s own window says pass or fail on it`);
+        if ((v === "rerun" || v === "false-alarm") && seat) die("only the task lead (or Lannon) triages a check");
+        const p = readPlanFile(x.key) ?? die(`${x.key} has no plan`);
+        if (!plan.onPlan(x.crew)) die(`${x.key} isn't on a plan`);
+        const r = run(() => checks.checkVerdict(x.crew as plan.Planned, p, id, v, str(a.notes) ?? "", { close: (s) => closeAgentWindow(s) }));
+        saveCrew(x.crew);
+        // A fail: the step's Builder hears it now, with the check's notes, in its own window (the loop's wake).
+        if (v === "fail") {
+          const ch = checks.checkOf(p, id)!, after = ch.after, c2 = readCrew(x.key) as plan.Planned;
+          if (c2.plan.steps?.[after]) { const sv = stepView(c2, after); try { loop.wake(sv, "builder", sv.loop.items[0], loopIo(x.t, x.key, sv.loop), `${id}, the ${ch.word} after ${after}, failed your step: ${str(a.notes) ?? ""}. Fix it and run done again; ${id} looks again at your next approved head.`); saveCrew(c2); } catch (e) { console.error(`ops: ${after}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 160)}; the heartbeat tries again`); } }
+        }
+        // A pass may start what waits on the step; a rerun starts the check again: the scheduler, at once.
+        if (v === "pass" || v === "rerun") { try { scheduleSteps(x.t, x.key); } catch (e) { console.error(`ops: the scheduler couldn't run: ${(e as Error).message.slice(0, 200)}; the heartbeat tries again`); } }
+        return out({ ok: true, key: x.key, check: id, state: r.state, head: r.head.slice(0, 7), note: v === "pass" ? "Passed: what waits on its step may start." : v === "fail" ? "Failed: the step went back to its Builder; this check runs again on its next approved head." : v === "rerun" ? "It starts again on the step's approved head." : "Its quiet clock restarts." });
       }
       const x = sel(a._[0]);
       // The bar (gh#174): a big ticket that hasn't started begins with a Planner; a planned one is handed nothing by hand.
