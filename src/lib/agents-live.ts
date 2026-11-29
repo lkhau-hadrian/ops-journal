@@ -41,7 +41,7 @@ export type LiveAgent = {
 const BUSY_MS = 90_000;
 const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 
-type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; lastLive: string | null; errorAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
+type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; lastLive: string | null; wroteAt: string | null; pending: string[]; errorAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
 const cache = new Map<string, { size: number; mtime: number; tail: Tail }>();
 
 /** One pass over a transcript, from `from`: its last state and its totals. Cached by size. */
@@ -49,17 +49,21 @@ function readTail(file: string, from: string): Tail {
   const st = fs.statSync(file);
   const c = cache.get(file + from);
   if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.tail;
-  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, lastLive: null, errorAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
+  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, lastLive: null, wroteAt: null, pending: [], errorAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
   const seen = new Set<string>();
   for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
     if (!raw) continue;
     let j: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; requestId?: string; message?: { stop_reason?: string; usage?: Record<string, number>; content?: unknown } };
     try { j = JSON.parse(raw); } catch { continue; }
-    if (!j.timestamp || j.timestamp < from || j.isSidechain) continue;
+    if (!j.timestamp || j.timestamp < from) continue;
+    t.wroteAt = j.timestamp; // any write at all, a subagent's or a tool's result too: the seat isn't hung (revive.ts)
+    if (j.isSidechain) continue;
     const content = j.message?.content;
     if (j.type === "user") {
       const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join(" ") : "";
       const isResult = Array.isArray(content) && (content as { type?: string }[]).some((p) => p.type === "tool_result");
+      if (isResult) { const done = new Set((content as { type?: string; tool_use_id?: string }[]).map((p) => p.tool_use_id)); t.pending = t.pending.filter((id) => !done.has(id)); }
+      else if (text.trim()) t.pending = []; // a new message: whatever ran before it has ended
       if (!isResult && text.trim() && !text.startsWith("<")) { t.doing = "Reading your message"; t.waiting = false; t.lastAt = j.timestamp; t.recent.unshift({ ts: j.timestamp, what: `Told: ${text.replace(/\s+/g, " ").slice(0, 90)}` }); }
       continue;
     }
@@ -77,8 +81,9 @@ function readTail(file: string, from: string): Tail {
       t.m.tokensOut += u.output_tokens ?? 0;
       t.m.tokensIn += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     }
-    for (const p of content as { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
+    for (const p of content as { type?: string; id?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
       if (p.type === "tool_use" && p.name) {
+        if (p.id) t.pending.push(p.id);
         t.m.tools++;
         if (p.name === "Edit" || p.name === "Write") t.m.edits++;
         t.doing = hint(p.name, p.input); t.waiting = false;
@@ -97,12 +102,13 @@ function readTail(file: string, from: string): Tail {
 
 /** A seat's transcript as the woken-seat check reads it (revive.ts): its newest real turn (an API
  *  error is none), the API error its last turn ended on, when it last wrote, and whether it ended
- *  its turn on a question for Lannon. */
-export function transcriptLife(file: string, from: string): { lastLive: string | null; lastAt: string | null; apiError: string | null; waitingOnLannon: boolean } | null {
+ *  its turn on a question for Lannon. wroteAt and toolOpen (gh#199): its last write of any kind,
+ *  and whether a tool it called has no result yet (a long test run, not a hang). */
+export function transcriptLife(file: string, from: string): { lastLive: string | null; lastAt: string | null; wroteAt: string | null; toolOpen: boolean; apiError: string | null; waitingOnLannon: boolean } | null {
   if (!fs.existsSync(file)) return null;
   const t = readTail(file, from);
   const failed = !!t.errorAt && t.errorAt > (t.lastLive ?? "");
-  return { lastLive: t.lastLive, lastAt: t.lastAt, apiError: failed ? t.apiError : null, waitingOnLannon: t.waiting && !t.apiError && !!askIn(t.lastText) };
+  return { lastLive: t.lastLive, lastAt: t.lastAt, wroteAt: t.wroteAt, toolOpen: t.pending.length > 0, apiError: failed ? t.apiError : null, waitingOnLannon: t.waiting && !t.apiError && !!askIn(t.lastText) };
 }
 
 /**

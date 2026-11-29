@@ -1,8 +1,11 @@
 // The woken-seat check on the heartbeat (revive.ts has the rules): every live seat's pane and
 // transcript read once a beat, and what the rules say done for real. A carry-on is typed with a
 // receipt (deliver), a ping goes to the bell, and each try is a line on the seat's ticket (and
-// on its loop item, for a Builder or Reviewer, so the task lead hears). Server only.
+// on its loop item, for a Builder or Reviewer, so the task lead hears). A Claude that needs a new
+// process is restarted in its own tmux window, and a hung one gets Escape (gh#199). Server only.
+import path from "node:path";
 import { transcriptLife } from "./agents-live.ts";
+import { sleepSync } from "./atomic.ts";
 import { approved, current } from "./build-loop.ts";
 import { log, readCrew, saveCrew } from "./crew.ts";
 import { deptOfProject } from "./departments.ts";
@@ -11,14 +14,26 @@ import { ringNow, seatAt, unread } from "./inbox.ts";
 import { readLife, updateLife } from "./life.ts";
 import { addPing } from "./pings.ts";
 import { addChange } from "./repo.ts";
-import { RING_TEXT, SIGNED_OUT, reviveAll, type Seat } from "./revive.ts";
+import { SEAT_DENY } from "./loop-cli.ts";
+import { CARRY_ON, RING_TEXT, SIGNED_OUT, restartClaude, resumeLine, reviveAll, type Seat } from "./revive.ts";
 import { getTicket, listProjects, listTickets, now, saveTicket } from "./store.ts";
-import { isPaneSurface, screenOf, typeIntoPane } from "./surface.ts";
+import { interruptPane, isPaneSurface, promptLine, screenOf, tmuxNameOf, typeIntoPane } from "./surface.ts";
+import { paneCommand, pasteText, sendBytes } from "./tmux.ts";
 import { deliver, went } from "./undelivered.ts";
 import { seatOf as windowSeat } from "./windows.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 type Where = { t: Ticket; g: Segment } | null;
+
+const SHELL = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh)$/;
+
+/** The line that brings a seat's conversation back in its window, as ops launched it: the env its
+ *  SessionStart hook binds by (ops.ts launchEnv), and a loop seat's denies (as ops resume gives them). */
+function resumeOf(w: { t: Ticket; g: Segment }): string {
+  const g = w.g;
+  const env = { OPS_BIN: path.join(import.meta.dirname, "../../bin/ops"), OPS_LAUNCH_TICKET: w.t.id, OPS_LAUNCH_JIRA: g.jira_key ?? "", OPS_LAUNCH_SUB: g.jira_subtask ?? "", OPS_ROLE: g.role ?? "", OPS_CHAIN_SCOPE: g.chain_scope ?? "", OPS_WORKER: g.worker_id ?? "", OPS_SEAT: g.seat_id ?? "", OPS_RESUMED_FROM: "" };
+  return resumeLine({ cwd: g.cwd, session: g.session_id!, env, deny: g.seat_id || g.worker_id ? SEAT_DENY : null });
+}
 
 /** Every open window with a live seat in it (its newest open segment), plus woken windows not bound yet. */
 function liveSeats(open: Set<string>): { seat: Seat; at: Where }[] {
@@ -69,7 +84,7 @@ function note(w: Where, text: string) {
 /** The heartbeat's step: every live seat checked, the file saved. Returns one line per thing done.
  *  The slow part (typing, pings) runs off the file's lock; then, locked, a wake marked meanwhile by
  *  `ops` (an awaitingLife newer than this beat) is kept over the beat's word on that window. */
-export function reviveBeat(open: Set<string>, at = now()): string[] {
+export function reviveBeat(open: Set<string>, at = now(), woke: string | null = null): string[] {
   const seats = liveSeats(open);
   const where = new Map(seats.map((s) => [s.seat.surface, s.at]));
   const say = (s: Seat, text: string) => went(deliver(typeIntoPane, s.surface, text, { seat: s.name, via: "the heartbeat" }));
@@ -83,8 +98,26 @@ export function reviveBeat(open: Set<string>, at = now()): string[] {
       // One line however many seats (reviveAll sends it once a sign-out); it opens the first seat's ticket.
       addPing({ kind: "stuck", key: keyOf(w), dept: deptOf(w), subtask: "signed-out", title: SIGNED_OUT, body: `${list.length === 1 ? "One seat is" : `${list.length} seats are`} at a sign-in screen after a carry-on: ${list.map((s) => s.name).join(", ")}. One shows:\n${text}`.slice(0, 900) });
     },
+    restart: (s) => {
+      const w = where.get(s.surface) ?? null, name = tmuxNameOf(s.surface);
+      if (!w || !name) return { ok: false, why: "it isn't a tmux seat Mission Control started" };
+      if (!w.g.session_id) return { ok: false, why: "its conversation has no id to resume" };
+      return restartClaude({
+        keys: (b) => sendBytes(name, b),
+        run: (line) => pasteText(name, line) && sendBytes(name, "\r"),
+        atShell: () => { const c = paneCommand(name); return c === null ? null : SHELL.test(c); },
+        screen: () => screenOf(s.surface, 40),
+        type: (text) => say(s, text),
+        wait: sleepSync,
+      }, resumeOf(w));
+    },
+    unstick: (s) => {
+      if (interruptPane(s.surface) !== "sent") return false;
+      for (let i = 0; i < 10 && promptLine(screenOf(s.surface, 30)) !== ""; i++) sleepSync(500); // Claude's box back after the interrupt
+      return say(s, CARRY_ON);
+    },
     note: (s, text) => note(where.get(s.surface) ?? null, text),
-  }, at);
+  }, at, woke);
   updateLife((f) => {
     const seats = { ...r.file.seats };
     for (const [surface, l] of Object.entries(f.seats)) if (l.awaitingLife && l.awaitingLife.at > at) seats[surface] = { ...seats[surface], awaitingLife: l.awaitingLife };

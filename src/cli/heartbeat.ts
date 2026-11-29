@@ -23,6 +23,7 @@ import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { ringAll } from "../lib/inbox.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
+import { sleptFrom } from "../lib/revive.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
@@ -255,7 +256,7 @@ function tick() {
   try { if (!snappedToday()) { const sn = snapshotDocs(); console.log(`[docs] snapshot: ${sn.files} files → ${sn.path}${sn.dropped.length ? ` (dropped ${sn.dropped.join(", ")})` : ""}`); } } catch (e) { console.error("docs snapshot failed:", e); }
   // Every live seat that can't reach the model, or was woken and never answered (revive.ts, gh#114):
   // a carry-on typed, or Lannon told. Before the doorbells, so the ones rung below are judged next beat.
-  try { for (const l of reviveBeat(openSurfaces())) console.log(`[revive] ${l}`); } catch (e) { console.error("revive check failed:", e); }
+  revive();
   // Last: every seat with unread inbox files hears its one-line doorbell (inbox.ts), once when
   // they arrive and again while they sit unread.
   try {
@@ -266,9 +267,21 @@ function tick() {
   for (const t of list) { try { beatAll(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }
 }
 
+// The machine slept (gh#199): this process's clock stood still while the wall clock ran on, and the
+// beat's own timer waits out the rest of its interval after waking. A look every minute sees the
+// jump, and the first one after it checks every live seat then, not at the next beat.
+let clock = { wall: Date.now(), mono: performance.now() };
+function revive() {
+  const n = { wall: Date.now(), mono: performance.now() };
+  const woke = sleptFrom(clock, n);
+  clock = n;
+  try { for (const l of reviveBeat(openSurfaces(), now(), woke)) console.log(`[revive] ${l}`); } catch (e) { console.error("revive check failed:", e); }
+}
+
 const chainAsked = new Map<string, string>();
 tick();
 if (!once) {
   console.log(`heartbeat: every ${interval}s`);
   setInterval(tick, interval * 1000);
+  setInterval(() => { if (sleptFrom(clock, { wall: Date.now(), mono: performance.now() })) revive(); }, 60_000);
 }
