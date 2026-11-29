@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import type { Box, Design } from "../../../../src/lib/plan.ts";
 import { layoutDesign, layoutSteps, STEP_BOX } from "../plan-layout.ts";
-import { designSvg, stepsSvg } from "../plan-svg.ts";
+import { BP_CSS, BP_DRAW_CSS } from "../blueprint.ts";
+import { designSvg, LIVE_CSS, stepsSvg } from "../plan-svg.ts";
 
 const step = (id: string, depends_on: string[] = [], title = `Step ${id}`) => ({ id, title, subtask: null, depends_on });
 const THREE = [step("S1"), step("S2", ["S1"]), step("S3", ["S1"])];
@@ -32,13 +33,13 @@ test("the boxes sit where PlanGraph puts them: both read layoutSteps with STEP_B
 
 test("each box wears its state; with no states, every box is an outline with no state word", () => {
   const live = stepsSvg(THREE, { S1: box("building"), S2: box("in review"), S3: box("stuck") });
-  assert.deepEqual(groups(live).map((g) => g.cls), ["pv-step st-building", "pv-step st-in-review", "pv-step st-stuck"]);
-  assert.match(live, /\.st-building \.mcl-box\{fill:var\(--bars\);stroke:var\(--bar\)\}/);
+  assert.deepEqual(groups(live).map((g) => g.cls), ["pv-step bp-part st-building", "pv-step bp-part st-in-review", "pv-step bp-part st-stuck"]);
+  assert.match(live, /\.bp-part\.st-building > rect, \.bp-part\.st-work > rect \{ fill: var\(--bar-soft\); stroke: var\(--bar\); \}/);
   assert.match(live, /prefers-color-scheme:dark\)\{:root:has\(style\[data-mc-kit\]\):not\(\[data-theme="light"\]\) \.mc-live/, "dark only on a kit page showing dark");
-  assert.match(live, />BUILDING</);
+  assert.match(live, />Building</);
   const old = stepsSvg(THREE, null, "p", "Plan r1, as it was; step states aren't kept.");
-  assert.deepEqual(groups(old).map((g) => g.cls), ["pv-step st-none", "pv-step st-none", "pv-step st-none"]);
-  assert.doesNotMatch(old, /BUILDING|WAITING|READY/);
+  assert.deepEqual(groups(old).map((g) => g.cls), ["pv-step bp-part st-none", "pv-step bp-part st-none", "pv-step bp-part st-none"]);
+  assert.doesNotMatch(old, />(Building|Waiting|Ready)</);
   assert.match(old, /<figcaption[^>]*>Plan r1, as it was; step states aren't kept\.<\/figcaption>/);
 });
 
@@ -56,9 +57,19 @@ test("the design: each part keyed part:<id>, each state state:<machine>/<state>,
     machines: [{ of: "box", start: "waiting", states: ["waiting", "ready", "done"], moves: [{ from: "waiting", to: "ready", on: "deps done" }, { from: "ready", to: "done", on: "merged" }] }],
   };
   const svg = designSvg(d);
-  assert.deepEqual([...svg.matchAll(/data-ink="(part:[^"]+)" class="mcl-part" transform="translate\(([\d.]+) ([\d.]+)\)"/g)].map((m) => [m[1], Number(m[2]), Number(m[3])]), layoutDesign(d.parts, d.links).boxes.map((b) => [`part:${b.id}`, b.x, b.y]));
+  assert.deepEqual([...svg.matchAll(/data-ink="(part:[^"]+)" class="pv-part bp-part is-thing" transform="translate\(([\d.]+) ([\d.]+)\)"/g)].map((m) => [m[1], Number(m[2]), Number(m[3])]), layoutDesign(d.parts, d.links).boxes.map((b) => [`part:${b.id}`, b.x, b.y]));
   assert.deepEqual([...svg.matchAll(/data-ink="(state:[^"]+)"/g)].map((m) => m[1]), ["state:box/waiting", "state:box/ready", "state:box/done"]);
   assert.match(svg, />draws</);
   assert.match(svg, /How box moves/);
   assert.match(designSvg({ parts: [], links: [], machines: [] }), /drew no design/);
+});
+
+test("a doc figure wears the app's blueprint look: the same drawing rules, inlined, on the app's token names", () => {
+  assert.ok(BP_CSS.includes(BP_DRAW_CSS), "the app's rules hold the drawing rules a figure inlines");
+  assert.ok(LIVE_CSS.endsWith(BP_DRAW_CSS), "inlined as they are, not a copy of its own");
+  assert.match(LIVE_CSS, /^\.mc-live\{--sheet:#fff;[^}]*--f-mono:/, "the app's tokens, scoped to the figure");
+  const svg = stepsSvg(THREE, { S1: box("ready"), S2: box("waiting"), S3: box("waiting") });
+  assert.match(svg, /<svg [^>]*class="bp-svg bp-ground"/, "the dot-grid ground behind the drawing");
+  assert.match(svg, /class="bp-id">S1</, "ids in mono");
+  assert.doesNotMatch(LIVE_CSS + svg, /<div/i, "nothing in it ends a placeholder early");
 });

@@ -53,4 +53,6 @@ agents/task-lead.md   the task lead's standing instructions (was manager.md): ev
 v2/                   Mission Control V2 (gh#69), its own Next app on :3010 (cd v2 && npm run dev).
                       Home = Legal Gantt, a tab per department, /t/<dept>/<KEY> = one ticket's life cycle.
                       Reuses src/lib and src/components/pm through @/ (repo root is its Turbopack root).
+v2/src/lib/blueprint.ts  the blueprint look (gh#272): every diagram's and Workshop's bp-* styles, built once;
+                      components/blueprint.tsx has the shared SVG defs. Use these, never a diagram's own styles.
 ```

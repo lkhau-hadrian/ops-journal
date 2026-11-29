@@ -26,7 +26,7 @@ const plan = (revision: number, status: Plan["status"], ids = ["S1", "S2", "S3"]
 const PH = `<div data-mc-live="plan:ENT-7"></div>`;
 const page = (inner: string) => kit.kitPage({ title: "ENT-7", body: `<section data-part="plan" data-ink="part:plan"><h2>The plan of action</h2>${inner}<p>Three steps.</p></section>` });
 const stored = (doc: string, sid: string) => Object.fromEntries(fs.readdirSync(path.join(home, "docs", "legal", doc, "s", sid)).filter((f) => f.endsWith(".html")).map((f) => [f, createHash("sha1").update(fs.readFileSync(path.join(home, "docs", "legal", doc, "s", sid, f))).digest("hex")]));
-const classes = (html: string) => [...html.matchAll(/data-ink="step:(S\d+)" class="pv-step st-([a-z-]+)"/g)].map((m) => `${m[1]}=${m[2]}`);
+const classes = (html: string) => [...html.matchAll(/data-ink="step:(S\d+)" class="pv-step bp-part st-([a-z-]+)"/g)].map((m) => `${m[1]}=${m[2]}`);
 
 test("withLive fills only data-mc-live divs; collapseLive empties them and stamps the revision", () => {
   const html = `<div class="note">keep</div><div data-mc-live="plan:ENT-7" data-rev="2"></div><div data-mc-live="roadmap:EPIC-1"></div><p>after</p>`;
@@ -100,7 +100,7 @@ test("an older version draws the revision it was written against, as outlines, a
   assert.match(v2, /data-rev="2"/);
   const old = live.expandLive(v1, false);
   assert.deepEqual(classes(old), ["S1=none", "S2=none", "S3=none"], "r1's three steps, no states");
-  assert.doesNotMatch(old, />(READY|WAITING|BUILDING)</);
+  assert.doesNotMatch(old, />(Ready|Waiting|Building)</);
   assert.match(old, /Plan r1, as it was; step states aren't kept\./);
   assert.equal(classes(live.expandLive(v2)).length, 4, "the newest version: the plan now");
   assert.match(live.expandLive(`<div data-mc-live="plan:ENT-7" data-rev="9"></div>`, false), /Plan r9 for ENT-7 isn't kept\./);

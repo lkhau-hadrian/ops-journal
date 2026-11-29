@@ -3,15 +3,17 @@
 // step, an arrow for "waits on", each box's state from stepState), the design beside it (the parts
 // and how they connect, a strip per state machine), and the card that holds them in the chat, on
 // the map's panel and on the ticket page, with Approve and Change. Inline SVG from plan-layout's
-// positions; no layout library. Hovering a step lights the parts it changes, and the reverse.
+// positions; no layout library, drawn in the blueprint look (gh#272, lib/blueprint.ts). Hovering a step
+// lights the parts it changes, and the reverse.
 // Client component: types and pure helpers only (plan.ts, plan-layout.ts).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Ask } from "@/lib/ask";
 import { planLine, type Box, type BoxState, type Finding, type Plan, type PlanSummary } from "@/lib/plan";
 import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type LBox } from "@v2/lib/plan-layout";
 import { AskOptions } from "./ask-options";
 import { planProposal, ProposalActions } from "./proposal";
 import { Inked, planInk } from "./ink-layer";
+import { BpDefs, bpId, bpRefs } from "./blueprint";
 
 const WORD: Record<BoxState, string> = { waiting: "Waiting", ready: "Ready", building: "Building", "in review": "In review", approved: "Approved", done: "Done", stuck: "Stuck" };
 const KIND: Record<string, string> = { file: "file", module: "module", route: "route", ui: "screen", store: "store", cli: "command", seat: "seat", external: "outside" };
@@ -34,29 +36,28 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, onLink, wrap }: {
   const isLit = (id: string) => lit === id || !!also?.includes(id);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
   const by = new Map(steps.map((s) => [s.id, s]));
+  const id = bpId(useId()), ref = bpRefs(id);
   return (
-    <div className="pv-frame" role="img" aria-label={`The plan's ${steps.length} steps and what each waits on`}>
-      <svg className="pv-svg" viewBox={`0 0 ${l.w} ${l.h}`} style={{ maxWidth: l.w, minWidth: Math.round(l.w * 0.6) }}>
-        <defs>
-          <marker id="pv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" className="pv-head" /></marker>
-        </defs>
-        {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`pv-wire${e.back ? " back" : ""}${isLit(e.from) || isLit(e.to) ? " lit" : ""}`} markerEnd="url(#pv-arrow)" />)}
+    <div className="pv-frame bp-svgf bp-ground" role="img" aria-label={`The plan's ${steps.length} steps and what each waits on`}>
+      <svg className="pv-svg bp-svg" viewBox={`0 0 ${l.w} ${l.h}`} style={{ maxWidth: l.w, minWidth: Math.round(l.w * 0.6) }}>
+        <BpDefs id={id} />
+        {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`bp-wire${e.back ? " back" : ""}${isLit(e.from) || isLit(e.to) ? " lit" : ""}`} markerEnd={ref.arrow} />)}
         {steps.map((s) => {
           const b = at.get(s.id)!;
           const st = s.box?.state ?? "waiting";
           const [t1, t2] = twoLines(s.title, 24);
           const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
           return (
-            <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}${onLink ? " link" : ""}`} transform={`translate(${b.x} ${b.y})`}
+            <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step bp-part st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}${onLink ? " link" : ""}`} transform={`translate(${b.x} ${b.y})`}
               onMouseEnter={() => onLight?.(s.id)} onMouseLeave={() => onLight?.(null)} onClick={onStep ? () => onStep(by.get(s.id)!) : undefined}
               onPointerDown={onLink ? (e) => { e.preventDefault(); drag.current = s.id; } : undefined} onPointerUp={onLink ? () => { const from = drag.current; drag.current = null; if (from && from !== s.id) onLink(from, s.id); } : undefined}
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
-              <rect width={b.w} height={b.h} className="pv-box" />
-              <text x={8} y={15} className="pv-id">{s.id}{s.subtask ? <tspan className="pv-sub"> · {s.subtask}</tspan> : null}</text>
-              <text x={8} y={30} className="pv-t">{t1}</text>
-              {t2 && <text x={8} y={43} className="pv-t">{t2}</text>}
-              {s.box && <text x={8} y={b.h - 7} className="pv-st">{WORD[st]}</text>}
+              <rect width={b.w} height={b.h} />
+              <text x={8} y={15} className="bp-id">{s.id}{s.subtask ? ` · ${s.subtask}` : ""}</text>
+              <text x={8} y={30} className="bp-s">{t1}</text>
+              {t2 && <text x={8} y={43} className="bp-s">{t2}</text>}
+              {s.box && <text x={8} y={b.h - 7} className="bp-st">{WORD[st]}</text>}
             </g>
           );
         })}
@@ -70,29 +71,30 @@ export function DesignPicture({ design, lit, also, onLight, wrap }: { design: Pl
   const l = layoutDesign(design.parts, design.links, wrap);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
   const litParts = new Set(design.parts.filter((p) => p.steps?.some((x) => x === lit || also?.includes(x))).map((p) => p.id));
+  const id = bpId(useId()), ref = bpRefs(id);
   if (!design.parts.length && !design.machines.length) return <p className="pv-none">The Planner drew no design for this plan.</p>;
   return (
     <div className="pv-design">
       {design.parts.length > 0 && (
-        <div className="pv-frame" role="img" aria-label="The parts the plan touches and how they connect">
-          <svg className="pv-svg" viewBox={`0 0 ${l.w} ${l.h}`} style={{ maxWidth: l.w, minWidth: Math.round(l.w * 0.6) }}>
-            <defs><marker id="pv-arrow-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" className="pv-head" /></marker></defs>
+        <div className="pv-frame bp-svgf bp-ground" role="img" aria-label="The parts the plan touches and how they connect">
+          <svg className="pv-svg bp-svg" viewBox={`0 0 ${l.w} ${l.h}`} style={{ maxWidth: l.w, minWidth: Math.round(l.w * 0.6) }}>
+            <BpDefs id={id} />
             {l.edges.map((e) => (
               <g key={`${e.from}>${e.to}`}>
-                <path d={e.d} className={`pv-wire${e.back ? " back" : ""}`} markerEnd="url(#pv-arrow-d)" />
-                {e.label && e.at && <text x={e.at.x} y={e.at.y - 4} textAnchor="middle" className="pv-verb">{e.label}</text>}
+                <path d={e.d} className={`bp-wire${e.back ? " back" : ""}`} markerEnd={ref.arrow} />
+                {e.label && e.at && <text x={e.at.x} y={e.at.y - 4} textAnchor="middle" className="bp-wl">{e.label}</text>}
               </g>
             ))}
             {design.parts.map((p) => {
               const b = at.get(p.id) as LBox;
               const [t1, t2] = twoLines(p.label, 20);
               return (
-                <g key={p.id} data-ink={`part:${p.id}`} className={`pv-part${litParts.has(p.id) ? " lit" : ""}`} transform={`translate(${b.x} ${b.y})`} onMouseEnter={() => onLight?.(p.steps?.[0] ?? null)} onMouseLeave={() => onLight?.(null)}>
+                <g key={p.id} data-ink={`part:${p.id}`} className={`pv-part bp-part is-thing${litParts.has(p.id) ? " lit" : ""}`} transform={`translate(${b.x} ${b.y})`} onMouseEnter={() => onLight?.(p.steps?.[0] ?? null)} onMouseLeave={() => onLight?.(null)}>
                   <title>{`${p.label} · ${KIND[p.kind] ?? p.kind}${p.steps?.length ? ` · changed by ${p.steps.join(", ")}` : ""}`}</title>
-                  <rect width={b.w} height={b.h} className="pv-box" />
-                  <text x={8} y={t2 ? 15 : 20} className="pv-t">{t1}</text>
-                  {t2 && <text x={8} y={27} className="pv-t">{t2}</text>}
-                  <text x={b.w - 6} y={b.h - 5} textAnchor="end" className="pv-kind">{KIND[p.kind] ?? p.kind}</text>
+                  <rect width={b.w} height={b.h} />
+                  <text x={7} y={13} className="bp-k">{KIND[p.kind] ?? p.kind}</text>
+                  <text x={7} y={t2 ? 26 : 29} className="bp-l">{t1}</text>
+                  {t2 && <text x={7} y={37} className="bp-l">{t2}</text>}
                 </g>
               );
             })}
@@ -100,23 +102,23 @@ export function DesignPicture({ design, lit, also, onLight, wrap }: { design: Pl
         </div>
       )}
       {design.machines.map((m) => {
-        const ml = layoutMachine(m);
+        const ml = layoutMachine(m), mid = `${id}-m${m.of.replace(/\W+/g, "")}`;
         return (
           <figure key={m.of} className="pv-machine">
-            <figcaption>How {m.of} moves</figcaption>
-            <div className="pv-frame" role="img" aria-label={`The states ${m.of} moves through`}>
-              <svg className="pv-svg" viewBox={`0 0 ${ml.w} ${ml.h}`} style={{ maxWidth: ml.w, minWidth: Math.round(ml.w * 0.6) }}>
-                <defs><marker id={`pv-arrow-m-${m.of.replace(/\W+/g, "")}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" className="pv-head" /></marker></defs>
+            <figcaption className="bp-h">How {m.of} moves</figcaption>
+            <div className="pv-frame bp-svgf bp-ground" role="img" aria-label={`The states ${m.of} moves through`}>
+              <svg className="pv-svg bp-svg" viewBox={`0 0 ${ml.w} ${ml.h}`} style={{ maxWidth: ml.w, minWidth: Math.round(ml.w * 0.6) }}>
+                <BpDefs id={mid} size={6} />
                 {ml.moves.map((v, i) => (
                   <g key={i}>
-                    <path d={v.d} className={`pv-wire${v.back ? " back" : ""}`} markerEnd={`url(#pv-arrow-m-${m.of.replace(/\W+/g, "")})`} />
-                    <text x={v.at.x} y={v.at.y} textAnchor="middle" className="pv-verb">{v.on}</text>
+                    <path d={v.d} className={`bp-wire${v.back ? " back" : ""}`} markerEnd={bpRefs(mid).arrow} />
+                    <text x={v.at.x} y={v.at.y} textAnchor="middle" className="bp-wl">{v.on}</text>
                   </g>
                 ))}
                 {ml.states.map((b) => (
-                  <g key={b.id} data-ink={`state:${m.of}/${b.id}`} className={`pv-state${b.id === m.start ? " start" : ""}`} transform={`translate(${b.x} ${b.y})`}>
-                    <rect width={b.w} height={b.h} className="pv-box" />
-                    <text x={b.w / 2} y={b.h / 2 + 4} textAnchor="middle" className="pv-t">{b.id}</text>
+                  <g key={b.id} data-ink={`state:${m.of}/${b.id}`} className={`pv-state bp-part is-thing${b.id === m.start ? " is-start" : ""}`} transform={`translate(${b.x} ${b.y})`}>
+                    <rect width={b.w} height={b.h} />
+                    <text x={b.w / 2} y={b.h / 2 + 4} textAnchor="middle" className="bp-l">{b.id}</text>
                   </g>
                 ))}
               </svg>
@@ -209,8 +211,8 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
           {/* His ink on the plan (gh#216): a note on a step is on that step here and in the Workshop. */}
           <Inked view={planInk(ticketKey)} host="card" draws={["step:", "part:", "state:"]}>
             <div className="pc-body">
-              <div className="pc-col"><h5>Steps · what waits on what</h5><PlanGraph steps={steps} lit={lit} onLight={setLit} onStep={onStep} wrap={narrow ? 3 : undefined} /></div>
-              <div className="pc-col"><h5>The design</h5><DesignPicture design={p.design} lit={lit} onLight={setLit} wrap={narrow ? 3 : undefined} /></div>
+              <div className="pc-col bp-sec"><div className="bp-sec-h"><h4>Steps</h4><span className="bp-note">what waits on what</span></div><PlanGraph steps={steps} lit={lit} onLight={setLit} onStep={onStep} wrap={narrow ? 3 : undefined} /></div>
+              <div className="pc-col bp-sec"><div className="bp-sec-h"><h4>Design</h4><span className="bp-note">the parts it touches and how they connect</span></div><DesignPicture design={p.design} lit={lit} onLight={setLit} wrap={narrow ? 3 : undefined} /></div>
             </div>
           </Inked>
           {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
