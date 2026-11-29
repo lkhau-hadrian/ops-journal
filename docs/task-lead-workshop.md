@@ -2,9 +2,10 @@
 
 One page per Jira ticket, for the task lead who owns it. It is the PM's Workshop one deck down.
 
-- **The lower deck.** The PM has an upper deck: a Gantt of the epic's tickets. The task lead gets
-  the same for one ticket. It has a row per **change set** (one PR, with its sub-tasks listed under
-  it), framed by that ticket's row on the PM's Gantt.
+- **The lower deck.** The PM has an upper deck: a Gantt of the epic's tickets. The task lead gets a
+  lower deck for one ticket. It has a box per **change set** (one PR) with its id, its sub-tasks
+  and what it waits on, drawn like the step graph. Under the boxes is a Gantt with a row per change
+  set, framed by that ticket's row on the PM's Gantt.
 - **Planned against the north star.** The PM keeps a **north star**: the epic's system design, its
   parts and how they connect. The task lead's plan is drawn against it, and each design part of
   the plan names the north-star part it builds on.
@@ -50,7 +51,7 @@ It also builds on #288's agent roles. The pieces are already filed as #326 to #3
 | Lannon's words (29 Nov) | What it is here | Exists today | New in |
 |---|---|---|---|
 | "the task lead has a set of subtasks that are visualized well" | the step graph and the agent graph of a ticket's plan | `plan-view.tsx` `PlanGraph`, `workshop-graph.tsx` `AgentGraph` | — |
-| "a lower level deck of the tickets", "a gantt view too" | **the lower deck**: a Gantt row per change set, in days, its sub-tasks listed under it | the PM's `Gantt` (`roadmap-gantt.tsx`), `layoutGantt` (`v2/src/lib/roadmap-gantt.ts`); the step timeline in hours (`workshop-time.tsx`) | 324-3 |
+| "a lower level deck of the tickets", "a gantt view too" | **the lower deck**: a steps-style box per change set (its id, its sub-tasks, "waits on"), and under them a Gantt row per change set in days | the step graph: `PlanGraph`, `layoutSteps`; the PM's `Gantt` (`roadmap-gantt.tsx`), `layoutGantt` (`v2/src/lib/roadmap-gantt.ts`); the step timeline in hours (`workshop-time.tsx`) | 324-3 |
 | "like the project manager has a upper deck gantt of all the tickets" | the PM's roadmap row for this ticket, drawn as the deck's **frame** | `Roadmap.rows` (`src/lib/roadmap.ts`) | 324-3 |
 | "the core of the system design … stored and used as a north star by the PM" | **the north star**: one design per epic, in #174's design shape, kept by its PM with versions | Mission Control has it: `docs/blueprint/blueprint.json` (#257). Departments have nothing | 324-1 |
 | "plans out the best course of action … architecturally sound and aligned" | each design part of a plan names the north-star part it **builds on**; `P-NORTH` checks it | `Plan.design.parts` (`plan.ts` `Part`), `checkPlan` | 324-2 |
@@ -89,7 +90,8 @@ Four things are missing:
 The rule, as in #174, #193 and #195: **everything new sits on top of what runs.**
 
 - The north star is a `Design`, so `DesignPicture` draws it and the blueprint's checks check it.
-- The lower deck is the PM's Gantt, fed change sets.
+- The lower deck is #174's step graph, each box listing its sub-tasks, over the PM's Gantt fed
+  change sets.
 - A ball's place is read from `stepState`, so a ball and a box can't disagree.
 - The editable graph compiles to the `Orchestration` the runner already runs.
 - Moving off the loop hands the loop's live item to a plan step. Nothing is started again.
@@ -101,15 +103,16 @@ the inspector says everything else.**
 
 | On the canvas | In the inspector, on click |
 |---|---|
-| A few boxes: five on the agent graph, six on a north star, one row per change set on the deck | the rest: lanes, seats, files, links, sub-tasks |
+| A few boxes: five on the agent graph, six on a north star, one per change set on the deck, and one Gantt row per change set | the rest: lanes, seats, files, links, sub-tasks |
 | Each box's name and **one plain sentence** ("Checks each change against its sub-tasks.") | what it does in full, its seat, its files |
-| Balls with a short name ("Restart"), a handful per ticket | each sub-task with its key, Jira status, Due date, Open in Jira ↗ |
+| Balls with a short name ("Restart"), four at most; done ones are a count | each sub-task with its key, Jira status, Due date, Open in Jira ↗ |
 | Wires with **no words**. Solid passes on, dashed sends back, dashed blue is new, red can't be saved. One legend line under the drawing says so | what the wire carries, and why a red one is refused |
 | **No ids or codes**: no ENTAPPS keys in boxes, no S1 or C1, no rule ids, no file names | all of them, in small mono at the bottom |
 | A refusal in plain words in the edit bar ("One wire can't be saved: it skips your merge.") | the rule id (`G-YOU`) and what to do |
 
-The deck's sub-task lines are the one place a key sits next to a title, because the list *is*
-the sub-tasks. A render test per piece reads each SVG's text and fails on a step id, check id or
+The deck is the one place ids sit on the canvas: each box's change-set id (S2) and its sub-task
+keys, and the keys in each Gantt row's label, because the deck *is* the list of what gets built.
+The Gantt carries no step ids and no rule ids. A render test per piece reads each SVG's text and fails on a step id, check id or
 rule id.
 
 ---
@@ -266,7 +269,7 @@ export type Part = {
 
 What a change set builds on is shown in words in its inspector: "Builds on Official text". In the
 wireframe (state 3), "Box labels a file ITAR or CUI" (570) builds on a part that isn't in the north
-star yet. Its deck row says "waits on the north-star change", and its inspector names the proposed
+star yet. Its deck box says "waits on the north-star change", and its inspector names the proposed
 part, Box classification. None of this is a chip or a code on the canvas (§0.3).
 
 ### 2.3 `P-NORTH`: refused, or proposed to the PM
@@ -290,7 +293,7 @@ What a proposal does, step by step:
    time per epic). The PM is told in its inbox.
 2. **The steps on that part wait.** `nextSteps` holds a step whose part carries an unapproved
    `propose`. It uses the same seam as a check that blocks, `checksHolding`. The step's box and its
-   lower-deck row say "waits on the north-star change". The rest of the plan runs.
+   lower-deck box say "waits on the north-star change". The rest of the plan runs.
 3. **Approve v2** lifts the hold on the next beat, and the part is written into `lands`.
    **Refuse** tells the Planner through its inbox: "Lannon refused the north-star part
    'Box classification': <his words>. Redraw "Box labels" on the parts there are, or send a Change."
@@ -323,7 +326,7 @@ Approving the plan is still separate from approving the north star. Each is his 
 
 ---
 
-## 3. Piece 3 (324-3, #328): the lower deck, a Gantt of the ticket's change sets
+## 3. Piece 3 (324-3, #328): the lower deck, a box per change set
 
 ### 3.1 Change sets
 
@@ -349,68 +352,110 @@ export const subsOf = (s: PlanStep) => s.subtasks ?? (s.subtask ? [s.subtask] : 
   (`contractOf`). The Reviewer scores them sub-task by sub-task.
 - **`subtasksOnApprove`** still creates a Jira sub-task only for a step that names none.
 - **The Planner's brief** says to group sub-tasks that change the same part, and ship together, into
-  one change set. Each change set's name is in words Lannon would use. In the example the 12
-  sub-tasks make six change sets: "A deal takes a fourth file", "Survives a restart", "Stages 3 and
-  4 read plainly", "The official text, checked and current", "Box labels a file ITAR or CUI" and
-  "Stage 5: compliance and pushback".
+  one change set. Each change set's name is in words Lannon would use. In the example, 701
+  is done before the plan (one possible answer to Q11), and the other 11 sub-tasks make five change
+  sets: S1 "Survives a restart", S2 "Stages 3 and 4 read plainly", S3 "The official text, checked
+  and current", S4 "Box labels a file ITAR or CUI" and S5 "Stage 5: compliance and pushback".
 
-### 3.2 Its rows
+### 3.2 The boxes: drawn like the step graph
 
-One row per change set, in the plan's order, with **its sub-tasks listed under it**: each one's key
-and title on a line of its own, with no bar of its own. A sub-task no change set owns sits at the
-bottom under "Not in the plan" (`P-SUBTASKS-LEFT`).
+The lower deck has two parts, one over the other: **boxes** drawn the way #174's step graph is, and
+**a Gantt** under them (§3.3), like the PM's upper deck. Each change set is one box, holding three
+things:
 
-- **The bar is the change set's:**
-  - not started: the forecast (§3.3);
-  - running or finished: its real times;
-  - done before the plan: Jira's status history (`lifecycle.ts`).
-- **◇ is the earliest Due date Legal asked for** among its sub-tasks. It's a mark, never a bar
-  end.
-- **The row says its state in words** at the bar's end: "done 21 Nov", "with the Reviewer", "waits
-  on Legal's answers", "waits on the north-star change".
-- **Its north-star part isn't on the canvas** (§0.3). It's in the inspector when he clicks the row,
-  with the sub-tasks' Jira status, the dates, and what Approve writes.
+- **its id and its name** on the first line: "S2  Stages 3 and 4 read plainly";
+- **its sub-tasks**, one line each, key and title: "839  Contract applicability explains itself";
+- **what it waits on** on the last line: "waits on S1", "waits on S2, S3", "waits on the north-star
+  change" or "waits on nothing". Its state word sits at the right: "in review", "being built",
+  "waiting", "done 30 Nov".
 
-Each row maps to the PM Gantt's `GLine`, with its sub-tasks as the row's extra lines, so
-`layoutGantt` and `Gantt` (#195) draw it. `layoutGantt` gains one option: `lines: string[]` under a
-row, with the row's height growing by one line each.
+Where things go:
 
-### 3.3 Bars, in days
+- **Arrows are `depends_on`.** The box state is `stepState`'s, with the same tints (`st-ready`,
+  `st-building`, `st-in-review`, `st-done` and so on).
+- **Columns come from the longest chain**, as `layoutSteps` does today.
+- **A sub-task no change set owns** is listed in one line under the boxes: "Done before the plan:
+  701 …", or "Not in the plan: …" (`P-SUBTASKS-LEFT`).
+- **Clicking a box** shows, in the inspector:
+  - its dates (§3.4) and the date Legal asked for;
+  - what Approve writes (§3.6);
+  - its north-star part;
+  - each sub-task's Jira status, with Open in Jira ↗.
+- **Linked.** Hovering a box lights its Gantt row and its ball on the agent graph, and each of
+  those lights the box back. That's one `lit` state keyed by the change set.
+
+`PlanGraph` and `layoutSteps` draw the boxes. They gain two options:
+
+- `lines: string[]` per box, its sub-tasks, with the box growing one line each;
+- `foot: string`, the "waits on" line.
+
+The step graph in "Steps and design" stays as it is. On a plan whose change sets each carry one
+sub-task, the two show the same boxes.
+
+### 3.3 The Gantt under the boxes
+
+The task lead's own Gantt is one deck under the PM's: **one row per change set**, in the plan's
+order. It is drawn in the same plain look as the PM's Workshop Gantt ([`pm-workshop-wireframes.html`](pm-workshop-wireframes.html),
+`roadmap-gantt.tsx`): weekends shaded, Mondays ticked, a word at the end of a bar.
+
+- **The row label** is the change set's name, with its sub-task keys as a short list at the right
+  of the label column: "Stages 3 and 4 read plainly    839 840 841 +2". The full list is in the
+  box above and in the row's inspector.
+- **Bars, always with a word as well as a colour:**
+  - **done:** solid green at its real dates ("done 30 Nov");
+  - **at work:** solid from its real start to today, then hatched to its forecast end;
+  - **planned:** hatched;
+  - **waiting on him or on the north-star change:** hatched, with its words in `--late`.
+- **Lines and marks:**
+  - **today:** a red line;
+  - **the finish:** a thin ink line, "all PRs ready Fri 11 Dec";
+  - **Legal's ask:** a ◇ for the earliest Due date among a change set's sub-tasks.
+- **A done change set from before the plan** keeps its row, green, at its real dates. In the
+  example that's "A deal takes a fourth file" (701). Whether 701 counts as done is still Q11.
+- **The canvas carries no codes.** There are no step ids and no rule ids. The sub-task keys in
+  the label are the one exception, because they are the list he asked for. Everything else is in
+  the inspector.
+- **Click or hover a row** and it does the same as its box.
+
+Each row maps to the PM Gantt's `GLine` (`v2/src/lib/roadmap-gantt.ts`), so `layoutGantt` and
+`Gantt` (#195) draw it as they are. The only new thing is the row label's key list (`GLine.keys?:
+string[]`).
+
+### 3.4 Dates, in days
 
 - **From the plan's forecast.** `forecast(plan, run, pool, now)` already gives each step its
-  start, its "PRs ready" and its "merged at your pace" in hours. A row's days are:
+  start, its "PRs ready" and its "merged at your pace" in hours. A change set's days are:
   - start: the Pacific date of the forecast start;
   - end: the Pacific date of its merged mark.
 
   The merged mark includes his median wait to merge. That makes it the honest one for a Jira date:
   843 took four days of rounds on PR #203, not 0.6 hours. `endOfDayPT` (`timeline.ts`) does the
   date.
-- **States, always with a word as well as a colour:**
-  - done: solid green at its real dates;
-  - in progress: solid to today, hatched after (`bp-tl .act` and `.est`);
-  - planned: hatched;
-  - waiting on him or on the north-star change: a `--late` outline with its words.
-- **Marks:** today, and "all PRs ready Fri 11 Dec". The lighter "merged at your pace" mark is in
-  the inspector, so the canvas keeps one finish.
-- **The hours timeline stays.** The deck is the Workshop's timeline section in days, with
-  "Hours · steps" as its second tab. A Jira ticket opens on days, and a gh# issue opens on hours
-  (Q6).
+- **Where they show:**
+  - on the Gantt;
+  - in each box's and row's inspector;
+  - on the progress line ("all PRs ready Fri 11 Dec").
 
-### 3.4 The PM's row as its frame
+  The Workshop's hours timeline (#193) stays as its own section (Q6).
+
+### 3.5 The PM's row as its frame
 
 - **The frame** is the ticket's row on the PM's roadmap. That's the approved roadmap's `rows[KEY]`
   if there is one. Otherwise it's the board's Target start and end for the ticket, the same bar
-  the Legal Gantt draws. It's drawn as a band across the top, labelled "the PM's row for this
-  ticket", with its two ends carried down every row as dotted lines.
-- **Past the frame.** The days past its end are tinted, with the words "past the PM's row". For 536
-  that's the real case. The PM's row ended on 27 Nov, and six sub-tasks (839 to 844) were added
-  on 25 Nov.
+  the Legal Gantt draws.
+- **On the Gantt it's a band** across the top, labelled "the PM's row for this ticket" with its
+  dates. Its two ends are carried down every row as dotted lines, and the days past its end are
+  tinted, with the words "past the PM's row".
+- **Over the boxes,** the section's note says it in words: "the PM's row for this ticket: 17 Nov →
+  27 Nov; this plan's PRs are ready Fri 11 Dec, past it". The progress line says "past the PM's
+  row (27 Nov)" in `--late`. For 536 that's the real case. The PM's row ended on 27 Nov, and six
+  sub-tasks (839 to 844) were added on 25 Nov.
 - **`P-FRAME`**, a warning on the plan, says it in the inspector: "The plan ends Fri 11 Dec, 10
   working days after the PM's row". The task lead tells the PM with `ops tell` on the plan's
   Approve, never before. The PM decides whether to redraw its roadmap (#195 §5.1). **The deck
   never writes the parent ticket's dates** (Q8).
 
-### 3.5 Approve writes Target start and end to every sub-task, never Due date
+### 3.6 Approve writes Target start and end to every sub-task, never Due date
 
 `plan-cli.approve` already turns steps into Jira sub-tasks (`subtasksOnApprove`). It gains one
 step after that:
@@ -437,7 +482,7 @@ approve r<n>:
 - **Planning approval stays his word** on a department ticket. Nothing here changes who may press
   Approve.
 
-### 3.6 Files, reuses, criteria, size
+### 3.7 Files, reuses, criteria, size
 
 324-3 is two PRs, because change sets touch the plan's model and the deck is a screen:
 
@@ -453,35 +498,45 @@ approve r<n>:
     2. A step with three sub-tasks is checked against all three.
     3. A sub-task in two steps is refused with its reason.
     4. The Reviewer's brief lists the criteria under each sub-task's key.
-- **324-3b, the deck and the write** (about 560 lines: 360 code, 200 tests):
+- **324-3b, the deck and the write** (about 580 lines: 380 code, 200 tests). If it runs over, the
+  Jira write moves to a 3c of its own:
   - Touches:
     - `src/lib/plan.ts`: `Plan.jira?`, the roadmap's record shape.
     - `src/lib/plan-cli.ts`: approve's write and `write`.
     - `src/cli/ops.ts`: `planIo.setPlan`, through the dynamic import of `pm/service.ts`, and
       `ops plan write`.
-    - `v2/src/lib/roadmap-gantt.ts`: `layoutGantt`'s `lines` option.
+    - `v2/src/lib/plan-layout.ts`: `layoutSteps`' `lines` and `foot` options.
+    - `v2/src/components/plan-view.tsx`: `PlanGraph` draws them.
+    - `v2/src/lib/roadmap-gantt.ts`: `GLine.keys`, the row label's key list.
+    - `v2/src/components/roadmap-gantt.tsx`: `Gantt` draws the keys and takes a frame band.
     - `v2/src/app/api/workshop/[key]/route.ts`: the deck's read (sub-tasks from `lifecycle`, the
       frame from the roadmap).
-    - `v2/src/components/workshop.tsx`: the timeline section's two tabs, and the row's inspector.
+    - `v2/src/components/workshop.tsx`: the deck section, its note, and the box's inspector.
   - New:
-    - `src/lib/plan-deck.ts`, pure: `deckRows(plan, forecast, subtasks, frame) → GLine[]`,
-      `owed(plan, deck)`, and `frameFinding` (`P-FRAME`).
-    - `v2/src/components/workshop-deck.tsx`: the frame band and the ◇ marks around `Gantt`.
+    - `src/lib/plan-deck.ts`, pure: `deckBoxes(plan, boxes, subtasks)`, `deckDates(plan,
+      forecast)`, `deckRows(plan, dates, frame) → GLine[]`, `owed(plan, dates)`, and
+      `frameFinding` (`P-FRAME`).
+    - `v2/src/components/workshop-deck.tsx`: the boxes over the Gantt, linked by `lit`.
     - tests.
   - Reuses:
-    - `layoutGantt`, `Gantt` and `GLine`.
+    - `PlanGraph`, `layoutSteps` and `stepState`.
+    - `layoutGantt`, `Gantt` and `GLine` from the PM's Workshop.
     - `timeline.ts`'s `barSpan`, `isWeekend` and `endOfDayPT`.
     - `forecast`.
     - `setPlan(…, { due: false })`.
     - the roadmap's `jira` record pattern.
     - `lifecycle()`.
   - Criteria:
-    1. One row per change set, its sub-tasks listed under it, done ones green at their real dates.
-    2. Bars come from the forecast's dates.
-    3. The frame is the PM's row, and days past it are marked.
-    4. A counting fake service sees 0 writes before Approve, one per open sub-task with changed
+    1. A box per change set with its id, its sub-tasks and its "waits on" line, arrows from
+       `depends_on`, and done ones in `st-done`.
+    2. Under the boxes, a Gantt row per change set with its sub-task keys in the label: solid for
+       done, hatched for planned, a red today line, framed by the PM's row, with no step or rule id
+       drawn (a render test reads the SVG's text).
+    3. Hovering a box lights its row, and the reverse.
+    4. A box's or row's inspector carries its dates and what Approve writes.
+    5. A counting fake service sees 0 writes before Approve, one per open sub-task with changed
        dates on Approve, 0 on a second Approve, and never a Due date.
-    5. Screens at 1512 and 1920, light and dark.
+    6. Screens at 1512 and 1920, light and dark.
 
 ---
 
@@ -489,8 +544,7 @@ approve r<n>:
 
 ### 4.1 Where a ball is
 
-A ball is a **change set**, so a ticket has a handful (536 has six for its 12 sub-tasks). Each
-ball is labelled with the change set's short name ("Restart", "Stages 3–4"), never a key or a
+A ball is a **change set** (536 has five to build for its 12 sub-tasks). Each ball is labelled with the change set's short name ("Restart", "Stages 3–4"), never a key or a
 code. `ballOf(step, box, run, graph) → nodeId` goes in `plan-agents.ts`. It is pure and reads only
 what `stepState` and `agentStates` already read, so a ball can't disagree with its step's box.
 
@@ -502,9 +556,17 @@ what `stepState` and `agentStates` already read, so a ball can't disagree with i
 | `in review` | **Reviewer** |
 | approved, an `after` check running or failed | that check |
 | approved, its PR open or due to open | **You** |
-| merged, or closed as done on his word | **Done** |
+| merged, or closed as done on his word | **Done**, as a count, not a pill |
 | `stuck` | where it stuck, in red |
 
+- **A handful at most (Lannon, 29 Nov).** The canvas never draws more than four balls.
+  `ballsShown(balls, 4)` decides which:
+  1. Done is always a count ("2 done"), and clicking it lists them.
+  2. If more than four are still not done, Waiting turns into a count next ("+3 waiting").
+  3. If that still leaves more than four, the box with the most balls turns into a count, then the
+     next.
+
+  The ones at work are the last to fold.
 - **The canvas has five boxes**: Waiting, Builders, Reviewer, You and Done. Each has one plain
   sentence ("Checks each change against its sub-tasks."). The lanes are one Builders box. Its
   inspector says how many run at once and which change set is in which lane.
@@ -532,15 +594,15 @@ A ball is a button with its name on it. Clicking it, or pressing Enter, opens it
 - **Its terminal** (the seat of the box it's at, `TerminalPane` as #193 §6.4) and **Its PR**;
 - the codes, in small mono at the bottom: step id, sub-task keys, `builds_on`.
 
-Hovering a ball lights its deck row, and the reverse. That's the same `lit` state (`linked` gains
+Hovering a ball lights its deck box, and the reverse. That's the same `lit` state (`linked` gains
 the change set). Clicking a box opens the box's detail the same way: what it does, its seat, and
 how many run at once.
 
 ### 4.4 Done when every ball is done
 
-- **The progress line** counts balls: "2 of 6 done · 1 with the Reviewer · 1 being built · 2
-  waiting · the ticket closes when all six are done".
-- **At 6 of 6** (which is all 12 sub-tasks):
+- **The progress line** counts change sets: "1 of 5 done, and 701 before the plan · 1 with the
+  Reviewer · 1 being built · 2 waiting · the ticket closes when all are done".
+- **At 5 of 5** (which is all 12 sub-tasks):
   1. The line reads "All done".
   2. The task lead is told once, in its inbox, to move the parent to Done. It does that with its
      completion report, through `ops jira move <KEY> done --because`, which already refuses Done
@@ -568,7 +630,8 @@ how many run at once.
 - **Criteria:**
   1. `ballOf` is tested for each row of §4.1 from fixtures. Ten beats of a fake run move a ball
      Waiting → Builders → Reviewer → You → Done.
-  2. No key, step id or rule id is drawn on the canvas (a render test reads the SVG's text).
+  2. No key, step id or rule id is drawn on the agent graph (a render test reads the SVG's text),
+     and `ballsShown` never returns more than four pills, tested with 2, 5 and 12 change sets.
   3. A click opens its sub-tasks with a Jira link for each.
   4. All balls at done says "All done" and tells the task lead once.
   5. Screens at 1512 and 1920, light and dark.
@@ -815,7 +878,7 @@ change set of its own, first`.
 | 1 | **324-3a** (#328, first PR): change sets, a step with several sub-tasks | 324-0 reviewed | ~300 |
 | 2 | **324-4** (#329): change sets as balls | 324-3a | ~470 |
 | 2 | **324-2** (#327): plans aligned to the north star | 324-1 | ~430 |
-| 2 | **324-3b** (#328, second PR): the lower deck and the write | 324-3a; a roadmap row for its frame (#195, built) | ~560 |
+| 2 | **324-3b** (#328, second PR): the lower deck (boxes and Gantt) and the write | 324-3a; a roadmap row for its frame (#195, built) | ~580 |
 | 3 | **324-5** (#330): the graph as a machine | 324-4, #292 | ~590 |
 
 What each wave makes possible:
@@ -824,8 +887,8 @@ What each wave makes possible:
 - **After 324-1 and 324-2,** its next plan is checked against 702's north star. The PM has drawn
   v1 by then, which is a PM task and not code.
 - **After 324-3a,** a plan groups sub-tasks into change sets, one PR each.
-- **After 324-3b,** the six change sets sit on a Gantt framed by the PM's row, with their sub-tasks
-  under them, and Approve gives the sub-tasks Target dates.
+- **After 324-3b,** the change sets sit on the lower deck: a box each with its sub-tasks and what it
+  waits on, and under them a Gantt framed by the PM's row. Approve gives the sub-tasks Target dates.
 - **After 324-4,** each change set is a ball. **After 324-5,** he can reshape the machine they run
   through.
 
@@ -850,14 +913,14 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
 | A sub-task is added in Jira after Approve (as 839 to 844 were on 25 Nov) | It's listed under "Not in the plan" at the bottom of the deck (`P-SUBTASKS-LEFT` on the next check). It has no ball until a Change puts it in a change set |
 | A sub-task is deleted or moved in Jira | Its line under its change set is struck through with "moved to <KEY>" or "deleted in Jira". The change set needs a Change |
 | A change set's sub-tasks finish at different times | They can't, apart from Jira: they ship in one PR. A sub-task still open in Jira after the merge is named in the ball's inspector |
-| No roadmap row for the ticket (no PM roadmap yet) | The frame is the board's Target start and end. With neither, there's no band and the line reads "no frame: the PM's Gantt has no dates for <KEY>" |
+| No roadmap row for the ticket (no PM roadmap yet) | The frame is the board's Target start and end. With neither, the Gantt has no band and the deck's note reads "no frame: the PM's Gantt has no dates for <KEY>" |
 | Jira down on Approve | His approval is saved. "Jira: 0 of 11 written · Write the rest" (`ops plan write`) |
 | A ball's change set is stuck at the Reviewer for hours | The ball stays at the Reviewer, in red. Its inspector says why. Triage is as today |
 | He removes the Builders box | Refused: "Nothing could leave Waiting" (`G-REACH`, in the inspector) |
 | A gh# issue (Mission Control) | No north-star file (the blueprint is its north star). The deck opens on hours, the balls work, and edit mode offers nothing that #193 Q6 rules out (cap 1, no checks) |
 | Moving off the loop while its item is mid-round with uncommitted work | Refused as a must-ask (#172): "843's Builder has uncommitted work: let the round finish". The beat says when it's clear |
 | The loop's queued item had a contract (criteria) | The contract goes into its step's criteria. Nothing is retyped |
-| All six balls done but the parent's PR (if any) is open | The parent isn't moved. "All done · 1 PR to merge" |
+| Every change set done but the parent's PR (if any) is open | The parent isn't moved. "All done · 1 PR to merge" |
 
 ---
 
@@ -897,24 +960,27 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
    - (b) plans under it are refused until the PM draws one
 
    *Default: (a).*
-6. **The lower deck and the hours timeline:**
-   - (a) **one section, two tabs: "Days · sub-tasks" (a Jira ticket opens on it) and "Hours ·
-     steps"** (recommended: both pictures stay, and Jira's dates are days)
-   - (b) the deck replaces the hours timeline
+6. **What the lower deck draws:**
+   - (a) **both: steps-style boxes (a box per change set with its id, its sub-tasks and "waits
+     on"), and under them a Gantt with a row per change set in the PM's Gantt's look; the hours
+     timeline stays as its own section** (recommended: the Gantt is Lannon's ask in #324, the
+     lower deck like the PM's upper deck; the boxes show what waits on what)
+   - (b) the Gantt only, as #324 and #328 first said
+   - (c) the boxes only, with dates in the inspector
 
-   *Default: (a).* (§3.3)
+   *Default: (a).* (§3.2, §3.3)
 7. **When sub-task dates reach Jira:**
    - (a) **only on Approve, each revision; drift shows on the deck** (recommended: the same rule as
      the roadmap: one write per decision)
    - (b) the beat rewrites Target end as the forecast moves
 
-   *Default: (a).* (§3.5)
+   *Default: (a).* (§3.6)
 8. **A plan past the PM's row:**
    - (a) **a `P-FRAME` warning; on Approve the task lead tells the PM; the parent's dates are never
      written from the deck** (recommended: the PM owns the upper deck)
    - (b) Approve refused until the PM redraws its row
 
-   *Default: (a).* (§3.4)
+   *Default: (a).* (§3.5)
 9. **What closes the ticket when every ball is done:**
    - (a) **the Workshop says so, and the task lead moves the parent to Done with its completion
      report, as today** (recommended: `ops jira move` already refuses Done without a delivery
@@ -970,8 +1036,8 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
     *Default: (a).* (§4.2)
 
 16. **What a ball is:**
-    - (a) **a change set, so a handful per ticket, with its sub-tasks in its inspector** (Lannon,
-      29 Nov: "at most a handful of balls")
+    - (a) **a change set, at most four on the canvas and done ones as a count, with its sub-tasks in
+      its inspector** (Lannon, 29 Nov: "at most a handful of balls", "a handful at most")
     - (b) a sub-task, so 12 for 536, riding together inside their change set
 
     *Default: (a),* on his word. The ticket still closes only when every sub-task is done, because
@@ -984,16 +1050,16 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
 | Done when (#324) | Shown by |
 |---|---|
 | A Legal ticket, for example ENTAPPS-536, opens on a Workshop | 324-6: 536 kicked off onto a plan with 843 still running (fixture test, then on 536 itself) |
-| its sub-tasks sit on a Gantt | 324-3a (change sets) and 324-3b (the deck): a row per change set with its sub-tasks under it, the frame, and Target dates written once on Approve |
+| its sub-tasks sit on a Gantt | 324-3a (change sets) and 324-3b (the deck): a box per change set with its sub-tasks and "waits on", and under them a Gantt row per change set with its sub-task keys in the label, framed by the PM's row. Target dates are written once on Approve |
 | its plan names the epic's north-star parts | 324-1 (702's v1, approved by him) and 324-2 (`P-NORTH`, "builds on" in each change set's inspector, 570's proposal) |
 | each sub-task is a ball moving through an agent graph he can edit | 324-4 (a ball per change set carrying its sub-tasks, live moves, click to the sub-tasks; Q16) and 324-5 (palette, wires, the plain-words refusals, the compiled run) |
 | the ticket closes when every ball is done | 324-4: "All done", the task lead told once, then the parent moved by `ops jira move` with its report |
-| Planning approval and merging on department tickets stay Lannon's word | §1.3 (north-star approve refused from seats), §3.5 (Approve unchanged), §5.3 `G-YOU` (no path to done skips his merge) |
+| Planning approval and merging on department tickets stay Lannon's word | §1.3 (north-star approve refused from seats), §3.6 (Approve unchanged), §5.3 `G-YOU` (no path to done skips his merge) |
 
 ## 11. #325's acceptance criteria, and what shows each
 
 | | Shown by |
 |---|---|
 | AC-1: the note and the wireframes are in `docs/`, the wireframes at 1512 and 1920, light and dark | `docs/task-lead-workshop.md` (this note) and `docs/task-lead-workshop-wireframes.html`. Each of its five states is drawn at 1512 and at 1920, and the Theme switch (Auto · Light · Dark) redraws them in each theme |
-| AC-2: each of pieces 1 to 6 has a section naming the files it touches, what it reuses, and its criteria | §1.6, §2.4, §3.6 (3a and 3b), §4.5, §5.5 and §6.4, each with Touches, Reuses, Criteria and Size; sizes in §7, all under 600 |
+| AC-2: each of pieces 1 to 6 has a section naming the files it touches, what it reuses, and its criteria | §1.6, §2.4, §3.7 (3a and 3b), §4.5, §5.5 and §6.4, each with Touches, Reuses, Criteria and Size; sizes in §7, all under 600 |
 | AC-3: every open question has options and a default | §9: 16 questions, each with at least two options. 15 have a default. Q11 has four options and, on Lannon's word, no default; §6.2 says what the kick-off does until he settles it (asks per sub-task, assumes nothing) |
