@@ -241,7 +241,7 @@
     "source_files": 283,
     "test_files": 146,
     "files": 429,
-    "lines": 43480,
+    "lines": 43466,
     "links": 68,
     "epics": 6,
     "sub_issues": 50,
@@ -3224,7 +3224,7 @@
         },
         {
           "path": "src/lib/blueprint-render.ts",
-          "loc": 666
+          "loc": 652
         },
         {
           "path": "src/lib/blueprint.ts",
@@ -4433,6 +4433,14 @@
       "imports": 1,
       "via": [
         "v2/src/app/api/app/route.ts → v2/src/lib/local-only.ts"
+      ]
+    },
+    {
+      "from": "blueprint",
+      "to": "app",
+      "imports": 1,
+      "via": [
+        "src/lib/blueprint-render.ts → v2/src/lib/blueprint.ts"
       ]
     },
     {
@@ -5764,7 +5772,7 @@
         257,
         288
       ],
-      "commits_30d": 49,
+      "commits_30d": 50,
       "loc": 3483
     },
     {
@@ -5784,7 +5792,7 @@
         193,
         195
       ],
-      "commits_30d": 58,
+      "commits_30d": 59,
       "loc": 2238
     },
     {
@@ -5842,7 +5850,7 @@
         193,
         195
       ],
-      "commits_30d": 30,
+      "commits_30d": 31,
       "loc": 1136
     },
     {
@@ -5861,7 +5869,7 @@
         193,
         195
       ],
-      "commits_30d": 15,
+      "commits_30d": 16,
       "loc": 624
     },
     {

@@ -1,7 +1,9 @@
 // The blueprint's two pages (gh#261, docs/blueprint-stays-current.md §2.1): blueprint.html, the
 // picture to click, and blueprint.md, the reading version, both from blueprint.json alone. The
-// HTML is one self-contained file in the look of docs/ticket-workshop-wireframes.html (#272's
-// shared bp-* styles replace its own block once they land). Pure: no fs, no network.
+// HTML is one self-contained file in the blueprint look: #272's shared bp-* styles (v2/src/lib/blueprint.ts)
+// inlined as they are, as plan-svg.ts does for a doc figure, and drawn the way plan-view.tsx draws a design
+// and its machines. Only the map's own notation (MAP_ONLY) is styled here. Pure: no fs, no network.
+import { BP_CSS } from "../../v2/src/lib/blueprint.ts";
 import { layoutDesign } from "../../v2/src/lib/plan-layout.ts";
 import { changedParts, type Blueprint, type Machine, type Part, type Version } from "./blueprint.ts";
 
@@ -15,6 +17,12 @@ const KIND: Record<string, string> = { file: "file", module: "module", route: "s
 const LAYERS = [["runs", "Runs it"], ["screens", "Screens"], ["work", "The work"], ["keeps", "Keeps it"]] as const;
 const W = 150, H = 52;
 const two = (s: string, max: number) => { if (s.length <= max) return [s]; const w = s.split(" "); let a = ""; while (w.length && (a + " " + w[0]).trim().length <= max) a = (a + " " + w.shift()).trim(); return [a, w.join(" ")]; };
+
+/** The map's own notation, the only classes this page styles in a drawing: everything else is #272's (gh#261). */
+export const MAP_ONLY = ["map-h", "map-band", "map-out", "map-out-h", "map-ext", "map-glyph", "map-badge", "map-wl", "nb", "dim", "off"] as const;
+
+/** components/blueprint.tsx's <BpDefs>, as markup: the solid arrowhead (#id-a) and the estimate hatch (#id-h). */
+const bpDefs = (id: string, size: number) => `<defs><marker id="${id}-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="${size}" markerHeight="${size}" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-head"/></marker><pattern id="${id}-h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="bp-hatch"/></pattern></defs>`;
 
 /** A machine as one strip in the code's state order (plan-layout.ts layoutMachine's arcs, without its reachability reorder). */
 function stripOf(m: Machine) {
@@ -59,30 +67,30 @@ const box = (id: string) => { const [x, y, w] = POS[id]; return { x, y, w: w ?? 
 const mapParts = [...bp.parts, ...bp.outside].map((p) => {
   const b = box(p.id), [t1, t2] = two(p.label, 20);
   const ext = !P[p.id];
-  return `<g class="bp-part${ext ? " ext" : ""} k-${p.kind}" data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.label)}" transform="translate(${b.x} ${b.y})">
-    <rect class="bp-box" width="${b.w}" height="${b.h}"/>${p.kind === "store" ? `<line class="bp-store" x1="0" y1="4" x2="${b.w}" y2="4"/>` : ""}${p.kind === "ui" ? `<line class="bp-ui" x1="0" y1="4" x2="${b.w}" y2="4"/><line class="bp-ui" x1="0" y1="7" x2="${b.w}" y2="7"/>` : ""}
+  return `<g class="bp-part ${ext ? "map-ext" : "is-thing"}" data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.label)}" transform="translate(${b.x} ${b.y})">
+    <rect width="${b.w}" height="${b.h}"/>${p.kind === "store" ? `<line class="map-glyph" x1="0" y1="4" x2="${b.w}" y2="4"/>` : ""}${p.kind === "ui" ? `<line class="map-glyph" x1="0" y1="4" x2="${b.w}" y2="4"/><line class="map-glyph" x1="0" y1="7" x2="${b.w}" y2="7"/>` : ""}
     <text class="bp-t" x="10" y="${t2 ? 18 : 24}">${esc(t1)}</text>${t2 ? `<text class="bp-t" x="10" y="31">${esc(t2)}</text>` : ""}
-    ${ext ? "" : `<text class="bp-id" x="10" y="${b.h - 7}">${p.id}</text>`}<text class="bp-k" x="${b.w - 8}" y="${b.h - 7}" text-anchor="end">${ext ? "outside" : `${P[p.id].files.length} ${P[p.id].files.length === 1 ? "file" : "files"}`}</text>
-    <g class="bp-badge" transform="translate(${b.w - 8} -9)"><rect x="-22" y="0" width="22" height="16"/><text x="-11" y="12" text-anchor="middle"></text></g>
+    ${ext ? "" : `<text class="bp-id" x="10" y="${b.h - 7}">${p.id}</text>`}<text class="bp-s2" x="${b.w - 8}" y="${b.h - 7}" text-anchor="end">${ext ? "outside" : `${P[p.id].files.length} ${P[p.id].files.length === 1 ? "file" : "files"}`}</text>
+    <g class="map-badge" transform="translate(${b.w - 8} -9)"><rect x="-22" y="0" width="22" height="16"/><text x="-11" y="12" text-anchor="middle"></text></g>
   </g>`;
 }).join("\n");
 
 const machineSvg = (m: Machine) => { const l = stripOf(m);
-  const id = m.of.replace(/\W+/g, "");
-  return `<figure class="mach bp-frame"><figcaption class="bp-sec-h"><h4>${esc(m.of)}</h4><span class="quiet">${m.states.length} states · ${m.moves.length} moves</span><span class="src">${esc(m.source)}</span></figcaption>${m.note ? `<p class="mnote">${esc(m.note)}</p>` : ""}
-  <div class="scroll bp-ground"><svg class="pv fit" viewBox="0 0 ${l.w} ${l.h}" style="max-width:${l.w}px" role="img" aria-label="States of ${esc(m.of)}: ${esc(m.states.join(", "))}">
-  <defs><marker id="mh-${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead"/></marker></defs>
-  ${l.moves.map((v) => `<path d="${v.d}" class="bp-wire${v.back ? " back" : ""}" marker-end="url(#mh-${id})"/><text x="${v.at.x}" y="${v.at.y}" text-anchor="middle" class="bp-wl">${esc(v.on)}</text>`).join("")}
-  ${l.states.map((b) => `<g class="bp-state${b.id === m.start ? " start" : ""}" transform="translate(${b.x} ${b.y})"><rect width="${b.w}" height="${b.h}" class="bp-box"/><text x="${b.w / 2}" y="${b.h / 2 + 4}" text-anchor="middle" class="bp-sid">${esc(b.id)}</text></g>`).join("")}
+  const id = `bpm${m.of.replace(/\W+/g, "")}`;
+  return `<figure class="mach bp-sec"><div class="bp-sec-h"><h4>How ${esc(m.of)} moves</h4><span class="bp-note">${m.states.length} states · ${m.moves.length} moves</span><span class="bp-key">${esc(m.source)}</span></div>${m.note ? `<p class="mnote">${esc(m.note)}</p>` : ""}
+  <div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${l.w} ${l.h}" style="max-width:${l.w}px;min-width:${Math.round(l.w * 0.6)}px" role="img" aria-label="States of ${esc(m.of)}: ${esc(m.states.join(", "))}">
+  ${bpDefs(id, 6)}
+  ${l.moves.map((v) => `<path d="${v.d}" class="bp-wire${v.back ? " back" : ""}" marker-end="url(#${id}-a)"/><text x="${v.at.x}" y="${v.at.y}" text-anchor="middle" class="bp-wl">${esc(v.on)}</text>`).join("")}
+  ${l.states.map((b) => `<g class="bp-part is-thing${b.id === m.start ? " is-start" : ""}" transform="translate(${b.x} ${b.y})"><rect width="${b.w}" height="${b.h}"/><text x="${b.w / 2}" y="${b.h / 2 + 4}" text-anchor="middle" class="bp-l">${esc(b.id)}</text></g>`).join("")}
   </svg></div></figure>`;
 };
 
 const designSvg = (() => {
   const at = Object.fromEntries(laid.boxes.map((b) => [b.id, b]));
-  return `<svg class="pv" viewBox="0 0 ${laid.w} ${laid.h}" width="${laid.w}" height="${laid.h}" role="img" aria-label="The design drawn by plan-layout.ts">
-  <defs><marker id="pv-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead"/></marker></defs>
-  ${laid.edges.map((e) => `<path d="${e.d}" class="bp-wire${e.back ? " back" : ""}" marker-end="url(#pv-d)"/>`).join("")}
-  ${bp.design.parts.map((p) => { const b = at[p.id]; const [t1, t2] = two(p.label, 20); return `<g class="bp-dpart" transform="translate(${b.x} ${b.y})"><rect width="${b.w}" height="${b.h}" class="bp-box"/><text x="8" y="${t2 ? 15 : 20}" class="bp-dt">${esc(t1)}</text>${t2 ? `<text x="8" y="27" class="bp-dt">${esc(t2)}</text>` : ""}<text x="${b.w - 6}" y="${b.h - 5}" text-anchor="end" class="bp-k">${KIND[p.kind]}</text></g>`; }).join("")}
+  return `<svg class="bp-svg" viewBox="0 0 ${laid.w} ${laid.h}" style="max-width:${laid.w}px;min-width:${laid.w}px" role="img" aria-label="The design drawn by plan-layout.ts">
+  ${bpDefs("bpd", 7)}
+  ${laid.edges.map((e) => `<path d="${e.d}" class="bp-wire${e.back ? " back" : ""}" marker-end="url(#bpd-a)"/>`).join("")}
+  ${bp.design.parts.map((p) => { const b = at[p.id]; const [t1, t2] = two(p.label, 20); return `<g class="bp-part is-thing" transform="translate(${b.x} ${b.y})"><rect width="${b.w}" height="${b.h}"/><text x="7" y="13" class="bp-k">${KIND[p.kind]}</text><text x="7" y="${t2 ? 26 : 29}" class="bp-l">${esc(t1)}</text>${t2 ? `<text x="7" y="37" class="bp-l">${esc(t2)}</text>` : ""}</g>`; }).join("")}
   </svg>`;
 })();
 
@@ -148,18 +156,18 @@ const html = `<!doctype html>
   --rule: #dce1e9; --rule-soft: #e8ebf0; --bar: #5b73dc; --bar-soft: #dfe6ff; --ok: #398d68; --ok-soft: #e7f6ef;
   --late: #c84a3f; --late-soft: #fbe9e7; --sess: #9b4dff; --sess-soft: #f2e9ff; --plan: #b8860b;
   --nav: #101725; --nav-2: #1a2333; --nav-ink: #dce4f0; --nav-mut: #8a96aa; --nav-rule: #263045;
-  --now: var(--bar); --lit: var(--bar); --lit-soft: var(--bar-soft);
+  --now: #3456d1; --warn: #b8860b; --lit: var(--bar); --lit-soft: var(--bar-soft);
   --f-body: -apple-system, system-ui, "Segoe UI", sans-serif; --f-mono: ui-monospace, Menlo, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
-  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f; --plan: #e8c04f;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f; --plan: #e8c04f; --now: #7b93f2; --warn: #e8c04f;
   --nav: #0b1019; --nav-2: #141b28; --nav-rule: #222b3c; color-scheme: dark;
 } }
 :root[data-theme="dark"] {
   --paper: #0f141d; --sheet: #161c27; --sheet-2: #1b2230; --ink: #e6ebf3; --ink-2: #aeb8c8; --ink-3: #7f8a9c; --rule: #2a3344; --rule-soft: #222a39;
-  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f; --plan: #e8c04f;
+  --bar: #7b93f2; --bar-soft: #273252; --ok: #4fb286; --ok-soft: #173126; --late: #f08a82; --late-soft: #3a1f1d; --sess: #b98aff; --sess-soft: #2a1f3f; --plan: #e8c04f; --now: #7b93f2; --warn: #e8c04f;
   --nav: #0b1019; --nav-2: #141b28; --nav-rule: #222b3c; color-scheme: dark;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -208,25 +216,14 @@ section > header p { color: var(--ink-2); max-width: 90ch; }
 .sheet { background: var(--sheet); border: 1px solid var(--rule); }
 .scroll { overflow-x: auto; }
 
-/* ── blueprint look: docs/ticket-workshop-wireframes.html (#272 makes this a shared bp-* set; swap to it once it lands) ── */
-.bp-ground { background-color: var(--paper); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
-.bp-frame { background: var(--sheet); border: 1px solid var(--rule); min-width: 0; }
-.bp-sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--rule); background: var(--sheet); }
-.bp-sec-h h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); font-weight: 650; }
-.bp-sec-h .quiet { font-size: 12px; }
-.bp-sec-h .src { font: 11.5px var(--f-mono); color: var(--ink-3); }
-svg text { font-family: var(--f-body); }
-.bp-wire { fill: none; stroke: var(--ink-3); stroke-width: 1.2; }
-.bp-wire.back { stroke-dasharray: 4 3; }
-.bp-wire.lit { stroke: var(--ink); stroke-width: 2; }
-.bp-ahead { fill: var(--ink-3); } .bp-ahead.lit { fill: var(--ink); }
-.bp-wl { font-size: 10.5px; font-style: italic; fill: var(--ink-3); paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; }
-.bp-wl.lit { fill: var(--ink); font-weight: 600; }
-.bp-id { font: 10px var(--f-mono); fill: var(--ink-3); }
+/* ── the blueprint look: #272's shared set (v2/src/lib/blueprint.ts BP_CSS), inlined as it is ── */
+${BP_CSS}
+.frame { background: var(--sheet); border: 1px solid var(--rule); min-width: 0; }
 
 /* the map */
 .mapwrap { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 380px); }
-.map { min-width: 0; border-right: 1px solid var(--rule); display: grid; grid-template-rows: auto auto 1fr auto; }
+.map { min-width: 0; border-right: 1px solid var(--rule); display: flex; flex-direction: column; }
+.map > .stage { flex: 1; }
 .seg-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
 .seg-row > span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); }
@@ -237,26 +234,22 @@ svg text { font-family: var(--f-body); }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
 .stage { overflow-x: auto; padding: 8px 6px 4px; }
 .stage svg { display: block; width: 100%; min-width: 760px; max-width: 1280px; margin: 0 auto; height: auto; }
-.bp-band rect { fill: none; stroke: var(--rule); }
-.bp-band text, .bp-out-h { fill: var(--ink-2); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-.bp-out { fill: none; stroke: var(--rule); }
-#edges .bp-wire { opacity: .45; }
-#edges .bp-wire.lit { opacity: 1; }
-#edges .bp-wire.off { opacity: .07; }
-.bp-part { cursor: pointer; }
-.bp-box { fill: var(--sheet); stroke: var(--ink-3); stroke-width: 1; }
-.bp-part.ext .bp-box { fill: var(--paper); stroke: var(--ink-3); stroke-dasharray: 1 2.5; }
-.bp-store, .bp-ui { stroke: var(--ink-3); stroke-width: 1; fill: none; }
-.bp-t { fill: var(--ink); font-size: 12.5px; font-weight: 650; }
-.bp-k { fill: var(--ink-3); font: 10px var(--f-mono); }
-.bp-part.ext .bp-t { fill: var(--ink-2); font-weight: 500; }
-.bp-badge { display: none; } .bp-badge rect { fill: var(--bar); } .bp-badge text { fill: var(--sheet); font: 700 10.5px var(--f-mono); }
-.bp-part:hover .bp-box { stroke: var(--ink); }
-.bp-part:focus { outline: none; } .bp-part:focus-visible .bp-box { stroke: var(--bar); stroke-width: 2.5; }
-.bp-part.sel .bp-box { stroke: var(--ink); stroke-width: 2.5; }
-.bp-part.nb .bp-box { stroke: var(--ink); stroke-width: 1.5; }
-.bp-part.dim .bp-box { stroke: var(--rule); } .bp-part.dim .bp-t, .bp-part.dim .bp-k, .bp-part.dim .bp-id { fill: var(--ink-3); opacity: .55; } .bp-part.dim .bp-ui, .bp-part.dim .bp-store { stroke: var(--rule); }
-.bp-part.since .bp-box { stroke: var(--bar); stroke-width: 1.5; stroke-dasharray: 5 3; } /* changed since the version picked: #272's "new" */
+/* ${MAP_ONLY.join(", ")}: the map's own notation, which #272 has no primitive for (gh#261) */
+.map-h > .bp-sec-h { margin-bottom: 0; }
+.map-band rect { fill: none; stroke: var(--rule); }
+.map-band text, .map-out-h { fill: var(--ink-2); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.map-out { fill: none; stroke: var(--rule); }
+.map-ext > rect { fill: var(--sheet); stroke-dasharray: 1 2.5; } /* outside the three folders */
+.map-ext .bp-t { fill: var(--ink-2); font-weight: 500; }
+.map-glyph { stroke: var(--ink-3); stroke-width: 1; fill: none; } /* a screen's double rule, a store's single */
+.map-badge { display: none; } .map-badge rect { fill: var(--bar); } .map-badge text { fill: var(--sheet); font: 700 10.5px var(--f-mono); }
+.bp-part.st-work .map-badge { display: inline; }
+.bp-part[data-id] { cursor: pointer; }
+.bp-part[data-id]:hover > rect { stroke: var(--ink); }
+.bp-part.nb > rect { stroke: var(--ink); stroke-width: 1.5; }
+.bp-part.dim > rect { stroke: var(--rule); } .bp-part.dim text { fill: var(--ink-3); opacity: .55; } .bp-part.dim .map-glyph { stroke: var(--rule); }
+#edges .bp-wire { opacity: .45; } #edges .bp-wire.lit { opacity: 1; } #edges .bp-wire.off { opacity: .07; }
+.map-wl { fill: var(--ink); font-weight: 600; }
 .hist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .hist li { background: var(--sheet); border: 1px solid var(--rule); border-top: 0; padding: 12px 16px; display: grid; gap: 6px; }
 .hist-h { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; color: var(--ink-2); }
@@ -266,9 +259,6 @@ svg text { font-family: var(--f-body); }
 .hist-k span { font: 11.5px var(--f-mono); border: 1px solid var(--rule); padding: 1px 6px; color: var(--ink-2); }
 .hist-k span.add { border-color: var(--bar); color: var(--ink); }
 em.board { font-style: normal; font-size: 11px; color: var(--bar); border: 1px solid currentColor; padding: 0 4px; }
-.bp-part.lit1 .bp-box { fill: var(--bar-soft); stroke: var(--bar); }
-.bp-part.lit2 .bp-box { fill: var(--bar-soft); stroke: var(--bar); stroke-width: 2; }
-.bp-part.lit1 .bp-badge, .bp-part.lit2 .bp-badge { display: inline; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 14px 10px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--rule); background: var(--sheet); }
 .legend i { display: inline-block; width: 18px; height: 11px; border: 1px solid var(--ink-3); vertical-align: -1px; margin-right: 5px; background: var(--sheet); }
 .legend i.ui { box-shadow: inset 0 3px 0 var(--sheet), inset 0 4px 0 var(--ink-3); } .legend i.st { box-shadow: inset 0 3px 0 var(--sheet), inset 0 4px 0 var(--ink-3); } .legend i.ex { border-style: dotted; background: var(--paper); }
@@ -317,13 +307,8 @@ em.board { font-style: normal; font-size: 11px; color: var(--bar); border: 1px s
 .mnote { font-size: 13px; color: var(--ink-2); max-width: 90ch; }
 .machs { display: grid; grid-template-columns: 1fr; gap: 16px; }
 .mach { display: grid; }
-.mach .mnote { max-width: none; padding: 8px 14px; border-bottom: 1px solid var(--rule); background: var(--sheet); }
-.mach .scroll { padding: 6px 8px; }
-.bp-state .bp-box { fill: var(--sheet); stroke: var(--ink-3); }
-.bp-state.start .bp-box { stroke: var(--ink); stroke-width: 1.5; }
-.bp-sid { font: 600 11px var(--f-mono); fill: var(--ink); }
-svg.pv { display: block; max-width: none; } svg.pv.fit { width: 100%; min-width: 760px; height: auto; }
-.bp-dt { fill: var(--ink); font-size: 11.5px; font-weight: 650; }
+.mach .mnote { max-width: none; margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+.mach { border: 1px solid var(--rule); }
 
 /* matrix */
 .mxwrap { overflow-x: auto; }
@@ -369,6 +354,7 @@ em.new { font-style: normal; font-size: 11px; color: var(--plan); border: 1px so
 .prose { display: grid; gap: 10px; color: var(--ink-2); max-width: 80ch; }
 .prose ul, .prose ol { padding-left: 18px; display: grid; gap: 6px; }
 .prose pre { margin: 0; padding: 10px 12px; background: var(--sheet); border: 1px solid var(--rule); overflow-x: auto; font: 12.5px/1.5 var(--f-mono); color: var(--ink); }
+details.render { min-width: 0; }
 details.render > summary { cursor: pointer; padding: 10px 14px; background: var(--sheet); border: 1px solid var(--rule); font-weight: 600; }
 details.render > div { border: 1px solid var(--rule); border-top: 0; background: var(--sheet); padding: 12px; overflow-x: auto; }
 
@@ -422,16 +408,16 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
 
   <section id="picture">
     <header><h2>The picture</h2><p>Each box is a part: the files that do one job. Click a part to light its links and read what it does. Click an epic to see where its open sub-issues land; the number on a box counts them.</p></header>
-    <div class="bp-frame mapwrap">
+    <div class="frame mapwrap">
       <div class="map">
-        <div class="bp-sec-h"><h4>System map</h4><span class="quiet">${S.parts} parts · ${S.links} links · 5 outside systems</span><span class="src">main @ ${bp.read_from.commit}</span></div>
+        <div class="bp-sec map-h"><div class="bp-sec-h"><h4>System map</h4><span class="bp-note">${S.parts} parts · ${S.links} links · 5 outside systems</span><span class="bp-key">main @ ${bp.read_from.commit}</span></div></div>
         <div class="seg-row chips"><span>Light an epic</span><div class="seg" role="group" aria-label="Light an epic's parts">${bp.epics.map((e) => `<button type="button" data-epic="${e.n}" aria-pressed="false" title="${esc(e.title)}"><b>#${e.n}</b>${esc(e.short)}</button>`).join("")}<button type="button" data-clear aria-pressed="false">Clear</button></div></div>
         ${bp.history.length > 1 ? `<div class="seg-row"><span>Changed since</span><div class="seg" role="group" aria-label="Outline the parts changed since a version">${bp.history.slice(0, -1).map((v) => `<button type="button" data-since="${v.version}" aria-pressed="false" title="${esc(`v${v.version}, ${v.at}`)}"><b>v${v.version}</b>${esc(v.at)}</button>`).join("")}</div></div>` : ""}
         <div class="stage bp-ground">
-          <svg id="mapsvg" viewBox="0 0 960 480" role="group" aria-label="Mission Control's parts in four layers, with the outside systems on the right">
-            <defs><marker id="mk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead"/></marker><marker id="mk-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-ahead lit"/></marker></defs>
-            ${BANDS.map(([t, y, h]) => `<g class="bp-band"><rect x="0" y="${y}" width="776" height="${h}"/><text x="12" y="${y + 20}">${t}</text></g>`).join("")}
-            <rect class="bp-out" x="786" y="18" width="174" height="460"/><text class="bp-out-h" x="790" y="12">Outside</text>
+          <svg id="mapsvg" class="bp-svg" viewBox="0 0 960 480" role="group" aria-label="Mission Control's parts in four layers, with the outside systems on the right">
+            ${bpDefs("mk", 6)}
+            ${BANDS.map(([t, y, h]) => `<g class="map-band"><rect x="0" y="${y}" width="776" height="${h}"/><text x="12" y="${y + 20}">${t}</text></g>`).join("")}
+            <rect class="map-out" x="786" y="18" width="174" height="460"/><text class="map-out-h" x="790" y="12">Outside</text>
             <g id="edges"></g>
             ${mapParts}
             <g id="labels"></g>
@@ -495,7 +481,7 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
         <p><b>What it leaves out:</b> V1's own pages and components (<code>src/app</code>, <code>src/components</code>), the skills, <code>agents/*.md</code> and <code>scripts/</code> sit outside the three folders. They appear only as the outside boxes the links land on.</p>
       </div>
     </div>
-    <details class="render"><summary>The same design as the plan renderer lays it out (plan-layout.ts layoutDesign)</summary><div class="bp-ground">${designSvg}</div></details>
+    <details class="render"><summary>The same design as the plan renderer lays it out (plan-layout.ts layoutDesign)</summary><div class="bp-svgf bp-ground">${designSvg}</div></details>
   </section>
 </main>
 <script>
@@ -531,7 +517,7 @@ function wire(l) {
 }
 const edgeEls = D.links.map((l) => {
   const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", wire(l)); p.setAttribute("class", "bp-wire"); p.setAttribute("marker-end", "url(#mk)");
+  p.setAttribute("d", wire(l)); p.setAttribute("class", "bp-wire"); p.setAttribute("marker-end", "url(#mk-a)");
   p.dataset.from = l.from; p.dataset.to = l.to;
   const t = document.createElementNS(NS, "title"); t.textContent = D.parts[l.from].label + " " + l.label + " " + D.parts[l.to].label; p.appendChild(t);
   edgesG.appendChild(p); return p;
@@ -547,17 +533,17 @@ function label(path, text) {
     const r = { x: pt.x - w / 2, y: pt.y - 8, w, h: 16 };
     const hits = inBox(r.x, r.y) || inBox(r.x + r.w, r.y) || inBox(r.x, r.y + r.h) || inBox(r.x + r.w, r.y + r.h) || inBox(pt.x, pt.y);
     const clash = placed.some((q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
-    if (!hits && !clash) { placed.push(r); const g = document.createElementNS(NS, "g"); g.setAttribute("class", "bp-wl-g"); g.innerHTML = '<text class="bp-wl lit" x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle">' + esc(text) + "</text>"; labG.appendChild(g); return; }
+    if (!hits && !clash) { placed.push(r); const g = document.createElementNS(NS, "g"); g.innerHTML = '<text class="bp-wl map-wl" x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle">' + esc(text) + "</text>"; labG.appendChild(g); return; }
   }
 }
-function reset() { placed = []; labG.innerHTML = ""; pressSince(null); edgeEls.forEach((e) => { e.setAttribute("class", "bp-wire"); e.setAttribute("marker-end", "url(#mk)"); }); partEls.forEach((p) => { p.classList.remove("sel", "nb", "dim", "lit1", "lit2", "since"); p.querySelector(".bp-badge text").textContent = ""; }); }
+function reset() { placed = []; labG.innerHTML = ""; pressSince(null); edgeEls.forEach((e) => { e.setAttribute("class", "bp-wire"); e.setAttribute("marker-end", "url(#mk-a)"); }); partEls.forEach((p) => { p.classList.remove("lit", "nb", "dim", "st-work", "st-new"); p.querySelector(".map-badge text").textContent = ""; }); }
 const linkLine = (l, out) => '<li>' + (out ? "<b>" + esc(l.label) + '</b> <button type="button" data-go="' + l.to + '">' + esc(D.parts[l.to].label) + "</button>" : '<button type="button" data-go="' + l.from + '">' + esc(D.parts[l.from].label) + "</button> <b>" + esc(l.label) + "</b> it") + (out ? '<br><span class="quiet">' + code(l.why) + "</span>" : "") + "</li>";
 function showPart(id) {
   reset(); pressEpic(null);
   const P = D.parts[id], nb = new Set([id]);
-  edgeEls.forEach((e, i) => { const l = D.links[i]; const on = l.from === id || l.to === id; e.setAttribute("class", "bp-wire " + (on ? "lit" : "off")); if (on) { e.setAttribute("marker-end", "url(#mk-on)"); edgesG.appendChild(e); nb.add(l.from); nb.add(l.to); } });
+  edgeEls.forEach((e, i) => { const l = D.links[i]; const on = l.from === id || l.to === id; e.setAttribute("class", "bp-wire " + (on ? "lit" : "off")); if (on) { e.setAttribute("marker-end", "url(#mk-a)"); edgesG.appendChild(e); nb.add(l.from); nb.add(l.to); } });
   edgeEls.forEach((e, i) => { const l = D.links[i]; if (l.from === id || l.to === id) label(e, l.label); });
-  partEls.forEach((p) => { const pid = p.dataset.id; p.classList.toggle("sel", pid === id); p.classList.toggle("nb", pid !== id && nb.has(pid)); p.classList.toggle("dim", !nb.has(pid)); });
+  partEls.forEach((p) => { const pid = p.dataset.id; p.classList.toggle("lit", pid === id); p.classList.toggle("nb", pid !== id && nb.has(pid)); p.classList.toggle("dim", !nb.has(pid)); });
   const out = D.links.filter((l) => l.from === id), inn = D.links.filter((l) => l.to === id);
   const open = (P.subs || []).filter((s) => s.state === "open");
   panel.innerHTML = '<span class="kind">' + esc(P.kind) + (P.ext ? "" : " · " + P.files + (P.files === 1 ? " file" : " files") + " · " + P.lines.toLocaleString() + " lines · " + P.tests + (P.tests === 1 ? " test" : " tests")) + "</span><h3>" + esc(P.label) + "</h3><p>" + code(P.what) + "</p>"
@@ -571,7 +557,7 @@ function showEpic(n) {
   reset(); pressEpic(n);
   const E = D.epics.find((e) => e.n === n), count = {};
   for (const s of E.subs) if (s.state === "open") for (const p of s.parts) count[p] = (count[p] || 0) + 1;
-  partEls.forEach((p) => { const c = count[p.dataset.id] || 0; p.classList.toggle("lit1", c > 0 && c < 3); p.classList.toggle("lit2", c >= 3); p.classList.toggle("dim", c === 0); p.querySelector(".bp-badge text").textContent = c || ""; });
+  partEls.forEach((p) => { const c = count[p.dataset.id] || 0; p.classList.toggle("st-work", c > 0); p.classList.toggle("lit", c >= 3); p.classList.toggle("dim", c === 0); p.querySelector(".map-badge text").textContent = c || ""; });
   edgeEls.forEach((e, i) => { const l = D.links[i]; e.setAttribute("class", "bp-wire" + (count[l.from] && count[l.to] ? "" : " off")); });
   panel.innerHTML = '<span class="kind">epic · ' + E.subs.filter((s) => s.state === "open").length + " open of " + E.subs.length + '</span><h3><a href="https://github.com/lkhau-hadrian/ops-journal/issues/' + n + '">#' + n + "</a> " + esc(E.short) + "</h3><p>" + esc(E.what) + "</p><h4>On main already</h4><p>" + code(E.on_main) + "</p><h4>Sub-issues and their parts</h4>"
     + E.subs.map((s) => '<div class="sub ' + s.state + '"><b>' + esc(s.code) + "</b><span>" + esc(s.title) + '<br><span class="quiet">' + (s.parts.length ? s.parts.map((p) => esc(D.parts[p].label)).join(" · ") : "docs only") + (s.state === "closed" ? " · closed" : "") + "</span></span></div>").join("");
@@ -580,7 +566,7 @@ function pressSince(n) { document.querySelectorAll("[data-since]").forEach((b) =
 function showSince(n) {
   reset(); pressEpic(null); pressSince(n);
   const vs = D.versions.filter((v) => v.version > n), changed = new Set(vs.flatMap((v) => D.changed[v.version] || []));
-  partEls.forEach((p) => { p.classList.toggle("since", changed.has(p.dataset.id)); p.classList.toggle("dim", !changed.has(p.dataset.id)); });
+  partEls.forEach((p) => { p.classList.toggle("st-new", changed.has(p.dataset.id)); p.classList.toggle("dim", !changed.has(p.dataset.id)); });
   panel.innerHTML = '<span class="kind">since v' + n + " · " + changed.size + " part" + (changed.size === 1 ? "" : "s") + ' changed</span><h3>What changed after v' + n + "</h3>"
     + vs.slice().reverse().map((v) => '<div class="sub"><b>v' + v.version + "</b><span>" + code(v.what) + '<br><span class="quiet">' + esc(v.at) + " · " + ((D.changed[v.version] || []).map((p) => esc(D.parts[p].label)).join(" · ") || "no part changed") + "</span></span></div>").join("")
     + '<p><a href="#history">The whole history</a></p>';

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changedParts, changeLine, checkBlueprint, checkChange, derive, fold, hotFiles, knownOf, mergesOf, suggestPart, weekLine, whatOf, type Blueprint, type Facts } from "../blueprint.ts";
 import { blueprintFindings } from "../plan-cli.ts";
-import { renderBlueprint } from "../blueprint-render.ts";
+import { MAP_ONLY, renderBlueprint } from "../blueprint-render.ts";
+import { BP_CSS } from "../../../v2/src/lib/blueprint.ts";
 
 const SRC: Record<string, string> = {
   "src/lib/store.ts": "export const x = 1;",
@@ -170,4 +171,18 @@ test("the page has the History, newest first, and Changed since for every older 
   assert.match(html, /data-since="1"/);
   assert.ok(!html.includes('data-since="2"'), "no button for the newest");
   assert.match(md, /## History\n\nNewest first[^\n]*\n\n- \*\*v2\*\* · 2026-11-30 · gh#1, gh#2 · `abc1234` · PRs #41 #42: Placed x/);
+});
+
+test("the page is drawn in #272's blueprint look: its BP_CSS inlined as it is, and only the map's own notation styled here", () => {
+  const b = bp(); b.machines[0].moves.push({ from: "building", to: "queued", on: "sent back" });
+  const { html } = renderBlueprint(derive(b, facts()));
+  assert.ok(html.includes(BP_CSS), "#272's rules, verbatim");
+  assert.match(html, /class="bp-wire back"/);
+  const css = html.slice(html.indexOf("<style>") + 7, html.indexOf("</style>")).replace(BP_CSS, "");
+  const mine = new RegExp(`\\.(${MAP_ONLY.join("|")})\\b|#edges|\\[data-id\\]`);
+  for (const [, head] of css.matchAll(/([^{}]+)\{/g)) if (/\.bp-/.test(head)) assert.match(head, mine, `a rule of its own on #272's classes: ${head.trim()}`);
+  const drawn = [...html.matchAll(/<svg[\s\S]*?<\/svg>/g)].flatMap((m) => [...m[0].matchAll(/class="([^"$]+)"/g)].flatMap((c) => c[1].split(/\s+/)));
+  const ok = (c: string) => /^(bp-|st-|is-)/.test(c) || ["lit", "back", "new"].includes(c) || (MAP_ONLY as readonly string[]).includes(c); // #272's modifiers on a part or wire
+  assert.deepEqual([...new Set(drawn.filter((c) => !ok(c)))], []);
+  assert.ok(drawn.includes("bp-part") && drawn.includes("is-thing") && drawn.includes("bp-wire"));
 });
