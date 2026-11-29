@@ -49,7 +49,7 @@ import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
-import { BIG_AT, LOC_BUDGET, PART_KINDS, isIssueKey, planKeyOf } from "../lib/plan.ts";
+import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
@@ -496,17 +496,39 @@ function leadHome(): string {
  * of its own made from origin/main, so several issues are worked at once without sharing a
  * branch. The SessionStart hook binds it to the ticket, as for any launched session.
  */
-function launchIssue(n: number, dry: boolean) {
+type GhIssue = { number: number; title: string; body: string; url: string; labels: { name: string }[]; state: string };
+function readIssue(n: number): GhIssue {
+  const raw = (() => { try { return execFileSync("gh", ["issue", "view", String(n), "--json", "number,title,body,url,labels,state"], { cwd: leadHome(), encoding: "utf8", timeout: 30_000 }); } catch { return die(`gh couldn't read issue #${n} here (run gh auth login?)`); } })();
+  return JSON.parse(raw) as GhIssue;
+}
+/** The issue's own worktree, named the way bind.ts finds it again (a trailing issue number). */
+const issueWorktreePath = (n: number) => path.join(process.env.HOME!, "repos", `${path.basename(leadHome())}-${String(n).padStart(3, "0")}`);
+/** The segment a tmux seat runs as, from its surface (tmux:mc-<ticket>-<segment>), so the app can open its terminal. */
+const segmentOfSurface = (surface: string | null) => surface?.match(/-(s_[a-z0-9]+)$/)?.[1] ?? null;
+
+/**
+ * Plan first (gh#220): with --plan, or for a big issue (a "Build in pieces" heading, the plan label)
+ * that has no worktree and no open session yet, or one already on a plan being drawn, the issue's
+ * Planner opens instead of a session: nothing is built until Lannon approves its plan. --no-plan
+ * always launches as today. A big issue already under way launches as today, and says so.
+ */
+function launchIssue(n: number, dry: boolean, o: { plan?: boolean } = {}) {
   const repo = leadHome();
-  const raw = (() => { try { return execFileSync("gh", ["issue", "view", String(n), "--json", "number,title,body,url,labels,state"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return die(`gh couldn't read issue #${n} here (run gh auth login?)`); } })();
-  const is = JSON.parse(raw) as { number: number; title: string; body: string; url: string; labels: { name: string }[]; state: string };
+  const is = readIssue(n);
   if (is.state !== "OPEN") die(`#${n} is ${is.state.toLowerCase()}`);
   const proj = listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(repo)) ?? null;
   const alias = `gh#${n}`;
   let t = listTickets().find((x) => x.status === "open" && x.aliases.some((y) => y.toLowerCase() === alias) && (x.context.resources.includes(is.url) || (!!proj && x.project_id === proj.id)));
   if (!t && !dry) t = createTicket({ title: is.title, situation: `GitHub issue #${n} on Mission Control itself, started from its leaf on the flow map.`, project: proj?.id, aliases: [alias], source: "github", resources: [is.url] });
-  // Its worktree: one per issue, named the way bind.ts finds it again (a trailing issue number).
-  const worktree = path.join(process.env.HOME!, "repos", `${path.basename(repo)}-${String(n).padStart(3, "0")}`);
+  const worktree = issueWorktreePath(n);
+  if (o.plan !== false) {
+    const key = planKeyOf(alias), c = readCrew(key);
+    const drawing = plan.onPlan(c) && readPlanFile(key)?.status !== "approved";
+    const big = bigIssue(is.body, is.labels.map((l) => l.name));
+    const started = () => fs.existsSync(worktree) || (!!t && runningSegments(t).some((x) => isPaneSurface(x.surface_id) && openSurfaces().has(x.surface_id)));
+    if (o.plan === true || drawing || (big && !started())) return launchPlanner(is, t, dry, o.plan === true ? `Lannon launched #${n} with Plan first` : drawing ? `#${n} is on a plan` : `#${n} is big: it plans first`);
+    if (big) console.error(`ops: #${n} is big but already under way, so it launches as today: ops launch gh#${n} --plan to plan it first`);
+  }
   const branch = `issue/${n}-${is.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)}`;
   // The issue's step contract, the same two headings a Jira sub-task carries (#80): the session works to it.
   const contract = parseContract(is.body, `#${n}`, now());
@@ -549,6 +571,16 @@ function launchIssue(n: number, dry: boolean) {
   const r = openTerminal(t!.id, worktree, script, title);
   if (front && r.pane) refocus(front); // only a WezTerm window comes forward
   out({ ok: true, issue: n, ticket_id: t!.id, segment: r.segment ?? null, cwd: worktree, branch, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front, npm_ci: install });
+}
+
+/** The issue's Planner (gh#220): plan.start, in its read-only worktree; no Builder worktree is made. */
+function launchPlanner(is: GhIssue, t: Ticket | undefined, dry: boolean, because: string) {
+  const n = is.number, key = `gh#${n}`;
+  if (dry) return out({ ok: true, dry: true, issue: n, ticket_id: t?.id ?? null, key, planner: true, cwd: issuePlannerPath(n), because, brief: issuePlannerBrief(t, is, issuePlannerPath(n)) });
+  const c = readCrew(key);
+  const r = (() => { try { return plan.start(c, { lead: false, because }, planIo(t!, key, c)); } catch (e) { if (e instanceof plan.Refused) die(e.message); throw e; } })();
+  saveCrew(c);
+  out({ ok: true, issue: n, ticket_id: t!.id, key, planner: true, cwd: c.plan!.planner!.worktree, plan: r.plan.status, surface: r.surface, segment: segmentOfSurface(r.surface), note: `#${n}'s Planner is reading. Its plan shows on the map and in Needs you once it proposes it; nothing is built until you approve.` });
 }
 
 /** The office ticket a project manager, a director or the VP lives on; made the first time it's needed. */
@@ -1168,11 +1200,40 @@ function plannerWorktree(t: Ticket, key: string): string {
   return wt;
 }
 
+/** The plan's shape, how to draw it and what the check refuses: the Jira Planner's, and an issue Planner's (no sub-tasks, steps one at a time). */
+function planShape(draft: string, issue: boolean): string[] {
+  return [
+    `The plan: write it as JSON to ${draft}, in this shape:`,
+    '  { "summary": "<two or three sentences: what it builds and why>",',
+    `    "steps": [ { "id": "S1", "title": "<what it delivers, in words Lannon uses>", "subtask": ${issue ? "null" : '"<its Jira sub-task, or null for one made on approve>"'},`,
+    '                 "changes": ["<file or area it changes>"], "depends_on": ["<step ids it waits on>"],',
+    '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
+    `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
+    '                "links": [ { "from": "list", "to": "api", "label": "reads" } ],',
+    '                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] } }',
+    "",
+    "How to draw it:",
+    ...(issue ? [
+      "- A step is one piece of the issue Lannon can review on its own: built by its own Builder on its own branch from main, one PR. An issue has no Jira sub-tasks, so every step's subtask is null.",
+      "- depends_on is the truth the map draws: say what really has to land first. The steps are built one at a time, each once the step before it has merged.",
+    ] : [
+      "- A step is one sub-task, built by one Builder on its own branch, reviewed on its own, one PR. Name each sub-task in exactly one step; a step with no sub-task gets one made on approve.",
+      "- depends_on is the truth the map draws: say only what really has to land first. Steps that don't wait on each other build at the same time, up to three; keep them out of each other's files, or make one wait on the other.",
+    ]),
+    `- Every step has criteria, each a command or a check with the result expected; the Reviewer scores the step against them. Keep each step under ${LOC_BUDGET} lines.`,
+    "- The design: the parts the work touches and how they connect (a verb on each link), and a machine for anything that moves through states. About twenty parts at most.",
+    "",
+    issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, or the design names a part or state it doesn't draw. Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
+      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, or the design names a part or state it doesn't draw. Overlapping files, steps over budget and sub-tasks in no step are warnings: you see them, Lannon sees them, nothing is refused.",
+    "",
+  ];
+}
+
 /** The Planner's first message: the ticket, its sub-tasks with their criteria, what's decided, every Change, the plan's shape and the check's rules. */
 function plannerBrief(t: Ticket, key: string, note?: string): string {
   const me = opsBinPath();
   const c = readCrew(key), p = readPlanFile(key);
-  const subs = isIssueKey(key) ? [] : subtasksOfKey(key) ?? []; // an issue's brief is gh#220's; it never reads Jira
+  const subs = subtasksOfKey(key) ?? [];
   const contract = (k: string) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${k}`, { fields: "description" }); return parseContract(j.fields.description, k, now()); } catch { return null; } };
   const guides = repoGuides(t);
   const L = [
@@ -1181,7 +1242,9 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
     `- Your worktree is ${c.plan?.planner?.worktree ?? "(made on start)"}, a read-only checkout of main. Read the code there; never edit, commit or push. The one place you write is ~/.ops/drafts/${key}/.`,
     "- Read the repo's CLAUDE.md and the docs it names, every sub-task below, and the decision log, before you draw anything.",
     "",
-    ...(isIssueKey(key) ? [] : ["The ticket now:", "", ticketPicture(key)]),
+    "The ticket now:",
+    "",
+    ticketPicture(key),
   ];
   if (subs.length) {
     L.push("", "Its sub-tasks, with their acceptance criteria as Mission Control read them:");
@@ -1198,23 +1261,7 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
   if (p?.refused) L.push("", "Your last draft was refused:", ...p.refused.findings.map((f) => `- ${f.text}`));
   L.push(
     "",
-    `The plan: write it as JSON to ~/.ops/drafts/${key}/plan.json, in this shape:`,
-    '  { "summary": "<two or three sentences: what it builds and why>",',
-    '    "steps": [ { "id": "S1", "title": "<what it delivers, in words Lannon uses>", "subtask": "<its Jira sub-task, or null for one made on approve>",',
-    '                 "changes": ["<file or area it changes>"], "depends_on": ["<step ids it waits on>"],',
-    '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
-    `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
-    '                "links": [ { "from": "list", "to": "api", "label": "reads" } ],',
-    '                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] } }',
-    "",
-    "How to draw it:",
-    "- A step is one sub-task, built by one Builder on its own branch, reviewed on its own, one PR. Name each sub-task in exactly one step; a step with no sub-task gets one made on approve.",
-    "- depends_on is the truth the map draws: say only what really has to land first. Steps that don't wait on each other build at the same time, up to three; keep them out of each other's files, or make one wait on the other.",
-    `- Every step has criteria, each a command or a check with the result expected; the Reviewer scores the step against them. Keep each step under ${LOC_BUDGET} lines.`,
-    "- The design: the parts the work touches and how they connect (a verb on each link), and a machine for anything that moves through states. About twenty parts at most.",
-    "",
-    "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, or the design names a part or state it doesn't draw. Overlapping files, steps over budget and sub-tasks in no step are warnings: you see them, Lannon sees them, nothing is refused.",
-    "",
+    ...planShape(`~/.ops/drafts/${key}/plan.json`, false),
     "Through Mission Control (run these with Bash):",
     `- Check it in:  ${me} plan propose ${key} --file ~/.ops/drafts/${key}/plan.json   (refused: read the reasons, fix the draft, run it again)`,
     ...askLines(`${me} plan`, key, key),
@@ -1228,19 +1275,76 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
   return L.join("\n");
 }
 
+// ── a GitHub issue's Planner (gh#220): the same plan, its own worktree and brief ─
+
+/** The issue Planner's read-only worktree: the issue's own folder name with -plan, ~/repos/<repo>-<NNN>-plan. */
+const issuePlannerPath = (n: number) => `${issueWorktreePath(n)}-plan`;
+/** The issue Planner's worktree, made the first time: detached at origin/main, no packages (it reads, never builds). */
+function issuePlannerWorktree(n: number): string {
+  const wt = issuePlannerPath(n);
+  if (fs.existsSync(wt)) return wt;
+  const top = git(leadHome(), "rev-parse", "--show-toplevel");
+  let base = "HEAD";
+  try { git(top, "fetch", "--quiet", "origin", "main"); base = "origin/main"; } catch { /* offline: local HEAD */ }
+  git(top, "worktree", "add", "--detach", wt, base);
+  return wt;
+}
+
+/** The issue Planner's first message: the issue and its criteria, the repo's guidance, any doc naming the issue as its starting draft, what's decided, every Change, the plan's shape. */
+function issuePlannerBrief(t: Ticket | undefined, is: GhIssue, wt: string, note?: string): string {
+  const n = is.number, key = `gh#${n}`, me = opsBinPath(), p = readPlanFile(key);
+  const draft = draftFile(key).replace(process.env.HOME!, "~");
+  // A doc in the repo that already names this issue is where its plan starts.
+  const docsDir = path.join(leadHome(), "docs"), names = new RegExp(`gh#${n}(?!\\d)`, "i");
+  const docs = (fs.existsSync(docsDir) ? fs.readdirSync(docsDir) : []).filter((f) => f.endsWith(".md") && names.test(fs.readFileSync(path.join(docsDir, f), "utf8"))).sort();
+  const L = [
+    `You're the Planner for Mission Control's GitHub issue #${n}: "${is.title}", opened from Mission Control. Nothing is built until Lannon has seen and approved a plan: the steps, what each waits on, and a picture of the design. You draw that plan. You never write code.`,
+    "",
+    `- Your worktree is ${wt}, a read-only checkout of main. Read the code there; never edit, commit or push. The one place you write is ${path.dirname(draft)}/.`,
+    `- Read ${path.join(wt, "CLAUDE.md")} and the docs it names, the issue below, and the decision log, before you draw anything.`,
+    ...(docs.length ? [`- ${docs.map((f) => path.join(wt, "docs", f)).join(", ")} already ${docs.length === 1 ? "names" : "name"} gh#${n}: start your draft from ${docs.length === 1 ? "it" : "them"}.`] : []),
+    "", is.url, "", "The issue:", (is.body || "(no description)").trim().slice(0, 6000),
+  ];
+  const contract = parseContract(is.body, `#${n}`, now());
+  L.push(...(contract.noCriteria ? ["", `#${n} has no "Acceptance criteria" heading: write each step's criteria yourself, and say so in the plan's summary.`]
+    : ["", "Its acceptance criteria and do-not-touch, as Mission Control read them: the steps together have to meet every one.", ...listCriteria(contract.criteria)]));
+  const rules = renderPlaybook(t ? projectName(t) : null);
+  if (rules) L.push("", rules);
+  L.push(...decidedLines(key));
+  if (p?.changes.length) L.push("", "Lannon's changes to earlier revisions, oldest first: the plan you propose has to answer every one:", ...p.changes.map((x) => `- r${x.revision}: "${x.note}"`));
+  if (p?.refused) L.push("", "Your last draft was refused:", ...p.refused.findings.map((f) => `- ${f.text}`));
+  L.push(
+    "",
+    ...planShape(draft, true),
+    "Through Mission Control (run these with Bash):",
+    `- Check it in:  ${me} plan propose ${key} --file ${draft}   (refused: read the reasons, fix the draft, run it again)`,
+    ...askLines(`${me} plan`, key, key),
+    INBOX_LINE(),
+    "",
+    `Once it's proposed, end your turn with one line: "Plan r<n> is on the map: <steps>, one at a time. Approve it, or tell me what to change." Lannon approves it or sends a change; a change comes to your inbox, and you redraw and propose again.`,
+    ...(note ? ["", note] : []),
+    "",
+    "Start by saying in two lines what you understand the issue needs, then read, then draw.",
+  );
+  return L.join("\n");
+}
+
 /** The real world for plan-cli on one ticket: the Planner's window, Jira, the plan file, Lannon's bell and the task lead. An issue (gh#N) has no Jira and no task lead. */
 function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
-  const issue = isIssueKey(key);
+  const issue = isIssueKey(key), n = issueOf(key)!;
   const env = () => ({ OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: c.plan?.planner?.id ?? `seat:${key}:planner` });
-  const cwd = () => c.plan?.planner?.worktree ?? plannerWorktree(t, key);
+  // An issue's Planner (gh#220): its own read-only worktree beside the issue's, and its own brief.
+  const worktree = () => (issue ? issuePlannerWorktree(n) : plannerWorktree(t, key));
+  const cwd = () => c.plan?.planner?.worktree ?? worktree();
+  const title = `${t.id} · ${issue ? `#${n}` : key} · planner`;
   return {
     read: () => readPlanFile(key),
     save: (p) => savePlan(p),
     subtasks: () => (issue ? null : subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null),
-    worktree: () => plannerWorktree(t, key),
-    spawn: (brief) => spawnClaude(t, cwd(), brief, `${t.id} · ${key} · planner`, env()),
-    resume: (session) => resumeClaude(t, cwd(), session, `${t.id} · ${key} · planner`, env()),
-    brief: (note) => plannerBrief(t, key, note),
+    worktree,
+    spawn: (brief) => spawnClaude(t, cwd(), brief, title, env()),
+    resume: (session) => resumeClaude(t, cwd(), session, title, env()),
+    brief: (note) => (issue ? issuePlannerBrief(t, readIssue(n), cwd(), note) : plannerBrief(t, key, note)),
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
     alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
@@ -1438,12 +1542,12 @@ const cmds: Record<string, (a: Args) => void> = {
   // and what earlier sessions on it did. Sessions start here so they always have a home.
   // --dry prints what it would open without opening anything.
   launch(a) {
-    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket> [--general|--task-lead|--pm] [--dry]");
+    const ref = a._[0] ?? die("usage: ops launch <JIRA-KEY|ticket|gh#N> [--general|--task-lead|--pm] [--plan|--no-plan] [--dry]");
     // ops launch <EPIC> --pm: a project manager for a Jira epic, in its own office window.
     if (a.pm === true) { if (!JIRA_KEY.test(ref.toUpperCase())) die("a project is a Jira epic: ops launch <EPIC-KEY> --pm"); return openLead("pm", ref.toUpperCase(), a.dry === true); }
     // ops launch gh#73: one of Mission Control's own GitHub issues (a leaf on the flow map).
     // Its ticket is made the first time, and its session gets the issue's own worktree.
-    if (/^gh#\d+$/i.test(ref)) return launchIssue(Number(ref.slice(3)), a.dry === true);
+    if (/^gh#\d+$/i.test(ref)) return launchIssue(Number(ref.slice(3)), a.dry === true, a.plan === true ? { plan: true } : a["no-plan"] === true ? { plan: false } : {});
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
     const t = viaJira?.t ?? must(ref);
     const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;

@@ -107,7 +107,8 @@ export function FlowMap() {
   const [slot, setSlot] = useState<"terminal" | "chat">(() => { if (kept) return kept.slot; try { return localStorage.getItem("mc-v3-slot") === "chat" ? "chat" : "terminal"; } catch { return "terminal"; } });
   // A big ticket's plan in the drawer's slot (gh#174): clicking its task lead or its Planner opens
   // the plan first, whatever the width; its chat and terminal are a click away, as for any seat.
-  const [planKey, setPlanKey] = useState<string | null>(kept?.planKey ?? null);
+  // Needs you opens an issue's plan here, /flow?plan=gh%23191 (gh#220): an issue has no ticket page.
+  const [planKey, setPlanKey] = useState<string | null>(() => kept?.planKey ?? (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("plan")));
   useEffect(() => { try { localStorage.setItem("mc-v3-slot", slot); } catch { /* storage blocked: the choice lasts this visit */ } }, [slot]);
   // Whether the open seat has a terminal to show, asked of the app (it reads the seat's record and
   // tmux): any seat, a director, a PM, a builder or an issue's leaf, the same way.
@@ -153,7 +154,7 @@ export function FlowMap() {
   const pick = (id: string | null) => {
     setSel(id);
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
-    setPlanKey(s && (s.kind === "manager" || s.kind === "planner") && s.plan ? s.plan.key : null);
+    setPlanKey(s && (s.kind === "manager" || s.kind === "planner" || s.kind === "issue") && s.plan ? s.plan.key : null);
     setChat(s?.chat && s.kind !== "you" ? { title: s.kind === "project" ? `${s.project?.epic} project manager` : s.title, kind: s.kind, task: s.kind === "project" ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
   // Sessions open in the app only (gh#164): after a launch or resume from here, or "Show terminal"
@@ -410,7 +411,7 @@ export function FlowMap() {
 
   // The plan under a chat (gh#174): the Planner's, or a planned ticket's task lead's, so it sits beside "Shall I begin?".
   const planOfChat = (c: NonNullable<typeof chat>) => {
-    const s = flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId && (x.kind === "planner" || x.kind === "manager"));
+    const s = flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId && (x.kind === "planner" || x.kind === "manager" || x.kind === "issue"));
     const p = s?.plan;
     return p ? { key: p.key, approved: p.status === "approved", onToast: setToast } : undefined;
   };
@@ -559,7 +560,7 @@ export function FlowMap() {
           ) : side === "gantt" ? (
             <GanttTab gantts={flow.gantts} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
           ) : picked?.kind === "issue" ? (
-            <IssuePanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
+            <IssuePanel key={picked.id} s={picked} onPlan={() => picked.plan && setPlanKey(picked.plan.key)} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `Issue ${picked.title}`, kind: picked.kind, task: picked.task, chat: picked.chat, dept: picked.dept })} toast={setToast} />
           ) : picked?.kind === "project" ? (
             <ProjectPanel key={picked.id} s={picked} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
@@ -729,6 +730,7 @@ function IssueCard({ s }: { s: Seat }) {
       <div className="fm-c-name wrap">{i.assignee ? <Owner name={i.assignee} /> : null}{i.title}</div>
       {i.labels.length > 0 && <div className="fm-c-labels">{i.labels.slice(0, 3).map((l) => <span key={l}>{l}</span>)}</div>}
       {s.pr && <PrChip pr={s.pr} />}
+      {s.plan && <div className="fm-c-plan" title={`${s.plan.summary || "Its plan"} · click for the plan`}><PlanStrip plan={s.plan} /><span className={`fm-c-pl s-${s.plan.status}`}>{planLine(s.plan)}</span></div>}
       {s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>
@@ -912,12 +914,13 @@ async function post(url: string, body?: unknown) {
 
 // One of Mission Control's GitHub issues: what it asks, and one button to start a session on
 // it (ops launch gh#N, in its own worktree, like a task lead) or to talk to the one that's on it.
-function IssuePanel({ s, onClose, talking, onTalk, toast, onLand }: { s: Seat; onLand: (r: unknown) => void; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void }) {
+// Plan first or Build now (gh#220): Plan first is pre-picked on a big issue; its plan then shows on the leaf and opens beside the map.
+function IssuePanel({ s, onClose, talking, onTalk, toast, onLand, onPlan }: { s: Seat; onLand: (r: unknown) => void; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onPlan: () => void }) {
   const i = s.issue!;
   const [busy, setBusy] = useState(false);
-  const start = async () => {
+  const start = async (plan?: boolean) => {
     setBusy(true);
-    try { const r = await post("/api/launch", { issue: i.number }) as { already_open?: boolean }; onLand(r); toast(r.already_open ? `#${i.number}'s session is already open: its terminal is here` : `Starting a session on #${i.number} · its terminal is here`); }
+    try { const r = await post("/api/launch", { issue: i.number, ...(plan === undefined ? {} : { plan }) }) as { already_open?: boolean; note?: string }; onLand(r); toast(r.already_open ? `#${i.number}'s session is already open: its terminal is here` : r.note ?? `Starting a session on #${i.number} · its terminal is here`); }
     catch (e) { toast(`Couldn't: ${(e as Error).message}`); }
     setBusy(false);
   };
@@ -932,9 +935,15 @@ function IssuePanel({ s, onClose, talking, onTalk, toast, onLand }: { s: Seat; o
       {s.ask && <p className="fm-p-ask"><b>Asking you:</b> {s.ask}</p>}
       {s.question && <AskOptions ask={s.question.ask} ticketKey={s.question.key} subtask={s.question.subtask} agent={s.question.agent} onToast={toast} />}
       {s.pr && <a className={`fm-p-pr on-${s.pr.waits.on}`} href={s.pr.url} target="_blank" rel="noreferrer"><b>PR #{s.pr.number}</b> {s.pr.waits.why} ↗</a>}
+      {s.plan && <p className="fm-p-plan">{planLine(s.plan)}</p>}
       <div className="fm-p-acts">
         {s.chat && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
-        {!s.live && <button type="button" className={s.chat ? undefined : "fm-pri"} disabled={busy} onClick={() => void start()} title="Opens a session on this issue in its own worktree and branch">{s.chat ? "Start another session" : "Start a session on it"}</button>}
+        {s.plan && <button type="button" className={s.chat && !talking ? undefined : "fm-pri"} onClick={onPlan}>Open the plan</button>}
+        {!s.live && s.plan && s.plan.status !== "approved" && <button type="button" disabled={busy} onClick={() => void start()} title="Its Planner's window again, in its own conversation">Wake its Planner</button>}
+        {!s.live && !s.plan && <>
+          <button type="button" className={i.big && !(s.chat && !talking) ? "fm-pri" : undefined} disabled={busy} onClick={() => void start(true)} title="A Planner reads the issue and the code, and draws the steps and the design for you to approve before anything is built">Plan first</button>
+          <button type="button" className={!i.big && !(s.chat && !talking) ? "fm-pri" : undefined} disabled={busy} onClick={() => void start(false)} title="Opens a session on this issue in its own worktree and branch, as today">{s.chat ? "Build now · another session" : "Build now"}</button>
+        </>}
         <a href={i.url} target="_blank" rel="noreferrer">GitHub ↗</a>
       </div>
     </div>

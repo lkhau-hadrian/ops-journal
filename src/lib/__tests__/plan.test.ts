@@ -267,3 +267,14 @@ test("gh#191: an issue's plan names no Jira sub-task: every step's subtask is nu
   assert.deepEqual(checkPlan(raw([step("S1"), step("S2", ["S1"])]), { issue: true }), []);
   assert.deepEqual(rules(checkPlan(raw(ps))), [], "a Jira ticket's plan may name its sub-task, as today");
 });
+
+test("gh#220: an issue's number from its key, and which issues are big enough to plan first", async () => {
+  const { bigIssue, issueOf } = await import("../plan.ts");
+  assert.deepEqual([issueOf("gh#191"), issueOf("GH#7"), issueOf("ENTAPPS-191"), issueOf("GH-191")], [191, 7, null, null]);
+  assert.equal(bigIssue("## What to build\n…\n\n## Build in pieces\nThis is big.", []), true);
+  assert.equal(bigIssue("### build in pieces", []), true);
+  assert.equal(bigIssue("We could build in pieces later.", []), false, "a heading, not a mention");
+  assert.equal(bigIssue("Small fix.", ["bug", "Plan"]), true);
+  assert.equal(bigIssue("Small fix.", ["planning"]), false);
+  assert.equal(bigIssue(null, []), false);
+});

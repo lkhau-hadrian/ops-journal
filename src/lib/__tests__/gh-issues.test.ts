@@ -15,4 +15,17 @@ test("gh's issue list becomes leaves, oldest first, with labels, assignee and mi
   assert.deepEqual(l[1].labels, ["enhancement"]);
   assert.equal(l[1].assignee, "");
   assert.equal(l[1].parent, null);
+  assert.deepEqual(l.map((i) => i.big), [false, false]);
+});
+
+test("gh#220: an issue with a Build in pieces heading, or the plan label, is big; its body isn't kept", () => {
+  const at = { createdAt: "2026-11-28T10:00:00Z", updatedAt: "2026-11-28T10:00:00Z" };
+  const raw = JSON.stringify([
+    { number: 1, title: "Big", url: "u", body: "## Why\n…\n## Build in pieces\nThis is big.", labels: [], ...at },
+    { number: 2, title: "Labelled", url: "u", body: "Small.", labels: [{ name: "plan" }], ...at },
+    { number: 3, title: "Small", url: "u", body: "Fix a word.", labels: [], ...at },
+  ]);
+  const l = parseIssues(raw);
+  assert.deepEqual(l.map((i) => i.big), [true, true, false]);
+  assert.ok(l.every((i) => !("body" in i)));
 });

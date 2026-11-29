@@ -3,7 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { readCrew } from "@/lib/crew";
-import { checkPlan, DEFAULT_CAP, stepState } from "@/lib/plan";
+import { checkPlan, DEFAULT_CAP, isIssueKey, planKeyOf, stepState } from "@/lib/plan";
 import { STARTS_ON, startedSteps } from "@/lib/plan-run";
 import { planScore } from "@/lib/plan-score";
 import { readHistory } from "@/lib/prs";
@@ -14,19 +14,22 @@ const run = promisify(execFile);
 const OPS = path.join(process.cwd(), "..", "src", "cli", "ops.ts"); // this checkout's ops, never another's
 type Ctx = { params: Promise<{ key: string }> };
 const KEY = /^[A-Z][A-Z0-9]+-\d+$/;
+/** The key from the path: a Jira key, or an issue's gh#191 (sent as gh%23191, gh#220). */
+const keyOf = async (ctx: Ctx) => { const raw = (await ctx.params).key; let k = raw; try { k = decodeURIComponent(raw); } catch { /* as sent */ } return planKeyOf(k); };
+const okKey = (k: string) => KEY.test(k) || isIssueKey(k);
 
 // GET → a big ticket's plan (gh#174): the plan, each step's box, what the check says of it now,
 // the revisions it replaced, the Planner's seat and open question, and once it runs, its scoreboard.
 export async function GET(_req: Request, ctx: Ctx) {
-  const key = (await ctx.params).key.toUpperCase();
-  if (!KEY.test(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
+  const key = await keyOf(ctx);
+  if (!okKey(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
   const plan = readPlanFile(key);
   if (!plan) return NextResponse.json({ error: `${key} has no plan` }, { status: 404 });
   const c = readCrew(key);
   const desk = c.plan?.desk;
   const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
   const started = c.plan && !c.plan.skipped ? startedSteps(c as Parameters<typeof startedSteps>[0]) : [];
-  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: stepState(plan, run, DEFAULT_CAP, STARTS_ON), findings: plan.revision ? checkPlan(plan, started.length ? { started } : {}) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
+  return NextResponse.json({ at: new Date().toISOString(), key, plan, states: stepState(plan, run, DEFAULT_CAP, STARTS_ON), findings: plan.revision ? checkPlan(plan, { ...(started.length ? { started } : {}), ...(isIssueKey(key) ? { issue: true } : {}) }) : [], revisions: planHistory(key).map((p) => ({ revision: p.revision, status: p.status, written: p.written })),
     planner: c.plan ? { ask: c.plan.ask ?? null, skipped: !!c.plan.skipped, surface: c.plan.planner?.surface ?? null, session: c.plan.planner?.session ?? null } : null,
     // The per-step scoreboard (plan-score.ts): PR histories from the cache /prs keeps (one gh read per open PR every two minutes, in the background).
     score: plan.status === "approved" && c.plan ? planScore(plan, c.plan, c.log, (url) => readHistory(url)) : null }, { headers: { "Cache-Control": "no-store" } });
@@ -38,8 +41,8 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function POST(req: Request, ctx: Ctx) {
   if (process.env.OPS_PREVIEW === "1") return NextResponse.json({ error: "Preview: actions are off" }, { status: 403 });
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
-  const key = (await ctx.params).key.toUpperCase();
-  if (!KEY.test(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
+  const key = await keyOf(ctx);
+  if (!okKey(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
   const b = (await req.json().catch(() => null)) as { action?: string; revision?: number; note?: string } | null;
   let args: string[];
   if (b?.action === "approve" && Number.isInteger(b.revision) && b.revision! > 0) args = ["approve", key, "--revision", String(b.revision), "--because", `Lannon pressed Approve on plan r${b.revision} in Mission Control`];

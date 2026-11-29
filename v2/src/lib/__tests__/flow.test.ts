@@ -364,3 +364,14 @@ test("gh#191: a Planner or step seat is its own leaf, on an issue's plan as on a
   for (const id of ["seat:ENTAPPS-221:planner", "seat:ENTAPPS-221:S2:reviewer", "seat:gh#191:planner", "seat:gh#191:S2:builder"]) assert.ok(PLAN_SEAT.test(id), id);
   for (const id of ["seat:gh#191:builder", "seat:gh#191:S0:builder", "mgr:gh#191"]) assert.ok(!PLAN_SEAT.test(id), id);
 });
+
+test("gh#220: a Planner's leaf says what it's doing, an issue's as a Jira ticket's", async () => {
+  const { plannerTask, planRunOf } = await import("../flow-parse.ts");
+  assert.equal(plannerTask({ status: "drafting", revision: 0 }, false), "reading and drawing");
+  assert.equal(plannerTask({ status: "drafting", revision: 0 }, true), "asking you");
+  assert.equal(plannerTask({ status: "proposed", revision: 2 }, false), "r2 proposed · waits on you");
+  assert.equal(plannerTask({ status: "changes", revision: 2 }, false), "redrawing after your change to r2");
+  assert.equal(plannerTask({ status: "drafting", revision: 2 }, false), "redrawing r3");
+  assert.deepEqual(planRunOf(undefined), { steps: {}, stuck: undefined });
+  assert.deepEqual(planRunOf({ since: "t", because: "b", desk: { on: "S1", since: "t", line: [{ step: "S2", at: "t" }] } }).desk, { on: "S1", line: [{ step: "S2", at: "t" }] });
+});
