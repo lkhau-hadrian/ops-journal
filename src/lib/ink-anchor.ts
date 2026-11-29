@@ -10,8 +10,25 @@ import { placed, type BlockAt, type Box, type Ink, type Layout, type Pt, type St
 
 /** A block on a page as it is now: its key, fingerprint, opening words and box (§2.1). */
 export type BlockBox = { k: string; t: string; q: string; x: number; y: number; w: number; h: number; pic?: 1; lh?: number };
-/** A section's page as it is now: where it sits in the column, its size, its blocks, each word-mark's boxes now, and its size on screen against when drawn. */
-export type View = { top: number; w: number; h: number; blocks: BlockBox[]; rects?: Record<string, Box[]>; f?: number };
+/**
+ * A section's page as it is now: where it sits in the column, its size, its blocks, each
+ * word-mark's boxes now, and its size on screen against when drawn. Marks are placed in the
+ * page's own px (so a mark keeps its size against its words); `u` is column units per page px
+ * (1 on a page laid out at the column's width, 1/scale on one laid out at the pane's, gh#212),
+ * and `x0` the page's left edge, which the column and the page share.
+ */
+export type View = { top: number; w: number; h: number; blocks: BlockBox[]; rects?: Record<string, Box[]>; f?: number; u?: number; x0?: number };
+
+/** A mark from a page's own px into the column, or back (`back`): points, boxes and widths, by the page's unit. */
+export function inColumn(i: Ink, v: View, back = false): Ink {
+  const u = back ? 1 / (v.u ?? 1) : v.u ?? 1, x0 = v.x0 ?? 0;
+  const pt = (x: number, y: number) => (back ? { x: x0 + (x - x0) * u, y: (y - v.top) * u } : { x: x0 + (x - x0) * u, y: v.top + y * u });
+  if (i.kind === "pen" || i.kind === "hl") return { ...i, w: i.w * u, pts: i.pts.map(([x, y, p]) => { const q = pt(x, y); return [q.x, q.y, p] as StrokePt; }) };
+  if (i.kind === "arrow") { const a = pt(i.from.x, i.from.y), b = pt(i.to.x, i.to.y); return { ...i, from: { ...i.from, ...a }, to: { ...i.to, ...b } }; }
+  if (!("box" in i)) return i;
+  const a = pt(i.box.x, i.box.y);
+  return { ...i, box: { x: a.x, y: a.y, w: i.box.w * u, h: i.box.h * u } };
+}
 /** A mark placed in the column (`bands`: a highlight whose words now wrap, one line per piece), or a tick in its block's margin. */
 export type Placed =
   | { at: "mark"; mark: Ink; k: number; bands?: StrokePt[][] }
@@ -142,6 +159,12 @@ export function anchorOn(i: Ink, page: { w: number; h: number; blocks: BlockBox[
   if (span) return { ...i, lw: page.w, at: hookOn(span[0]), end: hookOn(span[1]) };
   return { ...i, lw: page.w, ...hook(refOf(i, boundsOf(i))) };
 }
+/** One end of an arrow hooked on the block under it, on its own section's page (the ends can be on two). */
+export function anchorEnd<A extends { s: string; x: number; y: number }>(a: A, page: { w: number; h: number; blocks: BlockBox[] }): A & { at?: BlockAt } {
+  const blocks = page.blocks.length ? page.blocks : [{ k: PAGE, t: "00000000", q: "", x: 0, y: 0, w: page.w, h: page.h }];
+  const b = blockAt(a, blocks);
+  return b ? { ...a, at: hookOn(b) } : a;
+}
 /** The words under a mark, as the frame found them: characters [a, b) of its block's text, and their box. */
 export function withWords(i: Ink, r: [number, number], w: string, rx: Box): Ink {
   return i.kind === "arrow" || !i.at ? i : { ...i, at: { ...i.at, r, w: w.slice(0, 60), rx } };
@@ -185,9 +208,11 @@ function onPage(i: Exclude<Ink, { kind: "arrow" }>, v: View): OnPage {
   const rects = A.rx ? v.rects?.[i.id] : undefined;
   let out: OnPage;
   if (rects?.length && A.rx && (i.kind === "pen" || i.kind === "hl")) {
-    // On its words: placed on their box now; a highlight whose words now wrap is a band on each line.
+    // On its words: placed on their box now. Words that now wrap: a highlight, or a flat pen line
+    // (a strike-through, an underline: half a line tall or less), is a band on each line's piece of
+    // them, so every word it struck stays struck (gh#212); a ring or a scribble keeps its shape on the first.
     const R = A.rx, R0 = rects[0], sx = R0.w / R.w, sy = R0.h / R.h;
-    if (i.kind === "hl" && rects.length > 1) {
+    if (rects.length > 1 && (i.kind === "hl" || boundsOf(i).h <= 0.5 * R.h)) {
       const fy = (i.pts.reduce((n, p) => n + p[1], 0) / i.pts.length - R.y) / R.h;
       const bands = rects.map((r): StrokePt[] => [[r.x, r.y + fy * r.h, 0.5], [r.x + r.w, r.y + fy * r.h, 0.5]]);
       return { at: "mark", mark: { ...i, pts: bands[0], w: i.w * sy }, k: sy, bands };
@@ -222,19 +247,44 @@ function onPage(i: Exclude<Ink, { kind: "arrow" }>, v: View): OnPage {
  * §4) is placed by its section, as placed() does.
  */
 export function placeOn(i: Ink, viewOf: (s: string) => View | null | undefined): Placed | null {
+  // A mark not yet hooked on a block is in its section's space as drawn, at the column's width: placed as before.
   const lay = (...ss: string[]): Layout => ss.flatMap((s) => { const v = viewOf(s); return v ? [{ id: s, top: v.top, h: v.h }] : []; });
+  const col = (v: View, p: Pt) => ({ x: (v.x0 ?? 0) + (p.x - (v.x0 ?? 0)) * (v.u ?? 1), y: v.top + p.y * (v.u ?? 1) });
   if (i.kind === "arrow") {
     const fv = viewOf(i.from.s), tv = viewOf(i.to.s);
     if (!fv || !tv) return null;
-    const end = (e: typeof i.from, v: View) => { if (!e.at) return { x: e.x, y: e.y }; const B = blockNow(e.at, v); return B ? mapPt(e, e.at, B, kOf(e.at, B)) : null; };
+    // An end not yet hooked on a block is where it was drawn on its section (as placed() puts it).
+    const end = (e: typeof i.from, v: View) => { if (!e.at) return { x: e.x, y: v.top + e.y }; const B = blockNow(e.at, v); return B ? col(v, mapPt(e, e.at, B, kOf(e.at, B))) : null; };
     const p = end(i.from, fv), q = end(i.to, tv);
     if (!p || !q) { const [e, v] = p ? [i.to, tv] : [i.from, fv]; return { at: "tick", id: i.id, s: e.s, block: goneNear(e.at!, i.lw ?? PAGE_W, v), why: "gone" }; }
-    return { at: "mark", mark: placed({ ...i, from: { ...i.from, ...p }, to: { ...i.to, ...q } }, lay(i.from.s, i.to.s))!, k: 1 };
+    return { at: "mark", mark: { ...i, from: { ...i.from, ...p }, to: { ...i.to, ...q } }, k: 1 };
   }
   const v = viewOf(i.s);
   if (!v) return null;
   if (!i.at) return { at: "mark", mark: placed(i, lay(i.s))!, k: 1 };
   const r = onPage(i, v);
   if (r.at === "tick") return { at: "tick", id: i.id, s: i.s, block: r.block, why: r.why };
-  return { at: "mark", mark: placed(r.mark, lay(i.s))!, k: r.k, ...(r.bands ? { bands: r.bands.map((b) => b.map(([x, y, p]) => [x, y + v.top, p] as StrokePt)) } : {}) };
+  return { at: "mark", mark: inColumn(r.mark, v), k: r.k, ...(r.bands ? { bands: r.bands.map((b) => b.map(([x, y, p]) => { const q = col(v, { x, y }); return [q.x, q.y, p] as StrokePt; })) } : {}) };
+}
+
+/** A section's page as the layer sees it (gh#212): placed by its blocks once its frame has said where they are (`ready`). */
+export type PageView = View & { ready: boolean };
+export type Shown = { marks: (Ink & { bands?: StrokePt[][] })[]; hidden: number };
+/**
+ * Every mark placed on the pages as they are now, in the column. A mark hooked on a block waits
+ * for its page's blocks; one whose block is gone, or margin writing with no room beside its
+ * block, isn't drawn over other words: it's counted in `hidden` (piece 5 draws it as a tick).
+ */
+export function placeAll(shapes: Ink[], viewOf: (s: string) => PageView | null): Shown {
+  const marks: Shown["marks"] = [];
+  let hidden = 0;
+  for (const i of shapes) {
+    const ends = i.kind === "arrow" ? [i.from, i.to] : [i];
+    if (ends.some((e) => e.at && !viewOf(e.s)?.ready)) continue;
+    const r = placeOn(i, viewOf);
+    if (!r) continue;
+    if (r.at === "tick") hidden++;
+    else marks.push(r.bands ? { ...r.mark, bands: r.bands } : r.mark);
+  }
+  return { marks, hidden };
 }
