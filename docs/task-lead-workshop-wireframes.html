@@ -281,6 +281,28 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
 .ns-out > rect { fill: none; stroke: var(--ink-3); stroke-dasharray: 2 3; }
 .landing { font: 10px var(--f-mono); fill: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { .trail { display: none; } }
+/* The simpler canvases (gh#324 redraw): balls are pills, rows are change sets, a legend under each drawing. */
+.legend { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+.ball .pillr { stroke-width: 1.5; }
+.ball text { font: 650 11px var(--f-body); text-anchor: middle; }
+.ball.b-wait .pillr { fill: var(--sheet); stroke: var(--ink-3); stroke-dasharray: 3 2; }
+.ball.b-wait text { fill: var(--ink-2); }
+.ball.b-work .pillr { fill: var(--bar); stroke: var(--bar); }
+.ball.b-rev .pillr { fill: var(--sess); stroke: var(--sess); }
+.ball.b-you .pillr { fill: var(--now); stroke: var(--now); }
+.ball.b-done .pillr { fill: var(--ok); stroke: var(--ok); }
+.ball:is(.b-work, .b-rev, .b-you, .b-done) text { fill: #fff; }
+.ball.pick .pillr, .ball.lit .pillr { stroke: var(--ink); stroke-width: 2.5; }
+[data-pick] { cursor: pointer; }
+.bp-part.pick > rect { stroke-width: 2.5; }
+.bp-wire[data-pick] { stroke-width: 2.2; }
+.bp-wire.bad.pick { stroke-width: 3; }
+.ld .csn { font-size: 12.5px; font-weight: 650; fill: var(--ink); }
+.ld .subl { font-size: 11px; fill: var(--ink-2); }
+.ld .subk { font-family: var(--f-mono); font-size: 10.5px; fill: var(--ink-3); }
+.ld .sepl { stroke: var(--rule-soft); }
+.ld g.pick .row-bg, .ld g.lit .row-bg { fill: var(--bar-soft); }
+.lnk { color: var(--now); white-space: nowrap; }
 @media (max-width: 640px) { .top h1 { font-size: 18px; } }
 </style>
 </head>
@@ -288,8 +310,8 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
 <header class="top">
   <div class="top-in">
     <h1>The task lead's Workshop · wireframes (gh#324, 324-0)</h1>
-    <p>Rough layouts for <a href="task-lead-workshop.md">docs/task-lead-workshop.md</a>. Each state is drawn on a 15" MacBook (1512) and on a monitor (1920). Light and dark follow the switch. Click a ball on the agent graph to open its sub-task in the inspector; hover a Gantt row to light its ball.</p>
-    <p>The worked example is real: <b>ENTAPPS-536</b> (FAR/DFARS Tool: Phase 1, epic ENTAPPS-702) and its 12 sub-tasks as Jira and the loop had them on Sun 29 Nov 2026. The north-star parts are drawn from LITT's <span class="mono">clausereview</span> code on main at a85a04e. No north star is stored or approved yet, so state 1's versions, the plan's dates, its steps' order and everything from state 3 on are the example, not a forecast anyone ran or a word anyone gave.</p>
+    <p>Rough layouts for <a href="task-lead-workshop.md">docs/task-lead-workshop.md</a>. Each state is drawn on a 15" MacBook (1512) and on a monitor (1920). Light and dark follow the switch. Every canvas keeps to a few boxes with one plain sentence each. Click a box, a ball, a row or a wire for its detail in the inspector on the right.</p>
+    <p>The worked example is real: <b>ENTAPPS-536</b> (FAR/DFARS Tool: Phase 1, epic ENTAPPS-702) and its 12 sub-tasks as Jira and the loop had them on Sun 29 Nov 2026. The north star's parts are drawn from LITT's FAR/DFARS code on main at a85a04e. No north star is stored or approved yet. State 1's versions, the change sets, the plan's dates and everything from state 3 on are the example, not a forecast anyone ran or a word anyone gave.</p>
   </div>
 </header>
 <div class="ctl">
@@ -306,11 +328,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
   <section class="state" id="northstar">
     <div class="state-h">
       <h2>1 · The epic's north star, in the PM's Workshop (piece 1)</h2>
-      <p>An example, after piece 1. The ENTAPPS-702 project manager has drawn the epic's system design from LITT's code and Phase 1's description, and Lannon has approved it as v1. It sits under the PM's roadmap. Approving 536's plan in state 3 proposes one change to it: a part for 570's Box classification. That change waits on his word, like any revision.</p>
+      <p>An example, after piece 1. The ENTAPPS-702 project manager has drawn the epic's design from LITT's code: six parts, each one sentence. Lannon approved it as v1. 536's plan asks for one more part, Box classification, which is dashed until he approves it.</p>
       <ul class="look">
-        <li>Parts in solid ink have code on main. Stage 5 is dashed: it's in the design, and no code exists for it yet (§1.2).</li>
-        <li>Under each part, the tickets and sub-tasks that build on it. That's the same mapping the master blueprint keeps for Mission Control's epics (§1.5).</li>
-        <li>The proposed part is dashed in the accent. Approve change makes v2; Refuse sends 570 back to the Planner (§2.3).</li>
+        <li>Solid boxes have code on main. Stage 5 is dashed because no code exists for it yet (§1.2).</li>
+        <li>Click a part for its files, what builds on it, and how it connects. None of that is on the canvas (§1.5).</li>
       </ul>
     </div>
     <div class="shots" data-state="northstar"></div>
@@ -318,11 +339,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
   <section class="state" id="onto">
     <div class="state-h">
       <h2>2 · From the loop onto a plan: the kick-off view (piece 6)</h2>
-      <p>Sun 29 Nov, as ENTAPPS-536 really is. It is on the old loop, one Builder on one branch. 701 merged (LITT #174, 21 Nov). 492 was closed without a merge on 25 Nov, and its commits are tagged. 843 is in review on PR #203. 839 is queued behind it. Eight sub-tasks were never handed to the loop. Kick off onto a plan shows what each sub-task becomes before anything moves.</p>
+      <p>Sun 29 Nov, as ENTAPPS-536 really is. One Builder works one sub-task at a time on one branch. Right now it's on "Survives a restart" (843, PR #203). Kick off onto a plan shows what each sub-task becomes before anything moves.</p>
       <ul class="look">
-        <li>Nothing restarts. 843 keeps its seat, its branch and PR #203 as step S1. Its rounds carry over (§6.3).</li>
-        <li>701 is kept as done because GitHub says it merged. Jira still says In Progress, and the row says so. Moving it to Done is the task lead's job (§6.2, Q11).</li>
-        <li>492's tag is kept as where its step starts from, not as done (§6.2).</li>
+        <li>Nothing restarts. 843 keeps its Builder, its branch and its PR (§6.3).</li>
+        <li>701 merged and Jira still says In Progress. 492 was closed without a merge and its work kept. Whether each counts as done is Q11, still open, and the table says so (§6.2).</li>
       </ul>
     </div>
     <div class="shots" data-state="onto"></div>
@@ -330,23 +350,23 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
   <section class="state" id="deck">
     <div class="state-h">
       <h2>3 · Plan r1 to verify: the lower deck (pieces 2 and 3)</h2>
-      <p>Mon 30 Nov, 09:40. The Planner drew r1 from the kick-off. Each step builds one sub-task, and each step's design part names the north-star part it builds on. The Gantt has every sub-task on it, with the PM's row for ENTAPPS-536 as its frame. That row ended on 27 Nov, so the whole plan is past its frame, and the deck says so.</p>
+      <p>Mon 30 Nov, 09:40. The Planner grouped the 12 sub-tasks into six change sets, one PR each. The deck has one row per change set, with its sub-tasks listed under it. The frame is the PM's row for ENTAPPS-536, which ended on 27 Nov, so the whole plan is past it.</p>
       <ul class="look">
-        <li>Done stays green: 701 at its real dates. 843 is solid to today and hatched after that. Planned steps are hatched. A ◇ marks the due date Legal asked for (§3.2).</li>
-        <li>570's part builds on no north-star part. The <span class="mono">P-NORTH</span> finding goes to the PM as a proposal (state 1), and its row waits on it (§2.3).</li>
-        <li>The inspector lists what Approve r1 writes: Target start and Target end on the open sub-tasks. Due date is never written (§3.4).</li>
+        <li>Green is done at its real dates, solid is what happened, hatched is the forecast. ◇ is the date Legal asked for (§3.3).</li>
+        <li>"Box labels" builds on no part of the north star yet. It waits on that change, and the row says so in words (§2.3).</li>
+        <li>Click a row for its dates and what Approve writes to its sub-tasks: Target start and end, never Due date (§3.5).</li>
       </ul>
     </div>
     <div class="shots" data-state="deck"></div>
   </section>
   <section class="state" id="balls">
     <div class="state-h">
-      <h2>4 · Running: each sub-task a ball on the agent graph (piece 4)</h2>
-      <p>Tue 1 Dec, 10:20, with r1 approved. Every sub-task is a ball at the node it's on now. 843 merged on Mon 30 Nov and reached done. 844 waits on his merge. 839 is with the verifier. A dotted trail shows the last move of each ball that moved in the past hour.</p>
+      <h2>4 · Running: each change set a ball on the agent graph (piece 4)</h2>
+      <p>Tue 1 Dec, 10:20, with r1 approved. Five boxes, six balls. Two change sets are done. "Stages 3 and 4" is with the Reviewer and "Official text" with a Builder. Two are waiting.</p>
       <ul class="look">
-        <li>A ball's place comes from <span class="mono">stepState</span> and the run, the same as the step boxes, so the two can't disagree (§4.1).</li>
-        <li>Click a ball: the inspector opens its sub-task, with Open in Jira ↗ and its seat's terminal (§4.3).</li>
-        <li>The progress line counts balls at done. The ticket closes when all 12 are there (§4.4).</li>
+        <li>A ball sits where its change set is now, and slides when it moves (§4.1, §4.2).</li>
+        <li>Click a ball for its sub-tasks, each with Open in Jira, and its terminal (§4.3).</li>
+        <li>The ticket closes when all six balls are at Done, which is all 12 sub-tasks (§4.4).</li>
       </ul>
     </div>
     <div class="shots" data-state="balls"></div>
@@ -354,11 +374,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; display: grid
   <section class="state" id="machine">
     <div class="state-h">
       <h2>5 · Edit mode: the graph as a machine (piece 5)</h2>
-      <p>Tue 1 Dec. He took a test writer and a security reviewer from the palette (#288's roles). He drew their transitions: pass goes on, fail goes back, and a #292 rule picks which balls go through security. One edge he drew is refused, with its reason, and Save stays off until he fixes it.</p>
+      <p>Tue 1 Dec. He added a security check from the palette and drew its wires: it takes changes from the Reviewer, and passes them to him or sends them back to the Builder. One wire he drew goes straight to Done. It's red, and Save stays off until he fixes it.</p>
       <ul class="look">
-        <li>New nodes and wires are dashed in the accent until saved. Each edge carries what it fires on: <span class="mono">pass</span>, <span class="mono">fail</span> or a rule (§5.2).</li>
-        <li>The checks run as he draws: <span class="mono">G-YOU</span> refuses an edge that would reach done without his merge (§5.3).</li>
-        <li>Save as r2 is a revision like any edit (#193 §5.2). Balls already past a new node aren't sent back to it (§5.4).</li>
+        <li>New boxes and wires are dashed until saved. The canvas shows no rules and no ids (§5.1).</li>
+        <li>Click the red wire to see why it's refused, or the new box to see which change sets go through it (§5.3).</li>
       </ul>
     </div>
     <div class="shots" data-state="machine"></div>
@@ -373,296 +392,274 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 const fmt = (iso, wd) => { const d = new Date(day(iso)); return `${wd ? WD[d.getUTCDay()] + " " : ""}${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
 let uid = 0;
 const defs = (id) => `<defs><marker id="${id}-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-head"/></marker><pattern id="${id}-h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="bp-hatch"/></pattern></defs>`;
+/** A sentence broken into lines of at most n characters. */
+const wrap = (t, n) => t.split(" ").reduce((ls, w) => { const l = ls[ls.length - 1]; if (l && (l + " " + w).length <= n) ls[ls.length - 1] = l + " " + w; else ls.push(w); return ls; }, []);
 
-// ── ENTAPPS-536 and its 12 sub-tasks, as Jira had them on Sun 29 Nov 2026 ─────────────────
+// ── ENTAPPS-536 and its 12 sub-tasks, as Jira and the loop had them on Sun 29 Nov 2026 ───────
 const KEY = "ENTAPPS-536", TITLE = "[Legal] FAR/DFARS Tool: Phase 1", EPIC = "ENTAPPS-702";
 const SUB = {
-  701: { t: "A deal won't take a fourth file (Sean, 20 Nov)", jira: "In Progress", due: "2026-11-25", loop: "merged · LITT #174, 21 Nov" },
-  843: { t: "Sean's deal and decisions survive an API restart", jira: "In Progress", due: null, loop: "pr-open · PR #203 · 16 rounds" },
-  844: { t: "Stage 4 can never be cleared: hidden non-FAR rows count (bug)", jira: "To Do", due: null, loop: "—" },
-  839: { t: "Contract applicability explains itself: a short how-to", jira: "To Do", due: "2026-12-04", loop: "queued behind 843" },
-  840: { t: "Needs your reading shows what each choice does", jira: "To Do", due: "2026-12-04", loop: "—" },
-  841: { t: "Every flag in the Applicability register says what to do next", jira: "To Do", due: "2026-12-04", loop: "—" },
-  842: { t: "\"What Bedrock found\" reads as a reference; self-deletion a checklist", jira: "To Do", due: "2026-12-04", loop: "—" },
-  537: { t: "Authority flags, part 2: customer text vs official text, thresholds", jira: "To Do", due: null, loop: "—" },
-  492: { t: "Post-MVP upkeep: eCFR cross-check, scheduled refresh, quote check", jira: "To Do", due: null, loop: "closed without a merge, 25 Nov · tag kept" },
-  516: { t: "Past clause versions: the customer's text vs the version cited", jira: "To Do", due: null, loop: "—" },
-  570: { t: "Document classification (ITAR / CUI) detected via Box", jira: "To Do", due: null, loop: "—" },
-  493: { t: "Stage 5: compliance check and pushback builder", jira: "To Do", due: null, loop: "—" },
+  701: { t: "A deal won't take a fourth file (Sean, 20 Nov)", jira: "In Progress", due: "2026-11-25", today: "merged 21 Nov (LITT #174)" },
+  843: { t: "Sean's deal and decisions survive an API restart", jira: "In Progress", due: null, today: "PR #203 open, 16 rounds" },
+  844: { t: "Stage 4 can never be cleared: hidden non-FAR rows count (bug)", jira: "To Do", due: null, today: "not started" },
+  839: { t: "Contract applicability explains itself: a short how-to", jira: "To Do", due: "2026-12-04", today: "queued behind 843" },
+  840: { t: "Needs your reading shows what each choice does", jira: "To Do", due: "2026-12-04", today: "not started" },
+  841: { t: "Every flag in the Applicability register says what to do next", jira: "To Do", due: "2026-12-04", today: "not started" },
+  842: { t: "\"What Bedrock found\" reads as a reference", jira: "To Do", due: "2026-12-04", today: "not started" },
+  537: { t: "Authority flags, part 2: customer text vs official text", jira: "To Do", due: null, today: "not started" },
+  492: { t: "Upkeep: eCFR cross-check, scheduled refresh, quote check", jira: "To Do", due: null, today: "closed without a merge 25 Nov, work kept" },
+  516: { t: "Past clause versions: the customer's text vs the version cited", jira: "To Do", due: null, today: "not started" },
+  570: { t: "Document classification (ITAR / CUI) detected via Box", jira: "To Do", due: null, today: "not started" },
+  493: { t: "Stage 5: compliance check and pushback builder", jira: "To Do", due: null, today: "not started" },
 };
-const ORDER = [701, 843, 844, 839, 840, 841, 842, 537, 492, 516, 570, 493];
-// The north star of ENTAPPS-702, drawn from LITT main a85a04e (backend/internal/clausereview, frontend/src/clausereview).
-const NS = [
-  { id: "documents", n: "Deal and documents", k: "route + ui", f: "api/clausereview.go · ClauseReviewApp · BoxPreview", lands: "135 · 701" },
-  { id: "extract", n: "Extraction (Bedrock)", k: "module", f: "processor.go · bedrock.go · analysis.go", lands: "842" },
-  { id: "corpus", n: "FAR/DFARS corpus", k: "data", f: "corpus.go · corpus/far.json · dfars.json", lands: "135 · 537 · 492 · 516" },
-  { id: "rules", n: "Legal's rules and facts", k: "data + ui", f: "rules.go · facts.go · RulesArea · FactsArea", lands: "135" },
-  { id: "determine", n: "Applicability and determination", k: "ui", f: "applicability.ts · determination.ts · Stage4Area", lands: "537 · 839–841 · 844" },
-  { id: "records", n: "Records", k: "store", f: "store.go: deals, documents, decisions", lands: "843 (→ Postgres)" },
-  { id: "pushback", n: "Stage 5: compliance and pushback", k: "ui · planned", f: "no code yet", lands: "493", planned: true },
+// The change sets: one PR each, its sub-tasks under it (the Planner's grouping in this example).
+const CS = [
+  { id: "file", n: "A deal takes a fourth file", short: "Fourth file", subs: [701], part: "documents" },
+  { id: "restart", n: "Survives a restart", short: "Restart", subs: [843], part: "records" },
+  { id: "stages", n: "Stages 3 and 4 read plainly", short: "Stages 3–4", subs: [839, 840, 841, 842, 844], part: "determine" },
+  { id: "text", n: "The official text, checked and current", short: "Official text", subs: [537, 492, 516], part: "corpus" },
+  { id: "box", n: "Box labels a file ITAR or CUI", short: "Box labels", subs: [570], part: "classify" },
+  { id: "stage5", n: "Stage 5: compliance and pushback", short: "Stage 5", subs: [493], part: "pushback" },
 ];
-const PART = { 701: "documents", 843: "records", 844: "determine", 839: "determine", 840: "determine", 841: "determine", 842: "extract", 537: "corpus", 492: "corpus", 516: "corpus", 570: null, 493: "pushback" };
+const csOf = (id) => CS.find((c) => c.id === id);
+// ENTAPPS-702's north star: six parts, drawn from LITT main a85a04e, and the one 536's plan proposes.
+const NS = {
+  documents: { n: "Deal and documents", s: "Takes the deal's PDFs and finds their clauses.", f: ["backend/internal/api/clausereview.go", "clausereview/processor.go · bedrock.go · analysis.go", "frontend/src/clausereview/ClauseReviewApp.tsx · BoxPreview.tsx"] },
+  corpus: { n: "Official text", s: "Holds the FAR and DFARS text and its past versions.", f: ["clausereview/corpus.go", "clausereview/corpus/far.json · dfars.json"] },
+  rules: { n: "Legal's rules", s: "Legal's thresholds, clause rules and facts.", f: ["clausereview/rules.go · rules.json · facts.go · facts.json", "frontend/src/clausereview/RulesArea.tsx · FactsArea.tsx"] },
+  determine: { n: "Determination", s: "Decides which clauses apply, and shows why.", f: ["frontend/src/clausereview/applicability.ts · determination.ts", "ClauseCard.tsx · Stage4Area.tsx · copy.ts"] },
+  records: { n: "Records", s: "Keeps deals and decisions.", f: ["clausereview/store.go (moving to Postgres, ADR 0014)"] },
+  pushback: { n: "Stage 5", s: "Checks compliance and drafts pushback. No code yet.", f: [], planned: true },
+  classify: { n: "Box classification", s: "Reads the ITAR or CUI label Box puts on a file.", f: [], proposed: true },
+};
+const NS_LINKS = [["classify", "documents", "the file's label"], ["documents", "determine", "the clauses found"], ["corpus", "determine", "the official text"], ["rules", "determine", "thresholds and rules"], ["determine", "pushback", "the decisions"], ["determine", "records", "the decisions, kept"]];
 
-// ── the review page's frames ─────────────────────────────────────────────────────────────
-const NAV = (on) => `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span${on === "map" ? ' class="on"' : ""}>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 2</span></div>`;
-const sec = (h, note, inner, cls = "") => `<section class="bp-sec ${cls}"><div class="bp-sec-h"><h4>${h}</h4>${note ? `<span class="bp-note">${note}</span>` : ""}</div>${inner}</section>`;
+// ── the frame of every shot ─────────────────────────────────────────────────────────────
+const NAV = () => `<div class="v2nav"><span class="mk">MC</span><span>Mission Control V2</span><span class="mut">Legal ▾</span><span>Flow map</span><span class="mut">Control room</span><span class="mut">PRs</span><span class="mut">Docs</span><span class="sp"></span><span>🔔 2</span></div>`;
+const sec = (h, note, inner, attr = "") => `<section class="bp-sec" ${attr}><div class="bp-sec-h"><h4>${h}</h4>${note ? `<span class="bp-note">${note}</span>` : ""}</div>${inner}</section>`;
+const legend = (t) => `<p class="legend">${t}</p>`;
+/** A box on a canvas: its name and one sentence, nothing else. */
+function box(x, y, w, h, name, sentence, cls, pick, extra = "") {
+  const lines = wrap(sentence, Math.floor((w - 16) / 6));
+  return `<g class="bp-part ${cls}" data-pick="${pick}" tabindex="0" role="button" aria-label="${esc(name)}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/>
+    <text class="bp-t" x="${x + 10}" y="${y + 20}">${esc(name)}</text>${lines.map((l, i) => `<text class="bp-s" x="${x + 10}" y="${y + 37 + i * 14}">${esc(l)}</text>`).join("")}${extra}</g>`;
+}
+const wire = (id, d, cls = "", pick = "") => `<path class="bp-wire ${cls}" d="${d}" marker-end="url(#${id}-a)"${pick ? ` data-pick="${pick}" tabindex="0" role="button" aria-label="a wire"` : ""}/>`;
+const curve = (x1, y1, x2, y2) => { const m = (x2 - x1) / 2; return `M${x1},${y1} C${x1 + m},${y1} ${x2 - m},${y2} ${x2},${y2}`; };
 
-// State 1: the north star picture, #174's design-picture shape (parts, links), drawn in the blueprint look.
-function northStar(W, propose) {
-  const id = `ns${++uid}`, pw = 214, ph = 74, gx = (W - 40 - 4 * pw) / 3;
-  const X = (c) => 20 + c * (pw + gx), Y = (r) => 46 + r * 118;
-  const at = { documents: [0, 1], extract: [1, 0], corpus: [1, 2], rules: [2, 2], determine: [2, 0.6], records: [2, -0.25], pushback: [3, 0.6] };
-  const outside = [{ id: "box", n: "Box", x: X(0), y: 10 }, { id: "bedrock", n: "Bedrock", x: X(1) + pw - 80, y: 2 }, { id: "ecfr", n: "eCFR", x: X(1), y: Y(2) + ph + 26 }];
-  const top = 16;
-  const P = {}; for (const p of NS) { const [c, r] = at[p.id]; P[p.id] = { x: X(c), y: Y(r) }; }
-  if (propose) P.classify = { x: X(0), y: Y(2) + 6 };
-  const mid = (a, side, dy = 0) => { const p = P[a]; return side === "r" ? [p.x + pw, p.y + ph / 2 + dy] : side === "l" ? [p.x, p.y + ph / 2 + dy] : side === "t" ? [p.x + pw / 2, p.y] : [p.x + pw / 2, p.y + ph]; };
-  const wire = (a, as, b, bs, label, cls = "", o = {}) => { const [x1, y1] = mid(a, as, o.d1), [x2, y2] = mid(b, bs, o.d2), m = (x2 - x1) / 2;
-    const d = as === "b" || as === "t" ? `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}` : `M${x1},${y1} C${x1 + m},${y1} ${x2 - m},${y2} ${x2},${y2}`;
-    return `<path class="bp-wire ${cls}" d="${d}" marker-end="url(#${id}-a)"/><text class="bp-wl" x="${o.lx ?? (x1 + x2) / 2}" y="${o.ly ?? (y1 + y2) / 2 - 5}" text-anchor="middle">${esc(label)}</text>`; };
-  let w = "";
-  w += wire("documents", "r", "extract", "l", "the deal's PDFs");
-  w += wire("extract", "r", "determine", "l", "clauses found", "", { d2: -14, lx: X(1) + pw + 30, ly: Y(0) + ph / 2 + 30 });
-  w += wire("corpus", "r", "determine", "l", "official text, versions");
-  w += wire("rules", "t", "determine", "b", "thresholds, clause rules");
-  w += wire("determine", "r", "pushback", "l", "");
-    w += wire("determine", "t", "records", "b", "decisions, answers", "back", { lx: P.determine.x + pw / 2 + 56 });
-  if (propose) w += wire("classify", "t", "documents", "b", "ITAR / CUI label", "new");
-  const out = outside.map((o) => `<g class="ns-out"><rect x="${o.x}" y="${o.y}" width="80" height="24"/><text class="bp-s" x="${o.x + 40}" y="${o.y + 16}" text-anchor="middle">${o.n}</text></g>`).join("")
-    + `<path class="bp-wire back" d="M${X(0) + 40},34 L${X(0) + 40},${Y(1)}" marker-end="url(#${id}-a)"/>`
-    + `<path class="bp-wire back" d="M${X(1) + pw - 40},26 L${X(1) + pw - 40},${Y(0)}" marker-end="url(#${id}-a)"/>`
-    + `<path class="bp-wire back" d="M${X(1) + 40},${Y(2) + ph + 26} L${X(1) + 40},${Y(2) + ph}" marker-end="url(#${id}-a)"/>`
-    + (propose ? `<path class="bp-wire new" d="M${X(0) + 20},34 C${X(0) - 4},120 ${X(0) - 4},${Y(2) - 30} ${X(0) + 20},${Y(2) + 6}" marker-end="url(#${id}-a)"/>` : "");
-  const box = (p, extra = "") => { const { x, y } = P[p.id], st = p.isNew ? "st-new" : p.planned ? "st-waiting" : "";
-    return `<g class="bp-part is-thing ${st}" tabindex="0" data-link="${p.id}" transform="translate(${x} ${y})"><title>${esc(`${p.n} · ${p.f}`)}</title><rect width="${pw}" height="${ph}"/>
-      <text class="bp-k" x="8" y="14">${esc(p.k)}</text><text class="bp-kind" x="${pw - 8}" y="14" text-anchor="end">${p.id}</text>
-      <text class="bp-t" x="8" y="31">${esc(p.n)}</text><text class="bp-s2" x="8" y="47">${esc(p.f.length > 34 ? p.f.slice(0, 33) + "…" : p.f)}</text>
-      <text class="landing" x="8" y="64">${p.isNew ? "" : "on it: "}${esc(p.lands)}</text>${extra}</g>`; };
-  const parts = NS.map((p) => box(p)).join("") + (propose ? box({ id: "classify", n: "Classification from Box", k: "module · proposed", f: "Box's classification on the file", lands: "proposed by 536's plan r1, for 570", isNew: true }) : "");
-  const H = Y(2) + ph + 56;
-  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The north star of ENTAPPS-702: the FAR/DFARS tool's parts and how they connect">${defs(id)}${w}${out}${parts}</svg></div>`;
+// State 1: the north star, six parts and one proposed.
+function northStar(W) {
+  const id = `ns${++uid}`, w = Math.min(230, (W - 32 - 3 * 50) / 4), h = 76, gx = (W - 32 - 4 * w) / 3;
+  const X = (c) => 16 + c * (w + gx), Y = (r) => 24 + r * 130;
+  const at = { classify: [0, 0], documents: [1, 0], corpus: [1, 1], determine: [2, 0], rules: [2, 1], pushback: [3, 0], records: [3, 1] };
+  const mid = (k, side) => { const [c, r] = at[k]; return side === "r" ? [X(c) + w, Y(r) + h / 2] : side === "l" ? [X(c), Y(r) + h / 2] : side === "t" ? [X(c) + w / 2, Y(r)] : [X(c) + w / 2, Y(r) + h]; };
+  const wires = NS_LINKS.map(([a, b]) => {
+    if (a === "rules") { const [x1, y1] = mid(a, "t"), [x2, y2] = mid(b, "b"); return wire(id, `M${x1},${y1} L${x2},${y2}`); }
+    const [x1, y1] = mid(a, "r"), [x2, y2] = mid(b, "l"); return wire(id, curve(x1, y1, x2, y2), a === "classify" ? "new" : "");
+  }).join("");
+  const boxes = Object.entries(at).map(([k, [c, r]]) => { const p = NS[k]; return box(X(c), Y(r), w, h, p.n, p.s, p.proposed ? "is-thing st-new" : p.planned ? "is-thing st-waiting" : "is-thing", `ns:${k}`, p.proposed ? `<text class="bp-new" x="${X(c) + w - 10}" y="${Y(r) + 20}" text-anchor="end">proposed</text>` : ""); }).join("");
+  const H = Y(1) + h + 20;
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The north star of ENTAPPS-702: six parts and one proposed">${defs(id)}${wires}${boxes}</svg></div>`
+    + legend("solid: has code on main · dashed: no code yet · dashed blue: proposed, waits on your word · click a part for its files and what builds on it");
 }
 
-// States 3–4: the lower deck, every sub-task on a Gantt framed by the PM's row for ENTAPPS-536.
+// State 2: the old loop as it runs, four boxes and the one change at work.
+function loopGraph(W) {
+  const id = `lg${++uid}`, n = [["lead", "Task lead", "Runs the ticket on one branch.", "st-ok"], ["build", "Builder", "Works one sub-task at a time.", "st-work"], ["rev", "Reviewer", "Checks each one.", "st-review"], ["you", "You", "You merge it.", "st-you"]];
+  const w = Math.min(220, (W - 32 - 3 * 60) / 4), g = (W - 32 - 4 * w) / 3, X = (i) => 16 + i * (w + g), h = 92;
+  const wires = [0, 1, 2].map((i) => wire(id, `M${X(i) + w},${30 + 30} L${X(i + 1)},${30 + 30}`)).join("");
+  const boxes = n.map(([k, t, s, c], i) => box(X(i), 30, w, h, t, s, c, `loop:${k}`, k === "build" ? pill(X(i) + 10, 30 + 58, w - 20, "Restart", "b-work", "loop:restart") : "")).join("");
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} 140" role="img" aria-label="ENTAPPS-536 on the old loop">${defs(id)}${wires}${boxes}</svg></div>`
+    + legend("one Builder, one sub-task at a time · the ball is the change at work now · click it, or a box, for detail");
+}
+/** A ball: a change set's short name in a filled pill, the colour of where it is. */
+function pill(x, y, w, label, cls, pick) {
+  return `<g class="ball ${cls}" data-pick="${pick}" data-link="${pick.split(":")[1]}" tabindex="0" role="button" aria-label="${esc(label)}"><rect class="pillr" x="${x}" y="${y}" width="${w}" height="22"/><text x="${x + w / 2}" y="${y + 15}">${esc(label)}</text></g>`;
+}
+
+// States 4–5: the agent graph, five boxes (six in edit mode), a ball per change set.
+const AT = { wait: ["box", "stage5"], build: ["text"], rev: ["stages"], you: [], done: ["file", "restart"] };
+const BCLS = { wait: "b-wait", build: "b-work", rev: "b-rev", you: "b-you", done: "b-done" };
+function agentGraph(st, W) {
+  const edit = st === "machine", id = `ag${++uid}`;
+  const N = [["wait", "Waiting", "Not started yet.", "st-waiting is-start"], ["build", "Builders", "Two at a time, each writes one change set.", "st-work"], ["rev", "Reviewer", "Checks each change against its sub-tasks.", "st-review"], ["you", "You", "You merge it.", "st-you"], ["done", "Done", "Merged. Six here closes the ticket.", "st-done"]];
+  const w = Math.min(200, (W - 32 - 4 * 54) / 5), g = (W - 32 - 5 * w) / 4, X = (i) => 16 + i * (w + g), top = 28;
+  const balls = edit ? {} : AT, h = 70 + Math.max(...N.map(([k]) => (balls[k]?.length ?? 0))) * 28;
+  const midY = top + 28, at = Object.fromEntries(N.map(([k], i) => [k, X(i)]));
+  let wires = "";
+  for (let i = 0; i < 4; i++) wires += wire(id, `M${X(i) + w},${midY} L${X(i + 1)},${midY}`);
+  // Sent back: the Reviewer to the Builders, dashed, over the top.
+  wires += wire(id, `M${at.rev + 30},${top} C${at.rev + 30},${top - 22} ${at.build + w - 30},${top - 22} ${at.build + w - 30},${top}`, "back");
+  let extra = "", H = top + h + 30;
+  if (edit) {
+    const sx = (at.rev + at.you + w) / 2 - w / 2, sy = top + h + 60, sh = 76;
+    H = sy + sh + 44;
+    extra += box(sx, sy, w, sh, "Security check", "Looks for holes in changes to the API and the records.", "st-new", "node:sec", `<text class="bp-new" x="${sx + w - 10}" y="${sy + 20}" text-anchor="end">new</text>`);
+    wires += wire(id, `M${at.rev + w / 2},${top + h} C${at.rev + w / 2},${sy + sh / 2} ${sx - 40},${sy + sh / 2} ${sx},${sy + sh / 2}`, "new");
+    wires += wire(id, `M${sx + w},${sy + sh / 2 - 10} C${at.you + w / 2},${sy + sh / 2 - 10} ${at.you + w / 2},${top + h + 30} ${at.you + w / 2},${top + h}`, "new");
+    wires += wire(id, `M${sx + w / 2},${sy + sh} C${sx + w / 2},${H - 6} ${at.build + w / 2},${H - 6} ${at.build + w / 2},${top + h}`, "new back");
+    wires += wire(id, `M${sx + w},${sy + sh / 2 + 14} C${at.done + w / 2},${sy + sh / 2 + 14} ${at.done + w / 2},${top + h + 40} ${at.done + w / 2},${top + h}`, "bad", "wire:bad");
+  }
+  const boxes = N.map(([k, t, s, c]) => {
+    const bs = (balls[k] ?? []).map((cs, j) => pill(at[k] + 10, top + 64 + j * 28, w - 20, csOf(cs).short, BCLS[k], `cs:${cs}`)).join("");
+    const x = edit && (k === "build" || k === "rev") ? `<text class="xh" x="${at[k] + w - 10}" y="${top + 18}" text-anchor="end">×</text>` : "";
+    return box(at[k], top, w, h, t, s, c, `node:${k}`, x + bs);
+  }).join("");
+  const trail = !edit ? `<path class="trail" d="M${at.build + w - 20},${top + 75} C${at.build + w + 20},${top + 110} ${at.rev - 30},${top + 110} ${at.rev + 8},${top + 78}"/>` : "";
+  return `<div class="bp-svgf bp-ground"><svg class="bp-svg ag" viewBox="0 0 ${W} ${H}" role="img" aria-label="The agent graph of ENTAPPS-536${edit ? " in edit mode" : ", a ball per change set"}">${defs(id)}${wires}${trail}${extra}${boxes}</svg></div>`
+    + legend(edit ? "solid: passes on · dashed: sends back · dashed blue: new, not saved · red: can't be saved · click any box or wire for detail" : "solid: passes on · dashed: sends back · dotted: moved in the last hour · click a ball for its sub-tasks");
+}
+
+// States 3–4: the lower deck, one row per change set and its sub-tasks listed under it, framed by the PM's row.
 const DECK = {
   deck: { today: "2026-11-29", rows: {
-    701: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov · merged LITT #174" },
-    843: { st: "work", a: ["2026-11-25", "2026-11-29"], e: ["2026-11-30", "2026-11-30"], l: "in review · PR #203 · from the loop" },
-    844: { e: ["2026-11-30", "2026-12-01"] }, 839: { e: ["2026-11-30", "2026-12-01"] }, 840: { e: ["2026-12-01", "2026-12-02"] },
-    841: { e: ["2026-12-02", "2026-12-03"] }, 842: { e: ["2026-12-01", "2026-12-02"] }, 537: { e: ["2026-12-01", "2026-12-04"], l: "waits on Legal's 2nd batch" },
-    492: { e: ["2026-12-02", "2026-12-04"], l: "from tag …/ENTAPPS-492/20261125" }, 516: { e: ["2026-12-07", "2026-12-08"] },
-    570: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, 493: { e: ["2026-12-08", "2026-12-11"], l: "L · after 537, 841" } } },
+    file: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov" }, restart: { st: "work", a: ["2026-11-25", "2026-11-29"], e: ["2026-11-30", "2026-11-30"], l: "in review, from the loop" },
+    stages: { e: ["2026-11-30", "2026-12-03"], due: "2026-12-04" }, text: { e: ["2026-12-01", "2026-12-04"], l: "waits on Legal's answers" },
+    box: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, stage5: { e: ["2026-12-08", "2026-12-11"] } } },
   balls: { today: "2026-12-01", rows: {
-    701: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov" }, 843: { st: "done", a: ["2026-11-25", "2026-11-30"], l: "done 30 Nov · merged #203" },
-    844: { st: "you", a: ["2026-11-30", "2026-12-01"], l: "PR to merge" }, 839: { st: "work", a: ["2026-11-30", "2026-12-01"], l: "with the verifier" },
-    840: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-02"] }, 841: { e: ["2026-12-02", "2026-12-03"] },
-    842: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-02"], l: "in review" }, 537: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-04"] },
-    492: { e: ["2026-12-02", "2026-12-04"] }, 516: { e: ["2026-12-07", "2026-12-08"] }, 570: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, 493: { e: ["2026-12-08", "2026-12-11"] } } },
+    file: { st: "done", a: ["2026-11-20", "2026-11-21"], l: "done 21 Nov" }, restart: { st: "done", a: ["2026-11-25", "2026-11-30"], l: "done 30 Nov" },
+    stages: { st: "work", a: ["2026-11-30", "2026-12-01"], e: ["2026-12-02", "2026-12-03"], due: "2026-12-04", l: "with the Reviewer" }, text: { st: "work", a: ["2026-12-01", "2026-12-01"], e: ["2026-12-02", "2026-12-04"], l: "being built" },
+    box: { e: ["2026-12-07", "2026-12-08"], l: "waits on the north-star change", late: 1 }, stage5: { e: ["2026-12-08", "2026-12-11"] } } },
 };
 const FRAME = { s: "2026-11-17", e: "2026-11-27" }, WIN = { s: "2026-11-16", e: "2026-12-15" };
 function lowerDeck(st, W) {
-  const D = DECK[st], id = `ld${++uid}`, L = 400, R = W - 18, top = 58, rh = 25;
+  const D = DECK[st], id = `ld${++uid}`, L = W >= 1300 ? 440 : 360, R = W - 16, top = 56, rh = 28, sh = 17;
   const d0 = day(WIN.s), n = (day(WIN.e) - d0) / DAY + 1, dx = (R - L) / n;
   const x = (iso) => L + ((day(iso) - d0) / DAY) * dx, xe = (iso) => x(iso) + dx;
-  const H = top + ORDER.length * rh + 40;
+  const maxT = Math.floor((L - 70) / 5.9);
+  let y = top, rows = "";
+  for (const c of CS) {
+    const r = D.rows[c.id], y0 = y, hAll = rh + c.subs.length * sh + 6, by = y0 + 7, bh = rh - 14;
+    let bars = "";
+    if (r.a) bars += `<rect class="act ${r.st === "done" ? "ok" : "work"}" x="${x(r.a[0])}" y="${by}" width="${xe(r.a[1]) - x(r.a[0])}" height="${bh}"/>`;
+    if (r.e) bars += `<rect class="est" x="${x(r.e[0])}" y="${by}" width="${xe(r.e[1]) - x(r.e[0])}" height="${bh}" fill="url(#${id}-h)"${r.late ? ' style="stroke:var(--late)"' : ""}/>`;
+    if (r.due) { const q = xe(r.due) - 1; bars += `<path class="dueb" d="M${q},${by - 3} l5,${bh / 2 + 3} l-5,${bh / 2 + 3} l-5,${-bh / 2 - 3} z"><title>Legal asked for ${fmt(r.due, 1)}</title></path>`; }
+    const end = Math.max(r.e ? xe(r.e[1]) : 0, r.a ? xe(r.a[1]) : 0, r.due ? xe(r.due) + 4 : 0);
+    const lc = r.st === "done" ? "ok" : r.late ? "late" : r.st ? "work" : "";
+    const subs = c.subs.map((k, i) => { const t = SUB[k].t.length > maxT ? SUB[k].t.slice(0, maxT - 1) + "…" : SUB[k].t;
+      return `<text class="subl" x="26" y="${y0 + rh + 11 + i * sh}"><tspan class="subk">${k}</tspan>  ${esc(t)}</text>`; }).join("");
+    rows += `<g data-pick="cs:${c.id}" data-link="${c.id}" tabindex="0" role="button" aria-label="${esc(c.n)}"><rect class="row-bg" x="0" y="${y0}" width="${W}" height="${hAll}"/>
+      <text class="csn" x="10" y="${y0 + rh / 2 + 5}">${esc(c.n)}</text><text class="dl" x="${L - 10}" y="${y0 + rh / 2 + 5}" text-anchor="end">${c.subs.length} sub-task${c.subs.length > 1 ? "s" : ""}</text>
+      ${subs}${bars}${r.l ? `<text class="bl ${lc}" x="${end + 6}" y="${y0 + rh / 2 + 4}">${esc(r.l)}</text>` : ""}
+      <line class="sepl" x1="0" x2="${W}" y1="${y0 + hAll}" y2="${y0 + hAll}"/></g>`;
+    y += hAll;
+  }
+  const H = y + 34;
   let bg = "";
   for (let i = 0; i < n; i++) { const t = d0 + i * DAY, wd = new Date(t).getUTCDay(), xx = L + i * dx, iso = new Date(t).toISOString().slice(0, 10);
     if (wd === 0 || wd === 6) bg += `<rect class="wk" x="${xx}" y="${top - 4}" width="${dx}" height="${H - top - 30}"/>`;
     if (wd === 1) bg += `<line class="grid" x1="${xx}" x2="${xx}" y1="${top - 4}" y2="${H - 26}"/><text class="tick" x="${xx + 2}" y="${top - 8}">${fmt(iso, 1)}</text>`; }
-  // The frame: the PM's row for 536 across the top, its ends carried down every row, and what lies past it.
   const fx1 = x(FRAME.s), fx2 = xe(FRAME.e);
   const frame = `<rect class="over" x="${fx2}" y="${top - 4}" width="${R - fx2}" height="${H - top - 30}"/>
-    <rect class="frame-band" x="${fx1}" y="14" width="${fx2 - fx1}" height="14"/><text class="tick" x="${fx1 - 6}" y="25" text-anchor="end">the PM's row · ${KEY}</text>
-    <text class="bl" x="${fx1 + 6}" y="25">Target ${fmt(FRAME.s)} → ${fmt(FRAME.e)}</text>
-    <text class="over-l" x="${fx2 + 6}" y="25">past the PM's row: the plan ends Fri 11 Dec, 10 working days late · the PM is told</text>
-    <line class="frame-line" x1="${fx1}" x2="${fx1}" y1="28" y2="${H - 26}"/><line class="frame-line" x1="${fx2}" x2="${fx2}" y1="28" y2="${H - 26}"/>`;
-  const rows = ORDER.map((k, i) => { const r = D.rows[k] ?? {}, s = SUB[k], y = top + i * rh, by = y + 6, bh = rh - 12, part = PART[k];
-    let bars = "";
-    if (r.a) bars += `<rect class="act ${r.st === "done" ? "ok" : r.st === "you" ? "" : "work"}" x="${x(r.a[0])}" y="${by}" width="${xe(r.a[1]) - x(r.a[0])}" height="${bh}"${r.st === "you" ? ' style="fill:var(--now)"' : ""}/>`;
-    if (r.e) bars += `<rect class="est" x="${x(r.e[0])}" y="${by}" width="${xe(r.e[1]) - x(r.e[0])}" height="${bh}" fill="url(#${id}-h)"${r.late ? ' style="stroke:var(--late)"' : ""}/>`;
-    if (s.due) { const dxx = xe(s.due) - 1; bars += `<path class="dueb" d="M${dxx},${by - 3} l5,${bh / 2 + 3} l-5,${bh / 2 + 3} l-5,${-bh / 2 - 3} z"><title>asked for ${fmt(s.due, 1)} (Jira's Due date, Legal's)</title></path>`; }
-    const end = Math.max(r.e ? xe(r.e[1]) : 0, r.a ? xe(r.a[1]) : 0, s.due ? xe(s.due) + 4 : 0);
-    const lcls = r.st === "done" ? "ok" : r.late ? "late" : r.st ? "work" : "";
-    const lbl = r.l ? `<text class="bl ${lcls}" x="${end + 6}" y="${y + rh / 2 + 4}">${esc(r.l)}</text>` : "";
-    const tt = s.t.length > 44 ? s.t.slice(0, 43) + "…" : s.t;
-    return `<g class="${k === 570 && st === "deck" ? "lit" : ""}" data-link="${k}" tabindex="0"><title>${esc(`ENTAPPS-${k} · ${s.t} · builds on ${part ?? "no north-star part"}`)}</title><rect class="row-bg" x="0" y="${y}" width="${W}" height="${rh}"/>
-      <text class="bp-id" x="8" y="${y + rh / 2 + 4}">${k}</text><text class="rl" x="44" y="${y + rh / 2 + 4}">${esc(tt)}</text>
-      <text class="part ${part ? "" : "none"}" x="${L - 8}" y="${y + rh / 2 + 4}" text-anchor="end">${part ?? "none · P-NORTH"}</text>${bars}${lbl}</g>`; }).join("");
-  const tx = xe(D.today) - dx / 2;
+    <rect class="frame-band" x="${fx1}" y="12" width="${fx2 - fx1}" height="14"/><text class="tick" x="${fx1 - 6}" y="23" text-anchor="end">the PM's row for this ticket</text>
+    <text class="bl" x="${fx1 + 6}" y="23">${fmt(FRAME.s)} → ${fmt(FRAME.e)}</text><text class="over-l" x="${fx2 + 6}" y="23">past the PM's row</text>
+    <line class="frame-line" x1="${fx1}" x2="${fx1}" y1="26" y2="${H - 26}"/><line class="frame-line" x1="${fx2}" x2="${fx2}" y1="26" y2="${H - 26}"/>`;
+  const tx = xe(D.today) - dx / 2, fin = xe("2026-12-11");
   const marks = `<line class="mark now" x1="${tx}" x2="${tx}" y1="${top - 4}" y2="${H - 26}"/><text class="ml now" x="${tx + 3}" y="${H - 12}">today ${fmt(D.today, 1)}</text>
-    <line class="mark" x1="${xe("2026-12-11")}" x2="${xe("2026-12-11")}" y1="${top - 4}" y2="${H - 26}"/><text class="ml" x="${xe("2026-12-11") - 3}" y="${H - 12}" text-anchor="end">PRs ready Fri 11 Dec</text>
-    <line class="mark lite" x1="${xe("2026-12-14")}" x2="${xe("2026-12-14")}" y1="${top - 4}" y2="${H - 26}"/><text class="ml lite" x="${xe("2026-12-14") - 3}" y="${top - 20}" text-anchor="end">merged ~14 Dec at your pace</text>`;
-  return `<div class="bp-svgf"><svg class="bp-svg bp-tl ld" viewBox="0 0 ${W} ${H}" role="img" aria-label="The lower deck: every sub-task of ENTAPPS-536 on a Gantt, framed by the PM's row">${defs(id)}
-    <text class="grp" x="8" y="${top - 8}">sub-task</text><text class="grp" x="${L - 8}" y="${top - 8}" text-anchor="end">north-star part</text>${bg}${frame}${rows}${marks}</svg></div>`;
+    <line class="mark" x1="${fin}" x2="${fin}" y1="${top - 4}" y2="${H - 26}"/><text class="ml" x="${fin - 3}" y="${H - 12}" text-anchor="end">all PRs ready Fri 11 Dec</text>`;
+  return `<div class="bp-svgf"><svg class="bp-svg bp-tl ld" viewBox="0 0 ${W} ${H}" role="img" aria-label="The lower deck: a row per change set of ENTAPPS-536, its sub-tasks under it, framed by the PM's row">${defs(id)}${bg}${frame}${rows}${marks}</svg></div>`
+    + legend("green: done · solid: what happened · hatched: the forecast · ◇ the date Legal asked for · tinted: past the PM's row · click a row for its dates");
 }
 
-// States 4–5: the agent graph, with each sub-task a ball at its node.
-const BALLS = {
-  balls: { wait: [841, 492, 516, 570, 493], b1: [840], b2: [537], rev: [842], c1: [839], you: [844], done: [701, 843] },
-  machine: { wait: [841, 516, 570, 493], tests: [492], b1: [840], b2: [537], rev: [842], c1: [839], you: [844], done: [701, 843] },
+// ── the inspector: everything the canvas leaves out ──────────────────────────────────────────
+const subList = (ks) => `<ul>${ks.map((k) => `<li><span class="mono">ENTAPPS-${k}</span> ${esc(SUB[k].t)} · <span class="quiet">${SUB[k].jira}${SUB[k].due ? `, asked for ${fmt(SUB[k].due)}` : ""}</span> · <span class="lnk">Open in Jira ↗</span></li>`).join("")}</ul>`;
+const NODE_DETAIL = {
+  wait: ["Waiting", "Change sets whose Builder hasn't started: each starts once what it waits on is approved and a Builder is free.", "plan-run.ts nextSteps · cap 2"],
+  build: ["Builders", "Two at once (the cap). Each change set gets its own Builder seat and branch; a lane is a slot, not a seat.", "seat:ENTAPPS-536:S<n>:builder · agent/entapps-536-s<n>"],
+  rev: ["Reviewer", "One shared Reviewer, one change at a time, scoring each sub-task's criteria. A send-back goes to that change's Builder.", "plan-desk.ts · seat:ENTAPPS-536:reviewer"],
+  you: ["You", "Every change reaches Done through your merge. Nothing here merges for you.", "gh pr merge is in SEAT_DENY"],
+  done: ["Done", "Merged on GitHub. The ticket closes when all six balls are here: all 12 sub-tasks.", "planDone · then ops jira move ENTAPPS-536 done with the report"],
 };
-const BCLS = { wait: "b-wait", tests: "b-chk", b1: "b-work", b2: "b-work", rev: "b-rev", c1: "b-chk", sec: "b-chk", you: "b-you", done: "b-done" };
-function agentGraph(st, W) {
-  const edit = st === "machine", id = `ag${++uid}`, B = BALLS[st];
-  // Six columns, evenly spaced: waiting · the lanes (and the test writer) · the Reviewer · the checks · you · done.
-  const cw = [132, 132, 132, 132, 112, 112], gap = (W - 32 - cw.reduce((a, b) => a + b)) / 5;
-  const cx = cw.map((_, i) => 16 + cw.slice(0, i).reduce((a, b) => a + b, 0) + i * gap);
-  const hOf = (k) => 62 + Math.max(1, Math.ceil((B[k]?.length ?? 0) / 4)) * 28 - 4;
-  const N = {
-    wait: { c: 0, y: 40, role: "start", t: "Waiting", s: "not started", cls: "st-waiting is-start" },
-    b1: { c: 1, y: 20, role: "builder", t: "Builder · lane 1", s: "one seat per step", cls: "st-work" },
-    b2: { c: 1, y: 150, role: "builder", t: "Builder · lane 2", s: "cap 2", cls: "st-work" },
-    rev: { c: 2, y: 86, role: "reviewer", t: "Reviewer", s: "the shared desk", cls: "st-review" },
-    c1: { c: 3, y: 20, role: "verify", t: "C1 · verifier", s: "UI steps: 839–842", cls: "st-ok" },
-    you: { c: 4, y: 100, role: "you", t: "You: merge", s: "always his", cls: "st-you" },
-    done: { c: 5, y: 92, role: "end", t: "Done", s: "closes at 12 of 12", cls: "st-done" },
-  };
-  if (edit) {
-    N.tests = { c: 1, y: 282, role: "tests", t: "T1 · test writer", s: "before: M/L lib steps", cls: "st-new", isNew: 1 };
-    N.sec = { c: 3, y: 214, role: "security", t: "S1 · security", s: "by rule: api/, store", cls: "st-new", isNew: 1 };
-  }
-  for (const [k, q] of Object.entries(N)) { q.x = cx[q.c]; q.w = cw[q.c]; q.h = hOf(k); }
-  const H = edit ? 390 : 250;
-  const p = (n, side, d = 0) => { const q = N[n]; return side === "r" ? [q.x + q.w, q.y + q.h / 2 + d] : side === "l" ? [q.x, q.y + q.h / 2 + d] : side === "t" ? [q.x + q.w / 2 + d, q.y] : [q.x + q.w / 2 + d, q.y + q.h]; };
-  // A wire: a smooth curve leaving and entering each side square to it; a label at its middle unless placed.
-  const E = (a, as, b, bs, label, o = {}) => { const [x1, y1] = p(a, as, o.d1), [x2, y2] = p(b, bs, o.d2), k = o.k ?? 40;
-    const out = { r: [k, 0], l: [-k, 0], t: [0, -k], b: [0, k] };
-    const [ax, ay] = out[as], [bx, by] = out[bs];
-    const d = `M${x1},${y1} C${x1 + ax},${y1 + ay} ${x2 + bx},${y2 + by} ${x2},${y2}`;
-    const lx = o.lx ?? (x1 + x2) / 2, ly = o.ly ?? (y1 + y2) / 2 - 5;
-    return `<path class="bp-wire ${o.cls ?? ""}" d="${d}" marker-end="url(#${id}-a)"/>${label ? `<text class="bp-wl ${o.lc ?? ""}" x="${lx}" y="${ly}" text-anchor="middle">${esc(label)}</text>` : ""}`; };
-  let w = "";
-  w += E("wait", "r", "b1", "l", "brief", { d1: -16 });
-  w += E("wait", "r", "b2", "l", "", { d1: 16 });
-  w += E("b1", "r", "rev", "l", "diff", { d2: -14 });
-  w += E("b2", "r", "rev", "l", "diff", { d2: 14 });
-  w += E("rev", "t", "b1", "r", "fail: changes", { cls: "back", lc: "fail", d1: -30, d2: 14, lx: N.rev.x + 34, ly: N.rev.y - 22 });
-  w += E("rev", "r", "c1", "l", "pass · UI", { lc: "pass", d1: -16 });
-  w += E("rev", "r", "you", "l", "pass · PR ready", { lc: "pass", d1: 14, d2: -6 });
-  w += E("c1", "r", "you", "t", "pass", { lc: "pass" });
-  w += E("c1", "t", "b1", "t", "fail: back to its Builder", { cls: "back", lc: "fail", k: 18, ly: 10 });
-  w += E("you", "r", "done", "l", "merged");
-  if (edit) {
-    w += E("wait", "b", "tests", "l", "rule: M/L lib", { cls: "new", lc: "rule", lx: N.wait.x + 96, ly: (N.wait.y + N.wait.h + N.tests.y) / 2 + 36 });
-    w += E("tests", "t", "b2", "b", "pass: tests in", { cls: "new", lc: "pass", lx: N.tests.x + N.tests.w / 2 + 44, ly: (N.tests.y + N.b2.y + N.b2.h) / 2 });
-    w += E("rev", "b", "sec", "l", "rule: api/, store", { cls: "new", lc: "rule", lx: N.rev.x + N.rev.w / 2 + 6, ly: N.sec.y + N.sec.h / 2 + 22 });
-    w += E("sec", "r", "you", "b", "pass", { cls: "new", lc: "pass", d1: -10 });
-    w += E("sec", "b", "b2", "b", "fail: file:line → Builder", { cls: "new back", lc: "fail", d2: 30, k: 70, lx: (N.sec.x + N.b2.x + N.b2.w) / 2 + 40, ly: N.sec.y + N.sec.h + 58 });
-    w += E("sec", "r", "done", "b", "pass → done: refused (G-YOU)", { cls: "bad", lc: "bad", d1: 12, k: 60, lx: N.sec.x + N.sec.w + 110, ly: N.sec.y + N.sec.h + 10 });
-  }
-  // The balls: four to a row inside their node, under its words.
-  const nodes = Object.entries(N).map(([k, q]) => {
-    const balls = (B[k] ?? []).map((s, i) => { const bx = q.x + 20 + (i % 4) * 30, byy = q.y + 60 + Math.floor(i / 4) * 28;
-      return `<g class="ball ${BCLS[k]}" tabindex="0" role="button" aria-label="ENTAPPS-${s}" data-ball="${s}" data-link="${s}"><title>${esc(`ENTAPPS-${s} · ${SUB[s].t}`)}</title><circle cx="${bx}" cy="${byy}" r="12"/><text x="${bx}" y="${byy + 3.5}">${s}</text></g>`; }).join("");
-    const x = edit && !["wait", "done", "you"].includes(k) ? `<text class="xh" x="${q.x + q.w - 8}" y="${q.y + 14}" text-anchor="end">×</text>` : "";
-    return `<g class="bp-part ${q.cls}" data-node="${k}"><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}"/>
-      <text class="bp-kind" x="${q.x + 8}" y="${q.y + 13}">${q.role}</text>${q.isNew ? `<text class="bp-new" x="${q.x + q.w - 22}" y="${q.y + 13}" text-anchor="end">new</text>` : ""}
-      <text class="bp-t" x="${q.x + 8}" y="${q.y + 28}">${esc(q.t)}</text><text class="bp-s2" x="${q.x + 8}" y="${q.y + 41}">${esc(q.s)}</text>${x}${balls}</g>`; }).join("");
-  // A dotted trail for each ball that moved in the last hour: 839 Reviewer → C1, 844 Reviewer → You.
-  const tr = (a, b) => `<path class="trail" d="M${a[0]},${a[1]} C${a[0]},${a[1] - 40} ${b[0] - 30},${b[1] - 40} ${b[0] - 14},${b[1]}"/>`;
-  const trails = st === "balls" ? tr([N.rev.x + 50, N.rev.y + 60], [N.c1.x + 20, N.c1.y + 60]) + tr([N.rev.x + 80, N.rev.y + 60], [N.you.x + 20, N.you.y + 60]) : "";
-  return `<div class="bp-svgf bp-ground"><svg class="bp-svg ag" viewBox="0 0 ${W} ${H}" role="img" aria-label="The agent graph of ENTAPPS-536 with each sub-task as a ball at its node">${defs(id)}${w}${trails}${nodes}</svg></div>`;
+function detail(pick) {
+  const [kind, k] = pick.split(":");
+  if (kind === "ns") { const p = NS[k], links = NS_LINKS.filter(([a, b]) => a === k || b === k).map(([a, b, l]) => `<li>${esc(NS[a].n)} → ${esc(NS[b].n)}: ${esc(l)}</li>`).join("");
+    const on = CS.filter((c) => c.part === k);
+    return [p.n, p.s, `<div><h5>Where it lives in LITT</h5>${p.f.length ? `<ul>${p.f.map((f) => `<li class="mono" style="font-size:12px">${esc(f)}</li>`).join("")}</ul>` : `<p class="quiet">${p.proposed ? "Nothing yet: 536's plan proposes it, for 570." : "No code yet: the first plan that builds it gives it its files."}</p>`}</div>
+      <div><h5>How it connects</h5><ul>${links}</ul></div>
+      <div><h5>What builds on it</h5>${on.length ? `<ul>${on.map((c) => `<li>${esc(c.n)} (${c.subs.map((s) => s).join(", ")})</li>`).join("")}</ul>` : `<p class="quiet">Nothing in 536's plan.</p>`}<p class="quiet">ENTAPPS-135 (Phase 0) built on it before this north star existed.</p></div>
+      <div class="src">north-star part id: ${k}</div>`]; }
+  if (kind === "cs") { const c = csOf(k), r = (DECK.deck.rows[k]);
+    return [c.n, `${c.subs.length} sub-task${c.subs.length > 1 ? "s" : ""}, one PR. Builds on ${NS[c.part].n}${NS[c.part].proposed ? " (proposed, waits on your word)" : ""}.`,
+      `<div><h5>Its sub-tasks</h5>${subList(c.subs)}</div>
+      <div><h5>Dates</h5><ul>${r.a ? `<li>happened: ${fmt(r.a[0])} → ${fmt(r.a[1])}</li>` : ""}${r.e ? `<li>forecast: ${fmt(r.e[0], 1)} → ${fmt(r.e[1], 1)}</li>` : ""}${r.due ? `<li>Legal asked for ${fmt(r.due, 1)}: on time</li>` : ""}</ul></div>
+      <div><h5>Approve writes to Jira</h5><p>${r.st === "done" ? "Nothing: it's done." : `Target start ${fmt((r.a ?? r.e)[0])} and Target end ${fmt(r.e[1])} on each of its ${c.subs.length} sub-task${c.subs.length > 1 ? "s" : ""}. Due date is left alone.`}</p></div>
+      <div class="row"><span class="btn">Its terminal</span><span class="btn">Its PR</span></div>
+      ${k === "file" ? `<p class="quiet">Shown done because it merged. Whether that counts while Jira says In Progress is Q11, still open.</p>` : k === "text" ? `<p class="quiet">492 is shown as open work from its kept commits. Whether it was done when closed is Q11, still open.</p>` : ""}
+      <div class="src">${k === "file" ? "no step: done before the plan" : `step S${CS.indexOf(c)} · subtasks [${c.subs.join(", ")}]`} · ${k === "box" ? "P-NORTH: proposes a part" : "builds_on " + c.part}</div>`]; }
+  if (kind === "node") {
+    if (k === "sec") return ["Security check · new", "Looks for holes in changes to the API and the records: injection, access, secrets, paths. Each finding gives a file and line.",
+      `<div><h5>Which change sets go through it</h5><ul><li>Official text (537, 492, 516): changes the API</li><li>Box labels (570): reads from Box</li><li class="quiet">Survives a restart is done already, and stays done</li></ul></div>
+      <div><h5>Its wires</h5><ul><li>passes: on to you</li><li>finds a hole: back to that change's Builder</li><li class="warn">straight to Done: refused, see the red wire</li></ul></div>
+      <div class="src">role security (#288) · when: rule path ∈ backend/internal/api/**, clausereview/store.go (#292) · after the Reviewer</div>`];
+    const [t, s, src] = NODE_DETAIL[k]; return [t, s, `<div class="src">${esc(src)}</div>`]; }
+  if (kind === "wire") return ["This wire can't be saved", "It lets a change skip your merge. Every change reaches Done through you.",
+    `<p>Point the security check's pass at <b>You</b> instead. Save as r2 stays off until then.</p><div class="src">G-YOU · every path to done goes through You</div>`];
+  if (kind === "loop") {
+    if (k === "restart") return ["Survives a restart", "843 · PR #203 open, 16 rounds, the Builder fixing CodeRabbit's last notes.", `<div><h5>On kick-off</h5><p>It becomes a change set of the plan, "Survives a restart", with the same Builder, branch and PR. Nothing restarts.</p></div><div class="src">loop item 843 · agent/entapps-536 · seat:ENTAPPS-536:builder</div>`];
+    return [{ lead: "Task lead", build: "Builder", rev: "Reviewer", you: "You" }[k], "On the old loop: one sub-task at a time, in the order it was handed over.", `<div class="src">build-loop.ts · ~/.ops/crew/ENTAPPS-536.json</div>`]; }
+  return ["", "", ""];
 }
+const insp = (pick, note) => { const [t, s, body] = detail(pick); return sec(esc(t), note ?? "", `<div class="pl" data-insp><p>${esc(s)}</p>${body}</div>`, 'data-insp-sec'); };
 
-// ── tables and inspectors ─────────────────────────────────────────────────────────────
-function ontoTable() {
-  const B = {
-    701: ["done", "kept as done: GitHub says LITT #174 merged", "ok", "Jira still In Progress: the task lead moves it to Done"],
-    843: ["step", "kept running: its seat, branch agent/entapps-536 and PR #203, round 17 next", "now", ""],
-    839: ["step", "a step; its place in the loop's queue is dropped, and the plan orders it", "", ""],
-    492: ["step", "a step that starts from tag ops/ENTAPPS-536/ENTAPPS-492/20261125", "", "closed without a merge isn't done"],
-  };
-  const rows = ORDER.map((k) => { const s = SUB[k], b = B[k] ?? ["step", "a step the Planner draws", "", ""];
-    return `<tr class="${k === 843 ? "pick" : ""}"><td class="k">${k}</td><td>${esc(s.t)}</td><td>${s.jira}</td><td class="k">${esc(s.loop)}</td><td class="${b[2]}">${b[0]}</td><td>${esc(b[1])}${b[3] ? `<br><span class="quiet">${esc(b[3])}</span>` : ""}</td></tr>`; }).join("");
-  return `<table class="wt"><thead><tr><th>Sub-task</th><th>Title</th><th>Jira</th><th>On the loop</th><th>Becomes</th><th>How</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-function loopGraph(W) {
-  const id = `lg${++uid}`, H = 120, w = 160, h = 58, g = (W - 32 - 4 * w) / 3, X = (i) => 16 + i * (w + g);
-  const n = [["task lead", "Task lead", "mgr:ENTAPPS-536", "st-ok"], ["builder", "Builder", "843 · round 16", "st-work"], ["reviewer", "Reviewer", "843 · approved f12b1e5", "st-review"], ["you", "You: merge", "PR #203 waits", "st-you"]];
-  const boxes = n.map(([r, t, s, c], i) => `<g class="bp-part ${c}"><rect x="${X(i)}" y="30" width="${w}" height="${h}"/><text class="bp-kind" x="${X(i) + 8}" y="43">${r}</text><text class="bp-t" x="${X(i) + 8}" y="60">${t}</text><text class="bp-s2" x="${X(i) + 8}" y="78">${s}</text></g>`).join("");
-  const wires = [0, 1, 2].map((i) => `<path class="bp-wire" d="M${X(i) + w},59 L${X(i + 1)},59" marker-end="url(#${id}-a)"/>`).join("")
-    + `<text class="bp-wl" x="${X(1) + w / 2}" y="20" text-anchor="middle">queue: 839 next (one branch, in turn)</text>`;
-  return `<div class="bp-svgf bp-ground"><svg class="bp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="ENTAPPS-536 on the old loop: one Builder in turn on one branch">${defs(id)}${wires}${boxes}</svg></div>`;
-}
-function stepsTable() {
-  const S = [["S1", 843, "records", "M", "—"], ["S2", 844, "determine", "S", "—"], ["S3", 839, "determine", "S", "—"], ["S4", 840, "determine", "S", "S3"], ["S5", 841, "determine", "S", "S4"], ["S6", 842, "extract", "S", "—"],
-    ["S7", 537, "corpus", "L", "S1"], ["S8", 492, "corpus", "M", "—"], ["S9", 516, "corpus", "M", "S8"], ["S10", 570, null, "M", "the PM"], ["S11", 493, "pushback", "L", "S5, S7"]];
-  return `<table class="wt"><thead><tr><th>Step</th><th>Sub-task</th><th>Design part → builds on</th><th>Size</th><th>Waits on</th></tr></thead><tbody>${S.map(([s, k, ns, z, wt]) =>
-    `<tr class="${k === 570 ? "pick" : ""}" data-link="${k}"><td class="k">${s}</td><td><span class="k">${k}</span> ${esc(SUB[k].t.length > 40 ? SUB[k].t.slice(0, 39) + "…" : SUB[k].t)}</td><td>${ns ? `<span class="chip">${ns}</span>` : `<span class="chip none">none</span> <span class="chip new">→ proposed: classification</span>`}</td><td>${z}</td><td class="k">${wt}</td></tr>`).join("")}</tbody></table>`;
-}
-const FIND = `<div class="pl"><div class="finding"><b>P-NORTH</b> warn · S10's part "Box classification reader" builds on no part of ENTAPPS-702's north star. Proposed to the PM as a change (v2): "Classification from Box". S10 waits on it.</div>
-  <div class="finding"><b>P-FRAME</b> warn · PRs ready Fri 11 Dec, after the PM's row for ${KEY} (Target end Fri 27 Nov). On Approve the task lead tells the PM, which decides whether to redraw its row; the deck never writes the parent's dates.</div>
-  <div class="finding"><b>O-LATE</b> warn · 839–842: PRs ready Thu 3 Dec, before the Due date Legal asked for (Fri 4 Dec). <span class="quiet">on time</span></div></div>`;
-function inspector(st, W) {
-  if (st === "northstar") return sec("North star · ENTAPPS-702", "v1 approved · a change to verify", `<div class="pl">
-    <div><h5>Change to verify · v2</h5><p>Add <b>Classification from Box</b>: reads the ITAR / CUI label Box puts on a file, and hands it to Deal and documents. Asked for by ${KEY}'s plan r1, step S10 (ENTAPPS-570).</p>
-    <div class="src">ops northstar propose ENTAPPS-702 · from P-NORTH on ENTAPPS-536 r1</div></div>
+function inspector(st) {
+  if (st === "northstar") return sec("North star · ENTAPPS-702", "v1 approved · one change to verify", `<div class="pl" data-insp>
+    <div><h5>Change to verify · v2</h5><p>Add <b>Box classification</b>: it reads the ITAR or CUI label Box puts on a file, and hands it to Deal and documents. 536's plan asks for it, for "Box labels a file ITAR or CUI" (570).</p></div>
     <div class="row"><span class="vmark"><i></i>North star to verify</span><span class="btn ok">Approve v2</span><span class="btn">Refuse…</span></div>
-    <div><h5>History</h5><ul class="hist"><li class="now"><b>v2 · proposed</b> · Mon 30 Nov 09:41 · by the 702 PM, for 536 r1 (570)</li><li><b>v1 · approved</b> · by Lannon, with his words · 7 parts, 6 links · read from LITT a85a04e</li></ul></div>
-    <div><h5>Where it's kept</h5><ul><li class="mono">~/.ops/roadmaps/ENTAPPS-702.northstar.json · v1 kept as ….northstar.v1.json</li><li>Mission Control's epics read docs/blueprint/blueprint.json instead</li></ul></div>
-    <div><h5>Parts that a plan names</h5><p class="mono" style="font-size:12px">documents · extract · corpus · rules · determine · records · pushback</p></div></div>`);
-  if (st === "onto") return sec("Kick off onto a plan", "what moves, and what doesn't", `<div class="pl">
+    <div><h5>History</h5><ul class="hist"><li class="now"><b>v2 · proposed</b> by the 702 project manager, for 536's plan</li><li><b>v1 · approved</b> by Lannon, with his words · six parts, read from LITT a85a04e</li></ul></div>
+    <p class="quiet">Click a part for its files and what builds on it.</p>
+    <div class="src">~/.ops/roadmaps/ENTAPPS-702.northstar.json · ops northstar approve ENTAPPS-702 --version 2</div></div>`, "data-insp-sec");
+  if (st === "onto") return sec("Kick off onto a plan", "what moves, and what doesn't", `<div class="pl" data-insp>
     <div class="words"><h5>Your words (go with the kick-off)</h5><textarea aria-label="Your words" placeholder="Your words, e.g. move 536 onto a plan and keep 843 going on #203"></textarea></div>
-    <div><h5>What happens on Kick off</h5><ul><li>The Planner gets the kick-off payload plus <b>the loop's state</b>: 1 done, 1 running, 1 tagged, 9 never started</li><li>Its brief says: one step per open sub-task (11), S1 = 843, already running</li><li>843's seat keeps building and the Reviewer keeps reviewing. Nothing stops while the Planner draws</li><li>On Approve r1 the loop's queue (839) is dropped, and the plan's scheduler takes over</li></ul></div>
-    <div><h5>Refused when</h5><ul><li>a sub-task is mid-round with uncommitted work that the move would drop (a must-ask, #172)</li><li>the ticket is a gh# issue (one-branch runner already)</li></ul></div>
+    <div><h5>What happens</h5><ul><li>The Planner gets the ticket, the PM's context and what the loop has done</li><li>843 keeps going while the Planner draws. Nothing stops</li><li>On Approve, 843 becomes one of the plan's change sets, with the same Builder, branch and PR</li></ul></div>
+    <div><h5>Still open (Q11)</h5><p>Is 701 done because it merged, while Jira says In Progress? Is 492 done because it was closed, though it never merged? The kick-off waits on your answer for those two.</p></div>
     <div class="row"><span class="btn ok">Kick off onto a plan</span><span class="btn">Not now</span></div>
-    <div class="src">ops kickoff ENTAPPS-536 --from-loop --by workshop · kickoff.ts loop part</div></div>`);
-  if (st === "deck") return sec("Approve r1 · what it writes to Jira", "Target start and Target end · never Due date", `<div class="pl">
-    <table class="wt"><thead><tr><th>Sub-task</th><th>Target start → end</th><th>Due date</th></tr></thead><tbody>
-    <tr><td class="k">701</td><td class="quiet">done: no write</td><td class="quiet">left alone (25 Nov)</td></tr>
-    <tr><td class="k">843</td><td>start 25 Nov (real, locked) → 30 Nov</td><td>left alone (none)</td></tr>
-    <tr><td class="k">844 · 839</td><td>30 Nov → 1 Dec</td><td>left alone (–, 4 Dec)</td></tr>
-    <tr><td class="k">840–842</td><td>1 Dec → 3 Dec</td><td>left alone (4 Dec)</td></tr>
-    <tr><td class="k">537 · 492</td><td>1–2 Dec → 4 Dec</td><td>left alone (none)</td></tr>
-    <tr><td class="k">516 · 570</td><td>7 Dec → 8 Dec</td><td>left alone (none)</td></tr>
-    <tr><td class="k">493</td><td>8 Dec → 11 Dec</td><td>left alone (none)</td></tr></tbody></table>
-    <p>11 sub-tasks written, each once, in one press. The 12 sub-tasks have no Target dates in Jira today. Planning approval stays your word on a Legal ticket.</p>
-    <div class="src">plan-deck.ts owed → service.setPlan(sub, { start, end }, { due: false }) · recorded in plan.jira for r1</div>
-    <div><h5>The plan's checks</h5>${FIND}</div></div>`);
-  if (st === "balls") return sec("ENTAPPS-839 · picked", "Contract applicability explains itself: a short how-to", `<div class="pl" data-insp>
-    <div><h5>Where its ball is</h5><ul><li><b>C1 · verifier</b> since 10:12, on S3's approved head</li><li>came from: Reviewer, pass (10:11) · before that Builder lane 1 (09:02 – 10:05)</li></ul></div>
-    <div><h5>Its sub-task</h5><ul><li>To Do in Jira · asked for Fri 4 Dec · builds on <span class="chip">determine</span></li><li>step S3 · S · plan r1</li></ul></div>
-    <div class="row"><span class="btn">Open in Jira ↗</span><span class="btn">Its terminal</span><span class="btn">Its step</span></div>
-    <div class="src">click any ball: the inspector follows it · ballOf(step, run) → node</div></div>`);
-  return sec("Edit · r1 → r2", "checked as you draw", `<div class="pl">
-    <div class="finding err"><b>G-YOU</b> error · S1 · security → Done skips You: every path to done goes through your merge. Point its pass at You.</div>
-    <div class="finding"><b>O-ROUTE</b> warn · the rule table proposes security for paths under backend/internal/api and store: 843 already passed it, 570 and 493 will go through it.</div>
-    <div class="finding"><b>G-REACH</b> ok · every node has a way to done.</div>
-    <div><h5>Picked · S1 · security (new)</h5><ul><li>role <span class="mono">security</span> (#288-6) · after the Reviewer</li><li>which balls: rule <span class="mono">path ∈ backend/internal/api/**, clausereview/store.go</span></li><li>pass → You · fail → the step's Builder, with file and line</li></ul></div>
-    <div><h5>Balls already past it</h5><p>843 and 701 are done and stay done. 842 is at the Reviewer now and will go through S1 on its pass, if it matches the rule.</p></div></div>`);
+    <div class="src">ops kickoff ENTAPPS-536 --from-loop --by workshop</div></div>`, "data-insp-sec");
+  if (st === "deck") return sec("Approve r1 · what it writes to Jira", "Target start and Target end · never Due date", `<div class="pl" data-insp>
+    <table class="wt"><thead><tr><th>Change set</th><th>On its sub-tasks</th></tr></thead><tbody>
+    <tr><td>A deal takes a fourth file</td><td class="quiet">done: no write</td></tr>
+    <tr><td>Survives a restart</td><td>25 Nov (its real start) → 30 Nov</td></tr>
+    <tr><td>Stages 3 and 4 read plainly</td><td>30 Nov → 3 Dec, on all five</td></tr>
+    <tr><td>The official text, checked and current</td><td>1 Dec → 4 Dec, on all three</td></tr>
+    <tr><td>Box labels a file ITAR or CUI</td><td>7 Dec → 8 Dec</td></tr>
+    <tr><td>Stage 5: compliance and pushback</td><td>8 Dec → 11 Dec</td></tr></tbody></table>
+    <p>Each sub-task is written once, in one press. Their Due dates, Legal's asks, are left as they are. Planning approval stays your word on a Legal ticket.</p>
+    <div><h5>What the check says</h5><div class="finding">"Box labels" builds on no part of the north star. It's proposed to the PM as a new part, and this change set waits on it.<br><span class="src">P-NORTH</span></div>
+    <div class="finding">The plan ends Fri 11 Dec, 10 working days after the PM's row. On Approve the task lead tells the PM.<br><span class="src">P-FRAME</span></div></div>
+    <p class="quiet">Click a row for its sub-tasks and dates.</p></div>`, "data-insp-sec");
+  if (st === "balls") return insp("cs:stages", "picked");
+  return insp("wire:bad", "picked");
 }
 
 // ── a frame per state and size ─────────────────────────────────────────────────────────
 function header(st) {
-  if (st === "northstar") return `<div class="wh"><span class="back">← Legal Gantt</span><span class="bp-key">${EPIC}</span><h3>[Legal] FAR/DFARS Tool</h3><span class="fact">roadmap r1 · approved</span><span class="fact">north star v1 · v2 proposed</span><span class="fact">PM: live</span><span class="sp"></span><span class="vmark"><i></i>North star to verify</span></div>
-    <div class="prog"><b>1 of 2 done · 1 in progress</b><span class="late">ENTAPPS-536 is 2 days past its Target end (27 Nov)</span></div>`;
-  const plan = st === "onto" ? "on the loop · no plan" : st === "deck" ? "plan r1 · proposed" : st === "balls" ? "plan r1 · approved" : "plan r1 · editing";
+  if (st === "northstar") return `<div class="wh"><span class="back">← Legal Gantt</span><span class="bp-key">${EPIC}</span><h3>[Legal] FAR/DFARS Tool</h3><span class="fact">roadmap approved</span><span class="fact">north star v1 · v2 proposed</span><span class="sp"></span><span class="vmark"><i></i>North star to verify</span></div>
+    <div class="prog"><b>1 of 2 tickets done</b><span class="late">ENTAPPS-536 is past its Target end (27 Nov)</span></div>`;
+  const plan = { onto: "on the loop · no plan", deck: "plan r1 · proposed", balls: "plan r1 · approved", machine: "plan r1 · editing" }[st];
   const acts = st === "onto" ? `<span class="btn ok">Kick off onto a plan</span>` : st === "deck" ? `<span class="vmark"><i></i>Plan to verify</span><span class="btn ok">Approve r1</span><span class="btn">Change…</span><span class="btn">Edit</span>` : st === "balls" ? `<span class="btn">Change…</span><span class="btn">Edit</span>` : `<span class="btn pri">Editing</span>`;
-  const prog = st === "onto" ? `<b>1 of 12 done</b><span>1 in review (843)</span><span class="quiet">10 not started · 1 closed without a merge (492)</span>`
-    : st === "deck" ? `<b>1 of 12 done</b><span>PRs ready Fri 11 Dec</span><span class="late">10 working days past the PM's row (27 Nov)</span><span class="ok">839–842 before Legal's 4 Dec</span>`
-    : `<b>2 of 12 at done</b><span>1 to merge · 4 in work · 5 waiting</span><span class="quiet">the ticket closes when all 12 reach done</span>`;
-  return `<div class="wh"><span class="back">← ${EPIC}</span><span class="bp-key">${KEY}</span><h3>${TITLE}</h3><span class="fact">${plan}</span><span class="fact">In Progress · due Fri 27 Nov</span><span class="fact">PR #203</span><span class="sp"></span>${acts}</div>
-    <div class="prog">${prog}</div>${st === "machine" ? `<div class="editbar"><div class="palette"><span>Add a node</span><span class="role">builder</span><span class="role">reviewer</span><span class="role used">verify</span><span class="role used">tests</span><span class="role used">security</span><span class="role">integrate</span><span class="role">tracer</span></div><input aria-label="Change note" placeholder="Your change note, e.g. a test writer on the M/L lib steps; security on api/ and store by rule"><span class="btn off" title="Refused: G-YOU">Save as r2</span><span class="btn">Cancel</span><span class="refused">Refused: S1 · security → Done skips You. Every path to done goes through your merge (G-YOU).</span></div>` : ""}`;
+  const prog = { onto: `<b>12 sub-tasks</b><span>1 merged · 1 at work (843, PR #203) · 1 closed without a merge · 9 not started</span>`,
+    deck: `<b>6 change sets · 12 sub-tasks</b><span>all PRs ready Fri 11 Dec</span><span class="late">past the PM's row (27 Nov)</span><span class="ok">Stages 3 and 4 before Legal's 4 Dec</span>`,
+    balls: `<b>2 of 6 done</b><span>1 with the Reviewer · 1 being built · 2 waiting</span><span class="quiet">the ticket closes when all six are done</span>`,
+    machine: `<b>Editing r1</b><span class="quiet">balls are hidden while you edit; they keep moving</span>` }[st];
+  const bar = st === "machine" ? `<div class="editbar"><div class="palette"><span>Add a box</span><span class="role">Builder</span><span class="role">Verifier</span><span class="role">Test writer</span><span class="role used">Security check</span><span class="role">Integration check</span></div><input aria-label="Change note" placeholder="Your change note, e.g. a security check on changes to the API"><span class="btn off">Save as r2</span><span class="btn">Cancel</span><span class="refused">One wire can't be saved: it skips your merge. Click the red wire.</span></div>` : "";
+  return `<div class="wh"><span class="back">← ${EPIC}</span><span class="bp-key">${KEY}</span><h3>${TITLE}</h3><span class="fact">${plan}</span><span class="fact">due Fri 27 Nov</span><span class="sp"></span>${acts}</div><div class="prog">${prog}</div>${bar}`;
+}
+function ontoTable() {
+  const BEC = { 701: "done? (Q11, open)", 492: "a change set from its kept work, or done? (Q11, open)", 843: "Survives a restart, kept running" };
+  return `<table class="wt"><thead><tr><th>Sub-task</th><th>Today</th><th>Jira</th><th>Becomes</th></tr></thead><tbody>${[701, 843, 839, 492, 844, 840, 841, 842, 537, 516, 570, 493].map((k) => {
+    const c = CS.find((x) => x.subs.includes(k)), b = BEC[k] ?? `part of "${c.n}"`;
+    return `<tr><td><span class="k">${k}</span> ${esc(SUB[k].t)}</td><td>${esc(SUB[k].today)}</td><td>${SUB[k].jira}</td><td class="${k === 701 || k === 492 ? "now" : ""}">${esc(b)}</td></tr>`; }).join("")}</tbody></table>`;
 }
 function body(st, W) {
-  const insW = W >= 1900 ? 560 : 480, mainW = W - insW;
-  const ins = inspector(st, W);
-  const two = (main) => `<div class="bp-body" style="grid-template-columns:minmax(0,1fr) ${insW}px"><div class="bp-col">${main}</div><div class="bp-col">${ins}</div></div>`;
-  if (st === "northstar") return two(sec("North star · v1, with v2's change", "dashed: no code yet, or proposed · under each part: what builds on it", northStar(mainW - 32, true))
-    + sec("Roadmap", "the PM's Gantt (#195), as built · folded", `<p class="quiet" style="margin:0;font-size:13px">ENTAPPS-135 done 20 Nov · ENTAPPS-536 17 → 27 Nov, in progress, 2 days over.</p>`));
-  if (st === "onto") return two(sec("Today: on the loop", "one Builder in turn on one branch (agent/entapps-536)", loopGraph(mainW - 32))
-    + sec("What each sub-task becomes", "read from Jira, the loop's crew file and GitHub", ontoTable()));
-  if (st === "deck") {
-    const deck = sec("Lower deck · every sub-task", "solid: what happened · hatched: the plan's forecast · ◇ Legal's due date · framed by the PM's row", lowerDeck("deck", W - 32));
-    return `<div class="bp-body">${deck}</div>` + two(sec("Steps · r1", "each step's part names the north-star part it builds on", stepsTable()));
-  }
-  if (st === "balls") return two(sec("Agent graph · the balls", "a ball per sub-task, at its node now · click one", agentGraph("balls", mainW - 32))
-    + sec("Lower deck", "the same sub-tasks; hover a row to light its ball", lowerDeck("balls", mainW - 32)));
-  return two(sec("Agent graph · edit mode", "drag from the palette · draw from a node's edge · × removes", agentGraph("machine", mainW - 32)));
+  const insW = W >= 1900 ? 560 : 480, mainW = W - insW - 32;
+  const two = (main) => `<div class="bp-body" style="grid-template-columns:minmax(0,1fr) ${insW}px"><div class="bp-col">${main}</div><div class="bp-col">${inspector(st)}</div></div>`;
+  if (st === "northstar") return two(sec("North star · v1, and v2's change", "six parts, one sentence each", northStar(mainW)));
+  if (st === "onto") return two(sec("Today: on the loop", "", loopGraph(mainW)) + sec("What each sub-task becomes", "read from Jira, the loop and GitHub", ontoTable()));
+  if (st === "deck") return two(sec("Lower deck", "a row per change set, its sub-tasks under it", lowerDeck("deck", mainW)));
+  if (st === "balls") return two(sec("Agent graph", "a ball per change set", agentGraph("balls", mainW)) + sec("Lower deck", "hover a row to light its ball", lowerDeck("balls", mainW)));
+  return two(sec("Agent graph · edit mode", "drag a box from the palette · draw from a box's edge · × removes", agentGraph("machine", mainW)));
 }
 const frame = (st, W) => NAV() + header(st) + body(st, W);
 
-// ── the page: controls and frames ───────────────────────────────────────────────────────
+// ── the page: controls, frames, hover and click ─────────────────────────────────────────
 const FOLD = { 1512: 862, 1920: 960 };
 let size = "both";
 function shot(label, note, W, html) {
@@ -676,7 +673,8 @@ function render() {
     if (size !== "1920") out.push(shot("1512 · the page", `${PATH[st]} on a 15" MacBook`, 1512, frame(st, 1512)));
     if (size !== "1512") out.push(shot("1920 · the page", `${PATH[st]} on a monitor`, 1920, frame(st, 1920)));
     box.innerHTML = out.join("");
-    if (st === "balls") box.querySelectorAll('[data-ball="839"]').forEach((b) => b.classList.add("pick"));
+    const first = { balls: "cs:stages", machine: "wire:bad" }[st];
+    if (first) box.querySelectorAll(`[data-pick="${first}"]`).forEach((x) => x.classList.add("pick"));
   }
   requestAnimationFrame(fitAll);
 }
@@ -691,34 +689,29 @@ function fitAll() {
     sh.querySelector(".k").textContent = k < 1 ? `· shown at ${Math.round(k * 100)}%` : "· actual size";
   }
 }
-// Hover: a Gantt row and its ball share data-link (the sub-task), in the same frame.
+// Hover: a deck row and its ball share data-link (the change set), in the same frame.
 function light(t) {
   const el = t.closest?.("[data-link]"), fr = t.closest?.(".frame");
   if (!el || !fr) return;
   fr.querySelectorAll(".lit").forEach((x) => x.classList.remove("lit"));
   fr.querySelectorAll(`[data-link="${el.dataset.link}"]`).forEach((x) => x.classList.add("lit"));
 }
-// Click a ball: the inspector of that frame opens its sub-task.
-function pickBall(t) {
-  const b = t.closest?.("[data-ball]"), fr = t.closest?.(".frame");
-  if (!b || !fr) return;
-  const k = +b.dataset.ball, s = SUB[k], where = b.closest("[data-node]")?.dataset.node ?? "";
-  const NODE = { wait: "Waiting", tests: "T1 · test writer", b1: "Builder · lane 1", b2: "Builder · lane 2", rev: "Reviewer", c1: "C1 · verifier", you: "You: merge", done: "Done" };
-  fr.querySelectorAll(".ball.pick").forEach((x) => x.classList.remove("pick"));
-  fr.querySelectorAll(`[data-ball="${k}"]`).forEach((x) => x.classList.add("pick"));
-  const sec = fr.querySelector("[data-insp]")?.closest(".bp-sec");
-  if (!sec) return;
-  sec.querySelector("h4").textContent = `ENTAPPS-${k} · picked`;
-  sec.querySelector(".bp-note").textContent = s.t;
-  sec.querySelector("[data-insp]").innerHTML = `<div><h5>Where its ball is</h5><ul><li><b>${esc(NODE[where] ?? where)}</b></li><li>on the loop before the plan: ${esc(s.loop)}</li></ul></div>
-    <div><h5>Its sub-task</h5><ul><li>${esc(s.jira)} in Jira${s.due ? ` · asked for ${fmt(s.due, 1)}` : " · no Due date"} · builds on <span class="chip${PART[k] ? "" : " none"}">${PART[k] ?? "none yet"}</span></li></ul></div>
-    <div class="row"><span class="btn">Open in Jira ↗</span><span class="btn">Its terminal</span><span class="btn">Its step</span></div>
-    <div class="src">click any ball: the inspector follows it · ballOf(step, run) → node</div>`;
+// Click anything with data-pick: the inspector of that frame shows its detail.
+function pick(t) {
+  const el = t.closest?.("[data-pick]"), fr = t.closest?.(".frame");
+  if (!el || !fr) return;
+  const p = el.dataset.pick, [title, s, body] = detail(p), sc = fr.querySelector("[data-insp-sec]");
+  if (!title || !sc) return;
+  fr.querySelectorAll(".pick").forEach((x) => x.classList.remove("pick"));
+  fr.querySelectorAll(`[data-pick="${p}"]`).forEach((x) => x.classList.add("pick"));
+  sc.querySelector("h4").textContent = title;
+  const note = sc.querySelector(".bp-note"); if (note) note.textContent = "picked";
+  sc.querySelector("[data-insp]").innerHTML = `<p>${esc(s)}</p>${body}`;
 }
 document.addEventListener("pointerover", (e) => light(e.target));
 document.addEventListener("focusin", (e) => light(e.target));
-document.addEventListener("click", (e) => pickBall(e.target));
-document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-ball]")) { e.preventDefault(); pickBall(e.target); } });
+document.addEventListener("click", (e) => pick(e.target));
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-pick]")) { e.preventDefault(); pick(e.target); } });
 function seg(id, opts, get, set) {
   const el = document.getElementById(id);
   el.innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
