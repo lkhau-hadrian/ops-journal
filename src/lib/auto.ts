@@ -3,9 +3,10 @@
 // on the ticket's Workshop. It is the table in §8.1 and nothing else, so it's tested row by row.
 // Never on Mission Control's own issues (Q6): he reviews every one of their diffs himself.
 //
-// It never approves a plan and never merges: approval and merging have no row here, and no code
-// path in auto mode has either (piece 8's tests check that). A must-ask question, a PR to merge, and
-// a seat only he can unstick always reach him. Off is today's behaviour: every ping goes through.
+// It approves a proposed plan with no error, on his switch (gh#345, plan-cli.ts autoApprove), its
+// warnings said; one with an error, a sub-task left out or a must-ask open waits on him. It never merges: merging has no row
+// here, and no code path in auto mode has it (auto-gate.test.ts checks that). A must-ask question, a
+// PR to merge, and a seat only he can unstick always reach him. Off is today's behaviour: every ping goes through.
 // Client-safe.
 import { isIssueKey } from "./plan.ts";
 

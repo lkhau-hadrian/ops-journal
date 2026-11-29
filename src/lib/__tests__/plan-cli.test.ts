@@ -311,12 +311,13 @@ test("F5: propose keeps the agents the Planner drew; a check after no step is re
   assert.throws(() => propose(c, { ...DRAFT, agents: { cap: 2, checks: [{ id: "C1", kind: "verify", after: "S9", brief: "b", criteria: ["c"] }] } }, w.io), (e: Error) => e instanceof Refused && /C1 runs after S9, which isn't a step/.test(e.message));
 });
 
-test("193-1: auto mode never approves a plan; his word still does", () => {
+test("193-1: with no switch on, a plan waits on his word, and his word approves it (auto mode's approval: auto-approve.test.ts)", () => {
   const w = world(), c = planned(w);
   const { plan } = propose(c, DRAFT, w.io);
-  assert.throws(() => approve(c, plan.revision, { lead: true, because: "auto mode", auto: true }, w.io), (e: Error) => e instanceof Refused && /auto mode never approves a plan/.test(e.message));
   assert.equal(w.file()!.status, "proposed");
-  assert.equal(approve(c, plan.revision, Lannon, w.io).status, "approved");
+  const ok = approve(c, plan.revision, Lannon, w.io);
+  assert.equal(ok.status, "approved");
+  assert.equal(ok.approved!.by, undefined, "his own approval, not Auto's");
 });
 
 // ── the kick-off (gh#193 193-4) ────────────────────────────────────────────────

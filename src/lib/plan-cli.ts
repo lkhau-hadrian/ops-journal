@@ -8,6 +8,8 @@
 //   change   Lannon's note to the Planner; it redraws and proposes the next revision
 //   approve  Lannon's word on one revision: steps with no sub-task get one in Jira, then the
 //            scheduler starts what may start (plan-run.ts)
+//   auto     with his switch on (gh#345), a proposal with no error is approved for him at once, on that
+//            revision, its warnings said; one with an error, a sub-task left out or a must-ask waits. Never merges
 //   change   also on a running plan: started steps keep going, nothing new starts until it's approved again
 //   skip     Lannon says this big ticket needs no plan: it goes on today's loop
 //   edit     his own reshaping before he approves (gh#193 193-5): checks, the cap, dependencies, as the
@@ -16,8 +18,9 @@
 //            one Planner opened with it in its brief, or the Planner already drawing told his new words
 //
 // The bar (§2) is handGate: a ticket with no loop and no plan, with BIG_AT open sub-tasks or more,
-// is refused at `hand` and starts with a Planner. Approval never defaults.
+// is refused at `hand` and starts with a Planner. Approval never defaults: it's his word, or his switch.
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
+import { autoAllowed, autoWords } from "./auto.ts";
 import { log, type Crew } from "./crew.ts";
 import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
 import type { Decision } from "./decisions.ts";
@@ -240,7 +243,7 @@ const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), sta
  * keeps for the map. A passing one is the next revision, proposed, and it replaces the last on
  * the map; Lannon hears once (Needs you), and so does the task lead.
  */
-export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; warnings: Finding[] } {
+export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; warnings: Finding[]; auto?: { approved: true } | { waits: string } } {
   const at = io.now?.() ?? new Date().toISOString();
   const cur = io.read() ?? emptyPlan(c.key, at);
   if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved: a Change from Lannon comes first`);
@@ -260,10 +263,64 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   c.plan.waiting = { on: "approval", since: at };
   const ready = next.steps.filter((s) => !s.depends_on.length).length;
   const line = `${next.steps.length} step${next.steps.length === 1 ? "" : "s"}, ${isIssueKey(c.key) ? "one at a time" : `${ready} can start at once`}${warnings.length ? `, ${warnings.length} warning${warnings.length === 1 ? "" : "s"}` : ""}`;
-  log(c, `The Planner proposed ${c.key}'s plan r${next.revision}: ${line}. It waits on Lannon's approval.`);
-  io.ping({ kind: "manager", title: `The plan for ${c.key} waits on you: r${next.revision}, ${line}`, body: next.summary.slice(0, 600) });
-  io.lead(`[From the Planner · via Mission Control, not Lannon] The plan for ${c.key} is proposed (r${next.revision}: ${line}). It's on the map and in Needs you. Tell Lannon in one line; nothing is built until he approves it.`, `plan-proposed:${c.key}:r${next.revision}`);
-  return { plan: next, warnings };
+  // His switch (gh#345): a clean proposal is approved for him now, on this revision; anything else waits on him as before.
+  const held = c.auto?.on ? autoHold(c, next, io) : null;
+  if (c.auto?.on && !held) {
+    const r = autoApprove(c, next, io);
+    if ("plan" in r) return { plan: r.plan, warnings, auto: { approved: true } };
+    log(c, `Auto mode didn't approve ${c.key}'s plan r${next.revision}: ${r.waits}. It waits on Lannon.`);
+    return proposed(c, next, line, io, warnings, r.waits);
+  }
+  return proposed(c, next, line, io, warnings, held ?? undefined);
+}
+
+/** A proposed revision waiting on him: a line on the crew, his Needs you, and the task lead told; `held` says why auto mode left it for him. */
+function proposed(c: Planned, next: Plan, line: string, io: PlanIo, warnings: Finding[], held?: string): ReturnType<typeof propose> {
+  const why = held ? ` Auto mode is on, but this one waits on him: ${held}.` : "";
+  log(c, `The Planner proposed ${c.key}'s plan r${next.revision}: ${line}. It waits on Lannon's approval.${why}`);
+  io.ping({ kind: "manager", title: `The plan for ${c.key} waits on you: r${next.revision}, ${line}`, body: `${next.summary.slice(0, 600)}${why ? `\n${why.trim()}` : ""}` });
+  io.lead(`[From the Planner · via Mission Control, not Lannon] The plan for ${c.key} is proposed (r${next.revision}: ${line}). It's on the map and in Needs you. Tell Lannon in one line; nothing is built until he approves it.${why}`, `plan-proposed:${c.key}:r${next.revision}`);
+  return { plan: next, warnings, ...(held ? { auto: { waits: held } } : {}) };
+}
+
+/** The one warning auto mode never takes for him (decided 29 Nov): a sub-task the plan leaves out would never be built. */
+const AUTO_WAITS_ON = new Set(["P-SUBTASKS-LEFT"]);
+
+/**
+ * Why auto mode leaves a proposed revision for him (gh#345); null when it may approve it. Checked
+ * again now: an error waits, and so does a sub-task left out; other warnings go through, said on the
+ * plan, in the decision log and in one FYI line. A must-ask still open waits, and a Mission Control
+ * issue never has auto mode.
+ */
+export function autoHold(c: Planned, p: Plan, io: PlanIo): string | null {
+  if (!c.auto?.on) return "auto mode is off";
+  if (!autoAllowed(c.key)) return `${c.key} is a Mission Control issue: auto mode is never on for one`;
+  if (p.status !== "proposed") return `r${p.revision} is ${p.status}, not proposed`;
+  if (c.plan.ask?.mustAsk) return `the Planner's must-ask question is open ("${c.plan.ask.question.slice(0, 80)}")`;
+  const f = checkPlan(p, ctxOf(io, c));
+  const errors = f.filter((x) => x.level === "error"), left = f.filter((x) => x.level === "warn" && AUTO_WAITS_ON.has(x.rule));
+  if (errors.length) return `${errors.length} error${errors.length === 1 ? "" : "s"} (${errors.map((x) => x.text).join("; ").slice(0, 200)})`;
+  if (left.length) return `${left.length === 1 ? "a sub-task is" : `${left.length} sub-tasks are`} left out of the plan (${left.map((x) => x.text).join("; ").slice(0, 200)})`;
+  return null;
+}
+
+/**
+ * Auto mode's approval (gh#345): exactly the revision proposed, its words his switch's (autoWords),
+ * one line in the decision log naming the switch and the revision. The caller starts the steps as on
+ * his own approve, then retires the Planner (retirePlanner): it runs inside the Planner's own window.
+ * It approves and nothing more: no PR, no merge. A refusal on the way (Jira wouldn't make a sub-task)
+ * leaves it proposed, waiting on him, with why.
+ */
+export function autoApprove(c: Planned, p: Plan, io: PlanIo): { plan: Plan } | { waits: string } {
+  const a = c.auto!, words = autoWords(a), warns = p.warnings ?? [];
+  let plan: Plan;
+  try { plan = approveRevision(c, p.revision, words, "auto", io); } catch (e) { if (e instanceof Refused) return { waits: e.message }; throw e; }
+  // Nothing it let through is silent: the warnings stay on the plan, and go in the decision log and one FYI line in his bell.
+  const said = warns.length ? `${warns.length} warning${warns.length === 1 ? "" : "s"} went through: ${warns.map((w) => w.text).join("; ")}` : "";
+  io.decide?.({ id: `auto-approve:${c.key}:r${p.revision}`, question: `Approve ${c.key}'s plan r${p.revision}?`, options: [`Approve r${p.revision}`, "Wait for Lannon"], recommend: null, because: words,
+    choice: 0, answer: `(a) Approve r${p.revision}: by Auto, on his switch`, by: "Lannon", from: "Auto mode", changes: `its steps start; merging stays his${said ? ` · ${said}`.slice(0, 600) : ""}` });
+  if (warns.length) io.ping({ kind: "manager", title: `FYI: Auto mode approved ${c.key}'s plan r${p.revision} with ${warns.length} warning${warns.length === 1 ? "" : "s"}`, body: warns.map((w) => `- ${w.text}`).join("\n").slice(0, 900) });
+  return { plan };
 }
 
 /** B-*: a plan's blueprint change (gh#261), checked against the blueprint; only Mission Control's own issues change it. */
@@ -335,10 +392,24 @@ export function edit(c: Planned, revision: number, edits: Edit[], note: string, 
  * The Planner's window closes and its worktree goes; its conversation is kept for a later Change.
  * Steps with no sub-task get one in Jira first. The caller then runs the scheduler (plan-run.ts).
  */
-export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string; auto?: boolean }, io: PlanIo): Plan {
-  // Auto mode (gh#193 §8) runs an approved plan; it never approves one. Approval is always his word.
-  if (b.auto) refuse(`auto mode never approves a plan: approving ${c.key}'s plan is Lannon's word, from the Workshop or the task lead on his say`);
+export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string }, io: PlanIo): Plan {
   word(b, "approves a plan");
+  const next = approveRevision(c, revision, b.because!.trim(), b, io);
+  retirePlanner(c, revision, io);
+  return next;
+}
+
+/** The Planner's window closes and its worktree goes once its plan is approved; its conversation is kept for a later Change. */
+export function retirePlanner(c: Planned, revision: number, io: Pick<PlanIo, "close" | "dropWorktree" | "now">): void {
+  const seat = c.plan.planner;
+  if (!seat) return;
+  io.close(seat.surface); seat.surface = null;
+  io.dropWorktree?.(seat.worktree);
+  seat.history.push({ at: io.now?.() ?? new Date().toISOString(), what: `plan r${revision} approved: the window closed, its conversation kept` });
+}
+
+/** Approving one revision, by his word or by his switch (autoApprove): the same checks, Jira sub-tasks and hand-off either way; the caller retires the Planner. */
+function approveRevision(c: Planned, revision: number, words: string, b: { lead: boolean; because?: string } | "auto", io: PlanIo): Plan {
   const at = io.now?.() ?? new Date().toISOString();
   const cur = io.read() ?? refuse(`${c.key} has no plan yet`);
   if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is already approved`);
@@ -362,18 +433,13 @@ export function approve(c: Planned, revision: number, b: { lead: boolean; becaus
     if (r.failed) refuse(r.failed);
     withKeys = r.plan;
   }
-  const next: Plan = { ...withKeys, status: "approved", approved: { at, revision: cur.revision, words: b.because!.trim().slice(0, 400) } };
+  const auto = b === "auto";
+  const next: Plan = { ...withKeys, status: "approved", approved: { at, revision: cur.revision, words: words.slice(0, 400), ...(auto ? { by: "auto" as const } : {}) } };
   io.save(next);
   c.plan.waiting = undefined;
   io.answered?.("manager");
-  const seat = c.plan.planner;
-  if (seat) {
-    io.close(seat.surface); seat.surface = null;
-    io.dropWorktree?.(seat.worktree);
-    seat.history.push({ at, what: `plan r${cur.revision} approved: the window closed, its conversation kept` });
-  }
-  log(c, `${by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). ${issue ? "Its steps are the issue's own: their Builder starts from the issue, one step at a time." : "Its steps start by themselves, one at a time, each once what it waits on has merged."}`);
-  io.lead(`[From Mission Control · not Lannon] Lannon approved ${c.key}'s plan r${cur.revision}. Its steps start by themselves, one at a time, each once what it waits on has merged; you don't hand them out. Each step's PR still opens and merges on his word.`, `plan-approved:${c.key}:r${cur.revision}`);
+  log(c, `${auto ? "Auto mode, on Lannon's switch," : by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). ${issue ? "Its steps are the issue's own: their Builder starts from the issue, one step at a time." : "Its steps start by themselves, one at a time, each once what it waits on has merged."}`);
+  io.lead(`[From Mission Control · not Lannon] ${auto ? "Auto mode approved" : "Lannon approved"} ${c.key}'s plan r${cur.revision}${auto ? " on his switch" : ""}. Its steps start by themselves, one at a time, each once what it waits on has merged; you don't hand them out. Each step's PR still opens and merges on his word.`, `plan-approved:${c.key}:r${cur.revision}`);
   return next;
 }
 

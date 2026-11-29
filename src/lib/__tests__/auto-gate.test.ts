@@ -1,6 +1,6 @@
 // Auto mode's gate wired in (gh#193 193-7): each raiser's real ping placed on §8.1's table, what's held
 // kept for the Workshop, a must-ask and a PR to merge still reaching him, and nothing on the auto
-// path that approves a plan or merges.
+// path that merges (gh#345: it approves a clean plan now, auto-approve.test.ts).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -94,12 +94,14 @@ test("AC: an approved plan runs to PRs ready with no ping but a must-ask and the
   assert.equal(readCrew(KEY).held!.length, run.length - 3, "the rest are on the Workshop's list");
 });
 
-test("AC: auto mode on, a proposed plan is still proposed after ten beats, and its wait still reaches him", () => {
+test("AC: auto mode on, a proposed plan it left for him (a sub-task left out) is still proposed after ten beats, and its wait still reaches him", () => {
   let file: Plan | null = null;
   const io = { read: () => (file ? structuredClone(file) : null), save: (p: Plan) => { file = structuredClone(p); }, subtasks: () => DRAFT.steps.map((s) => ({ key: s.subtask, open: true })), worktree: () => "/tmp/wt", spawn: () => "tmux:p1", brief: () => "brief", tell: () => true, alive: () => true, close: () => {}, dropWorktree: () => {}, ping: () => {}, answered: () => {}, lead: () => {}, decide: () => {}, now: () => AT } as unknown as PlanIo;
   const c = { key: "ENTAPPS-300", workers: [], log: [], auto: on } as Parameters<typeof start>[0];
   start(c, { lead: false, because: "plan it" }, io);
-  propose(c as Planned, DRAFT, io);
+  // ENTAPPS-217 in no step: auto mode leaves it for him; no beat approves it either.
+  const left = propose(c as Planned, { ...DRAFT, steps: DRAFT.steps.slice(0, 2) }, io).auto;
+  assert.match(left && "waits" in left ? left.waits : "", /a sub-task is left out/);
   const pings: string[] = [];
   for (let n = 1; n <= 10; n++) {
     const at = new Date(Date.parse(AT) + n * 6 * 3_600_000).toISOString();
@@ -109,13 +111,20 @@ test("AC: auto mode on, a proposed plan is still proposed after ten beats, and i
   assert.ok(pings.some((t) => /The plan for ENTAPPS-300 \(r1\) has waited on you/.test(t)));
 });
 
-test("DNT: no code on the auto path approves a plan or merges, and a seat still can't merge", () => {
-  const code = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "").replace(/`[^`]*`|"[^"\n]*"/g, '""');
+test("DNT / AC-3: no code on the auto path merges, opens a PR or runs gh; only autoApprove approves, and a seat still can't merge", () => {
+  const strip = (x: string) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "").replace(/`[^`]*`|"[^"\n]*"/g, '""');
+  const code = (f: string) => strip(fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8"));
+  const between = (x: string, from: string, to: string) => { const i = x.indexOf(from), j = x.indexOf(to, i + 1); assert.ok(i >= 0 && j > i, `found ${from}`); return x.slice(i, j); };
   const ops = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "cli", "ops.ts"), "utf8");
-  const block = ops.slice(ops.indexOf("  async auto(a) {"), ops.indexOf("  // ops plan — "));
-  assert.ok(block.length > 200, "found ops auto");
-  for (const [name, src] of [["auto.ts", code("auto.ts")], ["auto-held.ts", code("auto-held.ts")], ["ops auto", block.replace(/`[^`]*`|"[^"\n]*"/g, '""').replace(/\/\/.*$/gm, "")]]) {
-    assert.doesNotMatch(src, /\bapprove\s*\(|\bmerge\s*\(|openPr|status\s*=\s*""|gh\s+pr|spawn|execFile/, name);
+  const cli = fs.readFileSync(path.join(import.meta.dirname, "..", "plan-cli.ts"), "utf8");
+  // The auto path end to end: the switch, the gate, the approval in propose, and ops plan propose's auto branch.
+  const auto = between(ops, "  async auto(a) {", "  // ops plan — ");
+  const proposeAuto = between(ops, 'if (r.auto && "approved" in r.auto) {', "        return out(");
+  const approval = between(cli, "export function autoHold(", "/** B-*") + between(cli, "export function retirePlanner(", "/** `ops plan skip");
+  const NO_MERGE = /\bmerge\s*\(|mergePr|openPr|\bgh\b|gh\s+pr|pr\s+merge|execFile|execSync|spawn\w*\s*\(/;
+  for (const [name, src] of [["auto.ts", code("auto.ts")], ["auto-held.ts", code("auto-held.ts")], ["ops auto", strip(auto)], ["ops plan propose's auto branch", strip(proposeAuto)], ["plan-cli autoHold → approve", strip(approval)]]) {
+    assert.doesNotMatch(src, NO_MERGE, name);
   }
+  for (const [name, src] of [["auto.ts", code("auto.ts")], ["auto-held.ts", code("auto-held.ts")], ["ops auto", strip(auto)]]) assert.doesNotMatch(src, /\bapprove\w*\s*\(|status\s*=\s*""/, name);
   for (const d of ["Bash(gh pr merge)", "Bash(gh pr merge *)", "Bash(gh pr create)", "Bash(gh pr review)"]) assert.ok(SEAT_DENY.includes(d), d);
 });

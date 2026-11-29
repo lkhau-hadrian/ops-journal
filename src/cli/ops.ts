@@ -1916,10 +1916,11 @@ const cmds: Record<string, (a: Args) => void> = {
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     return kickoffKey(key, because, a).then(out, (e: unknown) => die(e instanceof KickRefused ? e.message : String(e)));
   },
-  // ops auto <KEY> on|off --because "<his words>" (gh#193 193-7): auto mode's switch, per ticket. On, an
-  // approved plan runs without stopping for him: what §8.1 holds goes to the Workshop's list instead of
-  // Needs you. It never approves a plan, never merges, never holds a must-ask, a PR to merge or a seat
-  // only he can unstick; never on a Mission Control issue. Each switch is a line in the decision log.
+  // ops auto <KEY> on|off --because "<his words>" (gh#193 193-7): auto mode's switch, per ticket. On, a
+  // proposed plan with no error is approved for him at once (gh#345, plan-cli.ts autoApprove), and
+  // an approved plan runs without stopping for him: what §8.1 holds goes to the Workshop's list instead of
+  // Needs you. It never merges, never holds a must-ask, a PR to merge or a seat only he can unstick;
+  // never on a Mission Control issue. Each switch is a line in the decision log.
   async auto(a) {
     const usage = 'usage: ops auto <JIRA-KEY> on|off --because "<his words>"';
     const key = planKeyOf(a._[0] ?? die(usage)), v = a._[1];
@@ -1933,10 +1934,10 @@ const cmds: Record<string, (a: Args) => void> = {
     const by = sender ? `${roleWord(sender) ?? sender}, on Lannon's word` : "Lannon";
     const c = readCrew(key);
     c.auto = { on, at, by, words: because.slice(0, 400) };
-    log(c, `${by} switched auto mode ${v} for ${key}: "${because.slice(0, 160)}". ${on ? "Once its plan is approved, it runs without stopping for him; a must-ask, a PR to merge and a seat only he can unstick still reach him, and approving and merging stay his." : "Every ping reaches him again, as before."}`);
+    log(c, `${by} switched auto mode ${v} for ${key}: "${because.slice(0, 160)}". ${on ? "A plan proposed with no error is approved for him at once, its warnings said in his bell, and it runs without stopping for him; a plan with an error or a sub-task left out, a must-ask, a PR to merge and a seat only he can unstick still reach him, and merging stays his." : "Every ping reaches him again, as before."}`);
     saveCrew(c);
-    addDecision({ key, id: `auto:${at}`, question: `Auto mode on ${key}`, options: ["on", "off"], recommend: null, because, choice: on ? 0 : 1, answer: on ? "(a) on" : "(b) off", by: "Lannon", from: by, changes: on ? "pings §8.1 holds go to the Workshop, not Needs you" : "every ping reaches Needs you again" });
-    return out({ ok: true, key, auto: c.auto, note: on ? "Auto mode is on: once the plan is approved, it runs to PRs ready without stopping for you, except a must-ask question, a PR to merge, or a seat only you can unstick." : "Auto mode is off: every ping reaches you again." });
+    addDecision({ key, id: `auto:${at}`, question: `Auto mode on ${key}`, options: ["on", "off"], recommend: null, because, choice: on ? 0 : 1, answer: on ? "(a) on" : "(b) off", by: "Lannon", from: by, changes: on ? "a proposed plan with no error and no sub-task left out is approved for him; pings §8.1 holds go to the Workshop, not Needs you" : "plans wait on his approval, and every ping reaches Needs you again" });
+    return out({ ok: true, key, auto: c.auto, note: on ? "Auto mode is on: the next plan proposed with no error and no sub-task left out is approved for you (any warnings come to your bell as an FYI), and it runs to PRs ready without stopping for you, except a must-ask question, a PR to merge, or a seat only you can unstick. Merging stays yours." : "Auto mode is off: plans wait on your approval, and every ping reaches you again." });
   },
   // ops plan — a big ticket's plan (gh#174, docs/plans-on-the-map.md). Lannon's commands take --because
   // (from the app, or the task lead with --by task-lead quoting him); the Planner's are propose and ask.
@@ -1989,7 +1990,15 @@ const cmds: Record<string, (a: Args) => void> = {
         const r = run(() => plan.propose(p, raw, io())); saveCrew(c);
         // Proposed without its context file (gh#291): said now, since no step's Builder starts until it's there.
         const noContext = contextRefusal(key);
-        return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: [...r.warnings.map((w) => w.text), ...(noContext ? [noContext] : [])], note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
+        // Auto mode approved it on his switch (gh#345): its steps start as on his own approve. Merging stays his.
+        if (r.auto && "approved" in r.auto) {
+          process.on("SIGHUP", () => {}); // this is the Planner's window, closed below: finish first
+          const s = scheduleSteps(t!, key);
+          const after = readCrew(key);
+          if (plan.onPlan(after)) { plan.retirePlanner(after, r.plan.revision, io()); saveCrew(after); }
+          return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, approved_by: "auto", steps: r.plan.steps.length, started: s.started, warnings: noContext ? [noContext] : [], note: `Auto mode approved r${r.plan.revision} on Lannon's switch${s.started.length ? `: ${s.started.join(", ")} started` : ""}. End your turn with one line saying so; each step's PR still merges only on his word.` });
+        }
+        return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: [...r.warnings.map((w) => w.text), ...(noContext ? [noContext] : [])], ...(r.auto && "waits" in r.auto ? { auto_waits: r.auto.waits } : {}), note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
       }
       case "ask": {
         const p = planned();
