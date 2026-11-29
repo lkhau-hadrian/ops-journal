@@ -123,10 +123,12 @@ export async function factsFor(subject: FactSubject, r: FactReaders, today = ptD
     }
   }
 
-  // changes: PRs for its keys (a ticket: all of them; a project or department: since the last triage), and a ticket's commits.
+  // changes: PRs for its keys and their plans' step sub-tasks, whose PRs name the sub-task (a ticket: all of them; a project or
+  // department: since the last triage), and a ticket's commits.
   const since = s.kind === "ticket" ? EVER : lastTriage(today);
+  const prKeys = [...new Set([...keys, ...keys.flatMap((k) => (r.plan(k)?.steps ?? []).map((x) => x.subtask?.toUpperCase()).filter((x): x is string => !!x))])];
   try {
-    const prs = (keys.length ? await r.prs(keys, since) : []).filter((p) => p.state !== "closed").sort((a, b) => b.at.localeCompare(a.at));
+    const prs = (prKeys.length ? await r.prs(prKeys, since) : []).filter((p) => p.state !== "closed").sort((a, b) => b.at.localeCompare(a.at));
     const commits = s.kind === "ticket" ? r.changelog(s.id).filter((e) => e.kind === "commit").map((e) => ({ sha: (e.ref ?? "").slice(0, 7), text: e.text, at: e.ts, ...(e.url ? { url: e.url } : {}) })) : [];
     if (prs.length || commits.length) f.changes = { prs, commits };
   } catch (e) { f.missing.push({ part: "changes", why: `gh didn't answer: ${(e as Error).message ?? e}` }); }
@@ -238,21 +240,29 @@ async function issuePrs(keys: string[], repo: string): Promise<PrLine[]> {
   return out;
 }
 
-export async function liveFactReaders(): Promise<FactReaders> {
-  const [{ liveReaders }, { readPings }, { readPlanFile }, { readCrew }, { readDecisions }, { getTicket }, { readHistory }] = await Promise.all([
-    import("./report-on.ts"), import("./pings.ts"), import("./plan-store.ts"), import("./crew.ts"), import("./decisions.ts"), import("./store.ts"), import("./prs.ts"),
+/** The readers that only read ~/.ops: the doc, the pings, the plan files, the crew, the decision log and the ticket's changelog. */
+export async function localFactReaders(): Promise<Omit<FactReaders, "depts" | "board" | "prs" | "history">> {
+  const [{ readPings }, { readPlanFile }, { readCrew }, { readDecisions }, { getTicket }] = await Promise.all([
+    import("./pings.ts"), import("./plan-store.ts"), import("./crew.ts"), import("./decisions.ts"), import("./store.ts"),
   ]);
-  const jira = await liveReaders();
-  const repo = (await run("git", ["remote", "get-url", "origin"], { timeout: 5000 }).catch(() => ({ stdout: "" }))).stdout.trim().replace(/^.*github\.com[:/]/, "").replace(/\.git$/, "");
   return {
-    depts: jira.depts, board: jira.board,
-    prs: async (keys, since) => [...await jira.prs(keys.filter((k) => !isIssueKey(k)), since), ...(repo ? await issuePrs(keys.filter(isIssueKey), repo) : [])],
     doc: (dept, project) => (project ? projectDoc(dept, project) : null) ?? deptDoc(dept),
     pings: readPings,
     plan: readPlanFile,
     crew: readCrew,
     decisions: readDecisions,
     changelog: (key) => getTicket(key)?.changelog ?? [],
+  };
+}
+
+export async function liveFactReaders(): Promise<FactReaders> {
+  const [{ liveReaders }, { readHistory }, local] = await Promise.all([import("./report-on.ts"), import("./prs.ts"), localFactReaders()]);
+  const jira = await liveReaders();
+  const repo = (await run("git", ["remote", "get-url", "origin"], { timeout: 5000 }).catch(() => ({ stdout: "" }))).stdout.trim().replace(/^.*github\.com[:/]/, "").replace(/\.git$/, "");
+  return {
+    ...local,
+    depts: jira.depts, board: jira.board,
+    prs: async (keys, since) => [...await jira.prs(keys.filter((k) => !isIssueKey(k)), since), ...(repo ? await issuePrs(keys.filter(isIssueKey), repo) : [])],
     history: (url) => readHistory(url),
   };
 }

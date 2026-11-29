@@ -583,7 +583,7 @@ function syncSummary(m: DocMeta, stand?: { html: string; by: string }) {
  * across every new section, with who wrote it and when. `outlook` is its owner's one word on
  * how it's going; anything but "on track" needs its reason.
  */
-export function setStand(dept: string, input: { html: string; doc?: string; by?: string; outlook?: Outlook; why?: string; at?: string; waiting?: Waiting[] }): DocMeta {
+export function setStand(dept: string, input: { html: string; doc?: string; by?: string; outlook?: Outlook; why?: string; at?: string; waiting?: Waiting[]; risks?: string[] }): DocMeta {
   const cur = runningDoc(dept, slugOf(input.doc ?? dept)) ?? (() => { throw new Error(`no running doc for ${dept}`); })();
   if (!input.html.replace(/<[^>]+>/g, "").trim()) throw new Error("say where things stand: it can't be empty");
   if (input.outlook && !OUTLOOKS.includes(input.outlook)) throw new Error(`the outlook is one of: ${OUTLOOKS.join(" | ")}`);
@@ -593,7 +593,25 @@ export function setStand(dept: string, input: { html: string; doc?: string; by?:
   const tidy = (t: string) => t.trim().replace(/\s+/g, " ").slice(0, 400);
   const waiting = (input.waiting ?? []).map((w) => ({ what: tidy(w.what), on: tidy(w.on) || "Lannon" })).filter((w) => w.what);
   logDid({ by, did: "stood", doc: `${dept}/${cur.id}`, what: `${input.outlook ?? "no outlook"}${why ? `: ${why}` : ""}` });
-  return changeDoc(dept, cur.id, (m) => { m.standing = { at: input.at ?? now(), by, ...(input.outlook ? { outlook: input.outlook } : {}), ...(why ? { why } : {}), ...(waiting.length ? { waiting } : {}) }; syncSummary(m, { html: input.html, by }); return m; });
+  const m = changeDoc(dept, cur.id, (m) => { m.standing = { at: input.at ?? now(), by, ...(input.outlook ? { outlook: input.outlook } : {}), ...(why ? { why } : {}), ...(waiting.length ? { waiting } : {}) }; syncSummary(m, { html: input.html, by }); return m; });
+  try { standsWriteup(m, { by, outlook: input.outlook, line: why ?? textOf(/<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(input.html)?.[1] ?? input.html).slice(0, 200), risks: input.risks }); }
+  catch (e) { console.error(`docs: ${dept}/${cur.id}'s standing is saved, but its write-up wasn't updated: ${(e as Error).message}`); }
+  return m;
+}
+
+/**
+ * The owner's words follow its report (gh#300): its outlook and line become its doc's write-up's
+ * Where it stands, and what is in its way (`risks`, when given) the risk lines of Risks and dates,
+ * as that seat's. A part he wrote keeps his words, with these suggested beside them (gh#228). A
+ * line with no subject of its own (not a department's own or a project's), or no write-up yet, is left.
+ */
+function standsWriteup(m: DocMeta, w: { by: string; outlook?: Outlook; line: string; risks?: string[] }) {
+  const subject = m.project ? subjectOf(`project:${m.project}`) : lineOf(m) === m.dept ? subjectOf(`dept:${m.dept}`) : null;
+  if (!subject) return;
+  try { if (!writeupAt(m.dept, subject).at) return; } catch { return; } // the heartbeat makes it (writeup-beat.ts); one he deleted stays deleted
+  const words: Writeup["parts"] = { stands: { ...(w.outlook ? { status: w.outlook } : {}), ...(w.line ? { line: w.line } : {}) } };
+  if (w.risks) words.risks = { html: w.risks.length ? `<ul class="risks">${w.risks.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "" };
+  upsertWriteup(m.dept, { subject, title: m.project ? m.title : DEPARTMENTS.find((d) => d.id === m.dept)?.name ?? m.title, by: w.by, words, doc: m.id, ...(m.project ? { project: m.project, key: m.project } : {}) });
 }
 
 /** A status report, as a director or a project manager already writes one (lib/chain.ts Report): only what the doc needs of it. */
@@ -644,7 +662,9 @@ export function standFromReport(r: ReportLike, by: string): DocMeta | null {
   const outlook: Outlook = r.health === "blocked" ? "blocked" : r.health === "at-risk" ? "at risk" : "on track";
   // "At risk" and "blocked" carry their reason: the first thing blocked, else the report's own sentence.
   const why = outlook === "on track" ? undefined : blocked[0] ? `${blocked[0].what}: waiting on ${blocked[0].on}` : r.headline.trim();
-  return setStand(row.dept, { doc: lineOf(row), html, outlook, why, by, at: r.at, waiting });
+  // What is in its way is its write-up's risk lines: each thing blocked, and on whom.
+  const risks = blocked.map((b) => `${b.what.trim()}: waiting on ${b.on.trim()}`);
+  return setStand(row.dept, { doc: lineOf(row), html, outlook, why, by, at: r.at, waiting, risks });
 }
 
 /**
@@ -710,7 +730,7 @@ export function standings(dept?: string): Owed[] {
     const m = readDoc(r.dept, r.id);
     if (!m) return [];
     const st = m.standing, live = [...m.sections, ...kidsOf(m).flatMap((k) => k.sections)].filter((s) => !s.deleted);
-    const since = st ? live.filter((s) => s.added > st.at).length : live.length;
+    const since = st ? live.filter((s) => s.added > st.at && !s.subject).length : live.length; // a write-up isn't an entry it falls behind (gh#300)
     return [{ doc: `${m.dept}/${m.id}`, title: m.title, project: m.project, owner: m.project ? "project manager" as const : "director" as const, state: !st ? "not written" as const : since ? "behind" as const : "current" as const, since, at: st?.at, by: st?.by, outlook: st?.outlook, why: st?.why }];
   }).sort((a, b) => rank[a.state] - rank[b.state] || b.since - a.since || a.doc.localeCompare(b.doc));
 }

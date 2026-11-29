@@ -19,6 +19,7 @@ import { beatAllCrews } from "../lib/crew-beat.ts";
 import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicket } from "../lib/docs.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
 import { keepFromBoard, readRoadmapFile, roadmapKeys } from "../lib/roadmap-store.ts";
+import { beatWriteups, cacheReaders, type CachedPrs } from "../lib/writeup-beat.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
@@ -177,7 +178,7 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
 
 const namedWindows = new Map<string, string>(); // surface → the seat name it was last given
 
-function tick() {
+async function tick() {
   // Ingestion first: new GitHub issues assigned to me become tickets before the beat.
   try { for (const r of pullAll()) if (r.created.length) console.log(`[pull] ${r.project}: +${r.created.join(", ")}`); } catch (e) { console.error("pull failed:", e); }
   // Then retire whatever went quiet, dated to its last real activity, so a forgotten
@@ -264,6 +265,13 @@ function tick() {
         if (rows.length && keepFromBoard(epic, rows, new Date().toISOString())) console.log(`[roadmap] ${epic}: done tickets kept`);
       }
     } catch (e) { console.error("roadmap keep failed:", e); }
+    // Every living write-up keeps itself current (gh#300): its facts from the boards above and the app's PR list as it already is, no gh call of its own.
+    try {
+      let prs: CachedPrs | null = null;
+      try { prs = JSON.parse(execFileSync("curl", ["-sS", "-m", "30", "http://localhost:3010/api/prs?cached=1"], { encoding: "utf8", maxBuffer: 64 << 20 })) as CachedPrs; } catch { /* the app is down: PR facts keep what they had */ }
+      const lines = await beatWriteups(await cacheReaders(depts, rowsOf, prs), { answered: (d) => !depts.includes(d) || rowsOf.has(d) });
+      for (const l of lines) if (l.did === "made" || l.did === "refreshed" || l.did === "skipped") console.log(`[writeup] ${l.dept}/${l.doc} ${l.subject}: ${l.did}${l.version ? ` v${l.version}` : ""}${l.parts?.length ? ` (${l.parts.join(", ")})` : ""}${l.why ? ` · ${l.why}` : ""}`);
+    } catch (e) { console.error("write-up refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
   // After Thursday's triage, each write-up's version as of then is tagged by name (gh#229): last week one click away.
@@ -294,9 +302,11 @@ function revive() {
 }
 
 const chainAsked = new Map<string, string>();
-tick();
+let ticking = false; // a beat still reading when the next is due: the next one waits for the one after
+const beatOnce = async () => { if (ticking) return; ticking = true; try { await tick(); } catch (e) { console.error("beat failed:", e); } finally { ticking = false; } };
+void beatOnce();
 if (!once) {
   console.log(`heartbeat: every ${interval}s`);
-  setInterval(tick, interval * 1000);
+  setInterval(beatOnce, interval * 1000);
   setInterval(() => { if (sleptFrom(clock, { wall: Date.now(), mono: performance.now() })) revive(); }, 60_000);
 }

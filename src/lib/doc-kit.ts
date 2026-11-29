@@ -227,7 +227,8 @@ const newest = (m: DocMeta, kids: Kid[]) => [...entries(m).map((s) => s.added), 
 const byline = (m: DocMeta, kids: Kid[]) => {
   const st = m.standing;
   if (!st) return "";
-  const since = [...entries(m), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted))].filter((s) => s.added > st.at).length;
+  // A write-up is the doc's state kept current (gh#300), not an entry its standing falls behind.
+  const since = [...entries(m), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted))].filter((s) => s.added > st.at && !s.subject).length;
   return `<p class="by" id="mc-by">${st.outlook ? `${outlook(st)} · ` : ""}${esc(st.by)}, ${clock(st.at)}${since ? ` · <span class="stale">${plural(since, "entry", "entries")} added since</span>` : ""}</p>`;
 };
 const table = (head: string[], rows: string[]) => `<div class="ledger"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
