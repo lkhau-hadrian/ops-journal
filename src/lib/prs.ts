@@ -230,6 +230,12 @@ export function readPrs(ownRepo: string, now = Date.now()): { prs: Pr[]; at: num
   return { prs: c.prs, at: c.at, errors: c.errors };
 }
 
+/** The last answer only, starting no gh read: what the heartbeat's write-up refresh reads (gh#300). `at` 0: gh hasn't answered yet. */
+export function peekPrs(): { prs: Pr[]; at: number; errors: string[] } {
+  const c = g.__mcPrs;
+  return { prs: c?.prs ?? [], at: c?.at ?? 0, errors: c?.errors ?? [] };
+}
+
 export const MERGED_DAYS = 30;
 
 function refresh(c: Cache, ownRepo: string) {

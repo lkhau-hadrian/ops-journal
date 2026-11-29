@@ -5,7 +5,7 @@ import { loopOf } from "@/lib/build-loop";
 import { readCrew } from "@/lib/crew";
 import { browseUrl } from "@/lib/jira";
 import { deptOfPr, GROUP_NAME } from "@/lib/pr-groups";
-import { readHistory, readPrs } from "@/lib/prs";
+import { cachedHistory, peekPrs, readHistory, readPrs } from "@/lib/prs";
 import { scoreOf } from "@/lib/scoreboard";
 import { OPS_HOME } from "@/lib/store";
 import { MC, deptName, deptColor } from "@v2/lib/depts";
@@ -21,7 +21,12 @@ export const dynamic = "force-dynamic";
 // most recent first. A PR Mission Control merged on Lannon's approved label says so (auto).
 // Each PR carries its department (#77): its ticket's (pr-depts.ts), else "No department",
 // or "No ticket" when it names none; `depts` is the page's heading order, with names and colours.
-export async function GET() {
+// ?cached=1 (gh#300): the last answer as it is, with each PR's history this process already has, starting no gh read. The heartbeat reads it.
+export async function GET(req: Request) {
+  if (new URL(req.url).searchParams.get("cached") === "1") {
+    const c = peekPrs(), histories = Object.fromEntries(c.prs.flatMap((p) => { const h = cachedHistory(p.url); return h ? [[p.url, h]] : []; }));
+    return NextResponse.json({ ...c, histories, cached: true }, { headers: { "Cache-Control": "no-store" } });
+  }
   const r = readPrs(path.join(process.cwd(), ".."));
   const [board, live] = await Promise.all([boards().catch(() => []), liveDepts().catch(() => [])]);
   const dept = new Map(board.map((t) => [t.key, t.dept]));
