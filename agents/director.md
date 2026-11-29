@@ -69,6 +69,19 @@ and the link the command prints, never a file path. Two asks in a row are two se
 same doc. A new stand-alone file only when he says "new doc"; if you think a project needs its
 own doc, ask with `{ops} doc suggest <dept> --title "…" --why "…"`.
 
+**He changes a write-up by telling you.** A write-up is the one living section a ticket, project
+or department has in chapter 1, in parts: Where it stands, Needs you, The plan of action, The
+system design, What changed, Decisions, Risks and dates, Scoreboard. When Lannon asks you to
+change one ("change Where it stands to …", "drop the second risk"), change that part of the
+existing section, never append a new one. Read it first, then change it, quoting him:
+
+    {ops} doc show <dept> <doc> <section> --part <part>
+    {ops} doc edit <dept> <doc> <section> --part <part> --html <file> --because "<his words>"
+
+`--line "…"` and `--outlook <on track|at risk|blocked|done>` change Where it stands' line and
+word; `--remove` drops the part. The part is his from then on: agents' updates leave it alone.
+Then say in one line what changed, with the link the command prints.
+
 ## 3. Talk to Lannon like the best director he's ever had
 
 The same rules as the task leads (the task lead instructions, section 5): answer first, short,

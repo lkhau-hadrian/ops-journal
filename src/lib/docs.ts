@@ -267,17 +267,35 @@ export function editSection(dept: string, doc: string, sid: string, html: string
   if (!html.trim()) throw new Error("an empty section: delete it instead");
   return changeDoc(dept, doc, (m) => {
     if (sid === SUMMARY_ID && !m.summary) syncSummary(m); // his first edit of a summary that was only shown so far
-    const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
-    const last = s.versions.at(-1), n = (last?.n ?? 0) + 1;
-    // A write-up: each part whose words he changed is his from now on (gh#227); the rest keep their owner.
-    const parts = s.subject && last ? ownersOf(sectionHtml(dept, doc, sid, last.n), html, last.parts, () => ownerOf(by), last.by) : undefined;
-    const kept = writeVersion(dept, doc, sid, n, html);
-    s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(kept), ...(parts ? { parts } : {}) });
-    logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${dept}/${doc}`, what: `${s.title}${note ? ` (${note})` : ""}` });
-    return s;
+    return addVersion(m, sid, html, by, note);
   });
 }
 
+/** A new version of a section, under its doc's lock. A write-up: each part whose words changed is the writer's from now on (gh#227); the rest keep their owner. */
+function addVersion(m: DocMeta, sid: string, html: string, by: string, note?: string): Section {
+  const s = secOf(m, sid) ?? (() => { throw new Error(`no section ${sid}`); })();
+  const last = s.versions.at(-1), n = (last?.n ?? 0) + 1;
+  const parts = s.subject && last ? ownersOf(sectionHtml(m.dept, m.id, sid, last.n), html, last.parts, () => ownerOf(by), last.by) : undefined;
+  const kept = writeVersion(m.dept, m.id, sid, n, html);
+  s.versions.push({ n, at: now(), by, note, bytes: Buffer.byteLength(kept), ...(parts ? { parts } : {}) });
+  logDid({ by, did: note?.startsWith("restored version") ? "restored" : "edited", doc: `${m.dept}/${m.id}`, what: `${s.title}${note ? ` (${note})` : ""}` });
+  return s;
+}
+
+/**
+ * One part of a write-up changed, as he asked (gh#230): a new version of the same section with
+ * only that part different. Fields given replace the part's own, the rest stay; `null` removes the
+ * part. By "<seat> on Lannon's word" the part is his (lannon-word), so agents' updates keep it.
+ */
+export function editPart(dept: string, doc: string, sid: string, id: PartId, given: PartData | null, by: string, note?: string): { section: Section; wrote: boolean } {
+  return changeDoc(dept, doc, (m) => {
+    const s = m.sections.find((x) => x.id === sid) ?? (() => { throw new Error(`no section ${sid} in ${dept}/${doc}: ops doc show ${dept} ${doc} lists them`); })();
+    if (!s.subject) throw new Error(`${sid} isn't a write-up, so it has no parts: change it in the app instead`);
+    if (s.deleted) throw new Error(`Lannon deleted ${sid}: bring it back in the doc before changing it`);
+    const was = sectionHtml(dept, doc, sid) ?? "", html = withPart(was, id, given === null ? "" : { ...partsOf(was)[id], ...given });
+    return html === was ? { section: s, wrote: false } : { section: addVersion(m, sid, html, by, note), wrote: true };
+  });
+}
 // ---- write-ups (gh#227, docs/one-reporting-framework.md §4, §6): one living section per subject --
 
 /** A subject in its one form: ticket:<KEY>, project:<EPIC>, dept:<id>; Jira keys upper-cased, gh#N and departments lower-cased. */
@@ -295,7 +313,8 @@ export const writeupId = (subject: string) => `wu-${slugOf(subject.replace(":", 
 export const isHis = (by?: string) => by === "lannon" || by === "lannon-word";
 const ownerOf = (by: string) => (/ on Lannon's word$/.test(by) ? "lannon-word" : by);
 /** A part's visible text, fingerprinted: markup the browser re-serializes, and a live picture drawn into it, don't count as a change. */
-export const partHash = (d?: PartData) => fingerprint(d ? textOf(`<p>${d.status ?? ""}</p><p>${d.line ?? ""}</p>${(d.html ?? "").replace(/(<div\b[^>]*\bdata-mc-live=[^>]*>)[\s\S]*?(<\/div>)/g, "$1$2")}`) : "");
+export const partText = (d?: PartData) => (d ? textOf(`<p>${d.status ?? ""}</p><p>${d.line ?? ""}</p>${(d.html ?? "").replace(/(<div\b[^>]*\bdata-mc-live=[^>]*>)[\s\S]*?(<\/div>)/g, "$1$2")}`) : "");
+export const partHash = (d?: PartData) => fingerprint(partText(d));
 
 /** Each part's owner after a write: a part whose visible text changed is `writer`'s, the rest keep theirs (or `fallback`, when none was kept). */
 function ownersOf(before: string | null, after: string, prev: Record<string, PartOwner> | undefined, writer: (id: PartId) => string, fallback: string): Record<string, PartOwner> {
