@@ -24,6 +24,7 @@ import { AgentGraph } from "./workshop-graph";
 import { Timeline } from "./workshop-time";
 import { VerifyMark } from "./verify-mark";
 import { KickoffView } from "./workshop-kickoff";
+import { AutoSwitch, HeldList } from "./workshop-auto";
 import { Inked, planInk } from "./ink-layer";
 import { CheckForm, EditBar, linkEdit, useEdits, WaitsOn, type Edits } from "./workshop-edit";
 import { WriteupPane } from "./writeup-pane";
@@ -123,7 +124,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
       <span className="wk-sp" />
       {!ed.on && <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />}
       {!ed.on && p.status === "proposed" && <button type="button" onClick={() => { ed.start(); setPicked(null); setSeatOpen(false); }} title="Add a verifier or a second reviewer, set the Builders at once, or drag a step's dependency; saved as the next revision, still yours to approve">Edit</button>}
-      {auto}
+      {auto ?? (!ed.on && d.auto?.allowed && <AutoSwitch d={d} onToast={toast} onDone={reload} />)}
       {size === "page" && href && <Link href={`${href}?view=stages`} className="wk-link">Jira stages ↗</Link>}
     </div>
   );
@@ -206,6 +207,7 @@ function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticket
       {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
       {d.ask && <AskOptions ask={d.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={onDone} />}
       {p.changes.length > 0 && <p className="pc-changes">Your changes so far: {p.changes.map((c) => `r${c.revision}: “${c.note}”`).join(" · ")}</p>}
+      {d.auto?.held && <HeldList d={d} />}
       {d.revisions.length > 1 && <p className="quiet wk-small">Revisions: {d.revisions.map((r) => `r${r.revision} ${r.status}`).join(" · ")}</p>}
     </div>
   );

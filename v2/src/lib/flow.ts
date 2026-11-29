@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
+import { autoAllowed } from "@/lib/auto";
 import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
@@ -68,6 +69,7 @@ export type Seat = {
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   plan?: PlanSummary; // a big ticket's plan (gh#174): on its task lead and its Planner, the step strip and the boxes' states
   verify?: Verify; // its plan waits on Lannon's approval (gh#207): the task lead and the issue leaf, from the plan file only
+  auto?: boolean; // auto mode is switched on for its ticket (gh#193 193-7)
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
   question?: { ask: Ask; key: string; subtask: string; agent?: string }; // the Builder's open question with its options (ask.ts); agent on the old path
   /** A Mission Control task lead (or epic project): its GitHub issue, its ~/.ops ticket when one exists, and its Builder's state (null: no session yet). */
@@ -457,6 +459,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     const desk = c.plan?.desk;
     mgr.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
     const v = toVerify(p); if (v) mgr.verify = v;
+    if (c.auto?.on && autoAllowed(key)) mgr.auto = true;
     // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
     if (desk && (desk.on || desk.line.length)) {
       const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;

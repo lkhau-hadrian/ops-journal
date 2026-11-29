@@ -10,6 +10,7 @@
 //
 // Client-safe: types and pure helpers only.
 import type { Ask } from "@/lib/ask";
+import type { AutoMode, HeldPing } from "@/lib/auto";
 import type { Loop } from "@/lib/build-loop";
 import type { AgentEdge, AgentNode, AgentState, NodeKind } from "@/lib/plan-agents";
 import type { Box, Finding, Plan, StepId } from "@/lib/plan";
@@ -26,6 +27,8 @@ export type WorkshopData = {
   findings: Finding[];
   revisions: { revision: number; status: string; written: string }[];
   ask: Ask | null; // the Planner's open question
+  /** Auto mode (193-7): the switch, whether this ticket may have it, and the pings it held back, newest first. */
+  auto: { allowed: boolean; mode: AutoMode | null; held: HeldPing[] };
   steps: Record<StepId, StepFacts>;
   graph: { nodes: AgentNode[]; edges: AgentEdge[] };
   agents: Record<string, { state: AgentState; word: string }>;

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { autoAllowed, autoGate, autoOn, autoWords, PING_CASES, stallDue, type PingCase } from "../auto.ts";
 
-const ALWAYS: PingCase[] = ["plan", "plan-waited", "must-ask", "must-ask-waited", "merge", "merge-waited", "dialog", "stall"];
+// "Nobody triaged it" goes through until the stall ping runs (auto.ts HELD).
+const ALWAYS: PingCase[] = ["plan", "plan-waited", "must-ask", "must-ask-waited", "triage-late", "merge", "merge-waited", "dialog", "stall"];
 const a = { on: true, at: "2026-11-28T22:02:00Z", by: "Lannon", words: "Lannon switched auto mode on in the Workshop" };
 const on = { key: "ENTAPPS-999", auto: a }, approved = { status: "approved" };
 
@@ -15,7 +16,7 @@ test("off: every ping goes through, as today", () => {
 test("AC-5: on, a must-ask, a PR to merge and a login or permission dialog reach him; the rest waits on the Workshop", () => {
   for (const c of ["must-ask", "merge", "dialog"] as const) assert.equal(autoGate(on, approved, c), "ping", c);
   assert.deepEqual(PING_CASES.filter((c) => autoGate(on, approved, c) === "ping"), ALWAYS);
-  assert.deepEqual(PING_CASES.filter((c) => autoGate(on, approved, c) === "workshop"), ["question", "question-waited", "escalate", "stuck", "triage-late", "complete", "window"]);
+  assert.deepEqual(PING_CASES.filter((c) => autoGate(on, approved, c) === "workshop"), ["question", "question-waited", "escalate", "stuck", "complete", "window"]);
 });
 
 test("DNT-2: auto mode applies only once he has approved the plan, and never to a Mission Control issue", () => {

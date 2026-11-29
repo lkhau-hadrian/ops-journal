@@ -675,7 +675,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
         <>
           {s.verify && <VerifyMark v={s.verify} />}
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
-          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.auto && <span className="fm-c-auto" title="Auto mode: it runs to PRs ready without stopping for Lannon">Auto</span>}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
           {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}
         </>
       ) : crew && s.subtask ? (
