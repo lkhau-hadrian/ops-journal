@@ -12,6 +12,7 @@ import type { Check } from "../plan-agents.ts";
 import { nextSteps, stepState, type Plan, type PlanStep } from "../plan.ts";
 import type { Planned } from "../plan-cli.ts";
 import { beatChecks, checkVerdict, dueChecks, startChecks, type CheckIo } from "../plan-check.ts";
+import type { Evidence } from "../check-evidence.ts";
 import { startSteps, type RunIo } from "../plan-run.ts";
 import { planScore } from "../plan-score.ts";
 import { checkWorktree } from "../loop-git.ts";
@@ -30,6 +31,8 @@ const loop = (id: string, state: Item["state"], head?: string): Loop => {
   if (head) i.rounds.push({ n: 1, at: T0, verdict: "approved", notes: "all criteria pass", head });
   return l;
 };
+/** Evidence for C1's one criterion (gh#290): a pass and a fail both carry it. */
+const EV: Evidence[] = [{ criterion: 1, command: "node move.ts --dry", output: "moved 12, skipped 0" }];
 const crew = (steps: Record<string, Loop> = {}): Planned => ({ key: "ENT-10", workers: [], log: [], plan: { since: T0, because: "go", steps } });
 function checkIo() {
   const spawned: { brief: string; wt: string; seat: string }[] = [];
@@ -85,10 +88,10 @@ test("a fail sends the step back to its Builder (a changes round, or a sent-back
   startChecks(c, plan(), checkIo().io);
   const closed: (string | null)[] = [];
   assert.throws(() => checkVerdict(c, plan(), "C1", "fail", " ", { close: (s) => closed.push(s) }), /say what you checked/);
-  checkVerdict(c, plan(), "C1", "fail", "two NDAs moved", { now: () => later(20), close: (s) => closed.push(s) });
+  checkVerdict(c, plan(), "C1", "fail", "two NDAs moved", { now: () => later(20), close: (s) => closed.push(s) }, EV);
   const i = c.plan.steps!.S3.items[0];
   assert.equal(i.state, "changes");
-  assert.equal(i.rounds.at(-1)!.notes, "Check C1 (the verifier after S3): two NDAs moved");
+  assert.equal(i.rounds.at(-1)!.notes, "Check C1 (the verifier after S3): two NDAs moved\nIts evidence:\ncriterion 1: $ node move.ts --dry: moved 12, skipped 0");
   assert.deepEqual(closed, ["tmux:c1"]);
   assert.deepEqual(dueChecks(plan(), c.plan), [], "failed on h3: not again until a new head");
   assert.throws(() => checkVerdict(c, plan(), "C1", "pass", "ok", {}), /C1 already said fail on h3/);
@@ -98,7 +101,7 @@ test("a fail sends the step back to its Builder (a changes round, or a sent-back
   const d = crew({ S3: loop("S3", "pr-open", "h5") });
   d.plan.steps!.S3.items[0].pr = { number: 12, url: "u12" };
   startChecks(d, plan(), checkIo().io);
-  checkVerdict(d, plan(), "C1", "fail", "scope too wide", {});
+  checkVerdict(d, plan(), "C1", "fail", "scope too wide", {}, EV);
   assert.equal(d.plan.steps!.S3.items[0].state, "changes");
   assert.equal(d.plan.steps!.S3.items[0].github!.at(-1)!.kind, "review");
 });
@@ -124,11 +127,11 @@ test("a stuck check: nudged at 90 minutes, to the task lead at 30 more, to Lanno
 test("a pass is recorded with its head; the scoreboard counts a check's fails apart from the Reviewer's send-backs", () => {
   const c = crew({ S3: loop("S3", "in review", "h3") });
   startChecks(c, plan(), checkIo().io);
-  checkVerdict(c, plan(), "C1", "fail", "two NDAs moved", {});
+  checkVerdict(c, plan(), "C1", "fail", "two NDAs moved", {}, EV);
   const i = c.plan.steps!.S3.items[0];
   i.state = "in review"; i.rounds.push({ n: 3, at: later(40), verdict: "approved", notes: "fixed", head: "h4" });
   startChecks(c, plan(), checkIo().io);
-  checkVerdict(c, plan(), "C1", "pass", "all moved", {});
+  checkVerdict(c, plan(), "C1", "pass", "all moved", {}, EV);
   assert.deepEqual(c.plan.checks!.C1.rounds.map((r) => [r.verdict, r.head]), [["fail", "h3"], ["pass", "h4"]]);
   const s = planScore(plan(), c.plan, [], () => null);
   const row = s.rows.find((r) => r.step === "S3")!;

@@ -312,9 +312,15 @@ export type Plan = {
   with `npm ci`, because a verifier usually runs the app or the tests. It has today's
   `SEAT_DENY`, and its brief says it is read only. The one place it writes is
   `~/.ops/drafts/<KEY>/checks/C<n>/`, for screenshots and notes.
-- **Its verdict.** It reports with `ops agent check <SUB> pass|fail --check C1 --notes "<what it
-  found>" [--evidence <file>]`. A pass, like the `approved` label, holds only for the head it was
-  given.
+- **Its verdict.** It reports with `ops agent check <KEY> C1 pass|fail --notes "<what it
+  found>" --evidence <evidence.json>`. A pass, like the `approved` label, holds only for the head it was
+  given. The evidence is required (gh#290, `check-evidence.ts`): one entry per criterion, the command
+  and its output or a screenshot, for any kind of check in any place. A pass without it is refused,
+  and so is a fail with none. On a `ui` or `route` step the brief has the check run
+  `ops agent shoot <KEY> C1 --criterion <n> --url <path>` (`check-shot.ts`). That starts the app from
+  the check's worktree on a free port and screenshots the page at 1512 and 1920, light and dark,
+  into `~/.ops/drafts/<KEY>/checks/C1/`. It also keeps the browser console and the app's own errors.
+  An error in that console refuses a pass, and the console goes to the Builder with the fail.
   - **pass:** the check is done for that head. If it `blocks`, the steps waiting on S*n* may start
     now. `doneForDependents` learns one thing: an approved item whose blocking checks haven't
     passed on its head isn't done yet. That is an addition to `plan.ts`. `build-loop.ts` doesn't

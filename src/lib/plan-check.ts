@@ -8,14 +8,16 @@
 //
 //   dueChecks    the checks whose step is approved on a head they haven't judged
 //   startChecks  each due check's seat and window, its brief, its record on the crew file
-//   checkVerdict pass, fail, or the task lead's triage (rerun, false-alarm)
+//   checkVerdict pass, fail, or the task lead's triage (rerun, false-alarm); a pass or fail carries
+//                evidence per criterion, or it's refused (check-evidence.ts, gh#290)
 //   beatChecks   its window closed, its quiet, the triage clock
 //
 // Pure: the worktree, the windows and the inbox are handed in. Server only via ops.ts and the beat.
 import { approved, review, sentBack, type Item } from "./build-loop.ts";
+import { evidenceGate, evidenceText, type Evidence } from "./check-evidence.ts";
 import { log } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
-import { afterStep, agentsOf, checkWord, type Check, type CheckId } from "./plan-agents.ts";
+import { afterStep, agentsOf, checkWord, whereWord, type Check, type CheckId } from "./plan-agents.ts";
 import type { CheckCrew, Plan, PlanCrew, StepId } from "./plan.ts";
 import type { Planned } from "./plan-cli.ts";
 import { quietStep } from "./quiet.ts";
@@ -43,8 +45,27 @@ export function dueChecks(p: Pick<Plan, "key" | "steps" | "agents" | "status">, 
   });
 }
 
+/**
+ * What any check is told about evidence (gh#290), wherever it sits: one entry per criterion in an
+ * evidence file, and on a step that changes a screen or a route (`ui`), the app started and screenshotted.
+ */
+export function evidenceBrief(key: string, ch: Pick<Check, "id" | "criteria">, ui: boolean, ops: string): string[] {
+  const n = ch.criteria.length;
+  return [
+    `Evidence: a pass is refused unless it shows each criterion (${n === 1 ? "1" : `1–${n}`}), so as you check, write it into evidence.json in your worktree, a list:`,
+    '  [{ "criterion": 1, "command": "npm test", "output": "<the lines it printed that show it>" }, { "criterion": 2, "screenshot": "/abs/path/shot.png" }]',
+    "  Paste real output, never a summary of it. A fail needs evidence too: the command and its output, or the screenshot, that shows what failed.",
+    ...(ui ? [
+      "This step changes a screen or a route, so start the app and screenshot each screen its criteria name:",
+      `  ${ops} agent shoot ${key} ${ch.id} --criterion <n> --url <path> --into evidence.json`,
+      "  It starts the app from your worktree on a free port, screenshots the page at 1512 and 1920, light and dark, and records the browser console and the app's own log. Add --start \"<command>\" (with {port}) when the app isn't a Next app at your worktree's root. Look at the screenshots yourself.",
+      "  Any error in that console is a fail, never a pass: the console output goes to the Builder with your notes.",
+    ] : []),
+  ];
+}
+
 /** Its first message: who it is, the step and the head it looks at, what it passes on, and how to say so. */
-export function checkBrief(key: string, ch: Check, step: Pick<Plan["steps"][number], "id" | "title" | "criteria">, head: string, worktree: string, ops: string): string {
+export function checkBrief(key: string, ch: Check, step: Pick<Plan["steps"][number], "id" | "title" | "criteria">, head: string, worktree: string, ops: string, ui = false): string {
   return [
     `You're ${ch.id}, the ${checkWord(ch.kind)} after step ${step.id} ("${step.title}") of Jira ticket ${key}'s plan, opened by Mission Control. Lannon added you to check this step before what waits on it goes on.`,
     "",
@@ -54,9 +75,11 @@ export function checkBrief(key: string, ch: Check, step: Pick<Plan["steps"][numb
     ...ch.criteria.map((c, n) => `  ${n + 1}. ${c}`),
     `- The step's own criteria, for context: ${step.criteria.join("; ")}`,
     "",
+    ...evidenceBrief(key, ch, ui, ops),
+    "",
     "When you're done, say so through Mission Control (run it with Bash), one of:",
-    `- ${ops} agent check ${key} ${ch.id} pass --notes "<what you checked, and what you saw>"`,
-    `- ${ops} agent check ${key} ${ch.id} fail --notes "<what failed, exactly, so its Builder can fix it>"`,
+    `- ${ops} agent check ${key} ${ch.id} pass --notes "<what you checked, and what you saw>" --evidence evidence.json`,
+    `- ${ops} agent check ${key} ${ch.id} fail --notes "<what failed, exactly, so its Builder can fix it>" --evidence evidence.json`,
     "A fail sends the step back to its Builder; you run again on its next approved head. Then end your turn with one line saying which.",
   ].join("\n");
 }
@@ -93,26 +116,30 @@ export type Verdict = "pass" | "fail" | "rerun" | "false-alarm";
  * A check's word on its step (pass, fail) or the task lead's triage of a stuck one (rerun: it starts
  * again on the same head; false-alarm: its quiet clock restarts). A fail goes back to the step's Builder
  * the way a restack sends one back: a changes round while it's in review, a sent-back fact once its PR is open.
+ * A pass needs `evidence` for each of the check's criteria, and a fail evidence of what failed (gh#290).
  */
-export function checkVerdict(c: Planned, p: Plan, id: CheckId, v: Verdict, notes: string, io: { now?: () => string; close?: (surface: string | null) => void }): CheckCrew {
+export function checkVerdict(c: Planned, p: Plan, id: CheckId, v: Verdict, notes: string, io: { now?: () => string; close?: (surface: string | null) => void }, evidence: Evidence[] = []): CheckCrew {
   const at = io.now?.() ?? new Date().toISOString();
   const ch = agentsOf(p).checks.find((x) => x.id === id) ?? refuse(`${id} isn't a check on ${c.key}'s plan r${p.revision}`);
-  const run = c.plan.checks?.[id] ?? refuse(`${id} hasn't started: it starts once ${ch.after} is approved by the Reviewer`);
+  const run = c.plan.checks?.[id] ?? refuse(`${id} hasn't started: it starts ${afterStep(ch) ? `once ${ch.after} is approved by the Reviewer` : `when the check ${whereWord(ch)} runs`}`);
   if ((v === "pass" || v === "fail") && !notes.trim()) refuse('say what you checked: --notes "…"');
   if (v === "rerun") { io.close?.(run.seat.surface); run.seat.surface = null; run.state = "rerun"; run.triage = undefined; log(c, `The task lead re-ran ${id}${notes.trim() ? ` ("${notes.trim().slice(0, 160)}")` : ""}: it starts again on ${ch.after}'s approved head.`); return run; }
   if (v === "false-alarm") { run.quiet = { lastMove: at }; run.triage = undefined; log(c, `The task lead found ${id} wasn't stuck: its quiet clock restarts.`); return run; }
-  if (run.state !== "running") refuse(`${id} already said ${run.state === "passed" ? "pass" : "fail"} on ${run.head.slice(0, 7)}: it runs again on ${ch.after}'s next approved head`);
-  run.rounds.push({ verdict: v, at, head: run.head, notes: notes.trim().slice(0, 1200) });
+  if (run.state !== "running") refuse(`${id} already said ${run.state === "passed" ? "pass" : "fail"} on ${run.head.slice(0, 7)}: it runs again on ${afterStep(ch) ? `${ch.after}'s next approved head` : "its next head"}`);
+  const gate = evidenceGate(v, ch.criteria, evidence);
+  if (gate) refuse(gate);
+  run.rounds.push({ verdict: v, at, head: run.head, notes: notes.trim().slice(0, 1200), evidence });
   run.state = v === "pass" ? "passed" : "failed";
   run.triage = undefined;
   io.close?.(run.seat.surface); run.seat.surface = null;
   run.seat.history.push({ at, what: `${v} on ${run.head.slice(0, 7)}` });
-  if (v === "pass") { log(c, `${id} passed ${ch.after} on ${run.head.slice(0, 7)}: ${notes.trim().slice(0, 200)}${ch.blocks ? `. What waits on ${ch.after} may start.` : "."}`); return run; }
+  if (v === "pass") { log(c, `${id} passed ${whereWord(ch)} on ${run.head.slice(0, 7)}: ${notes.trim().slice(0, 200)}${ch.blocks && afterStep(ch) ? `. What waits on ${ch.after} may start.` : "."}`); return run; }
   const step = afterStep(ch), l = step ? c.plan.steps?.[step] : undefined, i = l?.items[0];
-  const why = `Check ${id} (the ${checkWord(ch.kind)} after ${ch.after}): ${notes.trim()}`;
+  // What failed goes to the Builder as the check saw it: its notes, then the output or console that shows it.
+  const why = `Check ${id} (the ${checkWord(ch.kind)} ${whereWord(ch)}): ${notes.trim()}\nIts evidence:\n${evidenceText(evidence)}`;
   if (l && i?.state === "pr-open" && i.pr) sentBack(l, i.key, { key: `check:${id}:${at}`, kind: "review", text: why }, at);
   else if (l && i && approved(i)) review(l, i.key, "changes", why, at);
-  log(c, `${id} failed ${ch.after} on ${run.head.slice(0, 7)}: ${notes.trim().slice(0, 200)}. ${ch.after} goes back to its Builder; ${id} runs again on its next approved head.`, null, i?.key);
+  log(c, `${id} failed ${whereWord(ch)} on ${run.head.slice(0, 7)}: ${notes.trim().slice(0, 200)}.${step ? ` ${step} goes back to its Builder; ${id} runs again on its next approved head.` : ""}`, null, i?.key);
   return run;
 }
 
@@ -128,7 +155,7 @@ export function beatChecks(c: Planned, io: CheckBeatIo): void {
     const q = run.quiet && run.quiet.lastMove >= moved ? run.quiet : { ...run.quiet, lastMove: moved };
     const step = quietStep(q, "building", false, at);
     if (step.act === "nudge") {
-      if (run.seat.surface && io.tell(run.seat.surface, `[From Mission Control's heartbeat · not Lannon] Nothing from ${id} on ${c.key} for 90 minutes. If you've checked enough, say so: ops agent check ${c.key} ${id} pass|fail --notes "…". If something blocks you, say what in your notes and fail it.`, { kind: "nudge", key: `nudge:${c.key}:${id}:${q.lastMove}`, seat: run.seat.id })) log(c, `${id} has been quiet for 90 minutes: Mission Control nudged it.`);
+      if (run.seat.surface && io.tell(run.seat.surface, `[From Mission Control's heartbeat · not Lannon] Nothing from ${id} on ${c.key} for 90 minutes. If you've checked enough, say so: ops agent check ${c.key} ${id} pass|fail --notes "…" --evidence evidence.json. If something blocks you, fail it with the command and output that show what.`, { kind: "nudge", key: `nudge:${c.key}:${id}:${q.lastMove}`, seat: run.seat.id })) log(c, `${id} has been quiet for 90 minutes: Mission Control nudged it.`);
       q.nudged = at;
     } else if (step.act === "stuck") {
       q.stuck = at;

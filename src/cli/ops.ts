@@ -51,6 +51,8 @@ import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
 import * as checks from "../lib/plan-check.ts";
+import { readEvidence, evidenceText, uiStep, type Evidence } from "../lib/check-evidence.ts";
+import { defaultStart, shoot, shotEvidence } from "../lib/check-shot.ts";
 import { gatePing } from "../lib/auto-held.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
@@ -1562,11 +1564,35 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
       worktree: (id, head) => checkWorktree(top, key, id, head),
       spawn: (brief, wt, seat) => spawnClaude(t, wt, brief, `${t.id} · ${key} · ${seat.split(":")[2]} check`, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: seat }),
       // The ticket's context file too, when it's there (gh#291): a check on a plan from before it runs without one.
-      brief: (ch, head, wt) => [checks.checkBrief(key, ch, p.steps.find((s) => s.id === ch.after)!, head, wt, opsBinPath()), ...(contextRefusal(key) ? [] : contextBlock(key))].join("\n"),
+      brief: (ch, head, wt) => [checks.checkBrief(key, ch, p.steps.find((s) => s.id === ch.after)!, head, wt, opsBinPath(), uiStep(p, ch.after)), ...(contextRefusal(key) ? [] : contextBlock(key))].join("\n"),
     });
     saveCrew(c3);
   }
   return r;
+}
+
+/**
+ * A check's evidence file (gh#290): its entries, screenshots resolved from the file's folder and kept
+ * under ~/.ops/drafts/<KEY>/checks/<C1>/ (the check's worktree moves on); none when --evidence wasn't given.
+ */
+function checkEvidence(key: string, id: string, flag: unknown): Evidence[] {
+  if (flag === undefined) return [];
+  const file = path.resolve(str(flag) ?? die("--evidence needs its file: --evidence evidence.json"));
+  const raw = (() => { try { return JSON.parse(fs.readFileSync(file, "utf8")) as unknown; } catch (e) { return die(`can't read ${file}: ${(e as Error).message}`); } })();
+  const dir = path.dirname(file), keep = path.join(OPS_HOME, "drafts", key, "checks", id);
+  const abs = (s: unknown) => (typeof s === "string" ? path.resolve(dir, s) : s);
+  const list = (Array.isArray(raw) ? raw : (raw as { evidence?: unknown })?.evidence) as unknown;
+  const entries = Array.isArray(list) ? list.map((e) => (e && typeof e === "object" ? { ...e, screenshot: abs((e as Evidence).screenshot), shots: Array.isArray((e as Evidence).shots) ? (e as Evidence).shots!.map(abs) : (e as Evidence).shots } : e)) : raw;
+  const r = readEvidence(entries, (f) => fs.existsSync(f));
+  if (r.problems.length) die(`the evidence in ${file} isn't ready:\n- ${r.problems.join("\n- ")}`);
+  const kept = (f: string) => {
+    if (f.startsWith(keep + path.sep)) return f;
+    fs.mkdirSync(keep, { recursive: true });
+    const to = path.join(keep, `${Date.now().toString(36)}-${path.basename(f)}`);
+    fs.copyFileSync(f, to);
+    return to;
+  };
+  return r.evidence.map((e) => ({ ...e, ...(e.screenshot ? { screenshot: kept(e.screenshot) } : {}), ...(e.shots ? { shots: e.shots.map(kept) } : {}) }));
 }
 
 /** The git a planned ticket's restacks run on (plan-restack.ts): its repo's origin/main, stacked bases, a move in the step's own worktree. */
@@ -2363,10 +2389,36 @@ const cmds: Record<string, (a: Args) => void> = {
         console.error(renderLoop(l));
         return out({ ok: true, dry: a.dry === true, key: x.key, loop: l });
       }
-      // ops agent check <KEY> <C1> pass|fail|rerun|false-alarm --notes "…" (gh#193 193-6): a check's word on its
-      // step's approved head, from its own window; or the task lead's triage of a stuck one (rerun, false-alarm).
+      // ops agent shoot <KEY> <C1> --criterion <n> --url <path> [--start "<cmd {port}>"] [--into evidence.json] (gh#290):
+      // a check starts the app from its worktree, screenshots the page, and keeps the console as that criterion's evidence.
+      if (sub === "shoot") {
+        const x = sel(a._[0]) ?? die('usage: ops agent shoot <JIRA-KEY> <C1> --criterion <n> --url <path> [--start "<command with {port}>"] [--into evidence.json]');
+        const id = (a._[1] ?? die("which check? C1, C2, …")).toUpperCase();
+        const n = Number(str(a.criterion) ?? die("which criterion does it show? --criterion 1"));
+        if (!Number.isInteger(n) || n < 1) die("--criterion is a number, 1 for the first");
+        const route = str(a.url) ?? die("which page? --url /path");
+        const cwd = (readCrew(x.key) as Partial<plan.Planned>).plan?.checks?.[id]?.seat.worktree ?? process.cwd();
+        const start = str(a.start) ?? defaultStart(cwd) ?? die(`say how the app starts: --start "<command>", with {port} where its port goes (${cwd} isn't a Next app)`);
+        if (!str(a.start) && !fs.existsSync(path.join(cwd, "node_modules", ".bin", "next"))) die(`${cwd} has no packages: run npm ci there first`);
+        const into = str(a.into) ? path.resolve(str(a.into)!) : null;
+        const shots = path.join(OPS_HOME, "drafts", x.key, "checks", id);
+        const command = `ops agent shoot ${x.key} ${id} --criterion ${n} --url ${route}${str(a.start) ? ` --start "${str(a.start)}"` : ""}`;
+        void shoot({ cwd, start, route, out: shots, name: `c${n}-${route.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "root"}-${Date.now().toString(36)}` }).then((r) => {
+          const ev = shotEvidence(n, command, r);
+          if (into) {
+            let list: unknown[] = []; try { const raw = JSON.parse(fs.readFileSync(into, "utf8")); if (Array.isArray(raw)) list = raw; } catch {}
+            fs.writeFileSync(into, JSON.stringify([...list, ev], null, 2) + "\n");
+          }
+          if (r.console.length) console.error(`ops: the console shows ${r.console.length} error${r.console.length === 1 ? "" : "s"} on ${ev.url}: that's a fail for criterion ${n}\n${r.console.map((l) => `  ${l}`).join("\n")}`);
+          out({ ok: true, key: x.key, check: id, ...(into ? { into } : {}), evidence: ev });
+        }, (e: Error) => die(`couldn't shoot ${route}: ${e.message.slice(0, 300)}`));
+        return;
+      }
+      // ops agent check <KEY> <C1> pass|fail|rerun|false-alarm --notes "…" --evidence <evidence.json> (gh#193 193-6): a check's word on its
+      // step's approved head, from its own window; or the task lead's triage of a stuck one (rerun, false-alarm). A pass or a
+      // fail carries evidence per criterion, the command and its output or a screenshot, or it's refused (gh#290).
       if (sub === "check") {
-        const x = sel(a._[0]) ?? die('usage: ops agent check <JIRA-KEY> <C1> pass|fail|rerun|false-alarm --notes "…"');
+        const x = sel(a._[0]) ?? die('usage: ops agent check <JIRA-KEY> <C1> pass|fail|rerun|false-alarm --notes "…" --evidence <evidence.json>');
         const id = (a._[1] ?? die("which check? C1, C2, …")).toUpperCase(), v = a._[2] as checks.Verdict;
         if (!["pass", "fail", "rerun", "false-alarm"].includes(v)) die("say pass, fail, rerun or false-alarm");
         const seat = process.env.OPS_SEAT ?? "";
@@ -2374,12 +2426,13 @@ const cmds: Record<string, (a: Args) => void> = {
         if ((v === "rerun" || v === "false-alarm") && seat) die("only the task lead (or Lannon) triages a check");
         const p = readPlanFile(x.key) ?? die(`${x.key} has no plan`);
         if (!plan.onPlan(x.crew)) die(`${x.key} isn't on a plan`);
-        const r = run(() => checks.checkVerdict(x.crew as plan.Planned, p, id, v, str(a.notes) ?? "", { close: (s) => closeAgentWindow(s) }));
+        const evidence = v === "pass" || v === "fail" ? checkEvidence(x.key, id, a.evidence) : [];
+        const r = run(() => checks.checkVerdict(x.crew as plan.Planned, p, id, v, str(a.notes) ?? "", { close: (s) => closeAgentWindow(s) }, evidence));
         saveCrew(x.crew);
         // A fail: the step's Builder hears it now, with the check's notes, in its own window (the loop's wake).
         if (v === "fail") {
           const ch = checks.checkOf(p, id)!, after = ch.after && ch.after !== "end" ? ch.after : null, c2 = readCrew(x.key) as plan.Planned;
-          if (after && c2.plan.steps?.[after]) { const sv = stepView(c2, after); try { loop.wake(sv, "builder", sv.loop.items[0], loopIo(x.t, x.key, sv.loop), `${id}, the ${ch.word} after ${after}, failed your step: ${str(a.notes) ?? ""}. Fix it and run done again; ${id} looks again at your next approved head.`); saveCrew(c2); } catch (e) { console.error(`ops: ${after}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 160)}; the heartbeat tries again`); } }
+          if (after && c2.plan.steps?.[after]) { const sv = stepView(c2, after); try { loop.wake(sv, "builder", sv.loop.items[0], loopIo(x.t, x.key, sv.loop), `${id}, the ${ch.word} after ${after}, failed your step: ${str(a.notes) ?? ""}\nIts evidence:\n${evidenceText(evidence)}\nFix it and run done again; ${id} looks again at your next approved head.`); saveCrew(c2); } catch (e) { console.error(`ops: ${after}'s Builder couldn't be woken: ${(e as Error).message.slice(0, 160)}; the heartbeat tries again`); } }
         }
         // A pass may start what waits on the step; a rerun starts the check again: the scheduler, at once.
         if (v === "pass" || v === "rerun") { try { scheduleSteps(x.t, x.key); } catch (e) { console.error(`ops: the scheduler couldn't run: ${(e as Error).message.slice(0, 200)}; the heartbeat tries again`); } }
