@@ -2,7 +2,9 @@
 // then epics, then tickets. An issue with sub-issues is an epic; its open sub-issues are leaves
 // under it; an issue with neither stays a leaf under the PM. An epic is folded until Lannon opens
 // it: folded, only its running sub-issues are drawn, and closed ones never are (they're counted).
-// Pure and client-safe.
+// mcEpicBoard is the same epic as the PM's Workshop reads it (gh#317). Pure and client-safe.
+import type { EpicBoard } from "../../../src/lib/roadmap-cli.ts";
+import { ghKey, resolveDeps } from "./director-workshop.ts";
 
 export type SubState = "working" | "waiting" | "stuck" | "idle" | "off";
 /** One open sub-issue as its epic's card and panel show it. */
@@ -32,3 +34,24 @@ export function mcTree<I extends Iss>(issues: I[], stateOf: (n: number) => { sta
 
 /** What an epic's card says about its work: "3 of 8 done · 2 working". */
 export const progressLine = (e: Pick<McEpic, "done" | "total" | "working">) => `${e.done} of ${e.total} done${e.working ? ` · ${e.working} working` : ""}`;
+
+/** One epic issue and its sub-issues as `gh api graphql` answers (gh-issues.ts readMcEpic). */
+export type GhEpicRaw = { number: number; title: string; url: string; state: string; subIssues: { nodes: { number: number; title: string; url: string; state: string; body?: string | null; createdAt: string; closedAt?: string | null }[] } };
+
+/** A Mission Control epic as the PM's Workshop's board, by the Director's Workshop's rules (epicRoadmapData):
+ *  closed is done from opened to closed, a first session (`started`, ISO) is in progress since then,
+ *  "Depends on" is what it waits on. No plan dates: GitHub has none, so none are made up. */
+export function mcEpicBoard(raw: GhEpicRaw, started: ReadonlyMap<number, string> = new Map()): EpicBoard {
+  const subs = raw.subIssues.nodes.slice().sort((a, b) => a.number - b.number), deps = resolveDeps(subs.map((i) => ({ ...i, body: i.body ?? "" })));
+  const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "");
+  return {
+    dept: "mc", deptName: "Mission Control", pool: [],
+    epic: { key: ghKey(raw.number), title: raw.title, planStart: "", planEnd: "", url: raw.url },
+    tickets: subs.map((i) => {
+      const open = i.state === "OPEN", s = started.get(i.number) ?? null;
+      return { key: ghKey(i.number), title: i.title, url: i.url, statusCategory: !open ? "done" : s ? "inprogress" : "new",
+        actualStart: day(s ?? (open ? null : i.createdAt)), actualEnd: open ? "" : day(i.closedAt), planStart: "", planEnd: "",
+        blockedBy: (deps.get(i.number) ?? []).map(ghKey), children: 0 };
+    }),
+  };
+}

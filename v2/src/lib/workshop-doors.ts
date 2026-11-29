@@ -7,6 +7,11 @@ export function issueDoor(s: { issue?: { number: number }; plan?: { key: string 
   return s.plan ? { label: "Open the plan", key: s.plan.key } : { label: "Kick off…", key: `gh#${s.issue.number}` };
 }
 
+/** A project's PM's Workshop door: a Jira project's epic, or gh#N for a Mission Control epic (gh#317); null for "Issues with no epic" and any other seat. */
+export function roadmapDoor(s: { kind: string; project?: { epic: string | null }; epic?: { number: number } }): string | null {
+  return s.kind !== "project" ? null : s.project?.epic ?? (s.epic ? `gh#${s.epic.number}` : null);
+}
+
 /** The ops call behind the Workshop's kick-off: a Jira key's ops kickoff, an issue's Plan first (ops launch gh#N --plan). */
 export function kickoffCall(key: string, o: { dry: boolean; words?: string }): string[] {
   if (issueOf(key) !== null) return ["launch", key, "--plan", ...(o.dry ? ["--dry"] : [])];

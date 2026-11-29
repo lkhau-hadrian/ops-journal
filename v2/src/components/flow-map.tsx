@@ -45,7 +45,7 @@ import { usePeek } from "./seat-peek";
 import { VerifyMark } from "./verify-mark";
 import { dotWord, headerCounts, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
 import { EpicCard, EpicPanel } from "./mc-epic";
-import { issueDoor } from "@v2/lib/workshop-doors";
+import { issueDoor, roadmapDoor } from "@v2/lib/workshop-doors";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type View = { x: number; y: number; k: number };
@@ -172,7 +172,7 @@ export function FlowMap() {
     const s = id ? flow?.seats.find((x) => x.id === id) : null;
     // A task lead opens its Workshop (gh#193): its plan, or with none and off the loop, the kick-off; its chat is a toggle away.
     setPlanKey(s && (s.kind === "manager" || s.kind === "planner" || s.kind === "issue") && s.plan ? s.plan.key : s?.kind === "manager" && !s.loop && !s.issue ? s.title : null);
-    setRoadmapKey(s?.kind === "project" && s.project?.epic ? s.project.epic : null);
+    setRoadmapKey(s ? roadmapDoor(s) : null); // a Jira project's epic, or a Mission Control epic's gh#N (gh#317)
     setDirectorWs(s?.kind === "director" && s.dept === "mc");
     setChat(s?.chat && s.kind !== "you" ? { title: s.project ? `${s.project.epic} project manager` : s.epic ? `${s.task} project manager` : s.title, kind: s.kind, task: s.project ? s.title : s.task, chat: s.chat, dept: s.dept } : null);
   };
@@ -582,7 +582,7 @@ export function FlowMap() {
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
-        chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
+        chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept && !picked.epic ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
           : directorWs ? <DirectorWorkshop size="panel" seats={byId} color={deptColor("mc")} onChat={chat ? () => setDirectorWs(false) : undefined} onClose={() => setDirectorWs(false)} onTicket={(k) => { setDirectorWs(false); setPlanKey(k); }} onPm={(id) => { setSide("feed"); pick(id); }} />
           : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} title={flow.seats.find((x) => x.issue && `gh#${x.issue.number}` === planKey)?.issue?.title} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
           ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
@@ -600,7 +600,7 @@ export function FlowMap() {
           ) : side === "gantt" ? (
             <GanttTab gantts={flow.gantts} seats={byId} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
           ) : picked?.epic ? (
-            <EpicPanel key={picked.id} s={picked} byId={byId} folded={shut(picked)} onFold={() => foldOf(picked)} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onLand={(r) => land(picked, r)} toast={setToast}
+            <EpicPanel key={picked.id} s={picked} byId={byId} onWorkshop={roadmapKey !== picked.task ? () => setRoadmapKey(picked.task) : undefined} folded={shut(picked)} onFold={() => foldOf(picked)} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onLand={(r) => land(picked, r)} toast={setToast}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.task} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} />
           ) : picked?.issue ? (
             <IssuePanel key={picked.id} s={withBuilder(picked, byId)} onPlan={setPlanKey} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={!!picked.issue.builder && chat?.chat.segmentId === withBuilder(picked, byId).chat?.segmentId} onTalk={() => { const b = withBuilder(picked, byId); if (b.chat) setChat({ title: `Issue ${picked.title}`, kind: "builder", task: picked.task, chat: b.chat, dept: picked.dept }); }} toast={setToast} />

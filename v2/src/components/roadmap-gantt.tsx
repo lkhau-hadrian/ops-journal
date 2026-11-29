@@ -12,6 +12,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
+import { isIssueKey, issueOf } from "@/lib/plan";
 import { workdays } from "@/lib/roadmap";
 import { PlanGraph } from "./plan-view";
 import { ProposalActions, roadmapProposal } from "./proposal";
@@ -54,15 +55,16 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the roadmap…"}</p>);
   const lines = ganttRows(d), p = progressOf(d, lines), r = d.roadmap, moved = movedLine(d);
   const row = picked ? lines.find((x): x is GRow => "key" in x && x.key === picked) ?? null : null;
-  const ticketHref = (k: string) => `/t/${d.epic.dept}/${k}`;
+  // A gh#N epic (gh#317): its sub-issues open at /t/mc/<n>, GitHub is where they live, and nothing is written there.
+  const gh = isIssueKey(epicKey), ticketHref = (k: string) => `/t/${d.epic.dept}/${issueOf(k) ?? k}`;
   const head = (
     <div className={`wk-h s-${r?.status ?? "none"}`}>
       {d.verify && <VerifyMark v={d.verify} />}
       <span className="wk-line">{r ? `roadmap r${r.revision} · ${r.status}${r.approved && r.approved.revision !== r.revision ? ` · r${r.approved.revision} approved` : ""} · ${r.wip} at once` : "no roadmap yet"}</span>
       {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
       <span className="wk-sp" />
-      {r && <ProposalActions p={roadmapProposal(epicKey, r)} hint={moved && r.status === "proposed" ? "Approve writes what moved to Jira; Due date stays" : undefined} onToast={setMsg} onDone={reload} />}
-      {size === "panel" && d.epic.url && <a href={d.epic.url} target="_blank" rel="noreferrer" className="wk-link">Jira ↗</a>}
+      {r && <ProposalActions p={roadmapProposal(epicKey, r)} hint={moved && r.status === "proposed" ? (gh ? "Approve keeps the new dates in Mission Control; GitHub isn't written" : "Approve writes what moved to Jira; Due date stays") : undefined} onToast={setMsg} onDone={reload} />}
+      {size === "panel" && d.epic.url && <a href={d.epic.url} target="_blank" rel="noreferrer" className="wk-link">{gh ? "GitHub" : "Jira"} ↗</a>}
     </div>
   );
   const progress = (
@@ -72,10 +74,10 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
       {msg && <span className="rg-msg" role="status">{msg}</span>}
     </div>
   );
-  const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, what Jira has` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
+  const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, ${gh ? "the last approved" : "what Jira has"}` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
   const steps = treeSteps(lines);
   const tree = <Sec h="Tree" note="the same tickets: what waits on what"><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
-  const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} /></Sec>;
+  const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} gh={gh} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} gh={gh} /></Sec>;
   return frame(
     <div ref={ref} className={`wk rg c${cols}`}>
       {head}{progress}
@@ -149,7 +151,7 @@ function Word({ x, y, w, left, cls, text }: { x: number; y: number; w: number; l
 }
 
 /** The row picked: its place and why, its dates and where they came from, what Jira has, and what it waits on. */
-function RowDetail({ d, row, lines, onTicket, ticketHref }: { d: RoadmapData; row: GRow; lines: ReturnType<typeof ganttRows>; onTicket?: (k: string) => void; ticketHref: (k: string) => string }) {
+function RowDetail({ d, gh, row, lines, onTicket, ticketHref }: { d: RoadmapData; gh: boolean; row: GRow; lines: ReturnType<typeof ganttRows>; onTicket?: (k: string) => void; ticketHref: (k: string) => string }) {
   const t = d.tickets.find((x) => x.key === row.key), kept = d.kept[row.key];
   const waitedOn = lines.filter((x): x is GRow => "key" in x && x.after.includes(row.key)).map((x) => x.key);
   const span = row.start && row.end ? `${fmt(row.start, true)} – ${fmt(row.end, true)} · ${workdays(row.start, row.end)} working day${workdays(row.start, row.end) === 1 ? "" : "s"}` : null;
@@ -161,30 +163,31 @@ function RowDetail({ d, row, lines, onTicket, ticketHref }: { d: RoadmapData; ro
       {span && <><h5>{row.state === "done" ? "Done" : "Dates"}</h5><p>{span}</p></>}
       {row.planned && <p className="wk-small">planned {fmt(row.planned.start)} – {fmt(row.planned.end)}</p>}
       {row.est && <p className="wk-small quiet">{row.word === "set by the PM" ? `set by the PM; the rule said ${row.est.text}` : row.est.text}</p>}
-      {row.state !== "done" && row.state !== "dropped" && t && <><h5>Jira</h5><p className="wk-small">{t.planEnd ? `has ${t.planStart ? `${fmt(t.planStart)} – ` : "an end of "}${fmt(t.planEnd)}` : "has no target dates yet"}{row.start && t.planStart === row.start && t.planEnd === row.end ? ", the same as the roadmap" : ""}</p>
+      {!gh && row.state !== "done" && row.state !== "dropped" && t && <><h5>Jira</h5><p className="wk-small">{t.planEnd ? `has ${t.planStart ? `${fmt(t.planStart)} – ` : "an end of "}${fmt(t.planEnd)}` : "has no target dates yet"}{row.start && t.planStart === row.start && t.planEnd === row.end ? ", the same as the roadmap" : ""}</p>
         {row.jira ? <p className="wk-small">written with r{row.jira.revision} · {new Date(row.jira.at).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {row.jira.how === "line" ? "the Planned line (no target fields on its screen)" : "Target start and Target end"} · Due date left alone</p>
           : d.roadmap?.status === "approved" ? null : <p className="wk-small quiet">Approve writes its Target start and Target end; Due date stays as it is.</p>}</>}
+      {gh && row.state !== "done" && row.state !== "dropped" && d.roadmap?.status !== "approved" && <p className="wk-small quiet">GitHub has no dates: Approve keeps these in Mission Control.</p>}
       {kept && !t && <p className="wk-small quiet">The board no longer lists it (its 90 days are up); kept since {fmt(kept.seen.slice(0, 10))}.</p>}
       {(row.after.length > 0 || waitedOn.length > 0) && <><h5>Waits on · waited on by</h5><p className="wk-small">{row.after.length ? row.after.join(", ") : "nothing"} · {waitedOn.length ? waitedOn.join(", ") : "nothing"}</p></>}
       <div className="rg-acts">
         {row.plan && onTicket ? <button type="button" className="pri" onClick={() => onTicket(row.key)}>Open its Workshop ↗</button> : <Link className="wk-link" href={ticketHref(row.key)}>Open {row.plan ? "its Workshop" : "the ticket"} ↗</Link>}
-        {row.url && <a className="wk-link" href={row.url} target="_blank" rel="noreferrer">Jira ↗</a>}
+        {row.url && <a className="wk-link" href={row.url} target="_blank" rel="noreferrer">{gh ? "GitHub" : "Jira"} ↗</a>}
       </div>
     </div>
   );
 }
 
 /** Nothing picked: the roadmap as the PM proposed it, what the check says today, and his words. */
-function RoadmapDetail({ d }: { d: RoadmapData }) {
+function RoadmapDetail({ d, gh }: { d: RoadmapData; gh: boolean }) {
   const r = d.roadmap, errs = d.findings.filter((f) => f.level === "error"), warns = d.findings.filter((f) => f.level === "warn"), kept = Object.keys(d.kept).filter((k) => !d.tickets.some((t) => t.key === k)).length;
-  if (!r) return <div className="wk-detail"><p>No roadmap yet. Ask the project manager to propose one: it reads the epic&apos;s tickets, their Blocks links and how long past tickets took, then puts an order and dates here for you to approve.</p></div>;
+  if (!r) return <div className="wk-detail"><p>No roadmap yet. Ask the project manager to propose one: it reads the epic&apos;s {gh ? "sub-issues, their “Depends on” lines" : "tickets, their Blocks links"} and how long past tickets took, then puts an order and dates here for you to approve.</p></div>;
   return (
     <div className="wk-detail">
       {r.summary && <p className="pc-sum">{r.summary}</p>}
-      {d.verify && <p className="wk-small">r{r.revision} waits on your approval. Until you approve, nothing is written to Jira.</p>}
+      {d.verify && <p className="wk-small">r{r.revision} waits on your approval. {gh ? "Approving keeps its dates in Mission Control; nothing is written to GitHub." : "Until you approve, nothing is written to Jira."}</p>}
       {errs.length > 0 && <ul className="pc-warn">{errs.map((f, i) => <li key={i}><b>Refused now</b> {f.text}</li>)}</ul>}
       {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
-      <p className="wk-small">Due {r.window.due ? fmt(r.window.due, true) : "date not set"}{r.window.from === "lannon" ? `, in your words: “${r.window.words ?? "changed by you"}”` : ", from the epic in Jira"} · {r.wip} ticket{r.wip === 1 ? "" : "s"} at once</p>
+      <p className="wk-small">Due {r.window.due ? fmt(r.window.due, true) : "date not set"}{r.window.from === "lannon" ? `, in your words: “${r.window.words ?? "changed by you"}”` : gh ? ", none on GitHub" : ", from the epic in Jira"} · {r.wip} ticket{r.wip === 1 ? "" : "s"} at once</p>
       {r.changes.length > 0 && <p className="pc-changes">Your changes so far: {r.changes.map((c) => `r${c.revision}: “${c.because ?? c.note}”`).join(" · ")}</p>}
       {kept > 0 && <p className="wk-small quiet">{kept} done ticket{kept === 1 ? "" : "s"} kept here after the board stopped listing {kept === 1 ? "it" : "them"}.</p>}
     </div>

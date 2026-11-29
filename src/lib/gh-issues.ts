@@ -59,3 +59,12 @@ export function parseIssues(json: string): GhIssue[] {
     .map((i) => ({ number: i.number, title: i.title, url: i.url, labels: (i.labels ?? []).map((l) => l.name), assignee: i.assignees?.[0]?.login ?? "", milestone: i.milestone?.title ?? null, createdAt: i.createdAt, updatedAt: i.updatedAt, parent: i.parent?.number ?? null, big: bigIssue(i.body, (i.labels ?? []).map((l) => l.name)), subs: { done: i.subIssuesSummary?.completed ?? 0, total: i.subIssuesSummary?.total ?? 0 } }))
     .sort((a, b) => a.number - b.number);
 }
+
+const EPIC_Q = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){number title url state subIssues(first:100){nodes{number title url state body createdAt closedAt}}}}}";
+/** One epic issue and every sub-issue, open and closed (gh#317), from the repo `cwd` is in; null when there's no such issue. Throws when gh can't answer. */
+export function readMcEpic<T>(n: number, cwd = MC_REPO): Promise<T | null> {
+  return new Promise((ok, no) => execFile("gh", ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `n=${n}`, "-f", `query=${EPIC_Q}`], { cwd, timeout: 30_000, maxBuffer: 8 << 20 }, (err, stdout) => {
+    if (err) return /Could not resolve to an Issue/i.test(String((err as { stderr?: string }).stderr ?? err)) ? ok(null) : no(new Error("gh couldn't read the epic (offline, or run gh auth login)"));
+    try { ok((JSON.parse(stdout).data?.repository?.issue ?? null) as T | null); } catch { no(new Error("gh's answer couldn't be read")); }
+  }));
+}
