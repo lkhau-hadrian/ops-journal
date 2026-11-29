@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { MC, deptById } from "@v2/lib/depts";
 import { lifecycle } from "@v2/lib/lifecycle";
 import { mapTicket } from "@v2/lib/map-ticket";
+import { ticketView } from "@v2/lib/ticket-view";
 import { LiveMap } from "@v2/components/live-map";
 import { LoopWorkspace } from "@v2/components/loop-workspace";
 import { readCrew } from "@/lib/crew";
@@ -54,8 +55,8 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const onLoop = !!crew.loop, hasCrew = onLoop || crew.workers.length > 0;
   // A planned ticket (gh#174) opens on its Workshop; its stage map is a link away.
   const planned = !!crew.plan && !crew.plan.skipped && !!readPlanFile(t.key);
-  // An unplanned ticket off the loop can be kicked off from its page (gh#193 193-4): the Workshop opens on the kick-off.
-  const view = planned ? (shown === "stages" ? "map" : "workshop") : shown === "kickoff" && !onLoop ? "workshop" : tab === "writeup" ? "writeup" : tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
+  // An unplanned ticket can be kicked off from its page (gh#193 193-4), on the loop too (gh#311): the Workshop opens on the kick-off.
+  const view = ticketView({ planned, hasCrew, tab, view: shown });
   const base = `/t/${d.id}/${t.key}`;
   const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
   return (
@@ -80,7 +81,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
           <Link href={`${base}?tab=loop`} className={view === "loop" ? "on" : ""}>Workspace</Link>
           <Link href={`${base}?tab=map`} className={view === "map" ? "on" : ""}>Stage map</Link>
           <Link href={`${base}?tab=writeup`} className={view === "writeup" ? "on" : ""}>Write-up</Link>
-          {!onLoop && <Link href={`${base}?view=kickoff`} className={view === "workshop" ? "on" : ""}>Kick off</Link>}
+          <Link href={`${base}?view=kickoff`} className={view === "workshop" ? "on" : ""}>Kick off</Link>
           {!onLoop && <span className="quiet">{hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
         </nav>
       )}

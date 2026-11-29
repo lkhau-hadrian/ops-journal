@@ -44,6 +44,7 @@ import { usePeek } from "./seat-peek";
 import { VerifyMark } from "./verify-mark";
 import { dotWord, prReady } from "@v2/lib/status-dot";
 import { EpicCard, EpicPanel } from "./mc-epic";
+import { issueDoor } from "@v2/lib/workshop-doors";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type View = { x: number; y: number; k: number };
@@ -569,7 +570,7 @@ export function FlowMap() {
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
         chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
-          : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
+          : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} title={flow.seats.find((x) => x.issue && `gh#${x.issue.number}` === planKey)?.issue?.title} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
           ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
           : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
         side={<>
@@ -588,7 +589,7 @@ export function FlowMap() {
             <EpicPanel key={picked.id} s={picked} byId={byId} folded={shut(picked)} onFold={() => foldOf(picked)} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onLand={(r) => land(picked, r)} toast={setToast}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.task} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} />
           ) : picked?.issue ? (
-            <IssuePanel key={picked.id} s={withBuilder(picked, byId)} onPlan={() => picked.plan && setPlanKey(picked.plan.key)} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={!!picked.issue.builder && chat?.chat.segmentId === withBuilder(picked, byId).chat?.segmentId} onTalk={() => { const b = withBuilder(picked, byId); if (b.chat) setChat({ title: `Issue ${picked.title}`, kind: "builder", task: picked.task, chat: b.chat, dept: picked.dept }); }} toast={setToast} />
+            <IssuePanel key={picked.id} s={withBuilder(picked, byId)} onPlan={setPlanKey} onLand={(r) => land(picked, r)} onClose={() => pick(null)} talking={!!picked.issue.builder && chat?.chat.segmentId === withBuilder(picked, byId).chat?.segmentId} onTalk={() => { const b = withBuilder(picked, byId); if (b.chat) setChat({ title: `Issue ${picked.title}`, kind: "builder", task: picked.task, chat: b.chat, dept: picked.dept }); }} toast={setToast} />
           ) : picked?.kind === "project" ? (
             <ProjectPanel key={picked.id} s={picked} onWorkshop={picked.project?.epic && roadmapKey !== picked.project.epic ? () => setRoadmapKey(picked.project!.epic!) : undefined} onLand={(r) => land(picked, r)} now={now} byId={byId} onNote={ties.selCard ? () => addNote(ties.selCard!) : undefined} folded={folded.has(picked.id)} onFold={() => { fold(picked.id); setTimeout(fit, 0); }} onClose={() => pick(null)} onPick={(id) => { setSide("feed"); pick(id); }} onGantt={() => { if (picked.dept) setGanttDept(picked.dept); setSide("gantt"); }}
               talking={chat?.chat.segmentId === picked.chat?.segmentId} onTalk={() => picked.chat && setChat({ title: `${picked.project?.epic} project manager`, kind: picked.kind, task: picked.title, chat: picked.chat, dept: picked.dept })} toast={setToast} />
@@ -885,8 +886,8 @@ function SeatCard({ s }: { s: Seat }) {
   );
 }
 // A planned ticket's Workshop in the drawer's slot (gh#193; it replaced gh#174's plan card): the agents, steps and design, Approve and Change, and the way to the seat's chat.
-function WorkshopSlot({ ticketKey, lead, onToast, onChat, onClose }: { ticketKey: string; lead?: Seat; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
-  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title} due={lead?.ticket?.planEnd ?? null} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
+function WorkshopSlot({ ticketKey, lead, title, onToast, onChat, onClose }: { ticketKey: string; lead?: Seat; title?: string; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
+  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title ?? title} due={lead?.ticket?.planEnd ?? null} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
 }
 
 // A big ticket's Planner (gh#174): it draws the plan; Lannon approves it before any Builder exists.
@@ -938,8 +939,8 @@ const withBuilder = (s: Seat, byId: Map<string, Seat>): Seat => { const b = byId
 // One of Mission Control's GitHub issues: what it asks, and one button to start a session on
 // it (ops launch gh#N, in its own worktree, like a task lead) or to talk to the one that's on it.
 // Plan first or Build now (gh#220): Plan first is pre-picked on a big issue; its plan then shows on the leaf and opens beside the map.
-function IssuePanel({ s, onClose, talking, onTalk, toast, onLand, onPlan }: { s: Seat; onLand: (r: unknown) => void; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onPlan: () => void }) {
-  const i = s.issue!;
+function IssuePanel({ s, onClose, talking, onTalk, toast, onLand, onPlan }: { s: Seat; onLand: (r: unknown) => void; onClose: () => void; talking: boolean; onTalk: () => void; toast: (t: string) => void; onPlan: (key: string) => void }) {
+  const i = s.issue!, door = issueDoor(s)!;
   const [busy, setBusy] = useState(false);
   const start = async (plan?: boolean) => {
     setBusy(true);
@@ -961,7 +962,8 @@ function IssuePanel({ s, onClose, talking, onTalk, toast, onLand, onPlan }: { s:
       {s.plan && <p className="fm-p-plan">{planLine(s.plan)}</p>}
       <div className="fm-p-acts">
         {s.chat && !talking && <button type="button" className="fm-pri" onClick={onTalk}>{s.live ? "Talk to it" : "Read its chat"}</button>}
-        {s.plan && <button type="button" className={s.chat && !talking ? undefined : "fm-pri"} onClick={onPlan}>Open the plan</button>}
+        {/* Its Workshop (gh#311): the plan once there is one, else the kick-off on gh#N. */}
+        <button type="button" className={s.plan && !(s.chat && !talking) ? "fm-pri" : undefined} onClick={() => onPlan(door.key)} title={s.plan ? undefined : "Opens the Workshop on the kick-off: the brief its Planner will get, and the button that starts it (Plan first)"}>{door.label}</button>
         {!s.live && s.plan && s.plan.status !== "approved" && <button type="button" disabled={busy} onClick={() => void start()} title="Its Planner's window again, in its own conversation">Wake its Planner</button>}
         {!s.live && !s.plan && <>
           <button type="button" className={i.big && !(s.chat && !talking) ? "fm-pri" : undefined} disabled={busy} onClick={() => void start(true)} title="A Planner reads the issue and the code, and draws the steps and the design for you to approve before anything is built">Plan first</button>

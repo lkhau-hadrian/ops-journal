@@ -2107,6 +2107,7 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 /* The kick-off (193-4): his words and the button over the payload the Planner will get. */
 .wk-kick { display: grid; min-width: 0; }
 .wk-words { width: 100%; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 8px; font: 13px/1.4 var(--f-body); resize: vertical; }
+.wk-brief { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; font-family: var(--f-mono); }
 .wk-detail > button.pri:disabled { opacity: .55; cursor: progress; }
 @media (min-width: 1060px) { .wk-page .wk-kick { grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); align-items: stretch; } .wk-page .wk-kick > .wk-sec + .wk-sec { border-left: 1px solid var(--rule); } }
 /* Editing before approve (193-5): the bar under the header, the check form, refusals inline, what's new dashed in the accent. */
