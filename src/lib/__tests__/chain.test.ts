@@ -146,3 +146,20 @@ test("beatChain: a hidden department still has its director rolled up, but the V
   assert.ok(under.includes("legal") && !under.includes("qm"), `the VP covers legal, not qm: ${under}`);
   assert.ok(!vp.blocked.some((b) => b.what === "audit"), "QM's block doesn't reach the VP while it's hidden");
 });
+
+test("a PM's report ask carries the other PMs' plans and the hot files (gh#259); a task lead's doesn't", () => {
+  const told: string[] = [], seen: string[] = [];
+  const io = {
+    deptKeys: (d: string) => (d === "people-ops" ? ["ENTAPPS-9"] : []), epicOf: (k: string) => (k === "ENTAPPS-9" ? "ENTAPPS-600" : null),
+    window: (level: string, scope: string) => ({ "pm:ENTAPPS-600": "wezterm:600", "manager:ENTAPPS-9": "wezterm:9" } as Record<string, string>)[`${level}:${scope}`] ?? null,
+    tell: (s: string, text: string) => { told.push(`${s} ${text}`); return true; },
+    peers: (epic: string) => { seen.push(epic); return "- ENTAPPS-292 (legal), r2 approved: now ENTAPPS-311\n- flow-map.tsx: held by gh#901 S1"; },
+    asked: new Map<string, string>(), at: later(400),
+  };
+  const r = beatChain(io, "ops");
+  assert.ok(r.asked.includes("pm ENTAPPS-600"), r.asked.join());
+  const pm = told.find((t) => t.startsWith("wezterm:600"))!, tl = told.find((t) => t.startsWith("wezterm:9"))!;
+  assert.match(pm, /\n\nThe other project managers' plans now:\n- ENTAPPS-292 \(legal\), r2 approved: now ENTAPPS-311\n- flow-map\.tsx: held by gh#901 S1$/);
+  assert.doesNotMatch(tl, /other project managers/);
+  assert.deepEqual(seen, ["ENTAPPS-600"], "its own epic, so the lines leave it out");
+});

@@ -1617,6 +1617,18 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-add-prev { position: relative; flex: 1; min-height: 0; margin: 10px 12px; border: 2px solid var(--ok); background: #fff; }
 .dx-add-prev iframe { width: 100%; height: 100%; border: 0; display: block; }
 .dx-add-new { position: absolute; left: -2px; top: -22px; padding: 1px 8px; background: var(--ok); color: #fff; font: 700 11px var(--f-body); letter-spacing: .04em; }
+/* A page before it's in a doc (gh#217): framed and scaled as in the reader, scrolled in its box; a pen draws on it in Report on…. */
+.pf { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.pf > .dx-ink { padding: 4px 8px; gap: 6px; border-bottom: 1px solid var(--rule); background: var(--sheet); }
+.pf-box { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--sheet); }
+.pf-draft .dx-saved { display: none; } /* a draft's marks are saved nowhere until the page goes in */
+.pf-note { margin: 0; padding: 4px 10px; font-size: 12px; color: var(--ink-2); background: var(--sheet-2); border-bottom: 1px solid var(--rule); }
+/* A ticket's write-up in its Workshop and on its page (gh#232). */
+.wk-wu { padding: 0 16px 16px; }
+.wu-pane .pf { border: 1px solid var(--rule); }
+.wu-open { margin: 6px 0 0; font-size: 12.5px; }
+.tc-wu { padding: 16px 24px; max-width: 1120px; }
+.dx-add-prev .pf-frame, .pf-frame { position: absolute; top: 0; border: 0; display: block; background: transparent; }
 .dx-add-ch { display: flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .dx-add-ch select { height: 30px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font: 600 12.5px var(--f-body); letter-spacing: 0; text-transform: none; border-radius: 0; }
 .dx-add footer { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--rule); }
@@ -2152,3 +2164,61 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .pv-step.link { cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .wk-node.new { border-style: dashed; border-color: var(--bar); border-width: 1.5px; }
 .wk-n-term.wk-new { color: var(--bar); }
+/* The PM's Workshop (gh#195 195-3): the epic's Gantt in the blueprint look of the wireframes, the same parts as the timeline's (.wk-tl) and #272's coming bp-*. */
+.rg-prog { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 7px 20px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.wk-slot .rg-prog { padding: 7px 0; background: none; }
+.rg-prog b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.rg-verdict { color: var(--ok); font-weight: 650; } .rg-prog.late .rg-verdict { color: var(--late); }
+.rg-three { display: grid; grid-template-columns: minmax(0, 1fr) 620px; }
+.rg-two { display: grid; grid-template-columns: minmax(0, 560px); }
+.rg-g { overflow-x: auto; min-width: 0; }
+.rg-in { position: relative; display: grid; }
+.rg-labels { position: relative; border-right: 1px solid var(--rule); }
+.rg-grp { position: absolute; left: 0; right: 0; display: flex; align-items: flex-end; padding: 0 0 3px; font: 700 10px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.rg-l { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; padding-right: 8px; min-width: 0; font-size: 12.5px; }
+.rg-l.lit { background: var(--bar-soft); }
+.rg-k { flex: none; font: 600 11px var(--f-mono, ui-monospace, Menlo, monospace); color: var(--ink-2); text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
+.rg-k:hover { color: var(--now); text-decoration: underline; }
+.rg-l .vfy { flex: none; }
+.rg-t { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: var(--ink); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rg-l.st-dropped .rg-t { text-decoration: line-through; color: var(--ink-3); }
+.rg-l.st-done .rg-t { color: var(--ink-2); }
+.rg-svg { display: block; font-family: var(--f-body); background-image: radial-gradient(var(--rule) 1px, transparent 1px); background-size: 22px 22px; }
+.rg-svg text { fill: var(--ink); }
+.rg-svg .wkend { fill: var(--sheet-2); opacity: .8; }
+.rg-svg .grid { stroke: var(--rule); }
+.rg-svg .tick { font-size: 10px; fill: var(--ink-3); }
+.rg-svg .hatch { stroke: var(--ink-3); stroke-width: 1.2; }
+.rg-svg .row-bg { fill: transparent; cursor: pointer; }
+.rg-svg .lit .row-bg { fill: var(--bar-soft); opacity: .6; }
+.rg-svg .b-done { fill: var(--ok); }
+.rg-svg .b-plan { fill: none; stroke: var(--ok); stroke-width: 1; stroke-dasharray: 2 2; }
+.rg-svg .b-est { stroke: var(--ink-3); stroke-width: 1; }
+.rg-svg .b-work { fill: var(--bar); }
+.rg-svg .b-over { fill: var(--late); }
+.rg-svg .b-blocked { fill: none; stroke: var(--late); stroke-width: 1.5; stroke-dasharray: 4 2; }
+.rg-svg .b-jira { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+.rg-svg .struck { stroke: var(--ink-3); stroke-dasharray: 4 3; }
+.rg-svg .bl { font-size: 10.5px; fill: var(--ink-2); paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; stroke-linejoin: round; }
+.rg-svg .bl.w-done { fill: var(--ok); font-weight: 650; }
+.rg-svg .bl.w-blocked { fill: var(--late); font-weight: 650; }
+.rg-svg .bl.w-dropped { fill: var(--ink-3); font-style: italic; }
+.rg-svg .arrow { fill: none; stroke: var(--ink-3); stroke-width: 1; }
+.rg-svg .arrow.lit { stroke: var(--ink); stroke-width: 1.5; }
+.rg-svg .ahead { fill: var(--ink-3); }
+.rg-svg .today { stroke: var(--late); stroke-width: 1; }
+.rg-svg .today-l { font-size: 10.5px; font-weight: 650; fill: var(--late); }
+.rg-svg .due { stroke: var(--ok); stroke-width: 1.5; }
+.rg-svg .due-l { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
+.rg-st { text-transform: capitalize; } .rg-st.st-done { color: var(--ok); } .rg-st.st-blocked { color: var(--late); }
+.rg-acts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+
+/* Mission Control's epics (gh#248): the strip of sub-issue states, the "+N more" chip; the state LED is #200's .sdot. */
+.fm-epic-subs { flex-wrap: wrap; }
+.fm-epic-subs i.s-working { background: color-mix(in srgb, var(--c) 35%, var(--sheet)); border-color: var(--c); }
+.fm-epic-subs i.s-waiting { background: var(--sheet); border-color: var(--ink); }
+.fm-epic-subs i.s-stuck { background: var(--ink); border-color: var(--ink); }
+.fm-epic-more { margin-left: 4px; padding: 0 6px; font: 600 11px var(--f-mono); color: var(--ink-2); background: var(--sheet); border: 1px solid var(--rule); cursor: pointer; }
+.fm-epic-more:hover { color: var(--ink); border-color: var(--c); }
+.fm-p-mgrs a { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; text-decoration: none; }
+.fm-p-mgrs a:hover b { color: var(--c); }

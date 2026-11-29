@@ -35,6 +35,8 @@ export type ChainIO = {
   asked: Map<string, string>;
   /** Departments hidden under the VP (lib/branches.ts): the VP's report leaves them out. */
   hidden?: string[];
+  /** The other PMs' current steps and the hot files, for a PM's report ask (peers.ts, gh#259). */
+  peers?: (epic: string) => string;
   at?: string;
 };
 
@@ -50,7 +52,7 @@ function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string)
   const last = io.asked.get(k);
   if (last && Date.parse(at) - Date.parse(last) < CADENCE_MS[level]) return "waiting";
   const cmd = level === "vp" ? `${ops} report vp all --json '<report>'` : `${ops} report ${level === "manager" ? "task-lead" : level} ${scope} --json '<report>'`;
-  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level === "manager" ? "task lead" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.`,
+  const ok = io.tell(win, `[From Mission Control · the reporting chain · not Lannon] Your ${level === "pm" ? "project manager" : level === "manager" ? "task lead" : level} report is due (${why}). Refresh first, then write it: ${cmd} (the shape is in your instructions). No reply needed in the chat.${level === "pm" && io.peers ? `\n\nThe other project managers' plans now:\n${io.peers(scope)}` : ""}`,
     { kind: "report-due", key: `report-due:${k}:${at}`, seat: seatOf({ role: level, key: scope, scope }) });
   if (!ok) return null;
   io.asked.set(k, at);

@@ -44,7 +44,7 @@ import { baseOnMain, ensureWorktree, pushBranch, repoSlug, resetToMain } from ".
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings, unlabel } from "../lib/review-labels.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, lastActivityAt, ticketHome } from "../lib/bind.ts";
 import { claimResume, releaseResume } from "../lib/resume-guard.ts";
-import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
+import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, writeupPreview, deptIdFor, filePending, lineOf, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
@@ -52,6 +52,8 @@ import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readD
 import * as plan from "../lib/plan-cli.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { livePeers, peersText } from "../lib/peers.ts";
+import { HOT_FILES, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { noteMerges, Refused as IssueRefused, startStep as startIssueStep, stepBrief as issueStepBrief, stepDone, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
@@ -456,10 +458,12 @@ const PROJECT_MANAGER_MD = path.join(import.meta.dirname, "../../agents/project-
 const MC_MANAGER_MD = path.join(import.meta.dirname, "../../agents/mc-manager.md");
 /** Mission Control's own branch (v2/src/lib/depts.ts MC): its lead sits in the director slot under the VP. */
 const MC_SCOPE = "mc";
+/** A Mission Control project (gh#248): an epic issue on this repo, scope "gh#N", like a Jira epic's key. */
+const GH_EPIC = /^gh#\d+$/i;
 /** The levels above a manager that open in their own office window. */
 type Lead = "pm" | "director" | "vp";
 const leadMd = (level: Lead, scope = "") => (level === "vp" ? VP_MD : level === "pm" ? PROJECT_MANAGER_MD : scope === MC_SCOPE ? MC_MANAGER_MD : DIRECTOR_MD);
-const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : scope === MC_SCOPE ? "Mission Control project manager" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
+const leadTitle = (level: Lead, scope: string) => (level === "vp" ? "VP" : level === "pm" ? `Project manager · ${scope}` : scope === MC_SCOPE ? "Director · Mission Control" : `Director · ${DEPT_NAMES[scope]?.name ?? scope}`);
 /** A role as a sentence says it ("pm" is a project manager). */
 const roleWord = (role: string | null | undefined) => (role === "pm" ? "project manager" : role ?? null);
 
@@ -597,8 +601,8 @@ function officeTicket(level: Lead, scope: string): Ticket {
   if (found) return found;
   const dept = level === "director" ? scope : level === "pm" ? epicDept(scope) : null;
   const title = level === "vp" ? "VP · every department" : leadTitle(level, scope);
-  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : scope === MC_SCOPE ? "Mission Control project manager's" : `${DEPT_NAMES[scope]?.name} director's`;
-  const project = scope === MC_SCOPE ? listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(leadHome()))?.id : dept ? DEPT_NAMES[dept]?.project : undefined;
+  const whose = level === "vp" ? "VP's" : level === "pm" ? `${scope} project manager's` : scope === MC_SCOPE ? "Mission Control director's" : `${DEPT_NAMES[scope]?.name} director's`;
+  const project = scope === MC_SCOPE || dept === MC_SCOPE ? listProjects().find((p) => p.repo && fs.existsSync(p.repo) && repoSlug(p.repo) === repoSlug(leadHome()))?.id : dept ? DEPT_NAMES[dept]?.project : undefined;
   return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project, aliases: [alias] });
 }
 
@@ -644,7 +648,7 @@ function epicRow(epic: string) { return allRows().find((r) => r.key === epic && 
 /** A project's tickets, in the board's order. */
 function epicTickets(epic: string) { return allRows().filter((r) => r.epic === epic && !r.isEpic); }
 /** The department a project belongs to: the board that knows it (Legal, until another department has epics). */
-function epicDept(epic: string): string { return epicRow(epic)?.dept ?? epicTickets(epic)[0]?.dept ?? "legal"; }
+function epicDept(epic: string): string { return GH_EPIC.test(epic) ? MC_SCOPE : epicRow(epic)?.dept ?? epicTickets(epic)[0]?.dept ?? "legal"; }
 /** Whether some board knows the epic. True when no board can be reached: the key is trusted then. */
 function knownEpic(epic: string): boolean { return !allRows().length || !!epicRow(epic) || epicTickets(epic).length > 0; }
 /** The scopes (departments, epics) whose project manager or director has a live window right now. */
@@ -680,6 +684,8 @@ function chainPicture(level: Lead, scope: string): string {
     if (loose.length && epics.length) L.push("### No project");
     for (const r of loose) L.push(renderReport(readReport("manager", r.key), r.key));
     L.push("", renderReport(readReport("director", scope), "Your last report"));
+  } else if (level === "pm" && GH_EPIC.test(scope)) {
+    L.push(...ghEpicPicture(scope), "", renderReport(readReport("pm", scope), "Your last report"));
   } else if (level === "pm") {
     const er = epicRow(scope), rows = epicTickets(scope);
     L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
@@ -695,6 +701,9 @@ function chainPicture(level: Lead, scope: string): string {
       L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
     }
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
+    // The plans on either side of this one (gh#259): the other PMs' current steps, and who holds the hot files.
+    const peers = livePeers(leadHome());
+    L.push("", "## The other project managers' plans (`ops roadmap all`)", "", ...peersText(peers.plans, peers.holds, peers.waits, scope));
   } else {
     // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
     const hidden = hiddenBranches();
@@ -713,24 +722,61 @@ function chainPicture(level: Lead, scope: string): string {
  */
 function mcPicture(): string[] {
   const repo = leadHome();
-  const raw = (() => { try { return execFileSync("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,assignees,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return null; } })();
+  const raw = (() => { try { return execFileSync("gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,assignees,url,parent"], { cwd: repo, encoding: "utf8", timeout: 30_000 }); } catch { return null; } })();
   if (!raw) return ["(gh couldn't list this repo's issues: offline, or run gh auth login.)"];
-  const issues = (JSON.parse(raw) as { number: number; title: string; labels: { name: string }[]; assignees: { login: string }[]; url: string }[]).sort((a, b) => a.number - b.number);
+  const issues = (JSON.parse(raw) as GhRow[]).sort((a, b) => a.number - b.number);
+  const L = [`## Mission Control: ${issues.length} open issue${issues.length === 1 ? "" : "s"} on ${repoSlug(repo)}`, ""];
+  // A sub-issue reports through its epic's project manager while that PM is live, else to you (reportsTo, as for Jira).
+  const live = liveChainScopes("pm");
+  const lines = issueLines(repo);
+  for (const i of issues) L.push(...lines(i, i.parent && live.has(`gh#${i.parent.number}`) ? `reports through gh#${i.parent.number}'s project manager (live)` : i.parent ? `in gh#${i.parent.number}` : ""));
+  return L;
+}
+
+type GhRow = { number: number; title: string; url: string; labels?: { name: string }[]; assignees?: { login: string }[]; parent?: { number: number } | null; state?: string };
+/** One issue's lines in a picture: its title, the session on it (live or not) and its PR, and its last journal line. */
+function issueLines(repo: string) {
   const panes = openSurfaces();
   const prs = (() => { try { return JSON.parse(execFileSync("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName,url"], { cwd: repo, encoding: "utf8", timeout: 30_000 })) as { number: number; title: string; headRefName: string }[]; } catch { return []; } })();
-  const L = [`## Mission Control: ${issues.length} open issue${issues.length === 1 ? "" : "s"} on ${repoSlug(repo)}`, ""];
-  for (const i of issues) {
+  return (i: GhRow, note = ""): string[] => {
     const t = listTickets().find((x) => x.status === "open" && x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && (x.context.resources.includes(i.url) || x.context.resources.length === 0));
-    const segs = (t?.segments ?? []).slice().sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const segs = (t?.segments ?? []).filter((g) => !g.role).sort((a, b) => b.started_at.localeCompare(a.started_at));
     const live = segs.find((g) => g.ended_at === null && isPaneSurface(g.surface_id) && panes.has(g.surface_id));
     const pr = prs.find((p) => new RegExp(`(^|[^0-9])${i.number}([^0-9]|$)`).test(p.headRefName));
-    const labels = i.labels.map((l) => l.name).join(", ");
-    L.push(`- #${i.number} ${i.title}${labels ? ` [${labels}]` : ""}${i.assignees[0] ? ` · ${i.assignees[0].login}` : ""}`);
-    L.push(`  ${live ? `session live (${live.id}) in ${live.cwd}` : segs.length ? `${segs.length} session${segs.length === 1 ? "" : "s"}, none open; last ${segs[0].started_at.slice(0, 10)}` : "no session yet"}${pr ? ` · PR #${pr.number} open (${pr.headRefName})` : ""}`);
+    const labels = (i.labels ?? []).map((l) => l.name).join(", ");
+    const L = [`- #${i.number} ${i.title}${labels ? ` [${labels}]` : ""}${i.assignees?.[0] ? ` · ${i.assignees[0].login}` : ""}${note ? ` · ${note}` : ""}`,
+      `  ${live ? `session live (${live.id}) in ${live.cwd}` : segs.length ? `${segs.length} session${segs.length === 1 ? "" : "s"}, none open; last ${segs[0].started_at.slice(0, 10)}` : "no session yet"}${pr ? ` · PR #${pr.number} open (${pr.headRefName})` : ""}`];
     const j = t?.journal.at(-1);
     if (j) L.push(`  last: ${j.ts.slice(0, 10)} ${j.headline}`);
-  }
-  return L;
+    return L;
+  };
+}
+
+/** A Mission Control epic from GitHub: the issue, its body and every sub-issue, open and closed. Null when gh can't read it. */
+function ghEpic(scope: string): { number: number; title: string; body: string; url: string; state: string; subs: GhRow[] } | null {
+  const n = Number(scope.slice(3)), [owner, name] = repoSlug(leadHome()).split("/");
+  const q = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){number title body url state subIssues(first:100){nodes{number title url state labels(first:5){nodes{name}} assignees(first:1){nodes{login}}}}}}}`;
+  try {
+    const raw = execFileSync("gh", ["api", "graphql", "-f", `query=${q}`, "-f", `o=${owner}`, "-f", `r=${name}`, "-F", `n=${n}`], { encoding: "utf8", timeout: 30_000 });
+    const i = JSON.parse(raw).data?.repository?.issue;
+    if (!i) return null;
+    const subs = (i.subIssues.nodes as { number: number; title: string; url: string; state: string; labels: { nodes: { name: string }[] }; assignees: { nodes: { login: string }[] } }[])
+      .map((x) => ({ number: x.number, title: x.title, url: x.url, state: x.state, labels: x.labels.nodes, assignees: x.assignees.nodes })).sort((a, b) => a.number - b.number);
+    return { number: i.number, title: i.title, body: i.body ?? "", url: i.url, state: i.state, subs };
+  } catch { return null; }
+}
+
+/** What a Mission Control epic's project manager reads: the epic on GitHub, then each sub-issue and the session on it. */
+function ghEpicPicture(scope: string): string[] {
+  const e = ghEpic(scope);
+  if (!e) return [`(gh couldn't read ${scope}: offline, or run gh auth login.)`];
+  const open = e.subs.filter((x) => x.state === "OPEN"), closed = e.subs.filter((x) => x.state !== "OPEN");
+  const lines = issueLines(leadHome());
+  return [`## ${scope} · ${e.title}: ${e.subs.length} sub-issue${e.subs.length === 1 ? "" : "s"}, ${closed.length} closed, ${open.length} open`, e.url, "",
+    "### The epic, as written on GitHub", "", e.body.trim().slice(0, 6000) || "(no description)", "",
+    `### Its open sub-issues (each is a task lead on the map; the session on it is that task lead's Builder)`, "",
+    ...(open.length ? open.flatMap((i) => lines(i)) : ["(none open)"]),
+    ...(closed.length ? ["", "### Closed", "", ...closed.map((i) => `- #${i.number} ${i.title}`)] : [])];
 }
 
 function chainBrief(level: Lead, scope: string): string {
@@ -748,6 +794,7 @@ function chainBrief(level: Lead, scope: string): string {
   const epic = level === "pm" ? epicRow(scope) : null;
   return [
     level === "vp" ? "You're the VP, opened from Mission Control. Your standing instructions follow."
+      : level === "pm" && dept === MC_SCOPE ? `You're the project manager of ${scope} (${ghEpic(scope)?.title ?? "a GitHub epic"}), a Mission Control project: an epic issue on GitHub, its sub-issues its tickets (not Jira; read them with gh). Opened from Mission Control. Your standing instructions follow; every project manager has the same ones.`
       : level === "pm" ? `You're the project manager of ${scope}${epic ? ` (${epic.title})` : ""}, a ${DEPT_NAMES[dept!]?.name ?? dept} project, opened from Mission Control. Your standing instructions follow; every project manager has the same ones.`
       : `You're the director of ${DEPT_NAMES[scope]?.name}, opened from Mission Control. Your standing instructions follow; every director has the same ones.`,
     "", standing.trim(), "", "---", "",
@@ -762,7 +809,8 @@ function chainBrief(level: Lead, scope: string): string {
 
 /** Open (or bring forward) a lead's window: the VP, a department's director or a project's manager. */
 function openLead(level: Lead, scope: string, dry: boolean) {
-  if (level === "pm" && !knownEpic(scope)) die(`${scope} isn't a project any department's board knows (a project is a Jira epic the Gantt shows)`);
+  if (level === "pm" && GH_EPIC.test(scope)) { const e = ghEpic(scope) ?? die(`gh couldn't read ${scope} (offline, or run gh auth login)`); if (!e.subs.length) die(`${scope} has no sub-issues: a Mission Control project is an epic issue with sub-issues`); }
+  else if (level === "pm" && !knownEpic(scope)) die(`${scope} isn't a project any department's board knows (a project is a Jira epic the Gantt shows)`);
   const t = officeTicket(level, scope);
   const panes = openSurfaces();
   const run = runningSegments(t).find((x) => x.role === level && isPaneSurface(x.surface_id) && panes.has(x.surface_id));
@@ -1383,6 +1431,7 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
       return openTerminal(t.id, r.worktree, script, title).surface;
     },
     close: (surface) => closeAgentWindow(surface),
+    hot: hotFor(key),
   };
 }
 
@@ -1464,6 +1513,12 @@ function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): 
   return builderBrief(t, key, l, item, note, lines);
 }
 
+// The hot-file board (gh#259): a due step in Mission Control's repo that would build on a hot file
+// another of its plans holds waits, and the Director is told why.
+const hotFor = (key: string) => (inMc(key, leadHome()) ? hotGate(key, () => mcPlans(leadHome()), (w, why) => {
+  postInbox(seatOf({ role: "director", scope: MC_SCOPE })!, { kind: "hot-file", key: `hot:${w.key}:${w.step}:${w.file}`, from: "the hot-file board", text: `[Mission Control · the hot-file board · not Lannon] ${w.key} ${w.step} is due to start, but it ${why}. Let it through only if both can safely build on it at once; else it starts by itself when ${w.heldBy.key} ${w.heldBy.step} merges. \`${opsBinPath()} hot\` shows the board.` });
+}) : undefined);
+
 /** Runs the scheduler for a planned ticket and saves what it started (ops plan next, after approve and after a step frees). */
 function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: string[] } {
   const c = readCrew(key);
@@ -1481,6 +1536,7 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
     // A step on approved work not merged yet starts on it (plan-git.ts): one head, or several merged by Mission Control.
     stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
+    hot: hotFor(key),
   });
   saveCrew(c);
   for (const id of r.started) {
@@ -1681,7 +1737,8 @@ const cmds: Record<string, (a: Args) => void> = {
       const gh = (n: number) => new Promise<string | null>((ok) => execFile("gh", ["issue", "view", String(n), "--json", "title", "-q", ".title"], { timeout: 20_000 }, (e, o) => ok(e ? null : o.trim() || null)));
       const w = await ff.writeupOf(word, await ff.liveFactReaders(), { by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you", words, kind: a.ticket === true ? "ticket" : a.project === true ? "project" : undefined, issueTitle: gh });
       for (const m of w.missing) console.error(`left out ${m.part}: ${m.why}`);
-      if (a.dry === true) { const { PARTS, renderWriteup } = await import("../lib/framework.ts"); const parts = { ...w.facts, ...w.words }; return out({ ok: true, dry: true, subject: w.subject, dept: w.dept, doc: w.doc ?? null, title: w.title, parts: PARTS.map((p) => p.id).filter((id) => id in parts), html: renderWriteup({ subject: { kind: w.subject.split(":")[0] as "ticket", id: w.subject.slice(w.subject.indexOf(":") + 1) }, title: w.title, parts }) }); }
+      // --dry: the page the section would become (writeupPreview: the write the real one makes, his parts kept), nothing written (gh#232).
+      if (a.dry === true) { const { partsOf } = await import("../lib/framework.ts"); const pv = writeupPreview(w.dept, w); return out({ ok: true, dry: true, subject: w.subject, dept: w.dept, doc: pv.doc, section: pv.section, title: w.title, parts: Object.keys(partsOf(pv.html)), kept: pv.kept, suggested: pv.suggested, changed: pv.changed, html: pv.html }); }
       const r = upsertWriteup(w.dept, w);
       if (r.warning) console.error(r.warning);
       out({ ok: true, subject: w.subject, doc: `${r.doc.dept}/${r.doc.id}`, section: r.section.id, made: r.made, wrote: r.wrote, version: r.section.versions.at(-1)!.n, kept: r.kept, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
@@ -1860,8 +1917,28 @@ const cmds: Record<string, (a: Args) => void> = {
   // ops roadmap propose|change|approve|write|show <EPIC> (gh#195, docs/pm-workshop.md §4): an epic's roadmap.
   // The PM proposes it and changes it on his words; only Lannon approves, and Approve writes each open
   // ticket's target dates to Jira once, leaving Due date alone (roadmap-cli.ts).
+  // ops hot [grant <file> <KEY> <step> --because "<the Director's words>"] (gh#259): the hot-file board.
+  // Which ticket holds flow-map.tsx, ops.ts and docs-reader.tsx now, which steps wait on them and why,
+  // and the Director's word letting one through anyway (a PM's, a task lead's or a Builder's isn't).
+  hot(a) {
+    if (a._[0] === "grant") {
+      const [, file, rawKey, step] = a._;
+      if (!file || !rawKey || !step) die('usage: ops hot grant <file> <KEY> <step> --because "<why both may build on it at once>"');
+      const role = process.env.OPS_ROLE, seat = process.env.OPS_SEAT || process.env.OPS_WORKER;
+      if (seat || (role && role !== "director" && role !== "vp")) die("letting a step build on a held hot file is the Director's word (or Lannon's): a project manager, task lead or Builder asks the Director");
+      const key = planKeyOf(rawKey);
+      try {
+        const g = grantHot({ file, key, step: step.toUpperCase(), because: str(a.because) ?? "", by: role ? `${role}.${process.env.OPS_CHAIN_SCOPE || MC_SCOPE}` : "lannon" });
+        return out({ ok: true, ...g, note: `${key} ${g.step} may start on ${path.basename(g.file)} now: it does on the next beat, or ops plan next ${key}` });
+      } catch (e) { return die((e as Error).message); }
+    }
+    const holds = holdsOf(mcPlans(leadHome())), b = readBoard();
+    return out({ files: HOT_FILES.map((f) => ({ file: f, heldBy: holds.filter((h) => h.file === f).map((h) => ({ key: h.key, step: h.step, since: h.since })) })), waits: b.waits, grants: b.grants });
+  },
   async roadmap(a) {
-    const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> [--file <draft>] [--because \"<his words>\"] [--revision <n>]";
+    const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> | all [--file <draft>] [--because \"<his words>\"] [--revision <n>]";
+    // ops roadmap all (gh#259): every live roadmap, each row as it stands today, and the hot files.
+    if (sub === "all") { const x = livePeers(leadHome()); return a.json === true ? out(x) : console.log(peersText(x.plans, x.holds, x.waits).join("\n")); }
     if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a roadmap is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
     const epic = (a._[0] ?? die(usage)).toUpperCase();
     if (!JIRA_KEY.test(epic)) die(`${epic} isn't a Jira key`);
@@ -1951,7 +2028,7 @@ const cmds: Record<string, (a: Args) => void> = {
     const input = (() => { try { return JSON.parse(str(a.json) ?? "{}"); } catch (e) { return die(`not JSON: ${(e as Error).message}`); } })() as Partial<Report>;
     const problems = validateChain(input);
     if (problems.length) die(`the report isn't ready:\n- ${problems.join("\n- ")}`);
-    const r: Report = { level, scope: level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
+    const r: Report = { level, scope: level === "pm" && GH_EPIC.test(scope) ? scope.toLowerCase() : level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
     writeReport(r);
     // A director's or a project manager's report is also its running doc's "where things stand": written once, here.
     let doc: string | null = null;
@@ -1964,18 +2041,20 @@ const cmds: Record<string, (a: Args) => void> = {
     if (level === "vp") return console.log(chainPicture("vp", "all"));
     if (level === MC_SCOPE || (level === "director" && a._[1] === MC_SCOPE)) return console.log(chainPicture("director", MC_SCOPE));
     if (level === "director" && a._[1] && DEPT_NAMES[a._[1]]) return console.log(chainPicture("director", a._[1]));
+    if (level === "pm" && a._[1] && GH_EPIC.test(a._[1])) return console.log(chainPicture("pm", a._[1].toLowerCase()));
     if (level === "pm" && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(chainPicture("pm", a._[1].toUpperCase()));
-    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC> | ops chain mc | ops chain vp`);
+    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC|gh#N> | ops chain mc | ops chain vp`);
   },
-  // ops lead <director dept|pm EPIC|vp> [--dry] — open (or bring forward) a director's, a
+  // ops lead <director dept|pm EPIC|pm gh#N|vp> [--dry] — open (or bring forward) a director's, a
   // project manager's or the VP's window. `ops launch <EPIC> --pm` is the same for a project.
   lead(a) {
     const level = a._[0], scope = a._[1];
     if (level === "vp") return openLead("vp", "all", a.dry === true);
     if (level === MC_SCOPE || (level === "director" && scope === MC_SCOPE)) return openLead("director", MC_SCOPE, a.dry === true);
     if (level === "director" && scope && DEPT_NAMES[scope]) return openLead("director", scope, a.dry === true);
+    if (level === "pm" && scope && GH_EPIC.test(scope)) return openLead("pm", scope.toLowerCase(), a.dry === true); // a Mission Control epic (gh#248)
     if (level === "pm" && scope && JIRA_KEY.test(scope.toUpperCase())) return openLead("pm", scope.toUpperCase(), a.dry === true);
-    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC> | ops lead mc | ops lead vp`);
+    die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC|gh#N> | ops lead mc | ops lead vp`);
   },
   // ops tell <session> "<message>" --because "<Lannon's words>"
   // The manager passing Lannon's answer on to one of the ticket's own sessions (his, not an

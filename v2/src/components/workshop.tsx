@@ -26,6 +26,7 @@ import { VerifyMark } from "./verify-mark";
 import { KickoffView } from "./workshop-kickoff";
 import { Inked, planInk } from "./ink-layer";
 import { CheckForm, EditBar, linkEdit, useEdits, WaitsOn, type Edits } from "./workshop-edit";
+import { WriteupPane } from "./writeup-pane";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -52,8 +53,8 @@ function useWorkshop(key: string) {
   return { d, err, none, reload: () => setN((x) => x + 1) };
 }
 
-/** Its own width: 1, 2 or 3 columns. */
-function useCols(): [React.RefCallback<HTMLElement>, number] {
+/** Its own width: 1, 2 or 3 columns (the PM's Workshop, gh#195, lays itself out the same way). */
+export function useCols(): [React.RefCallback<HTMLElement>, number] {
   const [cols, setCols] = useState(1);
   const ro = useRef<ResizeObserver | null>(null);
   const ref = useCallback((el: HTMLElement | null) => {
@@ -147,17 +148,19 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
         {score}
       </div>
       </Inked>
+      {/* The ticket's write-up (gh#232): the doc's own page and ink, so it sits outside the Workshop's ink. */}
+      <div className="wk-wu"><Sec h="The write-up" note={d.writeup ? "the ticket's eight parts, as in its doc" : undefined}><WriteupPane at={d.writeup ?? null} ticketKey={ticketKey} /></Sec></div>
     </Frame>
   );
 }
 
-/** The middle panel's slot (its header, Open full, ×) or the page's plain frame. */
-function Frame({ size, title, ticketKey, href, color, onClose, onChat, children }: { size: "panel" | "page"; title?: string; ticketKey: string; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; children: React.ReactNode }) {
+/** The middle panel's slot (its header, Open full, ×) or the page's plain frame; `kicker` names whose Workshop it is. */
+export function Frame({ size, title, ticketKey, href, color, onClose, onChat, kicker = "The Workshop", children }: { size: "panel" | "page"; title?: string; ticketKey: string; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; kicker?: string; children: React.ReactNode }) {
   if (size === "page") return <div className="wk-page" data-keep-scroll="wk-page">{children}</div>;
   return (
     <aside className="cvs wk-slot" style={color ? ({ "--cvs": color } as React.CSSProperties) : undefined} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <header className="cvs-h">
-        <div className="cvs-h-l"><div className="cvs-k">The Workshop · <span className="mono">{ticketKey}</span></div>{title && <h3>{title}</h3>}</div>
+        <div className="cvs-h-l"><div className="cvs-k">{kicker} · <span className="mono">{ticketKey}</span></div>{title && <h3>{title}</h3>}</div>
         <div className="cvs-h-r">
           {onChat && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Workshop</button><button type="button" onClick={onChat}>Chat</button></div>}
           {href && <Link href={href} className="wk-link">Open full ↗</Link>}
@@ -169,7 +172,7 @@ function Frame({ size, title, ticketKey, href, color, onClose, onChat, children 
   );
 }
 
-const Sec = ({ h, note, onClear, children }: { h: string; note?: string; onClear?: () => void; children: React.ReactNode }) => (
+export const Sec = ({ h, note, onClear, children }: { h: string; note?: string; onClear?: () => void; children: React.ReactNode }) => (
   <section className="wk-sec"><div className="wk-sec-h"><h4>{h}</h4>{note && <span>{note}</span>}{onClear && <button type="button" className="wk-x" onClick={onClear} aria-label="Close the details">×</button>}</div>{children}</section>
 );
 

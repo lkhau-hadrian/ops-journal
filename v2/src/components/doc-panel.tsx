@@ -11,6 +11,7 @@ import { docFor, pickChapter, sectionFrom, titleFrom } from "@v2/lib/doc-add";
 import { type Rail } from "./docs-tab";
 import { DocReader } from "./docs-reader";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
+import { PreviewFrame } from "./preview-frame";
 
 export type DocDraft = { text: string; images?: string[]; from: string };
 
@@ -106,7 +107,7 @@ function AddPreview({ at, title: docTitle, look, draft, onDone }: { at: DocRef; 
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} aria-label="Section text" />
         </div>
       )}
-      <div className="dx-add-prev"><span className="dx-add-new">New section</span><iframe title="Preview" srcDoc={withSkin(html, look)} sandbox="" /></div>
+      <div className="dx-add-prev"><span className="dx-add-new">New section</span><PreviewFrame title="Preview" html={withSkin(html, look)} /></div>
       {err && <p className="dx-add-err">Not added: {err}</p>}
       <footer>
         <button type="button" className="dx-primary" disabled={busy || !title.trim() || !text.trim()} onClick={add}>{busy ? "Adding…" : "Add"}</button>

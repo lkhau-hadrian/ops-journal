@@ -386,6 +386,14 @@ function nextWriteup(was: string, owners: Record<string, PartOwner> | undefined,
   }
   return { html, kept, suggested, suggestions: sugs.length ? sugs : undefined };
 }
+/** A subject's write-up wherever it lives (gh#232: the Workshop and the ticket page show it): the oldest live one in any running doc, at its newest version. */
+export function findWriteup(raw: string): { dept: string; doc: string; section: string; n: number; title: string } | null {
+  const subject = subjectOf(raw);
+  const hit = listDocs().filter((r) => r.status === "running").flatMap((r) => (readDoc(r.dept, r.id)?.sections ?? []).filter((x) => x.subject === subject && !x.deleted).map((s) => ({ dept: r.dept, doc: r.id, s })))
+    .sort((a, b) => a.s.added.localeCompare(b.s.added))[0];
+  return hit ? { dept: hit.dept, doc: hit.doc, section: hit.s.id, n: hit.s.versions.at(-1)?.n ?? 1, title: hit.s.title } : null;
+}
+
 /** What a write would leave (Report on…'s preview, 192-8), and where: the doc and section, or the doc a new one would go in (null: none running). Nothing is written. */
 /** `kept`: his parts, which keep his words; `suggested`: those of them this write would suggest new text beside (gh#228). */
 export function writeupPreview(dept: string, input: WriteupInput): { html: string; doc: string | null; section: string | null; kept: PartId[]; suggested: PartId[]; changed: boolean; warning?: string } {

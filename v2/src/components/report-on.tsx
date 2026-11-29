@@ -4,14 +4,16 @@
 // model's lines; ~1 minute), shows the page that would go in, and waits. A department's or a
 // project's updates its write-up (192-8): Update adds a version, the lines in Where it stands and
 // the rest from the facts. A person's: Add files it under Meetings and notes in each doc listed.
-// Cancel drops the draft and changes nothing.
+// Cancel drops the draft and changes nothing. A pen draws on the preview (gh#217), and Add carries
+// those marks onto the section it went into, on the same words.
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { PreviewFrame, usePreviewInk } from "./preview-frame";
 
 type Target = { dept: string; doc: string; title: string };
 type Draft = { id: string; title: string; since: string; html: string; targets: Target[]; missing: string[]; warnings: string[]; into: "new" | "version" | null };
-type Added = { added: { dept: string; doc: string; section: string }[]; kept?: string[]; suggested?: string[]; wrote?: boolean };
-type State = { busy: "build" | "add" | ""; draft: Draft | null; err: string; added: Added["added"] | null; kept?: string[]; suggested?: string[]; wrote?: boolean };
+type Added = { added: { dept: string; doc: string; section: string }[]; kept?: string[]; suggested?: string[]; wrote?: boolean; inked?: number };
+type State = { busy: "build" | "add" | ""; draft: Draft | null; err: string; added: Added["added"] | null; kept?: string[]; suggested?: string[]; wrote?: boolean; inked?: number };
 const PART: Record<string, string> = { stands: "Where it stands", needs: "Needs you", plan: "The plan of action", design: "The system design", changes: "What changed", decisions: "Decisions", risks: "Risks and dates", score: "Scoreboard" };
 
 const post = async (body: unknown) => {
@@ -24,7 +26,9 @@ const post = async (body: unknown) => {
 /** The button and its preview. `on` is a department id, a project's Jira key or a person's name. */
 export function ReportOn({ on, name, className, label = "Report on…" }: { on: string; name: string; className?: string; label?: string }) {
   const [st, setSt] = useState<State | null>(null);
+  const ink = usePreviewInk();
   const build = async () => {
+    ink.set([], false);
     setSt({ busy: "build", draft: null, err: "", added: null });
     try { const d = await post({ on }) as Draft; setSt({ busy: "", draft: d, err: "", added: null }); }
     catch (e) { setSt({ busy: "", draft: null, err: (e as Error).message, added: null }); }
@@ -32,7 +36,7 @@ export function ReportOn({ on, name, className, label = "Report on…" }: { on: 
   const add = async () => {
     if (!st?.draft) return;
     setSt({ ...st, busy: "add", err: "" });
-    try { const j = await post({ add: st.draft.id }) as Added; setSt({ ...st, busy: "", added: j.added, kept: j.kept, suggested: j.suggested, wrote: j.wrote }); }
+    try { const j = await post({ add: st.draft.id, ink: ink.shapes }) as Added; setSt({ ...st, busy: "", added: j.added, kept: j.kept, suggested: j.suggested, wrote: j.wrote, inked: j.inked }); }
     catch (e) { setSt({ ...st, busy: "", err: (e as Error).message }); }
   };
   const close = () => { if (st?.busy !== "add") setSt(null); };
@@ -52,12 +56,13 @@ export function ReportOn({ on, name, className, label = "Report on…" }: { on: 
                 : wu ? <>Update puts this in the write-up under <b>Where things stand</b> in {d.targets[0].title}: {d.into === "new" ? "its first version" : "a new version, the earlier ones kept in its History"}. Cancel changes nothing.</>
                 : <>Add puts this page under <b>Meetings and notes</b> in {d.targets.map((t) => t.title).join(", ")}. Cancel changes nothing.</>}</p>
               {(d.missing.length > 0 || d.warnings.length > 0) && <div className="mt-warn"><ul>{[...new Set(d.warnings)].map((w) => <li key={w}>{w}</li>)}</ul></div>}
-              <div className="dx-add-prev ro-prev"><span className="dx-add-new">{!wu ? "New section" : d.into === "new" ? "New write-up" : "The write-up's next version"}</span><iframe title={`Preview of ${d.title}`} srcDoc={d.html} sandbox="" /></div>
+              <div className="dx-add-prev ro-prev"><span className="dx-add-new">{!wu ? "New section" : d.into === "new" ? "New write-up" : "The write-up's next version"}</span><PreviewFrame key={d.id} title={`Preview of ${d.title}`} html={d.html} ink={ink} /></div>
             </>
           )}
           {st.added && (
             <div className="ro-done" role="status">
               <b>{wu ? (st.wrote === false ? "Nothing new: the write-up is as it was." : "Updated the write-up.") : `Added to ${st.added.length === 1 ? "1 doc" : `${st.added.length} docs`}.`}</b>
+              {!!st.inked && <p>Your {st.inked === 1 ? "mark is" : `${st.inked} marks are`} on it in the doc, on the same words.</p>}
               {!!st.kept?.length && <p>Your own words in {st.kept.map((k) => PART[k] ?? k).join(", ")} were kept.{st.suggested?.length ? <> The report&apos;s text for {st.suggested.map((k) => PART[k] ?? k).join(", ")} is suggested beside them: Accept or Dismiss it in the doc.</> : null}</p>}
               <ul>{st.added.map((a) => <li key={`${a.dept}/${a.doc}`}><a href={`/docs/${a.dept}/${a.doc}#s=${a.section}`} target="_blank" rel="noreferrer">{d?.targets.find((t) => t.dept === a.dept && t.doc === a.doc)?.title ?? `${a.dept}/${a.doc}`} ↗</a></li>)}</ul>
             </div>

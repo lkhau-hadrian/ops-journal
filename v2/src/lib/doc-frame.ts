@@ -55,3 +55,14 @@ export function withHelper(html: string, sid: string, n = 0): string {
   if (/<body[^>]*>/i.test(html)) return html.replace(/<body[^>]*>/i, (m) => `${m}${add}`);
   return add + html;
 }
+
+/**
+ * A page shown from srcdoc, before it's in a doc (gh#217: Report on…, the doc panel's Add, a
+ * meeting's End): FRAME_CSP as a meta right after its doctype, so the policy holds before anything
+ * in the page can run or load. A meta only adds a policy to the ones already there: the page's own
+ * meta or the app's headers can't loosen it.
+ */
+export function withCspMeta(html: string): string {
+  const meta = `<meta data-mc-doc http-equiv="Content-Security-Policy" content="${FRAME_CSP}">`;
+  return html.replace(/^(\s*<!doctype[^>]*>)?/i, (m) => `${m}${meta}`);
+}

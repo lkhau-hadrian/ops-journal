@@ -82,6 +82,8 @@ export type RunIo = {
   contract?: (s: PlanStep) => Contract;
   /** Wakes the step's Builder on its item (loop-cli.wake through ops.ts, which writes the step brief). */
   wakeBuilder: (step: StepId) => void;
+  /** Why the step can't start yet though it's due: a hot file it changes is held by another ticket (hot-files.ts, gh#259). `fresh` the first time it's said. */
+  hot?: (s: PlanStep) => { why: string; fresh: boolean } | null;
   now?: () => string;
 };
 
@@ -112,6 +114,9 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started
   for (const id of start) {
     const s = p.steps.find((x) => x.id === id)!;
     if (!s.subtask) { (c.plan.stuck ??= {})[id] = `${id} has no Jira sub-task: approve again to make it`; continue; }
+    // A held hot file: it waits, not stuck, and starts on the first beat after the holder merges.
+    const held = io.hot?.(s);
+    if (held) { if (held.fresh) log(c, `${id} (${s.subtask}) ${held.why}`, null, s.subtask); continue; }
     // Its base (§4.3): main, or the approved work it waits on, merged into one commit when there are several.
     const b = baseFor(s, c.plan.steps);
     let from: string | undefined, stack: Stack | undefined;

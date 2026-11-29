@@ -29,3 +29,14 @@ test("gh#220: an issue with a Build in pieces heading, or the plan label, is big
   assert.deepEqual(l.map((i) => i.big), [true, true, false]);
   assert.ok(l.every((i) => !("body" in i)));
 });
+
+test("a sub-issue carries its parent, an epic its sub-issue counts (gh#248)", () => {
+  const raw = JSON.stringify([
+    { number: 191, title: "Epic", url: "u", createdAt: "", updatedAt: "", parent: null, subIssuesSummary: { completed: 1, total: 4, percentCompleted: 25 } },
+    { number: 219, title: "Piece", url: "u", createdAt: "", updatedAt: "", parent: { number: 191, title: "Epic" }, subIssuesSummary: { completed: 0, total: 0 } },
+  ]);
+  const [epic, sub] = parseIssues(raw);
+  assert.deepEqual(epic.subs, { done: 1, total: 4 });
+  assert.equal(sub.parent, 191);
+  assert.deepEqual(sub.subs, { done: 0, total: 0 });
+});

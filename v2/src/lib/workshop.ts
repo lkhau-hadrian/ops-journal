@@ -31,6 +31,8 @@ export type WorkshopData = {
   agents: Record<string, { state: AgentState; word: string }>;
   seats: Record<string, NodeSeat>;
   forecast: Forecast; // its Builder lanes are the graph's (piece 3 draws it as the timeline)
+  /** The ticket's living write-up (gh#232), where it is and its newest version; null until one is written. */
+  writeup: { dept: string; doc: string; section: string; n: number; title: string } | null;
 };
 
 /** A node's session: the conversation it opens, whether its window is open now, and what agents-live reads in it. */
