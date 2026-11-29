@@ -143,8 +143,9 @@ export type Kickoff = {
   `ops doc append` first. The PM's instructions get that line (section 9).
 - **An empty part is said, not hidden.** For example: "The project manager's doc has nothing on
   this ticket." The Planner should know the PM had nothing to add.
-- **Size.** Each list is capped as above, and the rendered section is at most about 4 kB, so the
-  brief stays readable. The full payload is in the file, and the brief points to it.
+- **Size.** `assemble(parts)` caps each list as above. The rendered section (`kickoffSection`) is at
+  most about 4 kB: it leaves out the oldest decisions, then the last doc lines, and says how many.
+  The full payload is in the file, and the brief points to it. The hash ignores the order of its lists.
 
 ### 2.3 What the Planner's brief gains
 
@@ -227,6 +228,7 @@ export type Check = {
   by: "planner" | "lannon";                        // who put it there
 };
 export type Orchestration = {
+  runner: "steps" | "one-branch";                  // steps: #174's loops and shared Reviewer; one-branch: a GitHub issue's (gh#191), one Builder in turn, no checks
   cap: 1 | 2 | 3;                                  // Builders at once; replaces CAP for this plan
   checks: Check[];
   why?: string;                                    // the Planner's one line on the shape ("2 at once: S2 and S3 share nothing")
@@ -244,8 +246,9 @@ export type Plan = {
 - **Edges aren't stored.** `agentGraph(plan, run)` draws them from the steps, the cap and the
   checks, as the step graph is drawn from `depends_on`. The picture can't disagree with what runs.
   It's the same reason #174 had no `P-DAG-SYNC`.
-- **An old plan reads as today's.** With no `agents`, the cap is 3 and there are no checks, so
-  every plan on disk runs exactly as before.
+- **An old plan reads as today's.** `agentsOf(plan)` gives a plan with no `agents` the runner
+  `steps`, cap 3 and no checks, so every plan on disk runs exactly as before. A `gh#<n>` plan (#191)
+  reads as `one-branch`, cap 1, no checks, and a check or a cap over 1 on one is refused (`O-RUNNER`, `O-CAP`).
 
 ### 3.2 The agent graph, drawn from the plan
 
@@ -406,10 +409,12 @@ the marks:
 - **Where the numbers come from is shown.** Every bar's tooltip says which rows it used, for
   example "median of 9 M steps in litt, 0.8h (p25 0.4 · p75 1.6)". "No history" is said, never
   hidden: unknown is not zero, the same rule as #81.
-- **The pool.** `kickoff-read.ts`'s sibling, `pool-read.ts`, reads it from the crew files (32
-  small JSON files) and the cached PR histories (`prs.ts` `readHistory`). It is read once per
-  `/api/workshop` request and kept for 60 seconds. No gh call is made for the timeline that the
-  PRs page wouldn't make anyway.
+- **The pool.** `pool-read.ts` (`readPool`, `poolOf`) reads it from the crew files (32 small JSON
+  files) and the PR histories already in the app's cache (`prs.ts` `cachedHistory`, which never
+  starts a gh read). It is kept for 60 seconds. A row whose PR history isn't cached has no line
+  count (null), so it's sized by its plan step's estimate or left out of the size tiers.
+- **A whole ticket** (#195): `ticketEstimate` uses the plan's forecast when it has one, else its open
+  sub-tasks one after another, each at the median of items in its repo.
 
 ---
 
@@ -617,9 +622,9 @@ can't go on without him. Nothing else rings his bell for that ticket. That's AC-
 
 - **Its record.** `Crew` gains `auto?: { on: boolean; at: string; by: string; words: string }`.
   It's per ticket, and it can be set before the kick-off.
-- **One gate.** `src/lib/auto.ts` has `autoGate(on, case) → "ping" | "hold"`, a pure table of
-  the rows above (`PING_CASES`), tested row by row. `on` is `autoOn(crew.auto, plan)`: the switch
-  is on and the plan is approved. `ops.ts` wraps the `ping` it hands to `loop-cli`,
+- **One gate.** `src/lib/auto.ts` has `autoGate(crew, plan, case) → "ping" | "workshop"`, a pure
+  table of the rows above (`PING_CASES`), tested row by row. It holds a ping only when `autoOn`: the
+  ticket may have auto mode (`autoAllowed`, never a `gh#` issue), the switch is on, and the plan is approved. `ops.ts` wraps the `ping` it hands to `loop-cli`,
   `loop-beat`, `plan-cli` and `plan-beat` with it. A ping the gate holds goes to the ticket's
   Workshop list (`~/.ops/crew/<KEY>.json` `held`), not to `pings.json`. The loop files don't
   change, the same seam #174 used for the desk.

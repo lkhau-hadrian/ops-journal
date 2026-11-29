@@ -1,26 +1,30 @@
 // Auto mode's gate (gh#193 §8.1), row by row: what it holds back, and what always reaches him.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { autoGate, autoOn, autoWords, PING_CASES, stallDue, type PingCase } from "../auto.ts";
+import { autoAllowed, autoGate, autoOn, autoWords, PING_CASES, stallDue, type PingCase } from "../auto.ts";
 
 const ALWAYS: PingCase[] = ["plan", "plan-waited", "must-ask", "must-ask-waited", "merge", "merge-waited", "dialog", "stall"];
+const a = { on: true, at: "2026-11-28T22:02:00Z", by: "Lannon", words: "Lannon switched auto mode on in the Workshop" };
+const on = { key: "ENTAPPS-999", auto: a }, approved = { status: "approved" };
 
 test("off: every ping goes through, as today", () => {
-  for (const c of PING_CASES) assert.equal(autoGate(false, c), "ping", c);
+  for (const c of PING_CASES) assert.equal(autoGate({ key: "ENTAPPS-999", auto: { ...a, on: false } }, approved, c), "ping", c);
+  for (const c of PING_CASES) assert.equal(autoGate({ key: "ENTAPPS-999" }, approved, c), "ping", c);
 });
 
-test("AC-5: on, only a must-ask, a PR to merge, his plan, a seat only he can unstick and a stall reach him", () => {
-  const through = PING_CASES.filter((c) => autoGate(true, c) === "ping");
-  assert.deepEqual(through, ALWAYS);
-  assert.deepEqual(PING_CASES.filter((c) => autoGate(true, c) === "hold"), ["question", "question-waited", "escalate", "stuck", "triage-late", "complete", "window"]);
+test("AC-5: on, a must-ask, a PR to merge and a login or permission dialog reach him; the rest waits on the Workshop", () => {
+  for (const c of ["must-ask", "merge", "dialog"] as const) assert.equal(autoGate(on, approved, c), "ping", c);
+  assert.deepEqual(PING_CASES.filter((c) => autoGate(on, approved, c) === "ping"), ALWAYS);
+  assert.deepEqual(PING_CASES.filter((c) => autoGate(on, approved, c) === "workshop"), ["question", "question-waited", "escalate", "stuck", "triage-late", "complete", "window"]);
 });
 
-test("DNT-2: auto mode applies only once he has approved the plan", () => {
-  const a = { on: true, at: "2026-11-28T22:02:00Z", by: "Lannon", words: "Lannon switched auto mode on in the Workshop" };
-  assert.equal(autoOn(a, { status: "proposed" }), false);
-  assert.equal(autoOn(a, { status: "approved" }), true);
-  assert.equal(autoOn({ ...a, on: false }, { status: "approved" }), false);
-  assert.equal(autoOn(undefined, { status: "approved" }), false);
+test("DNT-2: auto mode applies only once he has approved the plan, and never to a Mission Control issue", () => {
+  assert.equal(autoOn(on, { status: "proposed" }), false);
+  assert.equal(autoOn(on, approved), true);
+  assert.equal(autoOn(on, null), false);
+  assert.equal(autoAllowed("ENTAPPS-999"), true);
+  assert.equal(autoAllowed("gh#191"), false);
+  assert.equal(autoGate({ key: "gh#191", auto: a }, approved, "question"), "ping");
   assert.equal(autoWords(a), 'Auto mode, switched on by Lannon at 14:02 PT (decision log): "Lannon switched auto mode on in the Workshop"');
 });
 

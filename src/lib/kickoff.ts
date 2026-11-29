@@ -30,6 +30,8 @@ export type Kickoff = {
 
 /** Caps on each list (§2.2): the brief stays readable; the full payload is in its file. */
 export const KICKOFF_CAPS = { doc: 8, waiting: 8, decisions: 20, prs: 8, report: 8 } as const;
+/** The brief's kick-off section stays about this size: oldest decisions go first, then doc lines. */
+export const KICKOFF_BYTES = 4096;
 
 /** JSON with its keys sorted, so the same context always reads the same. */
 function canonical(x: unknown): string {
@@ -47,11 +49,17 @@ function hash53(s: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
 }
 
-/** The context's hash: the ticket, its sub-tasks and the PM's parts; not who sent it, when, or his words. */
-export const kickoffHash = (k: Pick<Kickoff, "ticket" | "subtasks" | "pm">) => hash53(canonical({ ticket: k.ticket, subtasks: k.subtasks, pm: k.pm }));
+/** A list as a set: the same items in another order read the same. */
+const asSet = (xs: unknown[]) => xs.map(canonical).sort();
+
+/** The context's hash: the ticket, its sub-tasks and the PM's parts; not who sent it, when, or his words, nor the order its lists came in. */
+export const kickoffHash = (k: Pick<Kickoff, "ticket" | "subtasks" | "pm">) => hash53(canonical({
+  ticket: k.ticket, subtasks: asSet(k.subtasks),
+  pm: { epic: k.pm.epic, standing: k.pm.standing, doc: asSet(k.pm.doc), waiting: asSet(k.pm.waiting), decisions: asSet(k.pm.decisions), prs: asSet(k.pm.prs), report: asSet(k.pm.report) },
+}));
 
 /** A payload from its parts: each list cut to its cap, and the hash set. */
-export function kickoff(parts: Omit<Kickoff, "hash">): Kickoff {
+export function assemble(parts: Omit<Kickoff, "hash">): Kickoff {
   const pm = { ...parts.pm, doc: parts.pm.doc.slice(0, KICKOFF_CAPS.doc), waiting: parts.pm.waiting.slice(0, KICKOFF_CAPS.waiting), decisions: parts.pm.decisions.slice(-KICKOFF_CAPS.decisions), prs: parts.pm.prs.slice(0, KICKOFF_CAPS.prs), report: parts.pm.report.slice(0, KICKOFF_CAPS.report) };
   const k = { ...parts, pm };
   return { ...k, hash: kickoffHash(k) };
@@ -61,6 +69,15 @@ const WHO: Record<KickoffBy, string> = { pm: "the project manager", "task-lead":
 
 /** "The kick-off" in the Planner's brief (§2.3): his words, then each of the PM's parts under its heading, an empty one said so. */
 export function kickoffSection(k: Kickoff, file?: string): string[] {
+  // Over KICKOFF_BYTES, the brief leaves out the oldest decisions, then the last doc lines, and says so; the payload's file keeps them all.
+  let pm = k.pm, cut = 0;
+  const fits = () => render({ ...k, pm }, file, cut).join("\n").length <= KICKOFF_BYTES;
+  while (!fits() && pm.decisions.length) { pm = { ...pm, decisions: pm.decisions.slice(1) }; cut++; }
+  while (!fits() && pm.doc.length > 1) { pm = { ...pm, doc: pm.doc.slice(0, -1) }; cut++; }
+  return render({ ...k, pm }, file, cut);
+}
+
+function render(k: Kickoff, file: string | undefined, cut: number): string[] {
   const none = (what: string) => [`  (${what})`];
   const L = [
     "The kick-off:",
@@ -86,6 +103,7 @@ export function kickoffSection(k: Kickoff, file?: string): string[] {
     "The project manager's last report, where it names the ticket:",
     ...(k.pm.report.length ? k.pm.report.map((r) => `- ${r}`) : none("its last report doesn't name this ticket")),
   ];
+  if (cut) L.push("", `(${cut} older line${cut === 1 ? "" : "s"} left out here to keep this short${file ? "" : ": the payload's file has them"})`);
   if (file) L.push("", `The whole payload, as it was sent: ${file}`);
   return L;
 }

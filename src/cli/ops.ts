@@ -1216,7 +1216,11 @@ function planShape(draft: string, issue: boolean): string[] {
     '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
     `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
     '                "links": [ { "from": "list", "to": "api", "label": "reads" } ],',
-    '                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] } }',
+    `                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] }${issue ? " }" : ","}`,
+    ...(issue ? [] : [
+      '    "agents": { "runner": "steps", "cap": 2, "why": "<one line: why this many Builders at once>",',
+      '                "checks": [ { "id": "C1", "kind": "verify" | "review", "after": "S2", "brief": "<what it does>", "criteria": ["<what it passes on>"], "blocks": true } ] } }',
+    ]),
     "",
     "How to draw it:",
     ...(issue ? [
@@ -1228,9 +1232,10 @@ function planShape(draft: string, issue: boolean): string[] {
     ]),
     `- Every step has criteria, each a command or a check with the result expected; the Reviewer scores the step against them. Keep each step under ${LOC_BUDGET} lines.`,
     "- The design: the parts the work touches and how they connect (a verb on each link), and a machine for anything that moves through states. About twenty parts at most.",
+    ...(issue ? [] : ["- The agents (who runs it): cap is how many Builders build at once, 1 to 3: no more than the steps that can really run side by side. A check is a seat that runs once its step is approved by the Reviewer: a verifier with its own brief (the screens at 1512 and 1920, light and dark, after a UI step), or a second reviewer on a step that touches money, people's data or production. Each check needs a brief and criteria; with blocks, the steps waiting on its step wait for it to pass. No check is the usual answer; leave agents out and it runs at cap 3 with none."]),
     "",
     issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, or the design names a part or state it doesn't draw. Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
-      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, or the design names a part or state it doesn't draw. Overlapping files, steps over budget and sub-tasks in no step are warnings: you see them, Lannon sees them, nothing is refused.",
+      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, the design names a part or state it doesn't draw, the cap isn't 1 to 3, or a check runs after a step that isn't one or has no criteria or brief. Overlapping files, steps over budget, sub-tasks in no step and a cap that can never fill are warnings: you see them, Lannon sees them, nothing is refused.",
     "",
   ];
 }

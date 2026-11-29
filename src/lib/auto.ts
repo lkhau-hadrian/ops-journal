@@ -1,11 +1,13 @@
 // Auto mode, per ticket (gh#193, docs/ticket-workshop.md §8): once Lannon approves the plan, it runs
 // to "PRs ready" without stopping for him. One gate decides each ping: through to his bell, or held
 // on the ticket's Workshop. It is the table in §8.1 and nothing else, so it's tested row by row.
+// Never on Mission Control's own issues (Q6): he reviews every one of their diffs himself.
 //
 // It never approves a plan and never merges: approval and merging have no row here, and no code
 // path in auto mode has either (piece 8's tests check that). A must-ask question, a PR to merge, and
 // a seat only he can unstick always reach him. Off is today's behaviour: every ping goes through.
 // Client-safe.
+import { isIssueKey } from "./plan.ts";
 
 /** The switch on the crew file: who turned it on or off, when, and his words (also a decision-log line). */
 export type AutoMode = { on: boolean; at: string; by: string; words: string };
@@ -36,11 +38,14 @@ const HELD: ReadonlySet<PingCase> = new Set<PingCase>(["question", "question-wai
 /** Hours with nothing moving, under auto mode, before he hears once that it stalled. */
 export const STALL_H = 3;
 
-/** Auto mode applies only to a plan he has approved, and only while the switch is on. */
-export const autoOn = (a: AutoMode | undefined, plan: { status: string } | null) => !!a?.on && plan?.status === "approved";
+/** Whether a ticket may have auto mode at all: never a Mission Control issue's plan (gh#<n>). */
+export const autoAllowed = (key: string) => !isIssueKey(key);
 
-/** The gate: "ping" rings his bell as today; "hold" puts it on the Workshop's list instead. */
-export const autoGate = (on: boolean, c: PingCase): "ping" | "hold" => (on && HELD.has(c) ? "hold" : "ping");
+/** Auto mode applies only where it's allowed, to a plan he has approved, while the switch is on. */
+export const autoOn = (c: { key: string; auto?: AutoMode }, plan: { status: string } | null) => autoAllowed(c.key) && !!c.auto?.on && plan?.status === "approved";
+
+/** The gate: "ping" rings his bell as today; "workshop" holds it on the ticket's Workshop list instead. */
+export const autoGate = (c: { key: string; auto?: AutoMode }, plan: { status: string } | null, ping: PingCase): "ping" | "workshop" => (autoOn(c, plan) && HELD.has(ping) ? "workshop" : "ping");
 
 /** The stall ping is due: auto mode is on, nothing moved for STALL_H hours, and it hasn't been sent for this quiet. */
 export function stallDue(on: boolean, lastMove: string, at: string, sent?: string): boolean {

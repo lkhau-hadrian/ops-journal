@@ -204,6 +204,9 @@ export function readHistory(url: string, now = Date.now()): History | null {
   return e?.h ?? null;
 }
 
+/** A PR's history from this process's cache only, starting no gh read: the timeline's pool (pool-read.ts) never calls GitHub. */
+export const cachedHistory = (url: string): History | null => gh.__mcHistory?.get(url)?.h ?? null;
+
 // ── the repos, and the background read ───────────────────────────────────────
 
 const TTL_MS = 2 * 60_000;

@@ -12,15 +12,18 @@
 //   agentStates  each node in the step boxes' own states and words (stepState), so the two agree
 //   linked       what lights together when he hovers a step, a node or a timeline row
 //
-// A plan from before #193 has no `agents`: cap 3, no checks, today's behaviour. Client-safe: type
-// imports only from plan.ts, which calls checkAgents from checkPlan.
-import type { Box, BoxState, DeskView, Finding, Plan, PlanStep, StepId } from "./plan.ts";
+// A plan from before #193 has no `agents`: cap 3, no checks, today's behaviour. A Mission Control
+// issue's plan (key gh#<n>, plan.ts isIssueKey) runs on one branch, as plan-issue.ts runs it: one
+// Builder takes the steps one at a time, no shared Reviewer, no checks. Client-safe; plan.ts calls
+// checkAgents from checkPlan, and this file reads only isIssueKey from it, inside functions.
+import { isIssueKey, type Box, type BoxState, type DeskView, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
 
 export type CheckId = string;
 export const CHECK_ID = /^C[1-9]\d*$/;
 export const CHECK_KINDS = ["verify", "review"] as const;
 export const CHECK_WORD: Record<Check["kind"], string> = { verify: "verifier", review: "second reviewer" };
 export const CAPS = [1, 2, 3] as const;
+export const RUNNERS = ["steps", "one-branch"] as const;
 
 /** A seat he or the Planner adds: it runs once `after` is approved by the Reviewer, on that approved head. */
 export type Check = {
@@ -32,9 +35,14 @@ export type Check = {
   blocks: boolean; // the steps waiting on `after` wait for it to pass too
   by: "planner" | "lannon";
 };
-export type Orchestration = { cap: (typeof CAPS)[number]; checks: Check[]; why?: string };
-/** A plan with no orchestration runs as plan-run's CAP, with no checks. */
-export const orchestrationOf = (p: Pick<Plan, "agents">): Orchestration => p.agents ?? { cap: 3, checks: [] };
+/** steps: each step its own loop, Builders side by side up to the cap, one shared Reviewer (#174). one-branch: one Builder, the steps in turn (gh#191). */
+export type Orchestration = { runner: (typeof RUNNERS)[number]; cap: (typeof CAPS)[number]; checks: Check[]; why?: string };
+type Planish = Pick<Plan, "agents"> & { key?: string };
+/** Who runs a plan: its own orchestration; none (a plan from before #193) is plan-run's CAP and no checks; an issue's is one branch, one Builder. */
+export function agentsOf(p: Planish): Orchestration {
+  if (p.key && isIssueKey(p.key)) return { runner: "one-branch", cap: 1, checks: [], ...(p.agents?.why ? { why: p.agents.why } : {}) };
+  return p.agents ? { ...p.agents, runner: p.agents.runner ?? "steps" } : { runner: "steps", cap: 3, checks: [] };
+}
 
 const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -71,11 +79,12 @@ export function widest(steps: Pick<PlanStep, "id" | "depends_on">[]): number {
   return ids.length - n;
 }
 
-/** The O- rules (docs/ticket-workshop.md §3.4), on the plan's `agents`; checkPlan adds them to its own. */
-export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_on">[]): Finding[] {
+/** The O- rules (docs/ticket-workshop.md §3.4), on the plan's `agents`; checkPlan adds them to its own. `issue`: a Mission Control issue's plan, which runs on one branch. */
+export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_on">[], issue = false): Finding[] {
   if (!isObj(raw)) return [err("O-SHAPE", "the agents aren't { cap, checks }")];
   if (typeof raw.cap !== "number" || !Array.isArray(raw.checks)) return [err("O-SHAPE", "the agents aren't { cap, checks }")];
   if (raw.why !== undefined && !isText(raw.why)) return [err("O-SHAPE", "the agents' why isn't text")];
+  if (raw.runner !== undefined && !RUNNERS.includes(raw.runner as Orchestration["runner"])) return [err("O-SHAPE", `the agents' runner isn't ${RUNNERS.join(" or ")}`)];
   const out: Finding[] = [];
   raw.checks.forEach((c, n) => {
     const name = isObj(c) && isText(c.id) && c.id.trim() ? c.id : `check ${n + 1}`;
@@ -89,6 +98,10 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
   if (out.length) return out;
   const checks = raw.checks as Check[];
   if (!(CAPS as readonly number[]).includes(raw.cap)) out.push(err("O-CAP", `the cap is ${raw.cap}: Builders at once is 1, 2 or 3`));
+  // One branch (a GitHub issue's plan): one Builder takes the steps in turn, and nothing else runs.
+  const one = raw.runner === "one-branch" || issue;
+  if (one && raw.cap !== 1 && (CAPS as readonly number[]).includes(raw.cap)) out.push(err("O-CAP", `the cap is ${raw.cap}, but a one-branch plan has one Builder: the cap is 1`));
+  if (one) for (const c of checks) out.push(err("O-RUNNER", `${c.id} can't run: a one-branch plan has one Builder and no checks`));
   const ids = new Set<string>(), stepIds = new Set(steps.map((s) => s.id));
   for (const c of checks) {
     if (!CHECK_ID.test(c.id)) out.push(err("O-IDS", `${c.id} isn't a check id: name checks C1, C2, …`));
@@ -100,7 +113,7 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
   }
   // The cap can never fill: only when the steps don't go round in a circle (D-ACYCLIC says that).
   const r = reach(steps);
-  if (![...r].some(([id, to]) => to.has(id))) {
+  if (!one && ![...r].some(([id, to]) => to.has(id))) {
     const w = widest(steps), idle = (raw.cap as number) - w;
     if (idle > 0 && w > 0) out.push({ rule: "O-IDLE", level: "warn", text: `the cap is ${raw.cap}, but at most ${nth[w] ?? w} step${w === 1 ? "" : "s"} can run at once: ${idle === 1 ? "one Builder" : `${nth[idle]} Builders`} would never start` });
   }
@@ -109,7 +122,7 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
 
 /** The orchestration as saved, once it passes: blocks defaults to true, by to the Planner. */
 export const readAgents = (raw: Orchestration): Orchestration => ({
-  cap: raw.cap, ...(raw.why ? { why: raw.why } : {}),
+  runner: raw.runner ?? "steps", cap: raw.cap, ...(raw.why ? { why: raw.why } : {}),
   checks: raw.checks.map((c) => ({ id: c.id, kind: c.kind, after: c.after, brief: c.brief.trim(), criteria: c.criteria.filter((x) => x.trim()), blocks: c.blocks ?? true, by: c.by ?? "planner" })),
 });
 
@@ -130,8 +143,8 @@ const topCheck = (cs: Pick<Check, "id">[]) => Math.max(0, ...cs.map((c) => Numbe
  * r+1). An edit naming a check or a step that isn't there is skipped and said in `problems`; the
  * rest still apply. Nothing about revision or status changes here.
  */
-export function applyEdits<P extends Pick<Plan, "steps" | "agents">>(p: P, edits: Edit[]): { plan: P; problems: string[] } {
-  const o = orchestrationOf(p);
+export function applyEdits<P extends Pick<Plan, "steps" | "agents"> & { key?: string }>(p: P, edits: Edit[]): { plan: P; problems: string[] } {
+  const o = agentsOf(p);
   let cap: number = o.cap;
   let checks = o.checks.map((c) => ({ ...c, criteria: [...c.criteria] }));
   let steps = p.steps.map((s) => ({ ...s, depends_on: [...s.depends_on] }));
@@ -156,9 +169,9 @@ export function applyEdits<P extends Pick<Plan, "steps" | "agents">>(p: P, edits
 }
 
 /** His edits in a line, for the plan's change record and what the Planner hears. */
-export function editWords(before: Pick<Plan, "steps" | "agents">, edits: Edit[]): string {
-  const cap0 = orchestrationOf(before).cap;
-  let top = topCheck(orchestrationOf(before).checks);
+export function editWords(before: Pick<Plan, "steps" | "agents"> & { key?: string }, edits: Edit[]): string {
+  const cap0 = agentsOf(before).cap;
+  let top = topCheck(agentsOf(before).checks);
   const said: string[] = [];
   for (const e of edits) {
     if (e.op === "add-check") said.push(`added C${++top}, a ${CHECK_WORD[e.check.kind]} after ${e.check.after}`);
@@ -183,14 +196,14 @@ export const checkNode = (id: CheckId) => `check:${id}`;
  * timeline's forecast, plan-time.ts); a step with none goes in the first lane. A lane is a slot,
  * not a seat: each step keeps its own Builder seat, as #174 runs it.
  */
-export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision">, lanes: Record<StepId, number> = {}): { nodes: AgentNode[]; edges: AgentEdge[] } {
-  const o = orchestrationOf(p);
+export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { key?: string }, lanes: Record<StepId, number> = {}): { nodes: AgentNode[]; edges: AgentEdge[] } {
+  const o = agentsOf(p), one = o.runner === "one-branch";
   const laneOf = (s: StepId) => Math.min(o.cap, Math.max(1, lanes[s] ?? 1));
   const nodes: AgentNode[] = [
     { id: "lead", kind: "lead", label: "Task lead", steps: [] },
     { id: "planner", kind: "planner", label: "Planner", steps: [] },
     ...Array.from({ length: o.cap }, (_, i) => ({ id: laneId(i + 1), kind: "lane" as const, label: `Builder ${i + 1}`, steps: p.steps.filter((s) => laneOf(s.id) === i + 1).map((s) => s.id) })),
-    { id: "reviewer", kind: "reviewer", label: "Reviewer", steps: p.steps.map((s) => s.id) },
+    ...(one ? [] : [{ id: "reviewer", kind: "reviewer" as const, label: "Reviewer", steps: p.steps.map((s) => s.id) }]),
     ...o.checks.map((c) => ({ id: checkNode(c.id), kind: "check" as const, label: `${c.id} · ${CHECK_WORD[c.kind]}`, steps: [c.after] })),
     { id: "you", kind: "you", label: "You", steps: [] },
   ];
@@ -199,7 +212,8 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision">, lanes
   add({ from: "lead", to: "planner", label: "kick-off payload" });
   add({ from: "planner", to: "lead", label: p.revision ? `plan r${p.revision}` : "the plan", back: true });
   for (let i = 1; i <= o.cap; i++) {
-    add({ from: "lead", to: laneId(i), label: "step brief" });
+    add({ from: "lead", to: laneId(i), label: one ? "the steps, in turn" : "step brief" });
+    if (one) continue;
     add({ from: laneId(i), to: "reviewer", label: "diff of the step" });
     add({ from: "reviewer", to: laneId(i), label: "changes", back: true });
   }
@@ -208,7 +222,7 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision">, lanes
     add({ from: checkNode(c.id), to: laneId(laneOf(c.after)), label: `fails: ${c.after} back`, back: true });
     if (c.blocks) for (const s of p.steps.filter((x) => x.depends_on.includes(c.after))) add({ from: checkNode(c.id), to: laneId(laneOf(s.id)), label: `passes: ${s.id} may start` });
   }
-  add({ from: "reviewer", to: "you", label: "PR ready" });
+  add(one ? { from: laneId(1), to: "you", label: "the PR, on your word" } : { from: "reviewer", to: "you", label: "PR ready" });
   return { nodes, edges: [...edges.values()] };
 }
 

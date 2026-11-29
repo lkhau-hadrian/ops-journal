@@ -238,7 +238,9 @@ export function change(c: Planned, note: string, b: { lead: boolean; because?: s
  * The Planner's window closes and its worktree goes; its conversation is kept for a later Change.
  * Steps with no sub-task get one in Jira first. The caller then runs the scheduler (plan-run.ts).
  */
-export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string }, io: PlanIo): Plan {
+export function approve(c: Planned, revision: number, b: { lead: boolean; because?: string; auto?: boolean }, io: PlanIo): Plan {
+  // Auto mode (gh#193 §8) runs an approved plan; it never approves one. Approval is always his word.
+  if (b.auto) refuse(`auto mode never approves a plan: approving ${c.key}'s plan is Lannon's word, from the Workshop or the task lead on his say`);
   word(b, "approves a plan");
   const at = io.now?.() ?? new Date().toISOString();
   const cur = io.read() ?? refuse(`${c.key} has no plan yet`);

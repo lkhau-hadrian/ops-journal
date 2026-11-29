@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentGraph, agentStates, applyEdits, checkAgents, editWords, linked, widest, type Check } from "../plan-agents.ts";
-import { checkPlan, readPlan, refusal, type Box, type PlanStep } from "../plan.ts";
+import { agentsOf, checkPlan, readPlan, refusal, type Box, type Plan, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id}.ts`], depends_on, criteria: [`${id} passes`], size: { est: "S", loc: 100 } });
 const check = (o: Partial<Check> = {}): Check => ({ id: "C1", kind: "verify", after: "S2", brief: "Look at the screens", criteria: ["Only NDAs show"], blocks: true, by: "lannon", ...o });
@@ -47,19 +47,19 @@ test("the cap that can never fill is a warning, never a refusal", () => {
 
 test("readPlan keeps the orchestration, blocks and by filled in; none stays none", () => {
   const { plan: p } = readPlan(plan({ cap: 2, checks: [{ id: "C1", kind: "review", after: "S5", brief: " Second look ", criteria: ["a", ""] }] }));
-  assert.deepEqual(p!.agents, { cap: 2, checks: [{ id: "C1", kind: "review", after: "S5", brief: "Second look", criteria: ["a"], blocks: true, by: "planner" }] });
+  assert.deepEqual(p!.agents, { runner: "steps", cap: 2, checks: [{ id: "C1", kind: "review", after: "S5", brief: "Second look", criteria: ["a"], blocks: true, by: "planner" }] });
   assert.equal(readPlan(plan()).plan!.agents, undefined);
 });
 
 test("AC-4: his edits apply in order; a cycle he drags in is refused by checkPlan with its reason", () => {
-  const base = { ...plan({ cap: 2, checks: [] }), agents: { cap: 2 as const, checks: [] } };
+  const base = { ...plan({ cap: 2, checks: [] }), agents: { runner: "steps" as const, cap: 2 as const, checks: [] } };
   const { plan: p, problems } = applyEdits(base, [
     { op: "add-check", check: { kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"] } },
     { op: "cap", cap: 1 },
     { op: "depends", step: "S4", depends_on: ["S2", "S3", "S2"] },
   ]);
   assert.deepEqual(problems, []);
-  assert.deepEqual(p.agents, { cap: 1, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"], blocks: true, by: "lannon" }] });
+  assert.deepEqual(p.agents, { runner: "steps", cap: 1, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"], blocks: true, by: "lannon" }] });
   assert.deepEqual(p.steps.find((s) => s.id === "S4")!.depends_on, ["S2", "S3"]);
   assert.deepEqual(base.steps.find((s) => s.id === "S4")!.depends_on, ["S2"], "the plan it started from is untouched");
   assert.deepEqual(checkPlan(p), []);
@@ -68,7 +68,7 @@ test("AC-4: his edits apply in order; a cycle he drags in is refused by checkPla
 });
 
 test("removing and changing checks; a removed id isn't reused; an edit on nothing is said, not thrown", () => {
-  const base = { steps: five, agents: { cap: 2 as const, checks: [check(), check({ id: "C2", after: "S3" })] } };
+  const base = { steps: five, agents: { runner: "steps" as const, cap: 2 as const, checks: [check(), check({ id: "C2", after: "S3" })] } };
   const r = applyEdits(base, [{ op: "remove-check", id: "C2" }, { op: "check", id: "C1", blocks: false }, { op: "add-check", check: { kind: "review", after: "S5", brief: "b", criteria: ["c"] } }, { op: "remove-check", id: "C9" }, { op: "depends", step: "S8", depends_on: [] }]);
   assert.deepEqual(r.plan.agents!.checks.map((c) => [c.id, c.blocks]), [["C1", false], ["C3", true]]);
   assert.deepEqual(r.problems, ["there's no check C9 to remove", "there's no step S8 to change"]);
@@ -77,7 +77,7 @@ test("removing and changing checks; a removed id isn't reused; an edit on nothin
 });
 
 const lanes = { S1: 1, S2: 1, S4: 1, S3: 2, S5: 2 };
-const g = agentGraph({ steps: five, revision: 2, agents: { cap: 2, checks: [check()] } }, lanes);
+const g = agentGraph({ steps: five, revision: 2, agents: { runner: "steps", cap: 2, checks: [check()] } }, lanes);
 
 test("the agent graph is drawn from the plan: a lane per Builder slot, each check, and You at the end", () => {
   assert.deepEqual(g.nodes.map((n) => `${n.id}:${n.steps.join(",")}`), ["lead:", "planner:", "lane:1:S1,S2,S4", "lane:2:S3,S5", "reviewer:S1,S2,S3,S4,S5", "check:C1:S2", "you:"]);
@@ -95,7 +95,7 @@ test("the agent graph is drawn from the plan: a lane per Builder slot, each chec
 const boxes: Record<string, Box> = { S1: { state: "approved", word: "PR #212 open", pr: 212 }, S2: { state: "building", word: "Building" }, S3: { state: "in review", word: "reviewing" }, S4: { state: "waiting", word: "waits on S2" }, S5: { state: "waiting", word: "waits on S3" } };
 
 test("every node reads the step boxes: a lane takes its step's state, the Reviewer the desk's, You the PRs", () => {
-  const s = agentStates({ status: "approved", revision: 3, steps: five, agents: { cap: 2, checks: [check()] } }, boxes, g, { on: "S3", line: [] });
+  const s = agentStates({ status: "approved", revision: 3, steps: five, agents: { runner: "steps", cap: 2, checks: [check()] } }, boxes, g, { on: "S3", line: [] });
   assert.deepEqual(s["lane:1"], { state: "building", word: "S2 · building · next S4" });
   assert.deepEqual(s["lane:2"], { state: "in review", word: "S3 · reviewing · next S5" });
   assert.deepEqual(s.reviewer, { state: "in review", word: "reviewing S3" });
@@ -114,4 +114,37 @@ test("AC-3: hovering a step, a lane, a check or a row lights the same things in 
   assert.deepEqual(linked({ kind: "node", id: "reviewer" }, g, boxes).steps, ["S3"]);
   assert.deepEqual(linked({ kind: "node", id: "you" }, g, boxes).steps, ["S1"]);
   assert.deepEqual(linked(null, g), { steps: [], nodes: [], rows: [] });
+});
+
+// docs/plans-on-the-map.md §3.3's example, as a plan file from before #193 (no agents, no runner).
+const OLD: Plan = { key: "ENTAPPS-999", revision: 2, status: "proposed", written: "2026-11-25T17:40:00Z", summary: "Adds a filter for matter type.", questions: [], approved: null, changes: [{ at: "2026-11-25T16:58:00Z", revision: 1, note: "Saved views are their own step" }],
+  steps: [{ id: "S1", title: "The API filters", subtask: "ENTAPPS-1001", changes: ["src/lib/requests.ts"], depends_on: [], criteria: ["npm test"], size: { est: "S", loc: 120 } },
+    { id: "S2", title: "The list filters", subtask: "ENTAPPS-1002", changes: ["src/lib/views.ts"], depends_on: ["S1"], criteria: ["at 1512 and 1920"], do_not_touch: ["src/lib/requests.ts"], size: { est: "M", loc: 260 } },
+    { id: "S3", title: "Saved views", subtask: null, changes: ["src/lib/views.ts"], depends_on: ["S1"], criteria: ["npm test: views"], size: { est: "L" } }],
+  design: { parts: [{ id: "api", label: "GET /api/requests", kind: "route", steps: ["S1"] }], links: [], machines: [] } };
+
+test("F5: a plan saved before #193 checks exactly as it did, and runs as cap 3 with no checks", () => {
+  assert.deepEqual(checkPlan(OLD).map((f) => `${f.level}:${f.rule}: ${f.text}`), [
+    "warn:P-OVERLAP: S2 and S3 both change src/lib/views.ts but don't wait on each other: they'll conflict",
+    "warn:P-SIZE: S3 is estimated L with no line count: say how many, or split it",
+  ]);
+  assert.deepEqual(agentsOf(OLD), { runner: "steps", cap: 3, checks: [] });
+});
+
+test("F5: a GitHub issue's plan runs on one branch: one Builder, no shared Reviewer, and no checks", () => {
+  assert.deepEqual(agentsOf({ key: "gh#191" }), { runner: "one-branch", cap: 1, checks: [] });
+  const f = checkPlan({ ...plan({ runner: "one-branch", cap: 2, checks: [check()] }), key: "gh#191" });
+  assert.deepEqual(f.filter((x) => x.level === "error").map((x) => x.text), ["the cap is 2, but a one-branch plan has one Builder: the cap is 1", "C1 can't run: a one-branch plan has one Builder and no checks"]);
+  const g1 = agentGraph({ key: "gh#191", steps: five, revision: 1 });
+  assert.deepEqual(g1.nodes.map((n) => n.id), ["lead", "planner", "lane:1", "you"]);
+  assert.deepEqual(g1.edges.find((e) => e.to === "you"), { from: "lane:1", to: "you", label: "the PR, on your word" });
+});
+
+test("F5: three independent steps at cap 2 are two Builder lanes and one Reviewer, each lane handing its steps to the Reviewer", () => {
+  const three = [step("S1"), step("S2"), step("S3")];
+  const g3 = agentGraph({ steps: three, revision: 1, agents: { runner: "steps", cap: 2, checks: [] } }, { S1: 1, S2: 2, S3: 1 });
+  const lanes = g3.nodes.filter((n) => n.kind === "lane");
+  assert.deepEqual(lanes.map((n) => n.steps), [["S1", "S3"], ["S2"]]);
+  assert.equal(g3.nodes.filter((n) => n.kind === "reviewer").length, 1);
+  for (const s of three) { const lane = lanes.find((n) => n.steps.includes(s.id))!; assert.ok(g3.edges.some((e) => e.from === lane.id && e.to === "reviewer"), s.id); }
 });
