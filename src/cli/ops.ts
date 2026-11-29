@@ -1707,6 +1707,31 @@ const cmds: Record<string, (a: Args) => void> = {
     if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
     console.log(ticketPicture(key));
   },
+  // ops kickoff <KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry] (gh#193 193-4): the one
+  // trigger. The PM runs it when Lannon says "let's work on <KEY>"; the Workshop's Kick off runs it
+  // with --by workshop. The payload is read from the PM's own records (kickoff-read.ts), saved as
+  // ~/.ops/plans/<KEY>.kickoff.json, and one Planner opens with it; a second kick-off reaches the
+  // Planner already drawing. A project manager only its own epic's tickets, as ops tell; a task lead
+  // only its own; never a seat. --dry prints the payload and opens nothing (the Workshop's preview).
+  async kickoff(a) {
+    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry]'));
+    if (!JIRA_KEY.test(key)) die(isIssueKey(key) ? `${key} is an issue: it plans with ops launch ${key} --plan` : `${key} isn't a Jira key`);
+    const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
+    if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't kick off a plan: the project manager, the task lead, or Lannon from the Workshop");
+    const sender = currentSessionRole(), epic = epicOf(key), dept = deptOfKey(key);
+    if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(!allRows().length ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
+    if (sender === "manager" && process.env.OPS_LAUNCH_JIRA && planKeyOf(process.env.OPS_LAUNCH_JIRA) !== key) die(`you're ${process.env.OPS_LAUNCH_JIRA}'s task lead: a task lead only kicks off its own ticket`);
+    const by = a.by === "pm" || a.by === "task-lead" || a.by === "workshop" ? a.by : sender === "pm" ? "pm" : sender === "manager" ? "task-lead" : "workshop";
+    const [{ readKickoffParts }, { assemble }, store] = await Promise.all([import("../lib/kickoff-read.ts"), import("../lib/kickoff.ts"), import("../lib/plan-store.ts")]);
+    const k = assemble({ key, at: now(), by, words: because, ...readKickoffParts(key, { dept, epic }) });
+    if (a.dry === true) return out({ ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, open: readCrew(key).plan?.planner ? "the Planner already drawing hears it" : "a Planner opens" });
+    const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`);
+    const c = readCrew(key);
+    const io: plan.KickoffIo = { ...planIo(t, key, c), readKickoff: () => store.readKickoffFile(key), saveKickoff: store.saveKickoffFile, file: store.kickoffFile(key) };
+    const r = (() => { try { return plan.kickoff(c, { lead: by !== "workshop", because }, k, io); } catch (e) { if (e instanceof plan.Refused) die(e.message); throw e; } })();
+    saveCrew(c);
+    return out({ ok: true, key, hash: k.hash, file: store.kickoffFile(key), ...r, note: r.started ? "The Planner is reading, with the project manager's context. Its plan shows on the map once it proposes; nothing is built until Lannon approves." : "A Planner is already drawing this ticket: it has his words now. No second Planner opened." });
+  },
   // ops plan — a big ticket's plan (gh#174, docs/plans-on-the-map.md). Lannon's commands take --because
   // (from the app, or the task lead with --by task-lead quoting him); the Planner's are propose and ask.
   //   ops plan start <KEY> --because "…"           a Planner opens; nothing is built until he approves

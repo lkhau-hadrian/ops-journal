@@ -8,7 +8,8 @@ import type { Crew } from "../crew.ts";
 import type { Decision } from "../decisions.ts";
 import type { Plan } from "../plan.ts";
 import { beatPlan, type PlanBeatIo } from "../plan-beat.ts";
-import { approve, ask, change, handGate, onPlan, propose, Refused, skip, start, tell, type Planned, type PlanIo } from "../plan-cli.ts";
+import { approve, ask, change, handGate, kickoff, onPlan, propose, Refused, skip, start, tell, type KickoffIo, type Planned, type PlanIo } from "../plan-cli.ts";
+import { assemble, type Kickoff } from "../kickoff.ts";
 
 const T0 = "2026-11-25T17:00:00.000Z";
 const later = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -316,4 +317,59 @@ test("193-1: auto mode never approves a plan; his word still does", () => {
   assert.throws(() => approve(c, plan.revision, { lead: true, because: "auto mode", auto: true }, w.io), (e: Error) => e instanceof Refused && /auto mode never approves a plan/.test(e.message));
   assert.equal(w.file()!.status, "proposed");
   assert.equal(approve(c, plan.revision, Lannon, w.io).status, "approved");
+});
+
+// ── the kick-off (gh#193 193-4) ────────────────────────────────────────────────
+
+const parts = (): Omit<Kickoff, "hash" | "at" | "by" | "words"> => ({
+  key: "ENT-10",
+  ticket: { key: "ENT-10", title: "Matter-type filter", status: "In Progress", due: "2026-12-01", url: "https://jira/ENT-10", description: "d" },
+  subtasks: subs.map((s) => ({ key: s.key, title: s.key, status: "To Do", open: true, criteria: [] })),
+  pm: { epic: "ENT-1", doc: [{ title: "Matter types", chapter: "decisions", line: "matter types follow Legal's list in fields.ts", at: T0, by: "pm", url: "/docs/legal/ent-1#s=s1" }], standing: null, waiting: [{ what: "ENT-10: which types show first", on: "Legal", from: "doc" }], decisions: [], prs: [], report: [] },
+});
+const kick = (by: Kickoff["by"], words: string, at = T0) => assemble({ ...parts(), at, by, words });
+function kickWorld() {
+  const w = world();
+  let file: Kickoff | null = null;
+  const io: KickoffIo = { ...w.io, readKickoff: () => file, saveKickoff: (k) => { file = JSON.parse(JSON.stringify(k)); }, file: "~/.ops/plans/ENT-10.kickoff.json" };
+  return { ...w, io, kicked: () => file };
+}
+
+test("193-4 AC: from the PM and from the Workshop, one Planner each, the same payload hash, the PM's doc lines in its brief", () => {
+  const a = kickWorld(), b = kickWorld();
+  const ca = fresh(), cb = fresh();
+  assert.deepEqual(kickoff(ca, { lead: true, because: "let's work on it" }, kick("pm", "let's work on it"), a.io), { started: true, also: false, surface: "tmux:p1" });
+  kickoff(cb, { lead: false, because: "Lannon pressed Kick off in the Workshop" }, kick("workshop", "Lannon pressed Kick off in the Workshop", later(5)), b.io);
+  assert.equal(a.kicked()!.hash, b.kicked()!.hash);
+  assert.equal(a.spawned.length, 1);
+  for (const s of ["The kick-off:", "let's work on it", "matter types follow Legal's list in fields.ts", "ENT-10: which types show first (on Legal)", "~/.ops/plans/ENT-10.kickoff.json"]) assert.ok(a.spawned[0].includes(s), s);
+  assert.ok(a.spawned[0].indexOf("The kick-off:") > a.spawned[0].indexOf("planner brief"), "the section rides in the brief");
+  assert.equal(a.file()!.kickoff!.hash, a.kicked()!.hash);
+  assert.match(a.lead.at(-1)!, /the project manager kicked off ENT-10: "let's work on it"/);
+  assert.match(ca.log.at(-1)!.text, /Kick-off for ENT-10 from the project manager: "let's work on it". The Planner opened with the project manager's context: 1 doc line, 1 waiting, 0 decisions, 0 PRs/);
+});
+
+test("193-4 AC: a second kick-off while the Planner draws appends `also` and opens no second Planner", () => {
+  const w = kickWorld(), c = fresh();
+  kickoff(c, { lead: true, because: "let's work on it" }, kick("pm", "let's work on it"), w.io);
+  const r = kickoff(c, { lead: false, because: "and keep the old links working" }, kick("workshop", "and keep the old links working", later(3)), w.io);
+  assert.deepEqual([r.started, r.also], [false, true]);
+  assert.equal(w.spawned.length, 1, "one Planner");
+  assert.deepEqual(w.kicked()!.also, [{ at: later(3), by: "workshop", words: "and keep the old links working" }]);
+  assert.equal(w.kicked()!.words, "let's work on it", "the first kick-off stays as it was sent");
+  assert.match(w.told.at(-1)![1], /Lannon also said, through a second kick-off \(Lannon, from the Workshop\): "and keep the old links working"/);
+  // The Planner's window closed and its conversation gone: a fresh one still opens with the kick-off.
+  w.open.clear();
+  (c as Planned).plan.planner!.session = undefined;
+  kickoff(c, { lead: true, because: "again" }, kick("pm", "again", later(9)), w.io);
+  assert.ok(w.spawned.at(-1)!.includes("matter types follow Legal's list in fields.ts"));
+});
+
+test("193-4: a running plan is refused with the way to change it; his word is required", () => {
+  const w = kickWorld(), c = fresh();
+  kickoff(c, { lead: true, because: "go" }, kick("pm", "go"), w.io);
+  propose(c as Planned, DRAFT, w.io);
+  approve(c as Planned, 1, Lannon, w.io);
+  assert.throws(() => kickoff(c, { lead: true, because: "again" }, kick("pm", "again"), w.io), (e: Error) => e instanceof Refused && /plan r1 is running: send a Change instead \(ops plan change ENT-10/.test(e.message));
+  assert.throws(() => kickoff(fresh(), { lead: true }, kick("pm", ""), kickWorld().io), (e: Error) => e instanceof Refused && /only on Lannon's word/.test(e.message));
 });

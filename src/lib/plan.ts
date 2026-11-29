@@ -12,7 +12,7 @@
 // The step graph is drawn from depends_on and nothing else, so it can't disagree with the table
 // (why Trailboss's P-DAG-SYNC has no counterpart here).
 import type { Ask } from "./ask.ts";
-import type { Kickoff } from "./kickoff.ts";
+import type { Kickoff, KickoffBy } from "./kickoff.ts";
 import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
 export { agentsOf } from "./plan-agents.ts";
 import { approved, type Item, type Loop } from "./build-loop.ts";
@@ -104,6 +104,8 @@ export type PlanCrew = {
   stacks?: Record<StepId, Stack>;
   /** Milliseconds each step waited in line for the one Reviewer, all rounds together (plan-desk.ts drain). */
   deskWaits?: Record<StepId, number>;
+  /** The kick-off it started from (gh#193 193-4): its hash, and the brief section every fresh Planner window carries (kickoff.ts kickoffSection). */
+  kickoff?: { at: string; by: KickoffBy; hash: string; brief: string };
   /** An issue's steps (gh#221): one at a time, each once the step before it has merged; never in `steps`, which the Jira loops beat. */
   issue?: Record<StepId, IssueStep>;
 };

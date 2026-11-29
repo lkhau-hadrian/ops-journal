@@ -110,6 +110,17 @@ and what needs him today.
   <task lead session id> "<message>" --because "<his words>"`). Start the message "From the
   {epic} project manager" and quote his words, so the task lead can act on them. You can
   only reach the task leads of tickets in your own epic; `ops tell` refuses the rest.
+- **"Let's work on <KEY>" is a kick-off.** When Lannon says "let's work on <KEY>", "kick off
+  <KEY>" or "start <KEY>" for a ticket in your epic, run
+
+      {ops} kickoff <KEY> --because "<his words, quoted>"
+
+  It hands the ticket's task lead the ticket, its sub-tasks and your context for it (your doc's
+  sections on it, what's waiting, the decisions, its PRs, your last report's lines) and opens one
+  Planner with it. Anything you know that isn't in your doc goes there first (`{ops} doc append`),
+  so the Planner gets it. Tell him in one line that the Planner is drawing, and that "Plan to
+  verify" shows on the task lead when its plan is ready for him. A second kick-off reaches the
+  Planner already drawing; a running plan takes a Change instead.
 - On Lannon's word only: open a task lead for a ticket in your project that has none
   (`{ops} launch <JIRA-KEY> --task-lead`), so each ticket's work sits on its own row. Never
   start worker agents yourself; that's a task lead's job, on his word.

@@ -23,6 +23,7 @@ import { TerminalPane } from "./terminal";
 import { AgentGraph } from "./workshop-graph";
 import { Timeline } from "./workshop-time";
 import { VerifyMark } from "./verify-mark";
+import { KickoffView } from "./workshop-kickoff";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -30,6 +31,7 @@ type Pick = { kind: "node" | "step"; id: string } | null;
 function useWorkshop(key: string) {
   const [d, setD] = useState<WorkshopData | null>(null);
   const [err, setErr] = useState("");
+  const [none, setNone] = useState(false); // no plan yet: the kick-off (193-4)
   const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true, timer = 0;
@@ -38,14 +40,14 @@ function useWorkshop(key: string) {
         const r = await fetch(`/api/workshop/${encodeURIComponent(key)}`, { cache: "no-store" }).catch(() => null);
         const b = r ? await r.json().catch(() => null) : null;
         if (!alive) return;
-        if (r?.ok && b) { setD(b); setErr(""); } else setErr(b?.error ?? "Couldn't reach Mission Control");
+        if (r?.ok && b) { setD(b); setErr(""); setNone(false); } else { setErr(b?.error ?? "Couldn't reach Mission Control"); setNone(r?.status === 404); }
       }
       if (alive) timer = window.setTimeout(tick, 4000);
     };
     void tick();
     return () => { alive = false; window.clearTimeout(timer); };
   }, [key, n]);
-  return { d, err, reload: () => setN((x) => x + 1) };
+  return { d, err, none, reload: () => setN((x) => x + 1) };
 }
 
 /** Its own width: 1, 2 or 3 columns. */
@@ -73,13 +75,14 @@ function useLinked(d: WorkshopData | null) {
  * `auto` is the slot auto mode's switch takes (gh#193 §8).
  */
 export function Workshop({ ticketKey, title, href, due, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
-  const { d, err, reload } = useWorkshop(ticketKey);
+  const { d, err, none, reload } = useWorkshop(ticketKey);
   const [ref, cols] = useCols();
   const { focus, setFocus, lit } = useLinked(d);
   const [picked, setPicked] = useState<Pick>(null);
   const [tab, setTab] = useState<"steps" | "pick">("steps");
   const [seatOpen, setSeatOpen] = useState(false);
   const toast = onToast ?? (() => {});
+  if (!d && none) return <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}><KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload} /></Frame>;
   if (!d) return <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}><p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p></Frame>;
   const p = d.plan, verify = toVerify(p);
   const pickNode = (id: string) => { setPicked({ kind: "node", id }); setTab("pick"); setSeatOpen(!!d.seats[id]); };

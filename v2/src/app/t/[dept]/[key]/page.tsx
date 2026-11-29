@@ -35,7 +35,8 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const onLoop = !!crew.loop, hasCrew = onLoop || crew.workers.length > 0;
   // A planned ticket (gh#174) opens on its Workshop; its stage map is a link away.
   const planned = !!crew.plan && !crew.plan.skipped && !!readPlanFile(t.key);
-  const view = planned ? (shown === "stages" ? "map" : "workshop") : tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
+  // An unplanned ticket off the loop can be kicked off from its page (gh#193 193-4): the Workshop opens on the kick-off.
+  const view = planned ? (shown === "stages" ? "map" : "workshop") : shown === "kickoff" && !onLoop ? "workshop" : tab === "map" || (!hasCrew && tab !== "loop") ? "map" : "loop";
   const base = `/t/${d.id}/${t.key}`;
   const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
   return (
@@ -59,6 +60,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         <nav className="tc-tabs" aria-label="Views">
           <Link href={`${base}?tab=loop`} className={view === "loop" ? "on" : ""}>Workspace</Link>
           <Link href={`${base}?tab=map`} className={view === "map" ? "on" : ""}>Stage map</Link>
+          {!onLoop && <Link href={`${base}?view=kickoff`} className={view === "workshop" ? "on" : ""}>Kick off</Link>}
           {!onLoop && <span className="quiet">{hasCrew ? "Old per-agent path, shown as its loop" : "No crew yet"}</span>}
         </nav>
       )}
