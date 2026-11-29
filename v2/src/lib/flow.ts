@@ -33,7 +33,7 @@ import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { readInbox } from "./inbox";
 import { kept } from "./shared";
-import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
+import { YOU, VP, PLAN_SEAT, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
 export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
@@ -256,7 +256,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     for (const g of t.segments) {
       const key = g.jira_key ?? alias;
       // A planned ticket's Planner or step seat (gh#174): its own leaf, never one of your sessions.
-      let seat: string | null = chainSeatOf(g, key) ?? (g.seat_id && /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/.test(g.seat_id) ? g.seat_id : null);
+      let seat: string | null = chainSeatOf(g, key) ?? (g.seat_id && PLAN_SEAT.test(g.seat_id) ? g.seat_id : null);
       if (!seat && key) {
         const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
         if (!label) continue;

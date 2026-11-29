@@ -64,7 +64,8 @@ export type LogLine = { ts: string; text: string; subtask?: string; worker?: str
 export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; plan?: PlanCrew; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[] };
 
 const DIR = path.join(OPS_HOME, "crew");
-const file = (key: string) => path.join(DIR, `${key}.json`);
+// The same name plan-store.ts gives a plan: a Jira key as it is, gh#191 as GH_191 (gh#191).
+const file = (key: string) => path.join(DIR, `${key.toUpperCase().replace(/[^A-Z0-9_-]/g, "_")}.json`);
 
 // What each crew object looked like when it was read (or last saved), so a save can tell
 // what this process changed from what someone else saved since.

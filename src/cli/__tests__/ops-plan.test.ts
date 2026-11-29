@@ -18,7 +18,10 @@ for (const d of [BIN, OPS_HOME, TM, path.join(HOME, "repos")]) fs.mkdirSync(d, {
 const fake = (name: string, body: string) => { fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(BIN, name), 0o755); };
 const sub = (k: string, name: string, done = false) => `{"key":"${k}","fields":{"summary":"${name}","status":{"name":"${done ? "Done" : "To Do"}","statusCategory":{"key":"${done ? "done" : "new"}"}}}}`;
 // BIG-1 has three open sub-tasks; SMALL-1 two. A sub-task resolves to its parent.
+// Every URL asked of Jira is kept, so a test can say nothing was (the gh#191 spy).
+const JIRA_LOG = path.join(HOME, "jira-urls.log");
 fake("curl", `for u; do :; done
+echo "$u" >> ${JSON.stringify(JIRA_LOG)}
 case "$u" in
   */issuetype*) echo '[{"id":"5","name":"Story","subtask":false},{"id":"10003","name":"Sub-task","subtask":true}]' ;;
   */rest/api/2/issue) for x; do case "$x" in @*) cat "\${x#@}" >> ${JSON.stringify(path.join(HOME, "jira-created.jsonl"))}; echo >> ${JSON.stringify(path.join(HOME, "jira-created.jsonl"))} ;; esac; done; echo '{"key":"BIG-20"}' ;;
@@ -233,4 +236,35 @@ test("AC-5: a small ticket's hand makes today's loop, exactly as before", skip, 
   assert.equal(c.plan, undefined, "no plan");
   assert.equal(c.loop.branch, "agent/small-1");
   assert.deepEqual(c.loop.items.map((i: { key: string; state: string }) => [i.key, i.state]), [["SMALL-11", "building"]]);
+});
+
+// ── gh#191 (191-1): a plan's key can be one of Mission Control's own GitHub issues ──────────
+
+const jiraCalls = () => { try { return fs.readFileSync(JIRA_LOG, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+
+test("gh#191: ops plan on an issue: show, a refused sub-task, r1, approve and next, and not one Jira call", () => {
+  const before = jiraCalls().length;
+  // No ticket and no plan yet: show says so, as for a Jira ticket.
+  assert.equal(raw(["plan", "show", "gh#191"]).trim(), "gh#191: no plan.");
+  assert.match(refused(["plan", "propose", "gh#191", "--file", "/nowhere.json"]), /can't read the draft/);
+  ops("create", "Plan first for issues", "--project", "app", "--alias", "gh#191");
+  // Its Planner's seat, as ops launch gh#N --plan will make it (191-2): the crew file is GH_191.json.
+  fs.mkdirSync(path.join(OPS_HOME, "crew"), { recursive: true });
+  fs.writeFileSync(path.join(OPS_HOME, "crew", "GH_191.json"), JSON.stringify({ key: "gh#191", workers: [], log: [], plan: { since: "2026-11-28T20:00:00.000Z", because: "Plan first", planner: { id: "seat:gh#191:planner", worktree: path.join(HOME, "repos", "nowhere-plan"), surface: null, history: [] } } }));
+  const f = path.join(OPS_HOME, "drafts", "GH_191", "plan.json");
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ ...GOOD, steps: [step("S1", [], "ENTAPPS-1"), step("S2", ["S1"], null)] }));
+  assert.match(refused(["plan", "propose", "GH#191", "--file", f], { OPS_SEAT: "seat:gh#191:planner" }), /S1 names ENTAPPS-1, but an issue's steps have no Jira sub-task/);
+  fs.writeFileSync(f, JSON.stringify({ ...GOOD, steps: [step("S1", [], null), step("S2", ["S1"], null), step("S3", ["S1"], null)] }));
+  const r = JSON.parse(raw(["plan", "propose", "gh#191", "--file", f], { OPS_SEAT: "seat:gh#191:planner" }));
+  assert.deepEqual([r.key, r.revision, r.status, r.steps], ["gh#191", 1, "proposed", 3]);
+  assert.match(raw(["plan", "show", "gh#191"]), /^gh#191 · plan r1 · proposed\n[^\n]*\n {2}S1 Step S1 · S ~80 lines\n/);
+  assert.match(pings().at(-1)!.title, /^The plan for gh#191 waits on you: r1/);
+  const a = ops("plan", "approve", "gh#191", "--revision", "1", "--because", "Lannon pressed Approve");
+  assert.deepEqual([a.approved, a.started], [1, []]);
+  const p = JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "GH_191.json"), "utf8"));
+  assert.deepEqual([p.key, p.status, p.steps.map((x: { subtask: string | null }) => x.subtask)], ["gh#191", "approved", [null, null, null]]);
+  assert.deepEqual(ops("plan", "next", "gh#191").started, [], "the Jira scheduler starts nothing on an issue");
+  assert.equal(crew("GH_191").plan.steps, undefined, "no step loops, worktrees or Builders");
+  assert.deepEqual(jiraCalls().slice(before), [], "no gh#N reached Jira: not resolveJira, not sub-tasks, not the check");
 });

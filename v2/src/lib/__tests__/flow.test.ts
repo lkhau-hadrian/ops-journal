@@ -2,7 +2,7 @@
 // travel, how a message routes along the tree, and the default org-chart layout.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
+import { PLAN_SEAT, parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
 import { layout, route } from "../flow-layout.ts";
 
 const names: Record<string, string> = { "Agent 1": "w_a", "Agent 2": "w_b" };
@@ -358,4 +358,9 @@ test("no links in the project: planned dates decide, and it says so", () => {
   assert.equal(o.by, "dates");
   assert.deepEqual(["289", "339", "340", "341", "X"].map((k) => o.steps.get(k)!.step), [1, 2, 3, 4, 5], "an undated ticket goes last");
   assert.equal(stepWords(o.steps.get("340")!, o.by), "Step 3 · by planned date");
+});
+
+test("gh#191: a Planner or step seat is its own leaf, on an issue's plan as on a Jira ticket's", () => {
+  for (const id of ["seat:ENTAPPS-221:planner", "seat:ENTAPPS-221:S2:reviewer", "seat:gh#191:planner", "seat:gh#191:S2:builder"]) assert.ok(PLAN_SEAT.test(id), id);
+  for (const id of ["seat:gh#191:builder", "seat:gh#191:S0:builder", "mgr:gh#191"]) assert.ok(!PLAN_SEAT.test(id), id);
 });

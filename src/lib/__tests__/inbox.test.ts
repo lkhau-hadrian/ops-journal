@@ -158,3 +158,9 @@ test("a doorbell that went marks its window as woken (gh#114); one that couldn't
   assert.equal(ring("W-1.builder", "tmux:mc-w1-s_a", win().type, who, T(2)), "rang");
   assert.equal(readLife().seats["tmux:mc-w1-s_a"].awaitingLife?.at, T(2));
 });
+
+test("gh#191: an issue's Planner and step seats have names and inbox folders like a Jira ticket's", () => {
+  assert.equal(seatOf({ seat: "seat:gh#191:planner" }), "GH#191.planner");
+  assert.equal(seatOf({ seat: "seat:gh#191:S2:builder" }), "GH#191.S2.builder");
+  assert.equal(path.basename(seatDir("GH#191.planner")), "GH_191.planner");
+});

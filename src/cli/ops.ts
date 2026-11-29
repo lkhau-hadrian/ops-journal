@@ -49,7 +49,7 @@ import { CHAPTERS, OUTLOOKS, type Outlook } from "../lib/docs-types.ts";
 import { answerText, askBody, choiceOf, optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { addDecision, decidedBefore, decidedLines, decideOf, decisionLine, readDecisions } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
-import { BIG_AT, LOC_BUDGET, PART_KINDS } from "../lib/plan.ts";
+import { BIG_AT, LOC_BUDGET, PART_KINDS, isIssueKey, planKeyOf } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
@@ -1172,7 +1172,7 @@ function plannerWorktree(t: Ticket, key: string): string {
 function plannerBrief(t: Ticket, key: string, note?: string): string {
   const me = opsBinPath();
   const c = readCrew(key), p = readPlanFile(key);
-  const subs = subtasksOfKey(key) ?? [];
+  const subs = isIssueKey(key) ? [] : subtasksOfKey(key) ?? []; // an issue's brief is gh#220's; it never reads Jira
   const contract = (k: string) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${k}`, { fields: "description" }); return parseContract(j.fields.description, k, now()); } catch { return null; } };
   const guides = repoGuides(t);
   const L = [
@@ -1181,9 +1181,7 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
     `- Your worktree is ${c.plan?.planner?.worktree ?? "(made on start)"}, a read-only checkout of main. Read the code there; never edit, commit or push. The one place you write is ~/.ops/drafts/${key}/.`,
     "- Read the repo's CLAUDE.md and the docs it names, every sub-task below, and the decision log, before you draw anything.",
     "",
-    "The ticket now:",
-    "",
-    ticketPicture(key),
+    ...(isIssueKey(key) ? [] : ["The ticket now:", "", ticketPicture(key)]),
   ];
   if (subs.length) {
     L.push("", "Its sub-tasks, with their acceptance criteria as Mission Control read them:");
@@ -1230,14 +1228,15 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
   return L.join("\n");
 }
 
-/** The real world for plan-cli on one ticket: the Planner's window, Jira, the plan file, Lannon's bell and the task lead. */
+/** The real world for plan-cli on one ticket: the Planner's window, Jira, the plan file, Lannon's bell and the task lead. An issue (gh#N) has no Jira and no task lead. */
 function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
+  const issue = isIssueKey(key);
   const env = () => ({ OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: c.plan?.planner?.id ?? `seat:${key}:planner` });
   const cwd = () => c.plan?.planner?.worktree ?? plannerWorktree(t, key);
   return {
     read: () => readPlanFile(key),
     save: (p) => savePlan(p),
-    subtasks: () => subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null,
+    subtasks: () => (issue ? null : subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null),
     worktree: () => plannerWorktree(t, key),
     spawn: (brief) => spawnClaude(t, cwd(), brief, `${t.id} · ${key} · planner`, env()),
     resume: (session) => resumeClaude(t, cwd(), session, `${t.id} · ${key} · planner`, env()),
@@ -1246,11 +1245,11 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
     alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
     dropWorktree: (wt) => { try { const top = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").replace(/\/\.git$/, ""); git(top, "worktree", "remove", "--force", wt); } catch { /* already gone */ } },
-    ping: (p) => addPing({ kind: p.kind, key, dept: deptOf(t.id), subtask: "plan", title: p.title, body: p.body }),
+    ping: (p) => addPing({ kind: p.kind, key, dept: issue ? "mc" : deptOf(t.id), subtask: "plan", title: p.title, body: p.body }),
     answered: (kind) => { markSeenWhere({ key, subtask: "plan", kind }); },
-    lead: (text, k) => { const lead = seatOf({ role: "manager", key }); if (lead) postInbox(lead, { kind: "plan", key: k, text }); },
+    lead: (text, k) => { if (issue) return; const lead = seatOf({ role: "manager", key }); if (lead) postInbox(lead, { kind: "plan", key: k, text }); },
     decide: (d) => { addDecision({ ...d, key }); },
-    makeSubtask: (title, body) => makeSubtask(key, title, body),
+    ...(issue ? {} : { makeSubtask: (title: string, body: string) => makeSubtask(key, title, body) }),
   };
 }
 
@@ -1521,12 +1520,17 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops plan next <KEY>                            the scheduler: start the steps that may start now (the heartbeat runs it too)
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next <JIRA-KEY> …";
-    const key = (a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage)).toUpperCase();
-    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
-    const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => y.toUpperCase() === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`);
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next <JIRA-KEY|gh#N> …";
+    const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage));
+    // One of Mission Control's own GitHub issues (gh#191): its ticket is found by its gh#N alias, never in Jira.
+    const issue = isIssueKey(key);
+    if (!JIRA_KEY.test(key) && !issue) die(`${key} isn't a Jira key or gh#<issue>`);
+    const found = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0];
+    const t = found ?? (issue ? null : resolveJira(key)?.t ?? die(`no Mission Control ticket for ${key}`));
     const c = readCrew(key);
-    const io = planIo(t, key, c);
+    // The plan's world, made when a command needs it: an issue with no ticket can still be shown.
+    let made: plan.PlanIo | null = null;
+    const io = () => (made ??= planIo(t ?? die(`${key} has no Mission Control ticket yet: start it from its leaf on the map`), key, c));
     const b = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
     const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof plan.Refused) die((e as Error).message); throw e; } };
     const planned = () => (plan.onPlan(c) ? c : die(`${key} isn't on a plan${c.plan?.skipped ? " (it was skipped: it runs on the build loop)" : `: ops plan start ${key}`}`));
@@ -1535,9 +1539,9 @@ const cmds: Record<string, (a: Args) => void> = {
     switch (sub) {
       case "start": {
         lannons();
-        const subs = subtasksOfKey(key);
+        const subs = issue ? null : subtasksOfKey(key);
         if (a.dry === true) return out({ ok: true, dry: true, key, open_subtasks: subs?.filter((x) => x.open).length ?? null, big: (subs?.filter((x) => x.open).length ?? 0) >= BIG_AT, would: c.plan && !c.plan.skipped ? "wake the Planner" : "start a Planner" });
-        const r = run(() => plan.start(c, b, io)); saveCrew(c);
+        const r = run(() => plan.start(c, b, io())); saveCrew(c);
         return out({ ok: true, key, plan: r.plan.status, revision: r.plan.revision, planner: r.surface, worktree: c.plan!.planner!.worktree, note: "The Planner is reading. Its plan shows on the map once it proposes it; nothing is built until you approve." });
       }
       case "show": {
@@ -1550,26 +1554,26 @@ const cmds: Record<string, (a: Args) => void> = {
         const file = str(a.file) ?? draftFile(key);
         const raw = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(file.replace(/^~(?=\/)/, process.env.HOME!)), "utf8")) as unknown; } catch (e) { return die(`can't read the draft ${file}: ${(e as Error).message}`); } })();
         const p = planned();
-        const r = run(() => plan.propose(p, raw, io)); saveCrew(c);
+        const r = run(() => plan.propose(p, raw, io())); saveCrew(c);
         return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: r.warnings.map((w) => w.text), note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
       }
       case "ask": {
         const p = planned();
         const q = askOf(a, a._.slice(1).join(" "), "the Planner", `ops plan ask ${key}`);
-        run(() => plan.ask(p, q, io)); saveCrew(c);
+        run(() => plan.ask(p, q, io())); saveCrew(c);
         return out({ ok: true, waiting: true, question: q.id, note: askNote(q) });
       }
       case "tell": {
         const p = planned();
         const text = a._.slice(1).join(" ").trim() || die(`usage: ops plan tell ${key} "<words>" [--question <id>]`);
-        const r = run(() => plan.tell(p, text, io, str(a.question))); saveCrew(c);
+        const r = run(() => plan.tell(p, text, io(), str(a.question))); saveCrew(c);
         return out({ ok: true, sent: r.typed });
       }
       case "change": {
         lannons();
         const p = planned();
         const note = a._.slice(1).join(" ").trim() || str(a.note) || die(`usage: ops plan change ${key} "<what to change>"`);
-        const r = run(() => plan.change(p, note, b, io)); saveCrew(c);
+        const r = run(() => plan.change(p, note, b, io())); saveCrew(c);
         return out({ ok: true, key, status: r.status, revision: r.revision, note: "The Planner has your note and redraws; the next revision replaces this one on the map." });
       }
       case "approve": {
@@ -1578,25 +1582,28 @@ const cmds: Record<string, (a: Args) => void> = {
         const p = planned();
         const n = Number(str(a.revision) ?? NaN);
         if (!Number.isInteger(n) || n < 1) die(`say which revision you approve: --revision <n> (the one on the map; ops plan show ${key})`);
-        const r = run(() => plan.approve(p, n, b, io)); saveCrew(c);
-        const s = scheduleSteps(t, key);
+        const r = run(() => plan.approve(p, n, b, io())); saveCrew(c);
+        // An issue's steps aren't started by the Jira scheduler (gh#191): the issue's own runner takes them.
+        if (issue) return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: [], note: `Approved. ${key}'s steps are the issue's own: nothing in Jira was made or started.` });
+        const s = scheduleSteps(t!, key);
         return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
       }
       case "next": {
+        if (issue) return out({ ok: true, key, restacked: [], started: [], ready: [], note: "an issue's steps aren't run by the Jira scheduler" });
         // By hand or from the heartbeat: stacked steps whose base moved are restacked, the Reviewer moves on, then what may start starts.
-        const moved = restackSteps(t, key);
-        drainDesk(t, key);
-        const r = scheduleSteps(t, key);
+        const moved = restackSteps(t!, key);
+        drainDesk(t!, key);
+        const r = scheduleSteps(t!, key);
         return out({ ok: true, key, restacked: moved, started: r.started, ready: r.ready });
       }
       case "skip": {
         lannons();
-        run(() => plan.skip(c, b, io)); saveCrew(c);
+        run(() => plan.skip(c, b, io())); saveCrew(c);
         return out({ ok: true, key, skipped: true, note: `${key} runs on the build loop as today: ops agent hand <SUB-TASK>.` });
       }
       case "wake": {
         const p = planned();
-        const s = run(() => plan.wakePlanner(p, io, a._.slice(1).join(" ").trim() || undefined)); saveCrew(c);
+        const s = run(() => plan.wakePlanner(p, io(), a._.slice(1).join(" ").trim() || undefined)); saveCrew(c);
         return out({ ok: true, key, planner: s });
       }
       default: die(usage);
@@ -1604,8 +1611,8 @@ const cmds: Record<string, (a: Args) => void> = {
   },
   // ops decisions <JIRA-KEY> [--json]: the ticket's decision log, oldest first (decisions.ts).
   decisions(a) {
-    const key = (a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die("usage: ops decisions <JIRA-KEY> [--json]")).toUpperCase();
-    if (!JIRA_KEY.test(key)) die(`${key} isn't a Jira key`);
+    const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die("usage: ops decisions <JIRA-KEY|gh#N> [--json]"));
+    if (!JIRA_KEY.test(key) && !isIssueKey(key)) die(`${key} isn't a Jira key or gh#<issue>`);
     const all = readDecisions(key);
     if (a.json === true) return out({ key, decisions: all });
     console.log(all.length ? [`${all.length} decision${all.length === 1 ? "" : "s"} on ${key}:`, ...all.map(decisionLine)].join("\n") : `Nothing decided on ${key} yet.`);

@@ -18,6 +18,8 @@ export const mgrId = (key: string) => `mgr:${key}`;
  *  role "project" and jira_key = the epic) with no change to the tree. */
 export const projId = (dept: string, epic: string | null) => (epic ? `proj:${epic}` : `proj:none:${dept}`);
 export const agentId = (workerId: string) => `agent:${workerId}`;
+/** A planned ticket's or issue's Planner or step seat (gh#174, gh#191): seat:ENTAPPS-221:planner, seat:gh#191:S2:builder. */
+export const PLAN_SEAT = /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/;
 /** The seat a Mission Control segment sits in: the VP, a director (by department), a project
  *  manager (its epic's project seat, so the project lights up as that agent), a manager (its
  *  ticket) or an agent. Null for Lannon's own sessions, which are labelled elsewhere. */
