@@ -25,7 +25,8 @@
 //   after sleep            the first look after the machine wakes judges every seat then: a
 //                          spinner with nothing written since before the sleep is stuck now.
 //
-// Never while the seat is working, at a dialog, or has ended its turn on a question for Lannon.
+// Never while the seat is working, at a dialog, or has ended its turn on a question for Lannon; on
+// an API error it says why it held back, once a reason (gh#297), so a miss can be read in the log.
 // Pure: the step (lifeStep) and the beat over every seat (reviveAll) take the panes and the
 // transcripts as read, and do everything through ReviveIo; revive-beat.ts wires the real ones.
 import type { Life, LifeFile, TroubleKind } from "./life.ts";
@@ -52,7 +53,8 @@ export type LifeAct =
   | { act: "restart" }
   | { act: "unstick"; minutes: number }
   | { act: "ping"; why: "api" | "dead" | "woke-api" | "fatal" | "restart" | "hung"; text: string }
-  | { act: "signed-out"; text: string };
+  | { act: "signed-out"; text: string }
+  | { act: "held"; why: string; text: string };
 
 const LOGIN = /Please run \/login|Not logged in|Failed to authenticate|OAuth token (has )?expired|^40[13]\b|API Error: 40[13]\b|Invalid API key/i;
 /** An API error a carry-on can't fix: typing "carry on" only spends another request on the same refusal. */
@@ -135,14 +137,22 @@ export function lifeStep(prev: Life | undefined, screen: string | null, tx: TxLi
     return { life, acts };
   }
   if (h && min(at, h.at) >= HOUR_MIN) life.hang = undefined;
-  // Its turn, a dialog's, or Lannon's: never acted on.
+  // Its turn, a dialog's, or Lannon's: never acted on. On an API error its screen still says why not, once a reason (gh#297).
+  const hold = (why: string) => {
+    const t = tx?.apiError ? troubleOn(screen, tx) : null;
+    if (t && life.held?.why !== why) { acts.push({ act: "held", why, text: t.text }); life.held = { why, at }; }
+    return { life, acts };
+  };
   const recent = !!tx?.lastAt && Date.parse(at) - Date.parse(tx.lastAt) < 90_000;
-  if (WORKING.test(screen.split("\n").slice(-12).join("\n")) || recent) return { life, acts };
+  if (recent) return { life, acts };
+  if (WORKING.test(screen.split("\n").slice(-12).join("\n"))) return hold("its screen looks busy (a spinner or \"esc to interrupt\")");
   const dialog = promptOn(screen);
-  if (dialog && dialog.kind !== "login") return { life, acts };
-  if (promptLine(screen) !== "" && !dialog) return { life, acts }; // text in the box (or no box): nothing can be typed
+  if (dialog && dialog.kind !== "login") return hold(`a ${dialog.kind} dialog is open`);
+  const box = promptLine(screen);
+  if (box !== "" && !dialog) return hold(box === null ? "no input box was found on its screen" : "there's text in its input box"); // nothing can be typed
   if (tx?.waitingOnLannon) { life.awaitingLife = undefined; return { life, acts }; } // ended on a question for him
   const seen = troubleOn(screen, tx);
+  life.held = undefined;
   if (!seen) {
     life.trouble = undefined;
     const w = life.awaitingLife;
@@ -255,6 +265,9 @@ export function reviveAll(f: LifeFile, seats: Seat[], io: ReviveIo, at: string, 
         io.ping(s, title, body);
         io.note(s, `${title}. Lannon has been told.`);
         done.push(`${s.name}: pinged (${a.why})`);
+      } else if (a.act === "held") {
+        io.note(s, `${s.name}'s last turn ended on an API error, but Mission Control didn't type a carry-on: ${a.why}. It looks again each beat.`);
+        done.push(`${s.name}: API error, held back (${a.why})`);
       } else signedOutNow.push({ seat: s, text: a.text });
     }
     if (Object.keys(life).some((k) => life[k as keyof Life] !== undefined)) out.seats[s.surface] = life;
