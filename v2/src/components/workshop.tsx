@@ -11,7 +11,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentGraph, agentStates, checkNode, checkWord, linked, type Focus } from "@/lib/plan-agents";
-import { planLine, stepState, toVerify, type Plan } from "@/lib/plan";
+import { planLine, stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
 import type { WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
@@ -219,10 +219,13 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
   if (picked.kind === "step") {
     const s = d.plan.steps.find((x) => x.id === picked.id) as Plan["steps"][number] | undefined, f = d.steps[picked.id], b = d.states[picked.id];
     if (!s) return null;
+    const subs = subsOf(s);
     return (
       <div className="wk-detail">
-        <p><b>{s.id} · {s.title}</b> <span className="quiet">{s.subtask ?? "sub-task made on approve"}</span></p>
+        <p><b>{s.id} · {s.title}</b> <span className="quiet">{subs.length > 1 ? `${subs.length} sub-tasks, one PR` : s.subtask ?? "sub-task made on approve"}</span></p>
         <p className="wk-small">{b?.word}{b?.why ? `: ${b.why}` : ""} · {s.size.est}{s.size.loc ? ` ~${s.size.loc} lines` : ""}{s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""}</p>
+        {subs.length > 1 && <><h5>Its sub-tasks</h5><ul className="wk-list mono">{subs.map((k) => <li key={k}>{k}</li>)}</ul></>}
+        {s.why && <p className="wk-why">{s.why}</p>}
         <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
         {(s.do_not_touch ?? []).length > 0 && <><h5>Do not touch</h5><ul className="wk-list">{s.do_not_touch!.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
         {s.changes.length > 0 && <><h5>Changes</h5><ul className="wk-list mono">{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul></>}

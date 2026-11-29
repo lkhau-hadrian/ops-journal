@@ -2,7 +2,7 @@
 // design's parts by their links with cycles drawn back, a state machine as one strip.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX } from "../plan-layout.ts";
+import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, STEP_LINE, stepLines } from "../plan-layout.ts";
 
 const at = (l: ReturnType<typeof layoutSteps>) => Object.fromEntries(l.boxes.map((b) => [b.id, [b.col, b.row]]));
 
@@ -123,4 +123,19 @@ test("steps: maxRows splits a tall column side by side, and edges stay forward (
   assert.deepEqual(l.edges.map((e) => [e.from, e.to, !!e.back]), [["A6", "B", false]]);
   // without it, as before: one column of seven
   assert.equal(new Set(layoutSteps(steps).boxes.filter((b) => b.id.startsWith("A")).map((b) => b.col)).size, 1);
+});
+
+test("gh#344: a change set's box grows a line per sub-task and pushes the box under it down; the rest keep their place", () => {
+  const steps = [{ id: "S1", depends_on: [] }, { id: "S2", depends_on: [], lines: 4 }, { id: "S3", depends_on: [] }, { id: "S4", depends_on: ["S1"] }];
+  const flat = layoutSteps(steps.map(({ lines: _, ...s }) => s)), grown = layoutSteps(steps);
+  const by = (l: ReturnType<typeof layoutSteps>) => Object.fromEntries(l.boxes.map((b) => [b.id, b]));
+  const f = by(flat), g = by(grown);
+  assert.equal(g.S2.h, STEP_BOX.h + 4 * STEP_LINE);
+  assert.deepEqual([g.S1.h, g.S3.h, g.S4.h], [STEP_BOX.h, STEP_BOX.h, STEP_BOX.h]);
+  assert.equal(g.S1.y, f.S1.y, "the box above stays put");
+  assert.equal(g.S3.y - g.S2.y, g.S2.h + 18, "the box under it starts one gap below its bottom");
+  assert.equal(grown.h - flat.h, 4 * STEP_LINE);
+  assert.deepEqual(stepLines({ subtask: "ENTAPPS-839", subtasks: ["ENTAPPS-839"] }), [], "one sub-task lists nothing more");
+  assert.deepEqual(stepLines({ subtask: "ENTAPPS-839" }), []);
+  assert.deepEqual(stepLines({ subtask: "ENTAPPS-839", subtasks: ["ENTAPPS-839", "ENTAPPS-840"] }), ["ENTAPPS-839", "ENTAPPS-840"]);
 });

@@ -27,7 +27,7 @@ test("the boxes sit where PlanGraph puts them: both read layoutSteps with STEP_B
   const want = layoutSteps(steps, STEP_BOX).boxes.map((b) => ({ id: b.id, x: b.x, y: b.y }));
   assert.deepEqual(groups(stepsSvg(steps, null)).map(({ id, x, y }) => ({ id, x, y })), want);
   const view = fs.readFileSync(path.join(import.meta.dirname, "../../components/plan-view.tsx"), "utf8");
-  assert.match(view, /layoutSteps\(steps, wrap \? \{ \.\.\.STEP_BOX, wrap \} : STEP_BOX\)/, "PlanGraph still lays out with STEP_BOX (no wrap in a doc)");
+  assert.match(view, /layoutSteps\(sized, wrap \? \{ \.\.\.STEP_BOX, wrap \} : STEP_BOX\)/, "PlanGraph still lays out with STEP_BOX (no wrap in a doc)");
   assert.match(view, /layoutDesign\(design\.parts, design\.links, wrap\)/);
 });
 
@@ -72,4 +72,14 @@ test("a doc figure wears the app's blueprint look: the same drawing rules, inlin
   assert.match(svg, /<svg [^>]*class="bp-svg bp-ground"/, "the dot-grid ground behind the drawing");
   assert.match(svg, /class="bp-id">S1</, "ids in mono");
   assert.doesNotMatch(LIVE_CSS + svg, /<div/i, "nothing in it ends a placeholder early");
+});
+
+test("gh#344: a change set's box lists its sub-tasks, a line each, at PlanGraph's place; one sub-task stays on the id line", () => {
+  const STAGE3 = ["ENTAPPS-839", "ENTAPPS-840", "ENTAPPS-841", "ENTAPPS-842"];
+  const steps = [{ ...step("S1"), subtask: "ENTAPPS-843" }, { ...step("S2", ["S1"], "Stages 3 and 4 read plainly"), subtask: STAGE3[0], subtasks: STAGE3 }];
+  const svg = stepsSvg(steps, null);
+  assert.match(svg, /S1 · ENTAPPS-843</);
+  assert.match(svg, /S2 · 4 sub-tasks, one PR</);
+  assert.deepEqual([...svg.matchAll(/<text x="8" y="(\d+)" class="bp-kind">([^<]+)</g)].map((m) => `${m[1]} ${m[2]}`), ["57 ENTAPPS-839", "70 ENTAPPS-840", "83 ENTAPPS-841", "96 ENTAPPS-842"]);
+  assert.match(svg, /<g data-ink="step:S2"[^>]*><title>S2 · Stages 3 and 4 read plainly \(ENTAPPS-839, ENTAPPS-840, ENTAPPS-841, ENTAPPS-842\)\nWaits on S1<\/title><rect width="164" height="116"\/>/);
 });

@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chip, esc, openWaiting } from "./doc-kit.ts";
 import { lateDays, parseDay } from "../components/pm/timeline.ts";
-import { issueOf, isIssueKey, planKeyOf, summarizePlan, type Plan } from "./plan.ts";
+import { issueOf, isIssueKey, planKeyOf, subsOf, summarizePlan, type Plan } from "./plan.ts";
 import { STARTS_ON } from "./plan-run.ts";
 import { planScore, planScoreLine } from "./plan-score.ts";
 import { line as scoreLine, scoreOf, hrs, n, type Row } from "./scoreboard.ts";
@@ -126,7 +126,7 @@ export async function factsFor(subject: FactSubject, r: FactReaders, today = ptD
   // changes: PRs for its keys and their plans' step sub-tasks, whose PRs name the sub-task (a ticket: all of them; a project or
   // department: since the last triage), and a ticket's commits.
   const since = s.kind === "ticket" ? EVER : lastTriage(today);
-  const prKeys = [...new Set([...keys, ...keys.flatMap((k) => (r.plan(k)?.steps ?? []).map((x) => x.subtask?.toUpperCase()).filter((x): x is string => !!x))])];
+  const prKeys = [...new Set([...keys, ...keys.flatMap((k) => (r.plan(k)?.steps ?? []).flatMap((x) => subsOf(x).map((y) => y.toUpperCase())))])];
   try {
     const prs = (prKeys.length ? await r.prs(prKeys, since) : []).filter((p) => p.state !== "closed").sort((a, b) => b.at.localeCompare(a.at));
     const commits = s.kind === "ticket" ? r.changelog(s.id).filter((e) => e.kind === "commit").map((e) => ({ sha: (e.ref ?? "").slice(0, 7), text: e.text, at: e.ts, ...(e.url ? { url: e.url } : {}) })) : [];

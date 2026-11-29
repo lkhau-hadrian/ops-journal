@@ -3,7 +3,8 @@
 // with its own Builder seat, run by the same loop-cli commands and loop-beat as any loop. Here:
 //
 //   subtasksOnApprove  a step with no Jira sub-task gets one under the ticket, its criteria as an
-//                      "Acceptance criteria" heading (Q2 (a)); the plan records the keys
+//                      "Acceptance criteria" heading (Q2 (a)); the plan records the keys. A change set
+//                      (gh#344) keeps the sub-tasks it names: they're linked, never made again
 //   startSteps         the scheduler: up to CAP steps at work at once (building, fixing or in review,
 //                      Q3 (a)), each once everything it waits on is approved by the Reviewer (Q1 (a)):
 //                      from main, or stacked on that approved work (plan-stack.ts); its loop is made,
@@ -18,7 +19,7 @@ import type { Loop } from "./build-loop.ts";
 import { enqueue, newLoop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Contract } from "./criteria.ts";
-import { agentsOf, nextSteps, type Plan, type PlanStep, type Stack, type StepId } from "./plan.ts";
+import { agentsOf, nextSteps, subsOf, type Plan, type PlanStep, type Stack, type StepId } from "./plan.ts";
 import { baseFor } from "./plan-stack.ts";
 import type { Planned } from "./plan-cli.ts";
 
@@ -58,18 +59,19 @@ export function subtaskBody(s: PlanStep, key: string, revision: number): string 
  * the first one Jira won't make: `failed` says which, and the plan it returns keeps the keys made
  * so far, so the caller saves them and a second approve makes only what's missing (never a duplicate).
  */
-export function subtasksOnApprove(p: Plan, make: (title: string, body: string) => string | null): { made: { step: StepId; key: string }[]; plan: Plan; failed?: string } {
+export function subtasksOnApprove(p: Plan, make: (title: string, body: string) => string | null): { made: { step: StepId; key: string }[]; linked: { step: StepId; keys: string[] }[]; plan: Plan; failed?: string } {
   const made: { step: StepId; key: string }[] = [];
+  const linked = p.steps.filter((s) => subsOf(s).length).map((s) => ({ step: s.id, keys: subsOf(s) }));
   const steps = p.steps.map((s) => ({ ...s }));
   let failed: string | undefined;
   for (const s of steps) {
-    if (s.subtask) continue;
+    if (subsOf(s).length) continue;
     const key = make(`${s.title} (${p.key} plan ${s.id})`.slice(0, 250), subtaskBody(s, p.key, p.revision));
     if (!key) { failed = `Jira wouldn't make the sub-task for ${s.id} ("${s.title}")${made.length ? `; ${made.map((m) => `${m.step} is ${m.key}`).join(", ")}` : ""}. Approve again once Jira answers: only the missing ones are made`; break; }
     s.subtask = key.toUpperCase();
     made.push({ step: s.id, key: s.subtask });
   }
-  return { made, plan: { ...p, steps }, ...(failed ? { failed } : {}) };
+  return { made, linked, plan: { ...p, steps }, ...(failed ? { failed } : {}) };
 }
 
 /** The world the scheduler needs: where a step's worktree is made, its contract, and the Builder's window. */
@@ -93,7 +95,7 @@ export type RunIo = {
 export function contractOf(s: PlanStep, at: string): Contract {
   const ac = s.criteria.filter((x) => x.trim()).map((text, n) => ({ id: `AC-${n + 1}`, kind: "ac" as const, text }));
   const dnt = (s.do_not_touch ?? []).map((text, n) => ({ id: `DNT-${n + 1}`, kind: "dnt" as const, text }));
-  return { from: `${s.subtask ?? s.id} (plan step ${s.id})`, at, criteria: [...ac, ...dnt] };
+  return { from: `${subsOf(s).join(", ") || s.id} (plan step ${s.id})`, at, criteria: [...ac, ...dnt] };
 }
 
 /**

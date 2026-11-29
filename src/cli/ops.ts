@@ -55,7 +55,7 @@ import * as checks from "../lib/plan-check.ts";
 import { readEvidence, evidenceText, uiStep, type Evidence } from "../lib/check-evidence.ts";
 import { defaultStart, shoot, shotEvidence } from "../lib/check-shot.ts";
 import { gatePing } from "../lib/auto-held.ts";
-import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
+import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, subsOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
 import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
@@ -1293,7 +1293,7 @@ function planShape(draft: string, issue: boolean): string[] {
   return [
     `The plan: write it as JSON to ${draft}, in this shape:`,
     '  { "summary": "<two or three sentences: what it builds and why>",',
-    `    "steps": [ { "id": "S1", "title": "<what it delivers, in words Lannon uses>", "subtask": ${issue ? "null" : '"<its Jira sub-task, or null for one made on approve>"'},`,
+    `    "steps": [ { "id": "S1", "title": "<what it delivers, in words Lannon uses>", ${issue ? '"subtask": null, "why": "<one line: why this is one PR>",' : '"subtasks": ["<each Jira sub-task its one PR carries, in order; [] for one made on approve>"], "why": "<one line: why these belong together>",'}`,
     '                 "changes": ["<file or area it changes>"], "depends_on": ["<step ids it waits on>"],',
     '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
     `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
@@ -1312,8 +1312,10 @@ function planShape(draft: string, issue: boolean): string[] {
     ...(issue ? [
       "- A step is one piece of the issue Lannon can review on its own: built by its own Builder on its own branch from main, one PR. An issue has no Jira sub-tasks, so every step's subtask is null.",
       "- depends_on is the truth the map draws: say what really has to land first. The steps are built one at a time, each once the step before it has merged.",
+      `- Cut the steps by the master blueprint's parts (docs/blueprint/blueprint.md): a step changes one part, or parts whose interface only makes sense changed together, with tests that ship with it. Keep main working, and each PR revertable on its own, after every step, and each under ${LOC_BUDGET} lines. Its why says in one line which part or interface it is.`,
     ] : [
-      "- A step is one sub-task, built by one Builder on its own branch, reviewed on its own, one PR. Name each sub-task in exactly one step; a step with no sub-task gets one made on approve.",
+      "- A step is a change set: one PR, built by one Builder on its own branch and reviewed on its own, carrying one sub-task or several. Name each sub-task in exactly one step; a step with none gets one made on approve. Old plans' \"subtask\": \"<key>\" still reads as one.",
+      `- Group sub-tasks by the design, not by the list: put sub-tasks in one step when they change the same part or interface in your design's parts, or when their tests only make sense together. Keep main working, and each PR revertable on its own, after every step. Keep a step with several sub-tasks under ${LOC_BUDGET} lines, and give it a why in one line (the part, the interface or the tests they share). A group with no why, or over the bar, is a warning (P-GROUP).`,
       "- depends_on is the truth the map draws: say only what really has to land first. Steps that don't wait on each other build at the same time, up to three; keep them out of each other's files, or make one wait on the other.",
     ]),
     `- Every step has criteria, each a command or a check with the result expected; the Reviewer scores the step against them. Keep each step under ${LOC_BUDGET} lines.`,
@@ -1322,7 +1324,7 @@ function planShape(draft: string, issue: boolean): string[] {
     ...(issue ? [] : ["- The agents (who runs it): cap is how many Builders build at once, 1 to 3: no more than the steps that can really run side by side. A check is a seat that runs once its step is approved by the Reviewer: a verifier with its own brief (the screens at 1512 and 1920, light and dark, after a UI step), or a second reviewer on a step that touches money, people's data or production. Each check needs a brief and criteria; with blocks, the steps waiting on its step wait for it to pass. No check is the usual answer; leave agents out and it runs at cap 3 with none."]),
     "",
     issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, or the design names a part or state it doesn't draw. Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
-      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, the design names a part or state it doesn't draw, the cap isn't 1 to 3, or a check runs after a step that isn't one or has no criteria or brief. Overlapping files, steps over budget, sub-tasks in no step and a cap that can never fill are warnings: you see them, Lannon sees them, nothing is refused.",
+      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, the design names a part or state it doesn't draw, the cap isn't 1 to 3, or a check runs after a step that isn't one or has no criteria or brief. Overlapping files, steps over budget, a change set with no why, sub-tasks in no step and a cap that can never fill are warnings: you see them, Lannon sees them, nothing is refused.",
     "",
   ];
 }
@@ -1546,7 +1548,8 @@ function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): 
   const p = readPlanFile(key), s = p ? planStepOf(p, item.key) : null;
   const after = p && s ? p.steps.filter((x) => x.depends_on.includes(s.id)) : [];
   const lines = s && p ? [
-    `You are the Builder for step ${s.id} of ${key}'s plan r${p.revision}, which Lannon approved: "${s.title}" (sub-task ${item.key}). Build this step and nothing else; each step has a Builder of its own. Work on it on your own; he checks in through Mission Control.`,
+    `You are the Builder for step ${s.id} of ${key}'s plan r${p.revision}, which Lannon approved: "${s.title}" (${subsOf(s).length > 1 ? `sub-tasks ${subsOf(s).join(", ")}, one PR` : `sub-task ${item.key}`}). Build this step and nothing else; each step has a Builder of its own. Work on it on your own; he checks in through Mission Control.`,
+    ...(s.why ? [`- Why it's one PR: ${s.why}`] : []),
     `- Your worktree is ${l.worktree}, on branch ${l.branch}: this step's alone. Work only here. Never touch other checkouts.`,
     ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
     s.depends_on.length ? `- It builds on ${s.depends_on.join(", ")}, already merged into main, which your branch starts from.` : "- It waits on nothing: your branch starts from main.",
