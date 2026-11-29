@@ -30,7 +30,7 @@ export function inkKit(fp: (text: string) => string, refind: (text: string, w: s
   const WORD = /[0-9A-Za-z_\u00C0-\u024F'\u2019-]/;
   const SPACE = /\s/;
   // Where words part though no space is written: between cells, items, paragraphs.
-  const SEP = /^(td|th|tr|li|dt|dd|p|div|br|h[1-6]|blockquote|pre|figcaption|caption|summary|section|article|header|footer|ul|ol|table|thead|tbody|tfoot|details|figure)$/;
+  const SEP = /^(td|th|tr|li|dt|dd|p|div|br|h[1-6]|blockquote|pre|figcaption|caption|summary|section|article|header|footer|ul|ol|table|thead|tbody|tfoot|details|figure|text|tspan)$/; // an svg's lines too (a plan box's id, title, state)
   const tag = (el: Element) => String(el.tagName).toLowerCase();
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const view = (el: Element) => el.ownerDocument.defaultView as Window;
@@ -130,7 +130,8 @@ export function inkKit(fp: (text: string) => string, refind: (text: string, w: s
       const pic = PIC.test(t), text = t === "img" ? "" : textOf(el);
       if (!pic && !text && !ink) return;
       const first = t === "tr" && el.children.length ? textOf(el.children[0]) : "";
-      const b: BlockBox = { k: key, t: fp(pic ? sig(el, t) : text), q: (t === "img" ? el.getAttribute("alt") || "" : first || text).slice(0, 80), x: r1(r.left + sx), y: r1(r.top + sy), w: r1(r.width), h: r1(r.height) };
+      // A data-ink box is known by its key (step:S2 is S2 whatever the Planner calls it next revision, gh#216).
+      const b: BlockBox = { k: key, t: fp(ink ? "ink " + key : pic ? sig(el, t) : text), q: (t === "img" ? el.getAttribute("alt") || "" : first || text).slice(0, 80), x: r1(r.left + sx), y: r1(r.top + sy), w: r1(r.width), h: r1(r.height) };
       if (pic) b.pic = 1; else b.lh = lineH(el);
       out.push({ el, b });
     });

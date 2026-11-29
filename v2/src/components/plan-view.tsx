@@ -11,6 +11,7 @@ import { planLine, type Box, type BoxState, type Finding, type Plan, type PlanSu
 import { layoutDesign, layoutMachine, layoutSteps, STEP_BOX, type LBox } from "@v2/lib/plan-layout";
 import { AskOptions } from "./ask-options";
 import { planProposal, ProposalActions } from "./proposal";
+import { Inked, planInk } from "./ink-layer";
 
 const WORD: Record<BoxState, string> = { waiting: "Waiting", ready: "Ready", building: "Building", "in review": "In review", approved: "Approved", done: "Done", stuck: "Stuck" };
 const KIND: Record<string, string> = { file: "file", module: "module", route: "route", ui: "screen", store: "store", cli: "command", seat: "seat", external: "outside" };
@@ -44,7 +45,7 @@ export function PlanGraph({ steps, lit, also, onLight, onStep, wrap }: { steps: 
           const [t1, t2] = twoLines(s.title, 24);
           const tip = `${s.id} · ${s.title}${s.subtask ? ` (${s.subtask})` : ""}\n${s.box?.word ?? ""}${s.box?.why ? `\n${s.box.why}` : ""}${s.depends_on.length ? `\nWaits on ${s.depends_on.join(", ")}` : ""}`;
           return (
-            <g key={s.id} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
+            <g key={s.id} data-ink={`step:${s.id}`} className={`pv-step st-${st.replace(" ", "-")}${isLit(s.id) ? " lit" : ""}${onStep ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
               onMouseEnter={() => onLight?.(s.id)} onMouseLeave={() => onLight?.(null)} onClick={onStep ? () => onStep(by.get(s.id)!) : undefined}
               tabIndex={onStep ? 0 : undefined} onKeyDown={onStep ? (e) => { if (e.key === "Enter") onStep(by.get(s.id)!); } : undefined}>
               <title>{tip}</title>
@@ -83,7 +84,7 @@ export function DesignPicture({ design, lit, also, onLight, wrap }: { design: Pl
               const b = at.get(p.id) as LBox;
               const [t1, t2] = twoLines(p.label, 20);
               return (
-                <g key={p.id} className={`pv-part${litParts.has(p.id) ? " lit" : ""}`} transform={`translate(${b.x} ${b.y})`} onMouseEnter={() => onLight?.(p.steps?.[0] ?? null)} onMouseLeave={() => onLight?.(null)}>
+                <g key={p.id} data-ink={`part:${p.id}`} className={`pv-part${litParts.has(p.id) ? " lit" : ""}`} transform={`translate(${b.x} ${b.y})`} onMouseEnter={() => onLight?.(p.steps?.[0] ?? null)} onMouseLeave={() => onLight?.(null)}>
                   <title>{`${p.label} · ${KIND[p.kind] ?? p.kind}${p.steps?.length ? ` · changed by ${p.steps.join(", ")}` : ""}`}</title>
                   <rect width={b.w} height={b.h} className="pv-box" />
                   <text x={8} y={t2 ? 15 : 20} className="pv-t">{t1}</text>
@@ -110,7 +111,7 @@ export function DesignPicture({ design, lit, also, onLight, wrap }: { design: Pl
                   </g>
                 ))}
                 {ml.states.map((b) => (
-                  <g key={b.id} className={`pv-state${b.id === m.start ? " start" : ""}`} transform={`translate(${b.x} ${b.y})`}>
+                  <g key={b.id} data-ink={`state:${m.of}/${b.id}`} className={`pv-state${b.id === m.start ? " start" : ""}`} transform={`translate(${b.x} ${b.y})`}>
                     <rect width={b.w} height={b.h} className="pv-box" />
                     <text x={b.w / 2} y={b.h / 2 + 4} textAnchor="middle" className="pv-t">{b.id}</text>
                   </g>
@@ -202,10 +203,13 @@ export function PlanCard({ ticketKey, compact, onToast, onStep }: { ticketKey: s
       {open && (
         <>
           {p.summary && <p className="pc-sum">{p.summary}</p>}
-          <div className="pc-body">
-            <div className="pc-col"><h5>Steps · what waits on what</h5><PlanGraph steps={steps} lit={lit} onLight={setLit} onStep={onStep} wrap={narrow ? 3 : undefined} /></div>
-            <div className="pc-col"><h5>The design</h5><DesignPicture design={p.design} lit={lit} onLight={setLit} wrap={narrow ? 3 : undefined} /></div>
-          </div>
+          {/* His ink on the plan (gh#216): a note on a step is on that step here and in the Workshop. */}
+          <Inked view={planInk(ticketKey)} host="card" draws={["step:", "part:", "state:"]}>
+            <div className="pc-body">
+              <div className="pc-col"><h5>Steps · what waits on what</h5><PlanGraph steps={steps} lit={lit} onLight={setLit} onStep={onStep} wrap={narrow ? 3 : undefined} /></div>
+              <div className="pc-col"><h5>The design</h5><DesignPicture design={p.design} lit={lit} onLight={setLit} wrap={narrow ? 3 : undefined} /></div>
+            </div>
+          </Inked>
           {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
           {p.changes.length > 0 && <p className="pc-changes">Your changes so far: {p.changes.map((c) => `r${c.revision}: “${c.note}”`).join(" · ")}</p>}
           {got.planner?.ask && <AskOptions ask={got.planner.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={() => void reload()} />}
