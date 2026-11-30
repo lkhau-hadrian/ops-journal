@@ -5,7 +5,8 @@ import { listProjects, listTickets, now } from "../../lib/store.ts";
 import { current as loopCurrent, stepBranch } from "../../lib/build-loop.ts";
 import { ensureWorktree, mergeBase } from "../../lib/loop-git.ts";
 import { addPing } from "../../lib/pings.ts";
-import { log, readCrew, saveCrew } from "../../lib/crew.ts";
+import { log, readCrew, saveCrew, type Crew } from "../../lib/crew.ts";
+import type { Ticket } from "../../lib/types.ts";
 import { addDecision } from "../../lib/decisions.ts";
 import * as plan from "../../lib/plan-cli.ts";
 import { BIG_AT, isIssueKey, issueOf, planKeyOf } from "../../lib/plan.ts";
@@ -35,6 +36,18 @@ async function writePlanDates(key: string): Promise<plan.DatesWritten | { error:
 const datesWords = (key: string, w: plan.DatesWritten | { error: string }) => "error" in w ? `Jira's sub-task dates weren't written: ${w.error}`
   : !w.wrote.length && !w.failed.length ? "Jira's sub-tasks already have these Target dates; nothing written."
   : `Jira: ${w.wrote.length} of ${w.wrote.length + w.failed.length} sub-task${w.wrote.length + w.failed.length === 1 ? "" : "s"} given their change set's Target start and end${w.failed.length ? `; ops plan write ${key} writes the rest` : ""}. Due dates left alone.`;
+
+/** Revision n of a plan approved on his word (the map's button, or ops floor approve): its steps started, then the deck's dates on Jira. */
+export async function approvePlan(t: Ticket | null, key: string, c: Crew, n: number, because: string, io: () => plan.PlanIo): Promise<Record<string, unknown>> {
+  if (!plan.onPlan(c)) throw new plan.Refused(`${key} isn't on a plan`);
+  const r = plan.approve(c, n, { lead: false, because }, io()); saveCrew(c);
+  // An issue's steps aren't started by the Jira scheduler (gh#191): the issue's own runner takes them.
+  if (isIssueKey(key)) { const s = scheduleIssue(t!, issueOf(key)!); return { ok: true, key, approved: r.revision, steps: r.steps.length, ...s, note: s.started ? `Approved. ${s.started}'s Builder starts on ${s.branch}, from origin/main; the steps after it start one at a time, each once the one before has merged.` : `Approved, but no step could start: ${s.why ?? "see ops plan show"}` }; }
+  const s = scheduleSteps(t!, key);
+  // Then the deck's dates on Jira (gh#328): each open sub-task's Target start and end, never Due date.
+  const w = await writePlanDates(key);
+  return { ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, jira: w, note: `${s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why."} ${datesWords(key, w)}` };
+}
 
 export const cmds = {
   // ops auto <KEY> on|off --because "<his words>" (gh#193 193-7): auto mode's switch, per ticket. On, a
@@ -156,16 +169,11 @@ export const cmds = {
       }
       case "approve": {
         lannons();
-        if (b.lead || process.env.OPS_ROLE) die("approving a plan is Lannon's button on the map; the task lead never approves one");
-        const p = planned();
+        if (b.lead || currentSessionRole()) die("approving a plan is Lannon's button on the map; the task lead never approves one");
+        planned();
         const n = Number(str(a.revision) ?? NaN);
         if (!Number.isInteger(n) || n < 1) die(`say which revision you approve: --revision <n> (the one on the map; ops plan show ${key})`);
-        const r = run(() => plan.approve(p, n, b, io())); saveCrew(c);
-        // An issue's steps aren't started by the Jira scheduler (gh#191): the issue's own runner takes them.
-        if (issue) { const s = scheduleIssue(t!, issueOf(key)!); return out({ ok: true, key, approved: r.revision, steps: r.steps.length, ...s, note: s.started ? `Approved. ${s.started}'s Builder starts on ${s.branch}, from origin/main; the steps after it start one at a time, each once the one before has merged.` : `Approved, but no step could start: ${s.why ?? "see ops plan show"}` }); }
-        const s = scheduleSteps(t!, key);
-        // Then the deck's dates on Jira (gh#328): each open sub-task's Target start and end, never Due date.
-        return void writePlanDates(key).then((w) => out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, jira: w, note: `${s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why."} ${datesWords(key, w)}` }));
+        return void approvePlan(t, key, c, n, b.because ?? "", io).then(out, (e: unknown) => { if (e instanceof plan.Refused || e instanceof SeatTaken) die((e as Error).message); throw e; });
       }
       // ops plan write <KEY> (gh#328): what the approved revision still owes Jira's sub-tasks, as ops roadmap write does.
       case "write": {

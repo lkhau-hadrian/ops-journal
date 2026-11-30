@@ -7,7 +7,7 @@ import { log, readCrew, saveCrew } from "../../lib/crew.ts";
 import * as plan from "../../lib/plan-cli.ts";
 import { planKeyOf } from "../../lib/plan.ts";
 import { planIo } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, GH_EPIC, leadHome } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, GH_EPIC, leadHome, currentSessionRole } from "../shared.ts";
 
 /** Lannon refused a north-star version (gh#327): each plan that asked for it (its `from`, "<KEY> r<n>, S<n>") has its asks marked refused and its Planner told. */
 function northRefusedPlans(epic: string, version: number, words: string, from: string[]): string[] {
@@ -28,7 +28,7 @@ export const cmds = {
   // he saw. A gh#N epic's north star is the master blueprint: shown here, changed by a fold.
   async northstar(a) {
     const sub = a._.shift(), usage = "usage: ops northstar draft|propose|approve|refuse|show|check <EPIC> [--repo <path> [--sha <ref>] [--dept <id>] [--force]] [--file <draft>] [--dry] [--from \"<KEY> r<n>, S<n>\"] [--version <n>] [--because \"<his words>\"]";
-    if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a north star is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
+    if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || currentSessionRole())) die("approving a north star is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
     const epic = planKeyOf(a._[0] ?? die(usage));
     if (!JIRA_KEY.test(epic) && !GH_EPIC.test(epic)) die(`${epic} isn't a Jira key or a Mission Control epic (gh#N)`);
     if (GH_EPIC.test(epic) && sub === "check") die("Mission Control's north star is the blueprint: ops blueprint check");

@@ -5,7 +5,34 @@ import { execFileSync } from "node:child_process";
 import { OPS_HOME, listTickets, logEvent, now } from "../../lib/store.ts";
 import { jiraConfig, jiraGet, jiraMyself } from "../../lib/jira.ts";
 import { log, readCrew, saveCrew } from "../../lib/crew.ts";
-import { type Args, str, out, die, deptOf, currentSessionRole, BOARD_URL, epicOf, epicDept } from "../shared.ts";
+import { type Args, str, out, die, deptOf, currentSessionRole, currentChainScope, BOARD_URL, epicOf, epicDept } from "../shared.ts";
+
+export type Move = "todo" | "inprogress" | "done";
+/** One of a ticket's own sub-tasks moved in Jira on Lannon's word (ops jira move, ops floor done): through the V2 app's tracker route. */
+export function moveSubtask(sub: string, to: Move, because: string, who: string): { ok: true; moved: string; from: string; to: Move; parent: string } {
+  type Is = { key: string; fields: { summary: string; status: { name: string; statusCategory: { key: string } }; parent?: { key: string } } };
+  const is = jiraGet<Is>(`/issue/${sub}`, { fields: "summary,status,parent" });
+  const parent = is.fields.parent?.key ?? die(`${sub} isn't a sub-task; the manager moves sub-tasks only`);
+  // Only its own ticket: a manager for this parent must exist.
+  const mgr = listTickets().some((t) => t.segments.some((g) => g.role === "manager" && g.jira_key === parent));
+  if (!mgr) die(`${sub} belongs to ${parent}, which has no manager here`);
+  // Done needs a report: the delivery report a worker files is "done" in this system.
+  // A commit naming the sub-task isn't enough (ENTAPPS-125 had commits and wasn't done;
+  // it was moved to Done on that alone on 2026-10-20, and moved back).
+  if (to === "done") {
+    const dir = path.join(OPS_HOME, "reports", sub);
+    const reports = fs.existsSync(dir) ? fs.readdirSync(dir).filter((id) => fs.existsSync(path.join(dir, id, "report.json"))) : [];
+    const good = reports.filter((id) => { try { return ["shipped", "already-done"].includes(JSON.parse(fs.readFileSync(path.join(dir, id, "report.json"), "utf8")).input.outcome); } catch { return false; } });
+    if (!good.length) die(`${sub} has no report saying it's done${reports.length ? " (its report says partial or blocked)" : ""}. Tell Lannon what's missing instead of moving it; he can move it in Jira himself if he knows better.`);
+  }
+  const dept = deptOf(listTickets().find((x) => x.aliases.includes(parent))?.id ?? "") ?? "legal";
+  const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "PATCH", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ status: to }), `http://localhost:3010/api/pm/${dept}/tasks/${sub}`], { encoding: "utf8" });
+  const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
+  if (code !== 200) die(`Jira didn't move ${sub} (${code}): ${body.slice(0, 200)}`);
+  const was = is.fields.status.name;
+  const c = readCrew(parent); log(c, `${who} moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
+  return { ok: true, moved: sub, from: was, to, parent };
+}
 
 export const cmds = {
   jira(a) {
@@ -20,28 +47,7 @@ export const cmds = {
       const to = (a._[2] ?? die("to what: todo, inprogress or done?")).toLowerCase().replace(/[\s-]/g, "");
       if (!["todo", "inprogress", "done"].includes(to)) die("status must be todo, inprogress or done");
       const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
-      type Is = { key: string; fields: { summary: string; status: { name: string; statusCategory: { key: string } }; parent?: { key: string } } };
-      const is = jiraGet<Is>(`/issue/${sub}`, { fields: "summary,status,parent" });
-      const parent = is.fields.parent?.key ?? die(`${sub} isn't a sub-task; the manager moves sub-tasks only`);
-      // Only its own ticket: a manager for this parent must exist.
-      const mgr = listTickets().some((t) => t.segments.some((g) => g.role === "manager" && g.jira_key === parent));
-      if (!mgr) die(`${sub} belongs to ${parent}, which has no manager here`);
-      // Done needs a report: the delivery report a worker files is "done" in this system.
-      // A commit naming the sub-task isn't enough (ENTAPPS-125 had commits and wasn't done;
-      // it was moved to Done on that alone on 2026-10-20, and moved back).
-      if (to === "done") {
-        const dir = path.join(OPS_HOME, "reports", sub);
-        const reports = fs.existsSync(dir) ? fs.readdirSync(dir).filter((id) => fs.existsSync(path.join(dir, id, "report.json"))) : [];
-        const good = reports.filter((id) => { try { return ["shipped", "already-done"].includes(JSON.parse(fs.readFileSync(path.join(dir, id, "report.json"), "utf8")).input.outcome); } catch { return false; } });
-        if (!good.length) die(`${sub} has no report saying it's done${reports.length ? " (its report says partial or blocked)" : ""}. Tell Lannon what's missing instead of moving it; he can move it in Jira himself if he knows better.`);
-      }
-      const dept = deptOf(listTickets().find((x) => x.aliases.includes(parent))?.id ?? "") ?? "legal";
-      const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "PATCH", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ status: to }), `http://localhost:3010/api/pm/${dept}/tasks/${sub}`], { encoding: "utf8" });
-      const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);
-      if (code !== 200) die(`Jira didn't move ${sub} (${code}): ${body.slice(0, 200)}`);
-      const was = is.fields.status.name;
-      const c = readCrew(parent); log(c, `The task lead moved ${sub} from ${was} to ${to === "done" ? "Done" : to === "inprogress" ? "In Progress" : "To Do"} in Jira, on Lannon's word ("${because.slice(0, 80)}")`, null, sub); saveCrew(c);
-      return out({ ok: true, moved: sub, from: was, to, parent });
+      return out(moveSubtask(sub, to as Move, because, "The task lead"));
     }
     // ops jira order <FIRST> <THEN> --because "<Lannon's words>"
     // "then" waits on "first": a Jira Blocks link between two tickets of one project. A project
@@ -52,7 +58,7 @@ export const cmds = {
       const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
       const e1 = epicOf(first), e2 = epicOf(then);
       if (!e1 || e1 !== e2) die(`${first} and ${then} aren't in the same project${e1 || e2 ? ` (${first} is in ${e1 ?? "none"}, ${then} in ${e2 ?? "none"})` : ""}`);
-      if (currentSessionRole() === "pm" && process.env.OPS_CHAIN_SCOPE !== e1) die(`${first} and ${then} are in ${e1}, not your project ${process.env.OPS_CHAIN_SCOPE}`);
+      if (currentSessionRole() === "pm" && currentChainScope() !== e1) die(`${first} and ${then} are in ${e1}, not your project ${currentChainScope()}`);
       const dept = epicDept(e1!);
       const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "POST", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ first, then }), `${BOARD_URL}/api/pm/${dept}/order`], { encoding: "utf8" });
       const nl = res.lastIndexOf("\n"), code = Number(res.slice(nl + 1)), body = res.slice(0, nl);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createTicket, getTicket, listProjects, listTickets, logEvent, newId, now, runningSegments, runningTickets, saveTicket } from "../lib/store.ts";
 import { currentSessionId, currentTermId, findTranscript, gitInfo, isChildSession, newestTranscriptFor } from "../lib/harvest.ts";
-import { currentSurface, sameSurface } from "../lib/surface.ts";
+import { currentSurface, currentTmuxSurface, sameSurface } from "../lib/surface.ts";
 import type { Segment, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo } from "../lib/repo.ts";
 import { jiraConfig, jiraGet } from "../lib/jira.ts";
@@ -153,10 +153,54 @@ export function oldName(was: string, now: string) {
   console.error(`ops: "${was}" is the old name for "${now}": it still works, and goes once no open session says manager.`);
 }
 
-/** The role of the session running this command, from the launch env (task lead/pm/director/vp). */
-export function currentSessionRole(): string | null {
-  return process.env.OPS_ROLE || null;
+/** A seat's role and scope from its own record (gh#419): its office ticket's alias (chain:pm:ENTAPPS-292), else the segment's role. */
+export function chainOfRecord(t: Pick<Ticket, "aliases">, g?: Pick<Segment, "role" | "chain_scope" | "jira_key"> | null): { role: string; scope: string } | null {
+  for (const a of t.aliases) {
+    if (a === "chain:vp") return { role: "vp", scope: "all" };
+    const m = a.match(/^chain:(pm|director):(.+)$/);
+    if (m) return { role: m[1], scope: m[2] };
+  }
+  if (g?.role === "manager" && g.jira_key) return { role: "manager", scope: g.jira_key };
+  if ((g?.role === "pm" || g?.role === "director") && g.chain_scope) return { role: g.role, scope: g.chain_scope };
+  if (g?.role === "vp") return { role: "vp", scope: "all" };
+  return null;
 }
+
+/** The ticket and segment this session is bound to, from what launched it or the session itself; never from the command's flags. */
+function boundRecord(env: NodeJS.ProcessEnv): { t: Ticket; g: Segment | null } | null {
+  const tickets = listTickets(), sid = currentSessionId();
+  const seg = env.OPS_SEGMENT_ID ? tickets.flatMap((t) => t.segments.filter((g) => g.id === env.OPS_SEGMENT_ID).map((g) => ({ t, g })))[0] : undefined;
+  if (seg) return seg;
+  const mine = (t: Ticket) => runningSegments(t).find((g) => !!sid && g.session_id === sid) ?? null;
+  const launched = env.OPS_LAUNCH_TICKET ? tickets.find((t) => t.id === env.OPS_LAUNCH_TICKET) : undefined;
+  if (launched) return { t: launched, g: mine(launched) };
+  for (const t of tickets) { const g = mine(t); if (g) return { t, g }; }
+  const tmux = currentTmuxSurface(env);
+  if (tmux) for (const t of tickets) { const g = runningSegments(t).find((x) => x.surface_id === tmux); if (g) return { t, g }; }
+  return null;
+}
+
+let chainSeen: { role: string; scope: string | null; from: "env" | "seat" } | null | undefined;
+/**
+ * The role and scope of the session running this command: the launch env (OPS_ROLE, OPS_CHAIN_SCOPE), or, for a
+ * seat started before roles were in it (ticket 211's PM, 30 Nov), the seat record bound to its ticket. Only an
+ * unset OPS_ROLE falls back: launchEnv sets it on every window, empty when it's no lead, as the app's buttons do.
+ * A Builder, Reviewer or worker seat never falls back to a lead's role.
+ */
+export function currentChain(env: NodeJS.ProcessEnv = process.env): { role: string; scope: string | null; from: "env" | "seat" } | null {
+  if (env.OPS_ROLE) return { role: env.OPS_ROLE, scope: env.OPS_CHAIN_SCOPE || null, from: "env" };
+  if (env.OPS_ROLE !== undefined || env.OPS_SEAT || env.OPS_WORKER) return null;
+  if (env !== process.env) { const b = boundRecord(env), r = b && chainOfRecord(b.t, b.g); return r ? { ...r, from: "seat" } : null; }
+  if (chainSeen === undefined) { const b = boundRecord(env), r = b && chainOfRecord(b.t, b.g); chainSeen = r ? { ...r, from: "seat" } : null; }
+  return chainSeen;
+}
+
+/** The role of the session running this command (task lead/pm/director/vp): currentChain's. */
+export function currentSessionRole(): string | null {
+  return currentChain()?.role ?? null;
+}
+/** The scope that role is for (its epic, department, or "all"): currentChain's. */
+export const currentChainScope = (): string | null => currentChain()?.scope ?? null;
 
 /**
  * Where a lead (VP, director) or a manager opens: this repo's checkout, which Claude already
