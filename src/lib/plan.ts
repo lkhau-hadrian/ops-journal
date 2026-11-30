@@ -123,6 +123,9 @@ export type PlanCrew = {
   issue?: Record<StepId, IssueStep>;
   /** The Architecture section (gh#358, architecture-read.ts): made once the last change set merged, the PM it went to, the north star draft when a part changed shape, or why it failed. */
   architecture?: { at: string; revision: number; pm: string | null; draft?: string; failed?: string }; // failed: why it can't be made (no repo); the beat stops asking
+  /** Kicked off from the build loop (gh#331): both beat while the Planner draws; on approve the loop's running item becomes its step (plan-run.ts adoptLoop).
+   *  `tags`: each closed sub-task's kept work, where its change set starts. After adopting: `done`, the sub-tasks done on the loop; `left`, its items that weren't adopted, kept as the record. */
+  fromLoop?: { at: string; branch: string; tags?: Record<string, string>; adopted?: string; done?: string[]; left?: Item[] };
 };
 
 /** An issue's step at work (gh#221, plan-issue.ts): its own branch from origin/main in the issue's worktree, the Builder's window, its word that it's built, and its PR. */
@@ -142,8 +145,9 @@ export type CheckCrew = {
 /** A stacked step's base: `base` is the commit its own work sits on; `on` is each step under it, at the head the Reviewer approved. Empty `on` means main. */
 export type Stack = { base: string; on: { step: StepId; head: string }[]; at: string; restacks?: { at: string; from: string; to: string; why: string; tag: string; same: boolean }[] };
 
-/** What the check knows beyond the plan: the ticket's sub-tasks, the steps already started (as approved), and whether it's an issue's plan (no Jira sub-tasks). */
-export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[]; issue?: boolean };
+/** What the check knows beyond the plan: the ticket's sub-tasks, the steps already started (as approved), and whether it's an issue's plan (no Jira sub-tasks).
+ *  From the loop (gh#331, kickoff-loop.ts): `doneOnLoop`, sub-tasks done there (merged or Done in Jira), and `adopt`, the item running on it, with its PR and the PR's base. */
+export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[]; issue?: boolean; doneOnLoop?: string[]; adopt?: { key: string; pr?: number; base?: string }[] };
 
 const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
 const warn = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "warn", text, ...(step ? { step } : {}) });
@@ -243,6 +247,20 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     else owner.set(k, s.id);
   }
 
+  // From the loop (gh#331): a done sub-task gets no step; the running one is a change set of its own, first, waiting on nothing.
+  const doneOnLoop = new Set((ctx.doneOnLoop ?? []).map((k) => k.toUpperCase()));
+  for (const s of steps) for (const k of subsOf(s).map((x) => x.toUpperCase())) if (doneOnLoop.has(k)) out.push(err("P-ADOPT", `${k} is done on the loop: it's in no change set`, s.id));
+  const adopting = new Set((ctx.adopt ?? []).map((a) => a.key.toUpperCase()));
+  const adopted = (s: PlanStep) => subsOf(s).length === 1 && adopting.has(subsOf(s)[0].toUpperCase());
+  for (const a of ctx.adopt ?? []) {
+    const k = a.key.toUpperCase(), why = `${k} is running${a.pr ? ` on PR #${a.pr}` : " on the loop's branch"}: it must be a change set of its own, first`;
+    const at = steps.findIndex((s) => subsOf(s).some((x) => x.toUpperCase() === k));
+    const s = steps[at];
+    if (!s) out.push(err("P-ADOPT", why));
+    else if (subsOf(s).length > 1 || s.depends_on.length || steps.slice(0, at).some((x) => !adopted(x))) out.push(err("P-ADOPT", why, s.id));
+    if (a.base && a.base !== "main") out.push(err("P-ADOPT", `${k}'s PR #${a.pr ?? "?"} is based on ${a.base}, not main: its step couldn't keep it`, s?.id));
+  }
+
   // The design: every name it uses is drawn.
   const parts = p.design.parts ?? [], partIds = new Set<string>();
   for (const x of parts) {
@@ -280,7 +298,7 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     if (s.size.loc !== undefined && s.size.loc > LOC_BUDGET) out.push(group ? warn("P-GROUP", `${group} at ${s.size.loc} lines, over the ${LOC_BUDGET}-line bar: split the change set`, s.id) : warn("P-SIZE", `${s.id} is estimated at ${s.size.loc} lines, over the ${LOC_BUDGET}-line budget: split it`, s.id));
     else if (s.size.est === "L" && s.size.loc === undefined) out.push(group ? warn("P-GROUP", `${group}, estimated L with no line count: say how many, or split the change set`, s.id) : warn("P-SIZE", `${s.id} is estimated L with no line count: say how many, or split it`, s.id));
   }
-  for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
+  for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase()) && !doneOnLoop.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
   // Who runs it (gh#193): the O- rules, only when the Planner or Lannon gave an orchestration.
   if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps, !!ctx.issue || isIssueKey((raw as { key?: string }).key ?? "")));
   return out;

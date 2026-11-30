@@ -3,15 +3,17 @@
 // read now from the project manager's own records (GET /api/kickoff/<KEY>, ops kickoff --dry), takes
 // his words, and Kick off starts one Planner with it (POST, ops kickoff --by workshop). Telling the PM
 // "let's work on <KEY>" sends the same payload. An issue's (gh#311) is Plan first: the brief its Planner opens with.
-// While it reads, each source shows as it answers (gh#320, ?progress=1), and a slow one by name. Client component: types only.
+// While it reads, each source shows as it answers (gh#320, ?progress=1), and a slow one by name. A ticket on the build loop
+// (gh#331) shows what each sub-task becomes, and Kick off onto a plan sends --from-loop. Client component: types only.
 import { useEffect, useState } from "react";
 import type { Kickoff } from "@/lib/kickoff";
+import type { Becomes } from "@/lib/kickoff-loop";
 import type { AgentNode } from "@/lib/plan-agents";
 import { nodeLook } from "@v2/lib/workshop";
 import { useCols } from "./workshop";
 import { AgentGraph } from "./workshop-graph";
 
-type Got = { payload: Kickoff; file: string; open: string } | { brief: string; cwd: string } | { error: string };
+type Got = { payload: Kickoff; file: string; open: string; becomes?: Becomes[] } | { brief: string; cwd: string } | { error: string };
 type Src = { label: string; ms?: number; late?: true };
 
 /** The kick-off's sources, each with its time once it answers (gh#320). */
@@ -24,17 +26,40 @@ function Sources({ srcs, stopped }: { srcs: Src[]; stopped?: boolean }) {
   );
 }
 
+/** "What each sub-task becomes" (gh#331, §6.2): a ticket on the loop, one row per sub-task, by the Q11 rule. */
+function BecomesTable({ rows, branch }: { rows: Becomes[]; branch: string }) {
+  return (
+    <section className="wk-sec">
+      <div className="wk-sec-h"><h4>What each sub-task becomes</h4><span>on the loop now, on {branch}</span></div>
+      <div className="wk-detail">
+        <div className="wk-becomes">
+          <table>
+            <thead><tr><th>Sub-task</th><th>On the loop</th><th>In Jira</th><th>Becomes</th></tr></thead>
+            <tbody>{rows.map((r) => (
+              <tr key={r.key} className={r.kind}>
+                <td className="mono" title={r.title}>{r.key}</td><td>{r.loop}</td><td>{r.jira || "—"}</td><td className="to">{r.becomes}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <p className="quiet wk-small">Done means merged on GitHub or Done in Jira. Closed without a merge isn&apos;t done: its change set starts from its tag. The running one keeps going while the Planner draws, and nothing restarts.</p>
+      </div>
+    </section>
+  );
+}
+
 // The kick-off's agents: the task lead and the Planner that Kick off starts; the rest is the Planner's to propose.
 const KICK_NODES: AgentNode[] = [{ id: "lead", kind: "lead", label: "Task lead", steps: [] }, { id: "planner", kind: "planner", label: "Planner", steps: [] }];
 const KICK_EDGES = [{ from: "lead", to: "planner", label: "kick-off payload" }, { from: "planner", to: "lead", label: "the plan", back: true }];
 
-/** `head` draws the header (the Workshop's, with Kick off and Auto in it), given what Kick off does and whether it's under way. */
-export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: string; onDone: () => void; onToast: (t: string) => void; head?: (go: () => void, busy: boolean) => React.ReactNode }) {
+/** `head` draws the header (the Workshop's, with Kick off and Auto in it), given what Kick off does, whether it's under way, and whether it's from the loop. */
+export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: string; onDone: () => void; onToast: (t: string) => void; head?: (go: () => void, busy: boolean, fromLoop: boolean) => React.ReactNode }) {
   const [ref, cols] = useCols();
   const [got, setGot] = useState<Got | null>(null);
   const [srcs, setSrcs] = useState<Src[]>([]);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
+  const fromLoop = !!got && "payload" in got && !!got.becomes;
   useEffect(() => {
     let alive = true;
     const take = (l: string) => {
@@ -62,14 +87,14 @@ export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: s
   }, [ticketKey]);
   const go = async () => {
     setBusy(true);
-    const r = await fetch(`/api/kickoff/${encodeURIComponent(ticketKey)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words }) }).catch(() => null);
+    const r = await fetch(`/api/kickoff/${encodeURIComponent(ticketKey)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words, ...(fromLoop ? { fromLoop: true } : {}) }) }).catch(() => null);
     const b = await r?.json().catch(() => ({}));
     setBusy(false);
     if (!r?.ok) { onToast(`Couldn't: ${b?.error ?? "Mission Control didn't answer"}`); return; }
     onToast(b.note ?? "Kicked off: the Planner is reading");
     onDone();
   };
-  const top = head?.(() => void go(), busy);
+  const top = head?.(() => void go(), busy, fromLoop);
   if (!got) return <div>{top}<p className="pc-wait">Reading the project manager&apos;s records…</p><Sources srcs={srcs} /></div>;
   if ("error" in got) return <div>{top}<p className="pc-err">{got.error}</p><Sources srcs={srcs} stopped /></div>;
   if ("brief" in got) return (
@@ -91,7 +116,8 @@ export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: s
       </section>
     </div>
   );
-  const k = got.payload, pm = k.pm;
+  const k = got.payload, pm = k.pm, button = fromLoop ? "Kick off onto a plan" : "Kick off";
+  const becomes = got.becomes && k.loop ? <BecomesTable rows={got.becomes} branch={k.loop.branch} /> : null;
   const list = (items: string[], none: string) => (items.length ? <ul className="wk-list">{items.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="quiet wk-small">{none}</p>);
   const looks = Object.fromEntries(KICK_NODES.map((n) => [n.id, nodeLook(n, undefined, { key: ticketKey, plan: null, boxes: {} })]));
   const agents = (
@@ -106,8 +132,8 @@ export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: s
       <div className="wk-detail">
         <label className="wk-small" htmlFor={`kick-${ticketKey}`}>Your words (optional), carried to the Planner</label>
         <textarea id={`kick-${ticketKey}`} className="wk-words" rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder={`let's work on ${ticketKey}`} />
-        <div className="wk-row"><button type="button" className="pri" disabled={busy} onClick={() => void go()}>{busy ? "Kicking off…" : "Kick off"}</button>
-          <span className="quiet wk-small">Starts one Planner with this payload. Saying &ldquo;let&apos;s work on {ticketKey}&rdquo; to the project manager sends the same one. Nothing is built until you approve the plan.</span></div>
+        <div className="wk-row"><button type="button" className="pri" disabled={busy} onClick={() => void go()}>{busy ? "Kicking off…" : button}</button>
+          <span className="quiet wk-small">{fromLoop ? <>Starts one Planner beside the loop, with this payload. The running sub-task keeps going; on your approve its step takes over the loop&apos;s branch, seats and PR. Nothing is built anew until you approve the plan.</> : <>Starts one Planner with this payload. Saying &ldquo;let&apos;s work on {ticketKey}&rdquo; to the project manager sends the same one. Nothing is built until you approve the plan.</>}</span></div>
       </div>
     </section>
   );
@@ -144,9 +170,9 @@ export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: s
     <div className="wk-kick">
       {top}
       <div ref={ref} className={`wk-kb c${cols}`}>
-        {cols === 1 ? <>{kick}{payload}{agents}{time}</>
-          : cols === 2 ? <><div className="wk-col">{agents}{kick}{time}</div><div className="wk-col">{payload}</div></>
-          : <><div className="wk-col">{agents}{time}</div><div className="wk-col">{payload}</div><div className="wk-col">{kick}{next}</div></>}
+        {cols === 1 ? <>{kick}{becomes}{payload}{agents}{time}</>
+          : cols === 2 ? <><div className="wk-col">{agents}{kick}{time}</div><div className="wk-col">{becomes}{payload}</div></>
+          : <><div className="wk-col">{agents}{time}</div><div className="wk-col">{becomes}{payload}</div><div className="wk-col">{kick}{next}</div></>}
       </div>
     </div>
   );

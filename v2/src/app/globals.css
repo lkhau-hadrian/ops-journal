@@ -2139,6 +2139,14 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-words { width: 100%; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); padding: 8px; font: 13px/1.4 var(--f-body); resize: vertical; }
 .wk-brief { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; font-family: var(--f-mono); }
 .wk-detail > button.pri:disabled { opacity: .55; cursor: progress; }
+/* From the loop (gh#331): what each sub-task becomes, a row each; done in green, the adopted one in the accent. */
+.wk-becomes { overflow-x: auto; margin-bottom: 8px; }
+.wk-becomes table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+.wk-becomes th, .wk-becomes td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--rule-soft); }
+.wk-becomes th { font: 600 11px var(--f-mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; border-top: 0; white-space: nowrap; }
+.wk-becomes td.mono, .wk-becomes td:nth-child(3) { white-space: nowrap; } .wk-becomes td.mono { font: 600 12px var(--f-mono); }
+.wk-becomes td { color: var(--ink-2); } .wk-becomes td.to { color: var(--ink); }
+.wk-becomes tr.done td.to { color: var(--ok); } .wk-becomes tr.adopted td.to { color: var(--now); font-weight: 600; } .wk-becomes tr.from-tag td.to { color: var(--warn); }
 @media (min-width: 1060px) { .wk-page .wk-kick.brief { grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr); align-items: stretch; } .wk-page .wk-kick.brief > .wk-sec + .wk-sec { border-left: 1px solid var(--rule); } .wk-kick.brief > .wk-h { grid-column: 1 / -1; } }
 /* Editing before approve (193-5): the bar under the header, the check form, refusals inline, what's new dashed in the accent. */
 .wk-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--sheet-2); border-bottom: 1px solid var(--rule); font-size: 13px; }

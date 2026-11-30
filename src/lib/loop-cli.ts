@@ -140,7 +140,10 @@ export function freeBranch(c: Crew & { loop: Loop }, item: Item, merged: boolean
   if (item.legacy) return { next: null };
   const r = reset(item.key, merged); // the branch is free now: back to main before anything starts
   if (r.tag) log(c, `${merged ? "Leftovers on the branch" : `${item.key}'s commits`} were kept under tag ${r.tag}.`, null, item.key);
-  const next = startNext(l, at);
+  // Kicked off onto a plan from the loop (gh#331): the plan orders what's queued, so nothing new starts here while it's drawn.
+  const held = !!c.plan?.fromLoop && !c.plan.skipped;
+  if (held && queued(l).length) log(c, `${queued(l).map((x) => x.key).join(", ")} wait${queued(l).length === 1 ? "s" : ""} for the plan being drawn: it orders ${queued(l).length === 1 ? "it" : "them"} now.`, null, item.key);
+  const next = held ? null : startNext(l, at);
   if (next) { log(c, `${next.key} is next on the branch, from main.`, null, next.key); wake(c, "builder", next, io); }
   io.close(l.seats.reviewer.surface);
   l.seats.reviewer.surface = null; l.seats.reviewer.session = undefined;

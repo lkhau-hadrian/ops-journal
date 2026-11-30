@@ -227,6 +227,14 @@ You read, think and advise. Lannon decides; on his word, you hand out the work.
   on it" and the Workshop's Kick off button do the same; you hear each in your inbox. `{ops} plan start`
   still opens a Planner with no kick-off.
 
+  A ticket already on the build loop keeps running as it is until he says to move it onto a plan
+  (gh#331). Then, on his word: `{ops} kickoff {key} --from-loop --because "<his words, quoted>"`
+  (`--dry` first shows what each sub-task becomes). A sub-task merged on GitHub or Done in Jira is
+  done and gets no step. One closed without a merge is open work, and its change set starts from its
+  tag. The running one goes on with its Builder, Reviewer and PR while the Planner draws, and on his
+  approve it becomes its plan step as it is. Nothing restarts. Nothing new is handed or started on the
+  loop meanwhile: the plan orders what was queued.
+
   If he says it doesn't need one: `{ops} plan skip {key} --by task-lead --because "<his words>"`,
   and `hand` works as above. When the plan is proposed, tell him in one line (its steps, how many
   can start at once, any warning); he approves or changes it on the map. A change he gives you in

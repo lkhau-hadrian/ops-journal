@@ -71,13 +71,14 @@ export async function GET(req: Request, ctx: Ctx) {
   return new URL(req.url).searchParams.get("progress") === "1" ? streamed(args) : ops(args);
 }
 
-// POST { words? } → Kick off: one Planner with the payload, or his words to the one already drawing. An issue's is Plan first, without words.
+// POST { words?, fromLoop? } → Kick off: one Planner with the payload, or his words to the one already drawing. An issue's is Plan first, without words.
+// fromLoop (gh#331): a ticket on the build loop, onto a plan; the loop keeps running while it's drawn.
 // A preview (OPS_PREVIEW) never acts.
 export async function POST(req: Request, ctx: Ctx) {
   if (process.env.OPS_PREVIEW === "1") return NextResponse.json({ error: "Preview: actions are off" }, { status: 403 });
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
   const key = await keyOf(ctx);
   if (!ok(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
-  const b = (await req.json().catch(() => null)) as { words?: string } | null;
-  return ops([...kickoffCall(key, { dry: false, words: b?.words?.trim().slice(0, 600) }), ...(issueOf(key) === null ? ["--progress"] : [])]);
+  const b = (await req.json().catch(() => null)) as { words?: string; fromLoop?: boolean } | null;
+  return ops([...kickoffCall(key, { dry: false, words: b?.words?.trim().slice(0, 600), fromLoop: b?.fromLoop === true }), ...(issueOf(key) === null ? ["--progress"] : [])]);
 }

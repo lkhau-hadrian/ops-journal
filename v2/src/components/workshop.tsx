@@ -133,7 +133,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
   if (!d && none) {
     const sw = none.auto?.allowed ? <AutoSwitch ticketKey={ticketKey} mode={none.auto.mode} approved={false} onToast={toast} onDone={reload} /> : null;
     return frame(<KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload}
-      head={(go, busy) => <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line="No plan yet" due={due0} href={href} acts={<button type="button" className="pri" disabled={busy} onClick={go}>{busy ? "Kicking off…" : "Kick off"}</button>} auto={auto ?? sw} />} />);
+      head={(go, busy, fromLoop) => <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line={fromLoop ? "On the build loop · no plan yet" : "No plan yet"} due={due0} href={href} acts={<button type="button" className="pri" disabled={busy} onClick={go}>{busy ? "Kicking off…" : fromLoop ? "Kick off onto a plan" : "Kick off"}</button>} auto={auto ?? sw} />} />);
   }
   if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p>);
   const p = d.plan, verify = toVerify(p);
