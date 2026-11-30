@@ -18,8 +18,8 @@ export function roadmapDoor(s: { kind: string; project?: { epic: string | null }
 }
 
 /** The ops call behind the Workshop's kick-off: a Jira key's ops kickoff, an issue's Plan first (ops launch gh#N --plan). */
-export function kickoffCall(key: string, o: { dry: boolean; words?: string }): string[] {
+export function kickoffCall(key: string, o: { dry: boolean; words?: string; fromLoop?: boolean }): string[] {
   if (issueOf(key) !== null) return ["launch", key, "--plan", ...(o.dry ? ["--dry"] : [])];
-  const because = o.dry ? "Lannon is looking at the kick-off in the Workshop" : `Lannon pressed Kick off in the Workshop${o.words ? `: "${o.words}"` : ""}`;
-  return ["kickoff", key, "--by", "workshop", "--because", because, ...(o.dry ? ["--dry"] : [])];
+  const because = o.dry ? "Lannon is looking at the kick-off in the Workshop" : `Lannon pressed Kick off${o.fromLoop ? " onto a plan" : ""} in the Workshop${o.words ? `: "${o.words}"` : ""}`;
+  return ["kickoff", key, "--by", "workshop", "--because", because, ...(o.fromLoop && !o.dry ? ["--from-loop"] : []), ...(o.dry ? ["--dry"] : [])];
 }

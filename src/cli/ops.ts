@@ -62,6 +62,7 @@ import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.
 import { livePeers, peersText } from "../lib/peers.ts";
 import { boardFiles, grant as grantHot, holdsOf, hotGate, inMc, mcPlans, readBoard } from "../lib/hot-files.ts";
 import { startSteps, stepOf as planStepOf, stepView } from "../lib/plan-run.ts";
+import { becomes, becomesTable, loopPart } from "../lib/kickoff-loop.ts";
 import { noteMerges, Refused as IssueRefused, startStep as startIssueStep, stepBrief as issueStepBrief, stepDone, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { builderIdle, deskIo, drain, releaseDesk } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
@@ -1579,8 +1580,18 @@ async function kickoffKey(key: string, because: string, a: Args): Promise<Record
     .catch((e: unknown) => no(e instanceof SlowSource ? `${e.message}: the kick-off can't be read without it` : String(e)));
   const { epic } = await where(), { answered } = await board;
   if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) no(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
-  const k = assemble({ key, at: now(), by, words: because, ...parts });
-  if (a.dry === true) return { ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, open: readCrew(key).plan?.planner ? "the Planner already drawing hears it" : "a Planner opens" };
+  // A ticket on the build loop (gh#331): the loop's part, always in the preview; kicked off only with --from-loop.
+  const c0 = readCrew(key), fromLoop = a["from-loop"] === true, dry = a.dry === true || a["dry-run"] === true;
+  if (fromLoop && !c0.loop) no(`${key} isn't on the build loop: kick it off without --from-loop`);
+  if (!dry && c0.loop && !fromLoop && !c0.plan?.fromLoop) no(`${key} is on the build loop (${c0.loop.branch}): it keeps running as it is. To move it onto a plan, kick it off from the loop: ops kickoff ${key} --from-loop --because "<his words>"`);
+  if (fromLoop && c0.workers.some(isActive)) no(`${key} still has agents working on the old path: finish or stop them first`);
+  const loopOf = c0.loop && (dry || fromLoop) ? loopPart(c0.loop, c0.log, parts.subtasks) : undefined;
+  const k = assemble({ key, at: now(), by, words: because, ...parts, ...(loopOf ? { loop: loopOf } : {}) });
+  const rows = loopOf ? becomes(loopOf, parts.subtasks) : undefined;
+  if (dry) {
+    if (rows && a.progress !== true) console.error(`What each of ${key}'s sub-tasks becomes on a plan${fromLoop ? "" : " (kick off with --from-loop)"}:\n${becomesTable(rows)}`);
+    return { ok: true, dry: true, key, file: store.kickoffFile(key), payload: k, ...(rows ? { becomes: rows, fromLoop: true } : {}), open: c0.plan?.planner ? "the Planner already drawing hears it" : c0.loop ? "a Planner opens beside the loop, which keeps running" : "a Planner opens" };
+  }
   const t = listTickets().filter((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === key)).sort((p, q) => q.id.localeCompare(p.id))[0] ?? resolveJira(key)?.t ?? no(`no Mission Control ticket for ${key}`);
   const c = readCrew(key);
   const io: plan.KickoffIo = { ...planIo(t, key, c), readKickoff: () => store.readKickoffFile(key), saveKickoff: store.saveKickoffFile, file: store.kickoffFile(key) };
@@ -1630,12 +1641,15 @@ function makeSubtask(key: string, title: string, body: string): string | null {
 function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: string): string {
   const p = readPlanFile(key), s = p ? planStepOf(p, item.key) : null;
   const after = p && s ? p.steps.filter((x) => x.depends_on.includes(s.id)) : [];
+  // A change set holding a sub-task closed on the loop without a merge (gh#331): its branch starts from that work's tag.
+  const tags = readCrew(key).plan?.fromLoop?.tags ?? {}, tagged = s ? subsOf(s).find((k) => tags[k.toUpperCase()]) : undefined;
   const lines = s && p ? [
     `You are the Builder for step ${s.id} of ${key}'s plan r${p.revision}, which Lannon approved: "${s.title}" (${subsOf(s).length > 1 ? `sub-tasks ${subsOf(s).join(", ")}, one PR` : `sub-task ${item.key}`}). Build this step and nothing else; each step has a Builder of its own. Work on it on your own; he checks in through Mission Control.`,
     ...(s.why ? [`- Why it's one PR: ${s.why}`] : []),
     `- Your worktree is ${l.worktree}, on branch ${l.branch}: this step's alone. Work only here. Never touch other checkouts.`,
     ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
-    s.depends_on.length ? `- It builds on ${s.depends_on.join(", ")}, already merged into main, which your branch starts from.` : "- It waits on nothing: your branch starts from main.",
+    tagged ? `- Your branch starts from ${tags[tagged.toUpperCase()]}, not main: the commits ${tagged} made on the loop before it was closed without a merge. Read them first (git log origin/main..HEAD) and build on them; the PR carries them.`
+      : s.depends_on.length ? `- It builds on ${s.depends_on.join(", ")}, already merged into main, which your branch starts from.` : "- It waits on nothing: your branch starts from main.",
     ...(after.length ? [`- ${after.map((x) => `${x.id} ("${x.title}")`).join(", ")} wait${after.length === 1 ? "s" : ""} on it: keep its interfaces to what the plan says, so ${after.length === 1 ? "that step builds" : "they build"} on it cleanly.`] : []),
     ...contextBlock(key), // the Planner's context file, whole (gh#291); a brief without it is never sent
   ] : undefined;
@@ -1655,12 +1669,14 @@ function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: stri
   if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: [], ready: [] };
   const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
   const r = startSteps(c, p, {
-    worktree: (id, from) => {
+    worktree: (id, from, o) => {
       if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo to make a worktree from`);
       const top = git(projRepo, "rev-parse", "--show-toplevel");
       const wt = ensureWorktree(top, key, id, from);
+      // From a tag (gh#331): the review diff starts where that work left main, so the Reviewer sees the kept commits too.
+      const base = o?.tag && from ? (() => { try { return git(top, "merge-base", "origin/main", from); } catch { return wt.base; } })() : wt.base;
       // A new step worktree gets its own packages (gh#87), installed in the window before Claude starts.
-      return { repo: top, worktree: wt.worktree, base: wt.base };
+      return { repo: top, worktree: wt.worktree, base };
     },
     // A step on approved work not merged yet starts on it (plan-git.ts): one head, or several merged by Mission Control.
     stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
@@ -1938,9 +1954,11 @@ const cmds: Record<string, (a: Args) => void> = {
   // only its own; never a seat. --dry prints the payload and opens nothing (the Workshop's preview).
   // --timings prints each source's time on stderr, --progress the same as JSON lines (gh#320).
   // --epic <EPIC> (gh#347): the epic's ready tickets, each kicked off as above, at most 3 plans at once (kickoff-epic.ts).
+  // --from-loop (gh#331): a ticket on the build loop, onto a plan of its open sub-tasks; without it, one on the loop is refused.
+  // Its --dry (or --dry-run) prints what each sub-task becomes (kickoff-loop.ts) and writes nothing.
   async kickoff(a) {
     if (a.epic !== undefined) return kickoffEpicCmd(a);
-    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--dry] [--timings|--progress], or ops kickoff --epic <EPIC> --because "<his words>" [--dry]'));
+    const key = planKeyOf(a._[0] ?? die('usage: ops kickoff <JIRA-KEY> --because "<his words>" [--by pm|task-lead|workshop] [--from-loop] [--dry] [--timings|--progress], or ops kickoff --epic <EPIC> --because "<his words>" [--dry]'));
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     return kickoffKey(key, because, a).then(out, (e: unknown) => die(e instanceof KickRefused ? e.message : String(e)));
   },

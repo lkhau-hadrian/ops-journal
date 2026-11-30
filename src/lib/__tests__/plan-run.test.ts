@@ -242,3 +242,46 @@ test("a step's loop beats through its view: GitHub's merge settles that step, th
   assert.deepEqual(dueSteps(c, p, 1), ["S2"], "S2's turn now: the beat runs ops plan next");
   assert.deepEqual(startSteps(c, p, rio, 1).started, ["S2"]);
 });
+
+// ── from the loop (gh#331 AC-4): approve hands the loop's running item to its step, and nothing restarts ──
+
+test("gh#331 AC-4: after approve, S1's loop is 843's own (branch, worktree, seats, PR #203, 16 rounds), c.loop is gone, and the repo's HEAD is unchanged", async () => {
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path"), { execFileSync } = await import("node:child_process");
+  const { assemble } = await import("../kickoff.ts");
+  const { loopPart } = await import("../kickoff-loop.ts");
+  const { kickoff } = await import("../plan-cli.ts");
+  const { crew536, draft, KEY, SUBS, T0: T } = await import("./loop-fixture.ts");
+  const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8" }).trim();
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ops-536-"));
+  g(repo, "init", "-q", "-b", "main"); g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "main");
+  g(repo, "switch", "-q", "-c", "agent/entapps-536"); g(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "843 round 16");
+  const head = g(repo, "rev-parse", "HEAD");
+  const c = crew536(repo), was = JSON.parse(JSON.stringify(c.loop));
+  let p: Plan | null = null;
+  const closed: string[] = [];
+  const io = { read: () => p, save: (x: Plan) => { p = x; }, subtasks: () => SUBS.map((s) => ({ key: s.key, open: s.open })), worktree: () => "/r/planner", spawn: () => "tmux:planner", brief: () => "brief",
+    tell: () => true, alive: (s: string | null) => s === "tmux:planner", close: (s: string | null) => { if (s) closed.push(s); }, ping: () => {}, lead: () => {}, now: () => T, readKickoff: () => null, saveKickoff: () => {} };
+  kickoff(c, { lead: false, because: "onto a plan" }, assemble({ key: KEY, at: T, by: "workshop", words: "onto a plan", ticket: { key: KEY, title: "t", status: "In Progress", due: null, url: "u", description: "" }, subtasks: SUBS, pm: { epic: null, doc: [], standing: null, waiting: [], decisions: [], prs: [], report: [] }, loop: loopPart(c.loop, c.log, SUBS) }), io);
+  const pc = c as Planned;
+  propose(pc, draft(), io);
+  approve(pc, p!.revision, { lead: false, because: "approved" }, io);
+  const l = pc.plan.steps!.S1;
+  assert.equal(pc.loop, undefined, "c.loop is gone in the same save");
+  assert.deepEqual([l.branch, l.worktree, l.repo, l.base], [was.branch, was.worktree, was.repo, was.base]);
+  assert.deepEqual(l.seats, was.seats, "the same seats, ids, windows and sessions");
+  assert.deepEqual(l.items.map((i) => [i.key, i.state, i.pr?.number, i.rounds.length]), [["ENTAPPS-843", "pr-open", 203, 16]]);
+  assert.deepEqual(pc.plan.started!.S1, { at: T, revision: 1, step: p!.steps[0] });
+  assert.deepEqual(pc.plan.fromLoop!.done, ["ENTAPPS-701"]);
+  assert.deepEqual(pc.plan.fromLoop!.left!.map((i) => i.key), ["ENTAPPS-701", "ENTAPPS-492"], "what left the loop is kept as the record; 839's queue place is dropped");
+  assert.deepEqual(closed, ["tmux:planner"], "only the Planner's window closes, as on any approve");
+  assert.ok(pc.log.some((e) => e.text.includes("ENTAPPS-843 is S1, on agent/entapps-536 as it was (its seats, PR and 16 rounds kept)") && e.text.includes("The loop's queue (ENTAPPS-839) is dropped")));
+  // The scheduler never starts S1 again, and nothing touched the repo.
+  const made: string[] = [];
+  startSteps(pc, p!, { worktree: (id) => { made.push(id); return { repo, worktree: `${repo}-${id}`, base: head }; }, wakeBuilder: () => {}, now: () => T });
+  assert.ok(!made.includes("S1"));
+  assert.deepEqual([g(repo, "rev-parse", "HEAD"), g(repo, "rev-parse", "--abbrev-ref", "HEAD")], [head, "agent/entapps-536"], "HEAD is unchanged: nothing was reset");
+  // A later Change: 843's step can't be rewritten, and 701 still isn't asked for.
+  const f = checkPlan(p!, { subtasks: SUBS.map((s) => ({ key: s.key, open: s.open })), started: startedSteps(pc), ...(await import("../kickoff-loop.ts")).crewLoopCtx(pc, null) });
+  assert.ok(!f.some((x) => x.rule === "P-SUBTASKS-LEFT"));
+  fs.rmSync(repo, { recursive: true, force: true });
+});

@@ -353,7 +353,7 @@ export const subsOf = (s: PlanStep) => s.subtasks ?? (s.subtask ? [s.subtask] : 
 - **`subtasksOnApprove`** still creates a Jira sub-task only for a step that names none.
 - **The Planner's brief** says to group sub-tasks that change the same part, and ship together, into
   one change set. Each change set's name is in words Lannon would use. In the example, 701
-  is done before the plan (one possible answer to Q11), and the other 11 sub-tasks make five change
+  is done before the plan (Q11 (a)), and the other 11 sub-tasks make five change
   sets: S1 "Survives a restart", S2 "Stages 3 and 4 read plainly", S3 "The official text, checked
   and current", S4 "Box labels a file ITAR or CUI" and S5 "Stage 5: compliance and pushback".
 
@@ -411,7 +411,7 @@ order. It is drawn in the same plain look as the PM's Workshop Gantt ([`pm-works
   - **the finish:** a thin ink line, "all PRs ready Fri 11 Dec";
   - **Legal's ask:** a ◇ for the earliest Due date among a change set's sub-tasks.
 - **A done change set from before the plan** keeps its row, green, at its real dates. In the
-  example that's "A deal takes a fourth file" (701). Whether 701 counts as done is still Q11.
+  example that's "A deal takes a fourth file" (701). 701 counts as done (Q11 (a)).
 - **The canvas carries no codes.** There are no step ids and no rule ids. The sub-task keys in
   the label are the one exception, because they are the list he asked for. Everything else is in
   the inspector.
@@ -795,22 +795,18 @@ loop?: {
 | queued | any | part of a change set; its place in the queue is dropped, and the plan orders it | 839: "Stages 3 and 4 read plainly" |
 | never on the loop | open | part of a change set | 844, 840, 841, 842, 537, 516, 570, 493 |
 | any | Done | **done**; in no change set | — |
-| merged (GitHub says so) | not Done | **open: Q11** | 701 (LITT #174 merged 21 Nov; Jira In Progress) |
-| closed without a merge, work tagged | open | **open: Q11** | 492 (`ops/ENTAPPS-536/ENTAPPS-492/20261125`) |
+| merged (GitHub says so) | not Done | **done**; in no change set (Q11 (a)) | 701 (LITT #174 merged 21 Nov; Jira In Progress) |
+| closed without a merge, work tagged | open | **part of a change set that starts from its tag** (Q11 (a)) | 492 (`ops/ENTAPPS-536/ENTAPPS-492/20261125`) |
 
-- **The last two rows aren't settled** (Q11, kept open on Lannon's word, 29 Nov). The kick-off
-  view says so on each row ("done? (Q11, open)"). The kick-off asks him for those two before the
-  Planner draws: one #171 must-ask question per sub-task, with no default.
-- **His answer decides each one:**
-  - **done:** it's in no change set, and its ball isn't drawn. It counts in the Done box's
-    inspector.
-  - **not done:** it's part of a change set. For 492, that change set's worktree starts from the
-    tag (§6.3).
-- **The wireframe draws one answer to show both shapes.** 701 is done, and 492 is open work in
-  "The official text, checked and current". That is the example, not a default.
+- **Q11 is settled (a)** (Lannon, 29 Nov, on #331): a sub-task is done when it's merged on GitHub
+  or Done in Jira. Closed without a merge isn't done: its change set's worktree starts from its tag
+  (§6.3), so that work is kept. Nothing merged restarts.
+- **So the kick-off asks nothing.** The rule decides each row, and the kick-off view and `--dry`
+  show the table (`kickoff-loop.ts` `becomes`). A done one is in no change set, and its ball isn't
+  drawn. It counts in the Done box's inspector.
 
-`checkPlan`'s context learns `doneOnLoop` (the sub-tasks he answered done), so `P-SUBTASKS-LEFT`
-doesn't ask for a change set for them.
+`checkPlan`'s context learns `doneOnLoop` (the sub-tasks done on the loop), so `P-SUBTASKS-LEFT`
+doesn't ask for a change set for them. `P-ADOPT` refuses a step that holds one.
 The new rule `P-ADOPT` refuses a plan that leaves a running item out, gives it to two steps, or
 puts it after something that hasn't started. Its reason: `843 is running on PR #203: it must be a
 change set of its own, first`.
@@ -855,10 +851,10 @@ change set of its own, first`.
   - `ensureWorktree`, given the tag.
 - **Criteria:**
   1. On a fixture crew shaped like ENTAPPS-536's (one merged, one pr-open, one closed with a tag,
-     one queued, eight never started), the kick-off's payload says so. It raises one must-ask
-     question each for the merged and the tagged item, with no default (Q11).
-  2. Each of the two answers makes the plan come out as §6.2 says, and `P-ADOPT` refuses a plan
-     that drops 843 or puts it in a change set with others.
+     one queued, eight never started), the kick-off's payload says so, and raises no question
+     (Q11 settled (a)).
+  2. The plan comes out as §6.2 says, and `P-ADOPT` refuses a plan that drops 843 or puts it in a
+     change set with others.
   3. Through ten beats while it's drafting, the pr-open item's rounds keep counting and no seat
      closes.
   4. After Approve, the step's loop is the old loop's item with the same branch, PR and rounds,
@@ -924,7 +920,7 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
 
 ---
 
-## 9. Open questions, each with a default (#171 style; Q11 kept open on his word)
+## 9. Open questions, each with a default (#171 style; Q11 settled (a) on his word, 29 Nov)
 
 1. **Where the north star lives:**
    - (a) **its own file beside the roadmap, `~/.ops/roadmaps/<EPIC>.northstar.json`, versions
@@ -996,8 +992,8 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
     - (c) free nodes, drawn but not run
 
     *Default: (a).* (§5.2, `G-COMPILE`)
-11. **What counts as done when moving off the loop.** **Open: Lannon's call** (kept open on his
-    word, 29 Nov). It decides two of 536's sub-tasks: 701 merged while Jira says In Progress, and
+11. **What counts as done when moving off the loop.** **Settled: (a)** (Lannon, 29 Nov, "go go go"
+    after the Director's recommendation, on #331). It decides two of 536's sub-tasks: 701 merged while Jira says In Progress, and
     492 was closed without a merge with its work kept under a tag.
     - (a) merged on GitHub, or Done in Jira. "Closed without a merge" isn't done. 701 is done, and
       492 becomes a change set that starts from its tag.
@@ -1007,9 +1003,8 @@ worktrees. 324-6 rebases onto 324-3a if 3a merges first, because an adopted item
       is never merged.
     - (d) no rule: the kick-off asks him about each such sub-task, every time.
 
-    *No default.* Until he settles it, the kick-off assumes nothing. It raises one must-ask question
-    per such sub-task, with these options and no default, and the Planner waits for the answers
-    (§6.2). The wireframe draws one answer only to show both shapes.
+    *Settled (a).* The kick-off applies the rule and asks nothing (§6.2): 701 is done, and 492's
+    change set starts from its tag.
 12. **Piece 5 and #292:**
     - (a) **324-5 waits for #292's rule table and uses its rule ids in `when` and on edges**
       (recommended: one rule table, not two)

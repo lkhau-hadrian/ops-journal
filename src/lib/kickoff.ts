@@ -6,6 +6,7 @@
 //
 // Here: the payload's shape, its hash, and the section of the Planner's brief it becomes. Client-safe.
 import type { ChapterId, Outlook } from "./docs-types.ts";
+import { loopSection, type LoopPart } from "./kickoff-loop.ts";
 
 export type KickoffBy = "pm" | "task-lead" | "workshop";
 export type Kickoff = {
@@ -25,6 +26,7 @@ export type Kickoff = {
     prs: { repo: string; number: number; title: string; url: string; waits: string }[];
     report: string[]; // lines of the PM's latest report that name the ticket
   };
+  loop?: LoopPart; // a ticket on the build loop (gh#331): what it holds, kicked off onto a plan with --from-loop
   hash: string;
 };
 
@@ -52,9 +54,9 @@ function hash53(s: string): string {
 /** A list as a set: the same items in another order read the same. */
 const asSet = (xs: unknown[]) => xs.map(canonical).sort();
 
-/** The context's hash: the ticket, its sub-tasks and the PM's parts; not who sent it, when, or his words, nor the order its lists came in. */
-export const kickoffHash = (k: Pick<Kickoff, "ticket" | "subtasks" | "pm">) => hash53(canonical({
-  ticket: k.ticket, subtasks: asSet(k.subtasks),
+/** The context's hash: the ticket, its sub-tasks, the PM's parts and the loop's; not who sent it, when, or his words, nor the order its lists came in. */
+export const kickoffHash = (k: Pick<Kickoff, "ticket" | "subtasks" | "pm" | "loop">) => hash53(canonical({
+  ticket: k.ticket, subtasks: asSet(k.subtasks), loop: k.loop,
   pm: { epic: k.pm.epic, standing: k.pm.standing, doc: asSet(k.pm.doc), waiting: asSet(k.pm.waiting), decisions: asSet(k.pm.decisions), prs: asSet(k.pm.prs), report: asSet(k.pm.report) },
 }));
 
@@ -102,6 +104,7 @@ function render(k: Kickoff, file: string | undefined, cut: number): string[] {
     "",
     "The project manager's last report, where it names the ticket:",
     ...(k.pm.report.length ? k.pm.report.map((r) => `- ${r}`) : none("its last report doesn't name this ticket")),
+    ...(k.loop ? ["", ...loopSection(k.key, k.loop)] : []),
   ];
   if (cut) L.push("", `(${cut} older line${cut === 1 ? "" : "s"} left out here to keep this short${file ? "" : ": the payload's file has them"})`);
   if (file) L.push("", `The whole payload, as it was sent: ${file}`);

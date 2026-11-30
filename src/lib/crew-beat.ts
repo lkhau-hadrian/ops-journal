@@ -378,11 +378,34 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat & { next?: boolean } {
   return { key: c.key, lines: r.lines, told: r.told, closed: [], ...(r.next ? { next: true } : {}) };
 }
 
+/** Which beat a crew takes: its plan's steps, the loop and its Planner side by side (drafting from the loop, gh#331), the loop alone, or the old per-agent crew. */
+export function beatRoute(c: Crew): "plan" | "drafting" | "loop" | "crew" {
+  if (onPlan(c) && !c.loop) return "plan";
+  if (c.loop && c.workers.some((w) => ACTIVE.includes(w.state))) return "crew"; // an old agent still holds work: as the loop's beat refuses it
+  if (c.loop) return onPlan(c) && c.plan.fromLoop ? "drafting" : "loop";
+  return "crew";
+}
+
+/**
+ * Drafting from the loop (gh#331, §6.3): the loop's own beat (its PR, its quiet, its review by label)
+ * and the Planner's clocks, both, so the running item goes on while the plan is drawn.
+ */
+export function beatDrafting(c: Planned & { loop: Loop }, beats: { loop: (c: Planned & { loop: Loop }) => LoopBeat; plan: (c: Planned) => Beat }): Beat {
+  const l = beats.loop(c), p = beats.plan(c);
+  return { key: c.key, lines: [...l.lines, ...p.lines], told: l.told || p.told, closed: [], loop: { merged: l.merged, started: l.started } };
+}
+
 function beatOne(c: Crew, open: Set<string>): Beat | null {
+  const route = beatRoute(c);
+  if (route === "drafting") {
+    const r = beatDrafting(c as Planned & { loop: Loop }, { loop: (x) => beatLoopFor(x, open), plan: (x) => beatPlanFor(x, open) });
+    saveCrew(c, { fileWins: true });
+    return r;
+  }
   // A ticket on a plan with no loop (gh#174): each started step's own loop beats (the watcher: its
   // merge, its quiet, its review by label), then the Planner's clocks and the task lead's one update,
   // then the scheduler, which starts the next step once one has merged (through ops, which owns briefs).
-  if (onPlan(c) && !c.loop) {
+  if (route === "plan" && onPlan(c)) {
     const merged: string[] = [];
     for (const id of Object.keys(c.plan.steps ?? {})) {
       const r = beatLoopFor(stepView(c, id), open, id, inLine(c, id));
@@ -415,7 +438,7 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     return { key: r.key, lines: r.lines, told: r.told, closed: r.closed, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
-  if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
+  if (route === "loop") {
     // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
     // The save then takes the lock only to read the file again and apply what the beat changed,
     // so an agent's `ops agent done` saved meanwhile stands (and wins where both changed a value).

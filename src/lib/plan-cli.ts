@@ -16,14 +16,18 @@
 //   edit     his own reshaping before he approves (gh#193 193-5): checks, the cap, dependencies, as the
 //            next revision through the same check as any proposal; approving it is still his button
 //   kickoff  the kick-off (gh#193 193-4): the PM's or the Workshop's one trigger; the payload saved, and
-//            one Planner opened with it in its brief, or the Planner already drawing told his new words
+//            one Planner opened with it in its brief, or the Planner already drawing told his new words.
+//            From the loop (gh#331, --from-loop): a ticket on the build loop too; the loop keeps running
+//            while the Planner draws, and approve hands its running item to that step (plan-run.ts adoptLoop)
 //
 // The bar (§2) is handGate: a ticket with no loop and no plan, with BIG_AT open sub-tasks or more,
 // is refused at `hand` and starts with a Planner. Approval never defaults: it's his word, or his switch.
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import { autoAllowed, autoWords } from "./auto.ts";
+import { current } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
+import { crewLoopCtx } from "./kickoff-loop.ts";
 import type { Decision } from "./decisions.ts";
 import { checkChange, type Known } from "./blueprint.ts";
 import type { Msg } from "./inbox.ts";
@@ -32,7 +36,7 @@ import { owed, type Deck, type DeckSkip } from "./plan-deck.ts";
 import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
 /** His edits as the CLI reads them (plan-agents.ts Edit). */
 export type EditList = Edit[];
-import { subtasksOnApprove } from "./plan-run.ts";
+import { adoptLoop, subtasksOnApprove } from "./plan-run.ts";
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
@@ -90,6 +94,8 @@ export const onPlan = (c: Crew): c is Planned => !!c.plan && !c.plan.skipped;
  * open sub-tasks) starts with a Planner. Jira unreachable: the hand goes through as today.
  */
 export function handGate(c: Crew, subtask: string, plan: Plan | null, subs: { key: string; open: boolean }[] | null): string | null {
+  // Kicked off from the loop (gh#331): what's running goes on; nothing new is handed while the Planner draws.
+  if (c.loop && c.plan?.fromLoop && !c.plan.skipped) return `${c.key} is being drawn onto a plan from the loop: nothing new is handed while the Planner draws. ${current(c.loop) ? `${current(c.loop)!.key} keeps going; ` : ""}to add ${subtask}, send the Planner a note (ops plan tell ${c.key} "<words>")`;
   if (c.loop || c.workers.length) return null; // already running (the loop, or the old per-agent path): as it is
   if (c.plan?.skipped) return null;
   if (c.plan) {
@@ -134,7 +140,10 @@ export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): s
 /** `ops plan start <KEY>`: the ticket goes on a plan, and its Planner opens. Nothing else exists until he approves (AC-1). */
 export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanIo, kickoff?: { k: Kickoff; file?: string }): { plan: Plan; surface: string; resumed: boolean } {
   word(b, "starts a Planner");
-  if (c.loop) refuse(`${c.key} is already on the build loop (${c.loop.branch}): it keeps running as it is. A plan is for a ticket that hasn't started`);
+  // A kick-off from the loop (gh#331) lifts this one refusal: the loop keeps running beside the Planner.
+  const fromLoop = !!kickoff?.k.loop;
+  if (c.loop && !fromLoop) refuse(`${c.key} is already on the build loop (${c.loop.branch}): it keeps running as it is. To move it onto a plan, kick it off from the loop: ops kickoff ${c.key} --from-loop --because "<his words>"`);
+  if (fromLoop && !c.loop) refuse(`${c.key} isn't on the build loop: kick it off without --from-loop`);
   if (c.workers.some((w) => ["working", "needs-you", "review", "changes", "approved"].includes(w.state))) refuse(`${c.key} still has agents working on the old path: finish or stop them first`);
   const at = io.now?.() ?? new Date().toISOString();
   const had = c.plan && !c.plan.skipped ? c.plan : null;
@@ -146,6 +155,11 @@ export function start(c: Crew, b: { lead: boolean; because?: string }, io: PlanI
     log(c, `${by(b)} put ${c.key} on a plan: a Planner draws the steps and the design, and nothing is built until Lannon approves it.`);
   }
   const p = c as Planned;
+  if (fromLoop && c.loop && !p.plan.fromLoop) {
+    const tags = Object.fromEntries(kickoff!.k.loop!.tagged.filter((t) => t.tag).map((t) => [t.key, t.tag!]));
+    p.plan.fromLoop = { at, branch: c.loop.branch, ...(Object.keys(tags).length ? { tags } : {}) };
+    log(c, `${by(b)} kicked ${c.key} off the build loop onto a plan. ${current(c.loop) ? `${current(c.loop)!.key} keeps going on ${c.loop.branch} while the Planner draws; ` : ""}nothing restarts, and nothing new starts on the loop until the plan is approved.`);
+  }
   if (kickoff) {
     p.plan.kickoff = { at: kickoff.k.at, by: kickoff.k.by, hash: kickoff.k.hash, brief: kickoffSection(kickoff.k, kickoff.file).join("\n") };
     const cur = io.read();
@@ -168,6 +182,7 @@ export type KickoffIo = PlanIo & { readKickoff: () => Kickoff | null; saveKickof
  */
 export function kickoff(c: Crew, b: { lead: boolean; because?: string }, k: Kickoff, io: KickoffIo): { started: boolean; also: boolean; surface: string } {
   word(b, "kicks off a plan");
+  if (c.loop && !k.loop && !c.plan?.fromLoop) refuse(`${c.key} is on the build loop (${c.loop.branch}): it keeps running as it is. To move it onto a plan, kick it off from the loop: ops kickoff ${c.key} --from-loop --because "<his words>"`);
   const cur = io.read();
   if (cur?.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is running: send a Change instead (ops plan change ${c.key} "<note>")`);
   const who = KICKOFF_WHO[k.by];
@@ -237,7 +252,7 @@ export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">
 /** The steps that have started, as they were when they did (plan-run.ts records them): what a Change can't rewrite. */
 const startedOf = (c: Crew): PlanStep[] => Object.values(c.plan?.started ?? {}).map((x) => x.step);
 /** The check's context: the ticket's sub-tasks, and the steps that have started (P-LAUNCHED). */
-const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}) }; };
+const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}), ...(c ? crewLoopCtx(c, s) : {}) }; };
 
 /**
  * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any
@@ -437,6 +452,8 @@ function approveRevision(c: Planned, revision: number, words: string, b: { lead:
   }
   const auto = b === "auto";
   const next: Plan = { ...withKeys, status: "approved", approved: { at, revision: cur.revision, words: words.slice(0, 400), ...(auto ? { by: "auto" as const } : {}) } };
+  // From the loop (gh#331): its running item becomes its step's loop, as it is, before the plan says approved; c.loop goes in the crew's save.
+  if (c.loop && c.plan.fromLoop) { try { adoptLoop(c, next, at); } catch (e) { refuse((e as Error).message); } }
   io.save(next);
   c.plan.waiting = undefined;
   io.answered?.("manager");

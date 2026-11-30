@@ -10,13 +10,15 @@
 //                      from main, or stacked on that approved work (plan-stack.ts); its loop is made,
 //                      its sub-task queued, its Builder woken with the step's own brief
 //   stepOf / stepView  which step a sub-task is, and the crew as that step's loop sees it
+//   adoptLoop          on approve of a plan kicked off from the loop (gh#331): the loop's running item
+//                      becomes its step's loop, branch, seats, PR and rounds as they are; c.loop goes
 //
 // A Change to an approved plan keeps the steps that started as they were (P-LAUNCHED, plan-cli.ts).
 // One Reviewer serves every step in turn (plan-desk.ts). A stacked step is moved onto its new base as
 // what it's on merges or is re-approved (plan-restack.ts), and its PR opens once that's all on main.
 // Pure enough to test: Jira, git and the windows are handed in. Server only via ops.ts.
 import type { Loop } from "./build-loop.ts";
-import { enqueue, newLoop } from "./build-loop.ts";
+import { enqueue, holdsBranch, newLoop, queued } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Contract } from "./criteria.ts";
 import { agentsOf, nextSteps, subsOf, type Plan, type PlanStep, type Stack, type StepId } from "./plan.ts";
@@ -74,10 +76,39 @@ export function subtasksOnApprove(p: Plan, make: (title: string, body: string) =
   return { made, linked, plan: { ...p, steps }, ...(failed ? { failed } : {}) };
 }
 
+/**
+ * Approve's hand-over from the loop (gh#331, §6.3): the loop's one running item becomes its step's
+ * loop with the same branch, worktree, seats, PR and rounds, and the step is recorded as started
+ * (P-LAUNCHED guards it). Queued items are dropped: they hold no work. What left the loop is kept on
+ * `fromLoop`. c.loop goes in the same save, so the next beat takes the plan's path. No seat closes,
+ * no branch is reset. The check (P-ADOPT) made sure the running item is a change set of its own.
+ */
+export function adoptLoop(c: Planned, p: Plan, at: string): { adopted: { step: StepId; key: string }[]; dropped: string[] } {
+  const l = c.loop, from = c.plan.fromLoop;
+  if (!l || !from) return { adopted: [], dropped: [] };
+  c.plan.steps ??= {};
+  c.plan.started ??= {};
+  const adopted: { step: StepId; key: string }[] = [];
+  for (const i of l.items.filter(holdsBranch)) {
+    const s = p.steps.find((x) => subsOf(x).length === 1 && subsOf(x)[0].toUpperCase() === i.key.toUpperCase()) ?? refuse(`${i.key} is running on the loop but isn't a change set of its own in r${p.revision}`);
+    c.plan.steps[s.id] = { ...l, items: [i] };
+    c.plan.started[s.id] = { at, revision: p.revision, step: s };
+    // In review when it came over: the one Reviewer is on it already (plan-desk.ts).
+    if (i.state === "in review" && !c.plan.desk?.on) c.plan.desk = { on: s.id, since: at, line: c.plan.desk?.line ?? [] };
+    adopted.push({ step: s.id, key: i.key });
+  }
+  const dropped = queued(l).map((i) => i.key), taken = new Set(adopted.map((a) => a.key));
+  const left = l.items.filter((i) => !taken.has(i.key) && i.state !== "queued");
+  c.plan.fromLoop = { ...from, adopted: at, done: left.filter((i) => i.state === "merged" || !!i.pr?.merged).map((i) => i.key.toUpperCase()), ...(left.length ? { left } : {}) };
+  delete c.loop;
+  log(c, `${c.key} came off the build loop onto its plan r${p.revision}. ${adopted.length ? `${adopted.map((a) => `${a.key} is ${a.step}, on ${l.branch} as it was (its seats, PR and ${l.items.find((i) => i.key === a.key)!.rounds.length} rounds kept)`).join("; ")}.` : "Nothing was running on the loop."}${dropped.length ? ` The loop's queue (${dropped.join(", ")}) is dropped: the plan orders those now.` : ""} Nothing restarted.`);
+  return { adopted, dropped };
+}
+
 /** The world the scheduler needs: where a step's worktree is made, its contract, and the Builder's window. */
 export type RunIo = {
-  /** Makes (or finds) the step's branch and worktree, from `from` (a stacked base) or else main; returns where and the commit it started from. */
-  worktree: (step: StepId, from?: string) => { repo: string; worktree: string; base: string };
+  /** Makes (or finds) the step's branch and worktree, from `from` (a stacked base, or with `tag` a closed sub-task's kept work, gh#331) or else main; returns where and the commit it started from. */
+  worktree: (step: StepId, from?: string, o?: { tag?: true }) => { repo: string; worktree: string; base: string };
   /** The commit a stacked step starts from: one head, or several merged (plan-git.ts stackBase); a conflict says where. Absent: steps start from main only, once what they wait on merges. */
   stackBase?: (on: { step: StepId; head: string }[]) => { sha: string } | { conflict: string[]; between: string[] };
   /** The step's contract, from its plan entry (not Jira: the plan is what Lannon approved). */
@@ -133,8 +164,11 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
       from = r.sha;
       stack = { base: r.sha, on: b.on, at };
     }
+    // A change set holding a sub-task closed on the loop without a merge (gh#331) starts from the tag its work was kept under.
+    const tagged = subsOf(s).find((k) => c.plan.fromLoop?.tags?.[k.toUpperCase()]), tag = tagged ? c.plan.fromLoop!.tags![tagged.toUpperCase()] : undefined;
+    if (tag && stack) { stick(id, s.subtask, `it starts from ${tag} (${tagged}'s kept work) and also on ${stack.on.map((u) => u.step).join(" + ")}'s approved work, not merged yet: it starts once ${stack.on.length === 1 ? "that merges" : "those merge"}`); continue; }
     let where: { repo: string; worktree: string; base: string };
-    try { where = io.worktree(id, from); } catch (e) { stick(id, s.subtask, `its worktree couldn't be made: ${(e as Error).message.slice(0, 200)}`); continue; }
+    try { where = io.worktree(id, from ?? tag, tag && !from ? { tag: true } : undefined); } catch (e) { stick(id, s.subtask, `its worktree couldn't be made: ${(e as Error).message.slice(0, 200)}`); continue; }
     const l = newLoop(c.key, where, id);
     const item = enqueue(l, s.subtask, `plan r${p.revision}, step ${id}`, at);
     item.contract = io.contract ? io.contract(s) : contractOf(s, at);
@@ -142,7 +176,7 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
     c.plan.started[id] = { at, revision: p.revision, step: s };
     if (stack) (c.plan.stacks ??= {})[id] = stack;
     if (c.plan.stuck?.[id]) delete c.plan.stuck[id];
-    const whence = stack ? `on ${stack.on.map((u) => `${u.step}'s approved ${u.head.slice(0, 7)}`).join(" + ")} (not merged yet; it's moved onto main as they merge)` : `from main${s.depends_on.length ? ` (${s.depends_on.join(", ")} on main)` : ""}`;
+    const whence = stack ? `on ${stack.on.map((u) => `${u.step}'s approved ${u.head.slice(0, 7)}`).join(" + ")} (not merged yet; it's moved onto main as they merge)` : tag ? `from ${tag}, the work ${tagged} kept when it was closed on the loop` : `from main${s.depends_on.length ? ` (${s.depends_on.join(", ")} on main)` : ""}`;
     log(c, `Step ${id} of ${c.key}'s plan started: ${s.subtask} "${s.title.slice(0, 120)}" on ${l.branch}, ${whence}.`, null, s.subtask);
     started.push(id);
   }
