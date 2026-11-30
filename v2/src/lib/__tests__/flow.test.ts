@@ -212,8 +212,7 @@ test("every ticket with crew records draws exactly two leaves (Builder, Reviewer
 test("a builder↔reviewer message is one edge between the two leaves, not a trip through the task lead", () => {
   const t: Record<string, string | null> = { you: null, vp: "you", "dir:legal": "vp", "mgr:K": "dir:legal", "seat:K:builder": "mgr:K", "seat:K:reviewer": "mgr:K" };
   const p = (id: string) => t[id] ?? null;
-  // the map draws the sibling hop on the short wire: the pulse's path still names both ends and their parent,
-  // but the wire between two seats (linkPath: isSeat both) is one straight segment; the route itself is two hops
+  // the route is two hops through their task lead, and the pulse rides both wires (gh#380 drew away the Builder ↔ Reviewer stub)
   assert.deepEqual(route("seat:K:builder", "seat:K:reviewer", p), ["seat:K:builder", "mgr:K", "seat:K:reviewer"]);
   assert.deepEqual(route("mgr:K", "seat:K:builder", p), ["mgr:K", "seat:K:builder"], "lead → seat is its own wire");
 });

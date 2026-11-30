@@ -754,11 +754,12 @@ main { min-height: calc(100vh - 56px); }
 .fm-svg { position: absolute; inset: 0; }
 .fm-svg.fm-over { z-index: 3; pointer-events: none; } /* ring pulses, above the cards */
 .fm-dot { fill: var(--rule); }
-.fm-wire { fill: none; stroke: var(--rule); stroke-width: 1.6; transition: stroke .2s, stroke-width .2s, opacity .2s; }
-.fm-wire.used { stroke: color-mix(in srgb, var(--c) 45%, var(--rule)); }
-.fm-wire.cold { stroke-dasharray: 5 5; }
-.fm-wire.stub { stroke: var(--rule-soft); stroke-width: 1.2; stroke-dasharray: none; } /* Builder ↔ Reviewer: visible but light */
-.fm-wire.lit { stroke: var(--c); stroke-width: 2.6; }
+/* A wire in its department's colour mixed into the paper (opaque, so shared runs don't darken): mid by default, quieter dashed when not running, lit on focus (gh#380). */
+.fm-wire { --m: 58%; fill: none; stroke: color-mix(in srgb, var(--c) var(--m), var(--paper)); stroke-width: 1.25; stroke-linejoin: round; transition: stroke .2s, stroke-width .2s; }
+.fm-wire.cold { --m: 42%; stroke-dasharray: 5 4; }
+.fm-wire.used { --m: 78%; }
+.fm-wire.fade { --m: 18%; }
+.fm-wire.lit { --m: 100%; stroke-width: 2.25; }
 .fm-pulse .fm-p-tail { stroke: var(--c); stroke-width: 4; stroke-linecap: round; opacity: .35; }
 .fm-pulse .fm-p-glow { fill: var(--c); opacity: .45; }
 .fm-pulse .fm-p-core { fill: var(--c); stroke: var(--sheet); stroke-width: 2; }

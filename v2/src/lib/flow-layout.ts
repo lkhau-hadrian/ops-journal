@@ -4,7 +4,7 @@
 // trunk that runs down between its managers (two wide). Each manager's agents and
 // sessions hang under it in a block at most 3 across (gh#377). Pure and client-safe; the map keeps your drags and resizes on
 // top of this, and passes the real size of every card in (a card grows to fit its words,
-// and you can drag its corner), so the wires always meet the edges.
+// and you can drag its corner), so the wires (flow-wires.ts) always meet the edges.
 
 export type LSeat = { id: string; kind: string; parent: string | null; dept: string | null; live?: boolean };
 export type Pt = { x: number; y: number };
@@ -27,7 +27,7 @@ const LEAF_ORDER: Record<string, number> = { planner: 0, builder: 1, reviewer: 2
 const byLeaf = (p: LSeat, q: LSeat) => LEAF_ORDER[p.kind] - LEAF_ORDER[q.kind] || Number(p.live === false) - Number(q.live === false) || p.id.localeCompare(q.id, "en", { numeric: true });
 /** Leaves per row in the block under a card: one row up to 3, four as 2×2, then rows of 3 (gh#377). */
 export const leafCols = (n: number) => (n === 4 ? 2 : Math.min(3, n));
-const SEAT_GAP = 10, SEAT_DROP = 28;
+const SEAT_GAP = 20, SEAT_DROP = 36; // room for a wire in every gap of the block (gh#380)
 
 const TRUNK = 56, PROJ_GAP = 40, PROJ_DROP = 44, ROW_GAP = 36, CREW_GAP = 14, DEPT_GAP = 120;
 const ROW = { you: 0, vp: 160, dir: 360, mgr: 520 };
@@ -107,47 +107,6 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
   at.set("you", { x: 0, y: ROW.you });
   for (const s of seats) if (!at.has(s.id)) at.set(s.id, { x: 0, y: ROW.mgr + 1200 });
   return at;
-}
-
-/** The wire between a parent card and a child card, as an SVG path from parent to child,
- *  given each card's centre and size. A child straight below: an S from the parent's
- *  bottom into its top. A child off to one side below: down a trunk from the parent, then
- *  across into its nearer edge. A leaf: forked from under its card into the block.
- *  Anything else (dragged level or above): an S between the nearest sides. */
-export function linkPath(a: Pt, A: Size, ak: string, b: Pt, B: Size, bk: string): string {
-  const below = b.y - B.h / 2 > a.y + A.h / 2 + 8;
-  // Builder ↔ Reviewer: a short horizontal stub between the two seat cards; across rows of the block, down the row gap into the other's top.
-  if (isSeat(ak) && isSeat(bk)) {
-    if (Math.abs(b.y - a.y) > Math.min(A.h, B.h) / 2) {
-      const dn = b.y > a.y, y1 = a.y + (dn ? A.h / 2 : -A.h / 2), y2 = b.y + (dn ? -B.h / 2 : B.h / 2), gy = y2 + (dn ? -SEAT_GAP / 2 : SEAT_GAP / 2);
-      return `M${a.x},${y1} L${a.x},${gy} L${b.x},${gy} L${b.x},${y2}`;
-    }
-    const right = b.x > a.x, x1 = a.x + (right ? A.w / 2 : -A.w / 2), x2 = b.x + (right ? -B.w / 2 : B.w / 2);
-    return `M${x1},${a.y} L${x2},${b.y}`;
-  }
-  // A card's leaves: every wire leaves one point on its bottom edge and forks, down a short
-  // trunk then out and down into each top-row leaf ("branch out from underneath").
-  if (isLeaf(bk) && below) {
-    const x1 = a.x, y1 = a.y + A.h / 2, y2 = b.y - B.h / 2;
-    // A leaf in a lower row of the block (gh#377): the fork runs into the column gap beside it, down that gap, and into its side.
-    if (y2 - y1 > SEAT_DROP + MIN_CARD.h) {
-      const top = y1 + SEAT_DROP, fork = y1 + SEAT_DROP * 0.45, side = b.x < a.x - 1 ? 1 : -1, lane = b.x + side * (B.w / 2 + SEAT_GAP / 2);
-      return `M${x1},${y1} L${x1},${fork} C${x1},${fork + (top - fork) * 0.6} ${lane},${fork + (top - fork) * 0.4} ${lane},${top} L${lane},${b.y} L${b.x + (side * B.w) / 2},${b.y}`;
-    }
-    const fork = y1 + (y2 - y1) * 0.45;
-    return `M${x1},${y1} L${x1},${fork} C${x1},${fork + (y2 - fork) * 0.6} ${b.x},${fork + (y2 - fork) * 0.4} ${b.x},${y2}`;
-  }
-  if (below && Math.abs(b.x - a.x) > B.w / 2 - 10 && (ak === "director" || ak === "vp" || ak === "project") && (bk === "manager" || bk === "project")) {
-    const y1 = a.y + A.h / 2, side = b.x > a.x ? -1 : 1, x2 = b.x + (side * B.w) / 2, r = Math.min(12, Math.abs(x2 - a.x));
-    return `M${a.x},${y1} L${a.x},${b.y - r} Q${a.x},${b.y} ${a.x - side * r},${b.y} L${x2},${b.y}`;
-  }
-  if (below) {
-    const x1 = a.x, y1 = a.y + A.h / 2, x2 = b.x, y2 = b.y - B.h / 2, my = (y1 + y2) / 2;
-    return `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`;
-  }
-  const right = b.x > a.x;
-  const x1 = a.x + (right ? A.w / 2 : -A.w / 2), x2 = b.x + (right ? -B.w / 2 : B.w / 2), mx = (x1 + x2) / 2;
-  return `M${x1},${a.y} C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}`;
 }
 
 /** The path a message travels: along the tree, from its sender up or down to its receiver. */

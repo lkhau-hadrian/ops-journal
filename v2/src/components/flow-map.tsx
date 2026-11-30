@@ -20,7 +20,8 @@ import { colorsFor, initials, peopleOf, personColor } from "@v2/lib/people";
 
 /** Everyone's colour on this map (colorsFor), so no two owners share one. */
 const Colors = React.createContext<Map<string, string> | undefined>(undefined);
-import { cardOf, layout, linkPath, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
+import { cardOf, layout, route, MAX_CARD, MIN_CARD, type Pt, type Size } from "@v2/lib/flow-layout";
+import { pathOf, wireKey, wires } from "@v2/lib/flow-wires";
 import { Conversation } from "./conversation";
 import { TerminalPane } from "./terminal";
 import { WindowsPanel } from "./windows-panel";
@@ -111,6 +112,7 @@ export function FlowMap() {
     return { w: c.w, h: Math.max(c.h, measured[id] ?? 0) };
   }, [resized, measured]);
   const [sel, setSel] = useState<string | null>(kept?.sel ?? null);
+  const [hover, setHover] = useState<string | null>(null); // the card under the mouse: it lights its wires (gh#380)
   const [focus, setFocus] = useState<string | null>(null); // a message picked in the feed
   const [chat, setChat] = useState<Chat | null>(kept?.chat ?? null);
   // The drawer's slot shows a seat's live terminal or its chat (gh#152): a seat running in tmux
@@ -434,6 +436,17 @@ export function FlowMap() {
   }, [messages, parentOf]);
   const focused = focus ? messages.find((m) => m.id === focus) ?? null : null;
   const litPath = useMemo(() => (focused ? new Set(route(focused.from, focused.to, parentOf)) : null), [focused, parentOf]);
+  // Every wire, routed together (gh#380): elbows round the cards, one bus per parent. Pulses ride the same points.
+  const routed = useMemo(() => wires(seats, pos, sizeOf), [seats, pos, sizeOf]);
+  // A picked message lights its route; else the card under the mouse (or the picked one) lights its path to the root and its children, and the rest fade.
+  const near = hover ?? sel;
+  const litWire = useMemo(() => {
+    if (litPath) return (p: string, c: string) => litPath.has(p) && litPath.has(c);
+    if (!near) return null;
+    const up = new Set<string>();
+    for (let c: string | null = near; c; c = parentOf(c)) up.add(c);
+    return (p: string, c: string) => p === near || (up.has(p) && up.has(c));
+  }, [litPath, near, parentOf]);
 
   const feed = useMemo(() => {
     const list = sel ? messages.filter((m) => m.from === sel || m.to === sel) : messages;
@@ -479,14 +492,18 @@ export function FlowMap() {
     if (r.chat) { setChat(r.chat); setSlot(r.kind === "terminal" ? "terminal" : "chat"); }
   };
   const centre = (id: string) => { const el = wrap.current; if (!el || !byId.has(id)) return; const p = pos(id), k = Math.max(view.k, 0.9); setView({ k, x: el.clientWidth / 2 - p.x * k, y: el.clientHeight / 2 - p.y * k }); };
-  const edges = seats.filter((s) => s.parent && byId.has(s.parent));
-  // Builder → Reviewer: one light stub per task lead, between its two leaves.
-  const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
+  // Each wire's look, in its parent's colour (one bus, one colour): solid for a running seat, dashed for one not running yet, lit on focus; drawn quiet first, so a solid wire covers the dashed one it shares a bus with.
+  const edges = seats.filter((s) => s.parent && byId.has(s.parent)).map((s) => {
+    const p = byId.get(s.parent!)!, lit = !!litWire?.(p.id, s.id), live = !!(s.live && p.live);
+    const busy = lastMsgBetween.has(edgeKey(p.id, s.id)) || lastMsgBetween.has(edgeKey(s.id, p.id));
+    return { s, p, lit, live, busy, fade: !!litWire && !lit, order: lit ? 9 : (litWire ? 0 : 2) + (live ? 3 : 0) + (busy ? 1 : 0) };
+  }).sort((a, b) => a.order - b.order);
 
   return (
     <Colors.Provider value={colors}>
     <div className="fm">
-      <div className="fm-board @container" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
+      <div className="fm-board @container" ref={wrap} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}
+        onPointerOver={(e) => { if (e.pointerType !== "mouse") return; const id = (e.target as Element).closest("[data-seat]")?.getAttribute("data-seat") ?? null; setHover((h) => (h === id ? h : id)); }} onPointerLeave={() => setHover(null)}>
         <svg className="fm-svg" width="100%" height="100%">
           <defs>
             <pattern id="fm-dots" width={22 * view.k} height={22 * view.k} patternUnits="userSpaceOnUse" x={view.x % (22 * view.k)} y={view.y % (22 * view.k)}>
@@ -496,24 +513,10 @@ export function FlowMap() {
           </defs>
           <rect width="100%" height="100%" fill="url(#fm-dots)" />
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-            {edges.map((s) => {
-              const p = byId.get(s.parent!)!;
-              const d = linkPath(pos(p.id), sizeOf(p.id, p.kind), p.kind, pos(s.id), sizeOf(s.id, s.kind), s.kind);
-              const lit = (litPath && litPath.has(s.id) && litPath.has(p.id)) || sel === s.id || sel === p.id;
-              const busy = lastMsgBetween.has(edgeKey(p.id, s.id)) || lastMsgBetween.has(edgeKey(s.id, p.id));
-              const live = s.live && p.live;
-              return (
-                <g key={`${p.id}>${s.id}`}>
-                  <path d={d} className={`fm-wire${lit ? " lit" : ""}${busy ? " used" : ""}${live ? "" : " cold"}`} style={{ "--c": colorOf(s.dept ? s : p) } as React.CSSProperties} />
-                </g>
-              );
-            })}
-            {stubs.map(({ b, r }) => {
-              const d = linkPath(pos(b.id), sizeOf(b.id, b.kind), b.kind, pos(r.id), sizeOf(r.id, r.kind), r.kind);
-              const busy = lastMsgBetween.has(edgeKey(b.id, r.id)) || lastMsgBetween.has(edgeKey(r.id, b.id));
-              return <path key={`${b.id}~${r.id}`} d={d} className={`fm-wire stub${busy ? " used" : ""}`} style={{ "--c": colorOf(b) } as React.CSSProperties} />;
-            })}
-            {pulses.map((p) => <PulseDot key={p.id} p={p} pos={pos} sizeOf={sizeOf} byId={byId} />)}
+            {edges.map(({ s, p, lit, live, busy, fade }) => (
+              <path key={wireKey(p.id, s.id)} d={pathOf(routed.get(wireKey(p.id, s.id)) ?? [])} className={`fm-wire${lit ? " lit" : ""}${fade ? " fade" : ""}${busy ? " used" : ""}${live ? "" : " cold"}`} style={{ "--c": colorOf(p) } as React.CSSProperties} />
+            ))}
+            {pulses.map((p) => <PulseDot key={p.id} p={p} routed={routed} byId={byId} />)}
           </g>
         </svg>
 
@@ -1116,7 +1119,7 @@ function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGantt, gan
 // One message travelling its wires: a dot along each hop of the tree path, with a short
 // glowing tail. Down is the seat's own colour; up is drawn hollow, so the two read apart
 // without a second hue.
-function PulseDot({ p, pos, sizeOf, byId }: { p: Pulse; pos: (id: string) => Pt; sizeOf: (id: string, kind: string) => Size; byId: Map<string, Seat> }) {
+function PulseDot({ p, routed, byId }: { p: Pulse; routed: Map<string, Pt[]>; byId: Map<string, Seat> }) {
   const t = (performance.now() - p.t0) / p.dur;
   if (t < 0 || t > 1 || p.path.length < 2) return null;
   const hops = p.path.length - 1;
@@ -1125,11 +1128,11 @@ function PulseDot({ p, pos, sizeOf, byId }: { p: Pulse; pos: (id: string) => Pt;
   const a = p.path[h], b = p.path[h + 1];
   const A = byId.get(a), B = byId.get(b);
   if (!A || !B) return null;
-  // Walk the same curve the wire draws: parent → child, reversed when travelling up. Between
-  // the two seats (siblings) the wire is the short horizontal one, drawn Builder → Reviewer.
-  const parentFirst = B.parent === a || (A.parent === B.parent && A.kind === "builder");
+  // Walk the same path the wire draws: parent → child, reversed when travelling up.
+  const parentFirst = B.parent === a;
   const [P, C] = parentFirst ? [A, B] : [B, A];
-  const d = linkPath(pos(P.id), sizeOf(P.id, P.kind), P.kind, pos(C.id), sizeOf(C.id, C.kind), C.kind);
+  const d = pathOf(routed.get(wireKey(P.id, C.id)) ?? []);
+  if (!d) return null;
   const pt = onCurve(d, parentFirst ? u : 1 - u);
   const tail = onCurve(d, clamp(parentFirst ? u - 0.12 : 1 - u + 0.12, 0, 1));
   const c = colorOf(byId.get(p.m.from)?.dept ? byId.get(p.m.from) : byId.get(p.m.to));
