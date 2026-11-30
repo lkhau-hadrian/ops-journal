@@ -10,7 +10,7 @@ import test from "node:test";
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-hot-cli-")), OPS_HOME = path.join(HOME, ".ops"), OPS = path.join(import.meta.dirname, "..", "ops.ts");
 fs.mkdirSync(path.join(OPS_HOME, "roadmaps"), { recursive: true });
 fs.writeFileSync(path.join(OPS_HOME, "roadmaps", "ENTAPPS-292.json"), JSON.stringify({ epic: "ENTAPPS-292", dept: "legal", revision: 1, status: "approved", written: "2026-11-20T00:00:00Z", summary: "", window: { start: null, due: null, from: "jira" }, wip: 1, rows: [{ key: "ENTAPPS-311", after: [], start: "2026-11-02", end: "2099-12-31", why: "" }], dropped: [], approved: { at: "x", revision: 1, words: "go" }, changes: [] }));
-const base = { ...process.env, HOME, OPS_HOME, OPS_HOT_FILES: path.join(OPS_HOME, "hot-files.json"), OPS_SEAT: "", OPS_ROLE: "", OPS_WORKER: "", OPS_CHAIN_SCOPE: "" };
+const base = { ...process.env, HOME, OPS_HOME, OPS_HOT_FILES: path.join(OPS_HOME, "hot-files.json"), OPS_BLUEPRINT: path.join(HOME, "no-blueprint.json"), OPS_SEAT: "", OPS_ROLE: "", OPS_WORKER: "", OPS_CHAIN_SCOPE: "" };
 const run = (env: Record<string, string>, ...args: string[]) => {
   try { return { code: 0, out: execFileSync("node", ["--no-warnings", OPS, ...args], { encoding: "utf8", env: { ...base, ...env }, cwd: HOME, stdio: ["ignore", "pipe", "pipe"] }), err: "" }; }
   catch (e) { const x = e as { status: number; stdout: string; stderr: string }; return { code: x.status, out: x.stdout, err: x.stderr }; }
