@@ -69,7 +69,7 @@ export type Part = {
   propose?: StarAsk; // a north-star part it needs that isn't there: proposed to the PM, its steps wait on Lannon's word
 };
 /** A north-star part a plan's part asks for (gh#327): its id, box and links in the north star, and why the plan needs it. */
-export type StarAsk = { id: string; label: string; kind: Part["kind"]; what: string; links: Link[]; why: string };
+export type StarAsk = { id: string; label: string; kind: Part["kind"]; what: string; links: Link[]; why: string; container?: string }; // container: under C4 (gh#392), where it runs
 export type Link = { from: string; to: string; label?: string }; // "reads", "writes", "calls", "draws"
 export type Machine = { of: string; start: string; states: string[]; moves: { from: string; to: string; on: string }[] };
 export type Design = { parts: Part[]; links: Link[]; machines: Machine[] };
@@ -198,7 +198,7 @@ function shape(raw: unknown): Finding[] {
     if (Array.isArray(d.parts)) for (const p of d.parts.filter(isObj)) {
       if (p.builds_on !== undefined && !texts(p.builds_on)) out.push(err("P-SHAPE", `the part ${p.id}'s builds_on isn't a list of north-star part ids`));
       const a = p.propose;
-      if (a !== undefined && !(isObj(a) && isText(a.id) && /^[a-z][a-z0-9-]*$/.test(a.id) && isText(a.label) && PART_KINDS.includes(a.kind as Part["kind"]) && isText(a.what) && isText(a.why) && Array.isArray(a.links) && a.links.every((l) => isObj(l) && isText(l.from) && isText(l.to)))) out.push(err("P-SHAPE", `the part ${p.id}'s propose isn't { id: lower-case, label, kind, what, links: [{ from, to, label? }], why }`));
+      if (a !== undefined && !(isObj(a) && isText(a.id) && /^[a-z][a-z0-9-]*$/.test(a.id) && isText(a.label) && PART_KINDS.includes(a.kind as Part["kind"]) && isText(a.what) && isText(a.why) && Array.isArray(a.links) && a.links.every((l) => isObj(l) && isText(l.from) && isText(l.to)) && (a.container === undefined || isText(a.container)))) out.push(err("P-SHAPE", `the part ${p.id}'s propose isn't { id: lower-case, label, kind, what, links: [{ from, to, label? }], why, container? }`));
     }
     if (d.machines !== undefined && (!Array.isArray(d.machines) || !d.machines.every((m) => isObj(m) && isText(m.of) && isText(m.start) && texts(m.states) && Array.isArray(m.moves) && m.moves.every((v) => isObj(v) && isText(v.from) && isText(v.to) && isText(v.on))))) out.push(err("P-SHAPE", "the design's machines aren't a list of { of, start, states, moves: { from, to, on } }"));
   }

@@ -15,7 +15,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
 import { isIssueKey, issueOf } from "@/lib/plan";
 import { workdays } from "@/lib/roadmap";
-import { NorthStarDetail, NorthStarPicture, StarPartDetail } from "./northstar-view";
+import { hasLevels, NorthStarDetail, NorthStarPicture, starName, StarPartDetail } from "./northstar-view";
 import { PlanGraph } from "./plan-view";
 import { ProposalActions, roadmapProposal } from "./proposal";
 import { VerifyMark } from "./verify-mark";
@@ -83,9 +83,9 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, ${gh ? "the last approved" : "what Jira has"}` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
   const steps = treeSteps(lines);
   const tree = <Sec h="Tree" note="the same tickets: what waits on what"><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
-  const star = <Sec h="North star" note={ns ? `${ns.design.parts.length} parts, one sentence each` : "none yet"}>{ns ? <NorthStarPicture ns={ns} base={nsBase} picked={part} onPick={(k) => setPart(k === part ? null : k)} />
+  const star = <Sec h="North star" note={ns ? hasLevels(ns) ? `${ns.containers!.length} containers · ${ns.design.parts.length} parts, a level at a time` : `${ns.design.parts.length} parts, one sentence each` : "none yet"}>{ns ? <NorthStarPicture ns={ns} base={nsBase} picked={part} onPick={(k) => setPart(k === part ? null : k)} />
     : <p className="wk-small">No north star yet. The project manager draws the epic&apos;s design from its repo, its parts and how they connect, and proposes it here for your word. Plans under the epic are drawn against it once you approve.</p>}</Sec>;
-  const partName = part && ns ? [...ns.design.parts, ...(nsBase?.design.parts ?? []), ...ns.outside].find((x) => x.id === part)?.label ?? part : null;
+  const partName = part && ns ? starName(ns, nsBase, part) : null;
   const starInsp = !ns ? null : part ? <Sec h={partName!} note="picked" onClear={() => setPart(null)}><StarPartDetail ns={ns} base={nsBase} id={part} /></Sec>
     : <Sec h={`North star · ${gh ? "the master blueprint" : epicKey}`} note={`v${ns.version} · ${ns.status}`}><NorthStarDetail epic={epicKey} ns={ns} base={nsBase} gh={gh} onToast={setMsg} onDone={reload} /></Sec>;
   const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} gh={gh} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} gh={gh} /></Sec>;

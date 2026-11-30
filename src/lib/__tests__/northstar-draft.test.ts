@@ -168,3 +168,34 @@ test("a draft never writes the import cache", () => {
   readDraft(REPO, { epic: "SHOP-1", ref: SHA });
   assert.equal(fs.existsSync(importsCacheDir()), false);
 });
+
+test("container links (gh#392): a web client to the routes another container serves, imports across code roots, and each container to the outside things it uses; the draft passes propose", () => {
+  const R = path.join(HOME, "two"), g = (...a: string[]) => execFileSync("git", ["-C", R, ...a], { encoding: "utf8" }).trim(), N = "example.com/two/api";
+  const files: Record<string, string> = {
+    "api/go.mod": `module ${N}\n\ngo 1.22\n\nrequire github.com/jackc/pgx/v5 v5.0.0\n`,
+    "api/cmd/api/main.go": `package main\n\nimport "${N}/internal/http"\n\nfunc main() { http.Serve() }\n`,
+    "api/internal/http/routes.go": `package http\n\nimport (\n\t"net/http"\n\t"${N}/internal/store"\n)\n\nfunc Serve() {\n\tmux := http.NewServeMux()\n\tmux.Handle("GET /api/orders/{id}", nil)\n\tstore.Open()\n}\n`,
+    "api/internal/gen/cart.connect.go": `package gen\n\nconst CartServiceAddProcedure = "/shop.v1.CartService/Add"\n`,
+    "api/internal/store/store.go": `package store\n\nimport "github.com/jackc/pgx/v5"\n\nvar _ = pgx.Connect\n\nfunc Open() {}\n`,
+    "web/package.json": JSON.stringify({ name: "web", dependencies: { react: "19" } }),
+    "web/src/pages/Home.tsx": `import { order } from "../api/client";\nexport const Home = () => order("1");\n`,
+    "web/src/api/client.ts": `const CART = '/shop.v1.CartService';\nexport const order = (id: string) => fetch(\`/api/orders/\${id}\`);\nexport const add = () => fetch(\`\${CART}/Add\`, { method: "POST" });\n`,
+    "web/src/lib/money.ts": "export const cents = (n: number) => n * 100;\n",
+    "admin/package.json": JSON.stringify({ name: "admin", dependencies: { react: "19" } }),
+    "admin/src/pages/Refunds.tsx": `import { cents } from "../../../web/src/lib/money";\nexport const Refunds = () => fetch("/api/orders/" + cents(1));\n`,
+  };
+  for (const [f, s] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(R, f)), { recursive: true }); fs.writeFileSync(path.join(R, f), s); }
+  g("init", "-q"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed");
+  const x = readDraft(R, { epic: "TWO-1", dept: "legal", at: "2026-11-30T00:00:00.000Z" });
+  assert.deepEqual(x.containers.map((c) => c.id), ["admin", "api-app", "web"]);
+  assert.deepEqual(x.container_links.map((l) => [l.from, l.to, l.label, l.via]), [
+    ["admin", "api-app", "calls", ["admin/src/pages/Refunds.tsx"]],
+    ["web", "api-app", "calls", ["web/src/api/client.ts"]],
+    ["admin", "web", "imports", ["admin/src/pages/Refunds.tsx"]],
+    ["api-app", "postgres", "reads/writes Postgres", ["api/internal/store/store.go"]],
+  ]);
+  assert.match(x.container_links[1].why, /its client calls api-app's routes: \/api\/orders, \/shop\.v1\.CartService/);
+  assert.deepEqual(checkNorthStar(JSON.parse(JSON.stringify(x))).filter((f) => f.level === "error"), [], "every part link across containers has its container link");
+  // Without them, propose would refuse the crossings.
+  assert.deepEqual(checkNorthStar({ ...JSON.parse(JSON.stringify(x)), container_links: [] }).filter((f) => f.level === "error").map((f) => f.text), ["the link pages → lib runs from admin to web, and no container link does"]);
+});

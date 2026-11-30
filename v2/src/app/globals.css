@@ -2274,6 +2274,11 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 /* gh#326: the epic's north star under the roadmap (northstar-view.tsx); its boxes and wires are #272's bp-*. */
 .ns-part { cursor: pointer; }
 .ns-legend { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+.ns-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 6px; font-size: 13px; }
+.ns-crumbs button { font: inherit; color: var(--now); background: none; border: 0; padding: 0; cursor: pointer; }
+.ns-crumbs button:hover { text-decoration: underline; }
+.ns-crumbs span > span { color: var(--ink-3); }
+.ns-crumbs b { font-weight: 650; }
 .ns-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ns-hist { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-2); display: grid; gap: 3px; }
 .ns-hist b { color: var(--ink); font-weight: 600; }

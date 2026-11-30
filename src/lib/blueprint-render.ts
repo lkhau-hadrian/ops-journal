@@ -6,7 +6,7 @@
 import { BP_CSS } from "../../v2/src/lib/blueprint.ts";
 import { layoutDesign } from "../../v2/src/lib/plan-layout.ts";
 import { changedParts, type Blueprint, type Machine, type Part, type Version } from "./blueprint.ts";
-import { c4Views, type C4View } from "./blueprint-c4.ts";
+import { boxText, c4Views, two, wireWeight, type C4View } from "./blueprint-c4.ts";
 
 const esc = (s: unknown) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const code = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -16,7 +16,6 @@ const short = (p: string) => p.replace(/^src\/lib\//, "lib/").replace(/^v2\/src\
 const lines = (p: Part) => p.files.reduce((a, f) => a + f.loc, 0);
 const KIND: Record<string, string> = { file: "file", module: "module", route: "server", ui: "screen", store: "store", cli: "command", seat: "seats", external: "outside" };
 const LAYERS = [["runs", "Runs it"], ["screens", "Screens"], ["work", "The work"], ["keeps", "Keeps it"]] as const;
-const two = (s: string, max: number) => { if (s.length <= max) return [s]; const w = s.split(" "); let a = ""; while (w.length && (a + " " + w[0]).trim().length <= max) a = (a + " " + w.shift()).trim(); return [a, w.join(" ")]; };
 
 /** The map's own notation, the only classes this page styles in a drawing: everything else is #272's (gh#261). */
 export const MAP_ONLY = ["map-h", "map-ext", "map-badge", "dim"] as const;
@@ -63,17 +62,13 @@ const laid = layoutDesign(bp.design.parts, bp.design.links);
 // ── the picture: a level at a time (c4Views), each drawn as the template draws its agent graph ──
 const views = c4Views(bp);
 const LOOK = { you: " st-you", mc: " st-ready", ext: " map-ext", plain: "" } as const;
-const fit = (t: string, w: number, px: number) => { const k = Math.floor(w / px); return t.length > k ? `${t.slice(0, k - 1)}…` : t; };
-/** A box's name on one line, or on two when it's long (its second plain line then gives way). */
-const name = (t: string, w: number) => { const k = Math.floor((w - 18) / 6.3); return t.length <= k ? [t] : (([a, b]) => [a, fit(b ?? "", w - 18, 6.3)])(two(t, k)); };
-const weight = (k: number | undefined) => (k ? (1.2 + Math.min(2.3, Math.log2(k) * 0.5)).toFixed(2) : "1.2");
 const viewSvg = (v: C4View, i: number) => {
   const at = new Map(v.laid.boxes.map((b) => [b.id, b])), id = `c4v${i}`;
   return `<svg class="bp-svg" data-view="${esc(v.id)}"${i ? " hidden" : ""} viewBox="0 0 ${v.laid.w} ${v.laid.h}" style="max-width:${v.laid.w}px;min-width:${Math.round(v.laid.w * 0.72)}px" role="group" aria-label="Level ${v.level}: ${esc(v.title)}">
   ${bpDefs(id, 6)}
-  ${v.laid.edges.map((e) => { const k = v.imports[`${e.from}>${e.to}`]; return `<path d="${e.d}" class="bp-wire${e.back ? " back" : ""}" marker-end="url(#${id}-a)"${v.level === 3 ? ` style="stroke-width:${weight(k)}"` : ""}><title>${esc(`${e.label ?? ""}${v.level === 3 ? `: ${pl(k ?? 0, "import")}` : ""}`)}</title></path>`; }).join("")}
+  ${v.laid.edges.map((e) => { const k = v.imports[`${e.from}>${e.to}`]; return `<path d="${e.d}" class="bp-wire${e.back ? " back" : ""}" marker-end="url(#${id}-a)"${v.level === 3 ? ` style="stroke-width:${wireWeight(k)}"` : ""}><title>${esc(`${e.label ?? ""}${v.level === 3 ? `: ${pl(k ?? 0, "import")}` : ""}`)}</title></path>`; }).join("")}
   ${v.boxes.map((x) => { const b = at.get(x.id)!; return `<g class="bp-part${LOOK[x.look]}" data-id="${x.id}"${x.down ? ` data-down="${esc(x.down)}"` : ""} data-parts="${x.parts.join(" ")}" tabindex="0" role="button" aria-label="${esc(x.label)}" transform="translate(${b.x} ${b.y})">
-    <title>${esc(`${x.label}: ${x.s}`)}</title><rect width="${b.w}" height="${b.h}"/>${name(x.label, b.w).map((t, k) => `<text class="bp-t" x="9" y="${17 + k * 14}">${esc(t)}</text>`).join("")}${name(x.label, b.w).length > 1 ? `<text class="bp-s" x="9" y="49">${esc(fit(x.s, b.w - 18, 5.4))}</text>` : `<text class="bp-s" x="9" y="33">${esc(fit(x.s, b.w - 18, 5.4))}</text><text class="bp-s2" x="9" y="49">${esc(fit(x.s2, b.w - 18, 5.2))}</text>`}
+    <title>${esc(`${x.label}: ${x.s}`)}</title><rect width="${b.w}" height="${b.h}"/>${boxText(x, b.w).map((t) => `<text class="${t.cls}" x="9" y="${t.y}">${esc(t.text)}</text>`).join("")}
     <g class="map-badge" transform="translate(${b.w - 8} -9)"><rect x="-22" y="0" width="22" height="16"/><text x="-11" y="12" text-anchor="middle"></text></g></g>`; }).join("\n  ")}
   ${v.laid.edges.map((e) => (e.label && e.at ? `<text x="${e.at.x}" y="${e.at.y}" text-anchor="${e.anchor ?? "middle"}" class="bp-wl">${esc(e.label)}</text>` : "")).join("")}
   </svg>`;

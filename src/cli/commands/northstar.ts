@@ -23,14 +23,15 @@ function northRefusedPlans(epic: string, version: number, words: string, from: s
 }
 
 export const cmds = {
-  // ops northstar draft|propose|approve|refuse|show <EPIC> (gh#326, docs/task-lead-workshop.md §1.3): an epic's
+  // ops northstar draft|propose|approve|refuse|show|check <EPIC> (gh#326, docs/task-lead-workshop.md §1.3): an epic's
   // system design, kept beside its roadmap. The PM proposes it; only Lannon approves, pinned to the version
   // he saw. A gh#N epic's north star is the master blueprint: shown here, changed by a fold.
   async northstar(a) {
-    const sub = a._.shift(), usage = "usage: ops northstar draft|propose|approve|refuse|show <EPIC> [--repo <path> [--sha <ref>] [--dept <id>] [--force]] [--file <draft>] [--dry] [--from \"<KEY> r<n>, S<n>\"] [--version <n>] [--because \"<his words>\"]";
+    const sub = a._.shift(), usage = "usage: ops northstar draft|propose|approve|refuse|show|check <EPIC> [--repo <path> [--sha <ref>] [--dept <id>] [--force]] [--file <draft>] [--dry] [--from \"<KEY> r<n>, S<n>\"] [--version <n>] [--because \"<his words>\"]";
     if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a north star is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
     const epic = planKeyOf(a._[0] ?? die(usage));
     if (!JIRA_KEY.test(epic) && !GH_EPIC.test(epic)) die(`${epic} isn't a Jira key or a Mission Control epic (gh#N)`);
+    if (GH_EPIC.test(epic) && sub === "check") die("Mission Control's north star is the blueprint: ops blueprint check");
     if (GH_EPIC.test(epic) && sub !== "show") die((await import("../../lib/northstar.ts")).MC_POINTER);
     const n = await import("../../lib/northstar-cli.ts"), store = await import("../../lib/roadmap-store.ts");
     const version = () => { const v = Number(str(a.version) ?? NaN); return Number.isInteger(v) && v > 0 ? v : die(`say which version: --version <n> (ops northstar show ${epic})`); };
@@ -68,6 +69,7 @@ export const cmds = {
           const told = northRefusedPlans(epic, v, str(a.because)!.trim(), asked);
           return out({ ok: true, epic, version: x.version, status: x.status, ...(told.length ? { planners: told } : {}), note: `The proposal is dropped and its line kept in the history; ${x.status === "approved" ? `v${x.version} stays the north star` : "there is no approved north star yet"}.${told.length ? ` ${told.join(", ")}'s Planner${told.length === 1 ? " was" : "s were"} told to redraw.` : ""}` });
         }
+        case "check": return out(n.check(epic, io, str(a.repo)));
         case "show": {
           const x = n.show(epic, io);
           return a.json === true ? out(x) : console.log(x.text);

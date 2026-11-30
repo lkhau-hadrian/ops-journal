@@ -13,7 +13,7 @@
 //   archText        the report as the PM's inbox message
 import { suggestPart } from "./blueprint.ts";
 import { esc } from "./doc-kit.ts";
-import { diffNorthStar, partsLine, type NorthStar, type StarPart } from "./northstar.ts";
+import { c4Fields, diffNorthStar, partsLine, type NorthStar, type StarPart } from "./northstar.ts";
 
 /** One file as a PR's merge commit changed it (git diff --numstat and --name-status against its first parent). */
 export type FileChange = { path: string; change: "added" | "removed" | "modified"; add: number; del: number; from?: string };
@@ -166,14 +166,14 @@ export function starDraft(star: NorthStar, r: ArchReport): { draft: Record<strin
     return { ...rest, files, ...(planned && !files.length ? { planned } : {}) };
   });
   const links = [...star.design.links, ...r.links.filter((l) => !l.drawn).map((l) => ({ from: l.from, to: l.to, label: `imports, new in ${r.key}` }))];
-  const next = { design: { parts, links, machines: star.design.machines } };
+  const next = { design: { parts, links, machines: star.design.machines }, ...c4Fields(star) };
   const diff = diffNorthStar(star, next);
   if (!diff.added.length && !diff.dropped.length && !diff.changed.length && !diff.links.added.length && !diff.links.dropped.length) return null;
   const line = partsLine(diff), left = r.unplaced.filter((u) => !u.suggest).length;
   const what = `From ${r.key}'s ${r.prs.length} merged change set${r.prs.length === 1 ? "" : "s"} (${r.prs.map((p) => `#${p.number}`).join(", ")}): ${line}${left ? `; ${left} file${left === 1 ? "" : "s"} still in no part` : ""}`;
   return {
     line,
-    draft: { dept: star.dept, repo: star.repo, read_from: { commit: r.head.slice(0, 7), date: r.date }, what, design: next.design, outside: star.outside },
+    draft: { dept: star.dept, repo: star.repo, read_from: { commit: r.head.slice(0, 7), date: r.date }, what, design: next.design, outside: star.outside, ...c4Fields(star) },
   };
 }
 
