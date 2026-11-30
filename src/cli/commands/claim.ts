@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { now } from "../../lib/store.ts";
 import { CLAIM_KINDS, ClaimRefused, claim, claimLine, claimNext, held, nextFree, readClaims, release, type ClaimKind } from "../../lib/claims.ts";
-import { type Args, str, out, die, JIRA_KEY, currentSessionRole, epicOf, allRows, subtasksOfKey } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, currentSessionRole, epicOf, findRow, subtasksOfKey } from "../shared.ts";
 
 const USAGE = "usage: ops claim <EPIC> <migration|part|file> <value> --key <KEY> [--ref #<PR>] | ops claim next <EPIC> migration [--key <KEY>] [--dir <migrations folder>] | ops claim list <EPIC> [--json] | ops claim release <EPIC> --key <KEY> [--kind <kind> --value <value>]";
 const epicArg = (x: string | undefined) => { const e = (x ?? die(USAGE)).toUpperCase(); if (!JIRA_KEY.test(e)) die(`${e} isn't a Jira epic key`); return e; };
@@ -14,7 +14,7 @@ function keyFor(a: Args, epic: string): string {
   if (currentSessionRole() === "manager" && own && key !== own && subtasksOfKey(own)?.some((s) => s.key === key) === false) die(`you're ${own}'s task lead: claim under ${own} or one of its sub-tasks`);
   const in_ = epicOf(key);
   if (in_ && in_ !== epic) die(`${key} is in ${in_}, not ${epic}: claim on its own project`);
-  if (!in_ && allRows().some((r) => r.key === key)) die(`${key} is in no project: claims are per epic`);
+  if (!in_ && findRow((r) => r.key === key) !== null) die(`${key} is in no project: claims are per epic`);
   return key;
 }
 /** Migration numbers already in a folder (a repo's migrations), so `next` never hands one out that main has. */
