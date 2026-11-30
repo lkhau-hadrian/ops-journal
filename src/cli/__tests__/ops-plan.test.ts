@@ -101,6 +101,13 @@ test("AC-1: ops plan start opens the Planner and nothing else, in a read-only wo
   assert.match(brief, /plan propose BIG-1 --file ~\/\.ops\/drafts\/BIG-1\/plan\.json/);
   assert.match(brief, /write ~\/\.ops\/drafts\/BIG-1\/context\.md[\s\S]*## Files that matter[\s\S]*## What's decided/, "the Planner is asked for the ticket's context file (gh#291)");
   assert.match(brief, /plan ask BIG-1 "<the question, one line>" --options/, "#171's question, on the Planner's command");
+  // gh#357: the order is the plan's job, it proposes no checks, and a risky step names its risk in its why.
+  assert.match(brief, /- The plan's job is the order: [^\n]*Foundations first[^\n]*main working after every PR\. Say that order in one line in the summary\./);
+  assert.match(brief, /then one line: the order the steps build in/, "the summary's shape asks for the order");
+  assert.match(brief, /Never propose agents\.checks: the plan adds no checks[^\n]*Lannon adds a check in Edit/);
+  assert.doesNotMatch(brief, /"checks": \[|a verifier with its own brief|second reviewer on a step/, "the shape and the rules no longer offer checks");
+  assert.match(brief, /A risky step \(it touches CUI, needs privileged access, or writes outside the app[^\n]*"Risk: <the risk, in a few words>"\. The shared Reviewer's brief for that step then asks for a strict review of exactly that risk\./);
+  assert.match(brief, /cap is how many Builders build at once, 1 to 3/);
   assert.match(planFile().status, /^drafting$/);
   // Still refused at hand: nothing is built until he approves.
   assert.match(refused(["agent", "hand", "BIG-11"]), /BIG-1 is on a plan: nothing is built until Lannon approves it \(the Planner is drawing it\)/);
@@ -134,7 +141,7 @@ test("AC-4: Change goes to the Planner's inbox and the redrawn r2 replaces r1 (r
   const msg = fs.readdirSync(inbox).filter((x) => x.endsWith(".md")).map((x) => fs.readFileSync(path.join(inbox, x), "utf8")).find((x) => /kind: plan-change/.test(x))!;
   assert.match(msg, /Lannon sent plan r1 back with a change: "Saved views first, then the list"/);
   assert.ok(pings().filter((x) => /waits on you: r1/.test(x.title)).every((x) => x.seen), "r1's approval line is settled");
-  const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12"), step("S4", [], null)] });
+  const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11", { why: "The filter's API. Risk: writes to Jira outside the app" }), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12"), step("S4", [], null)] });
   const r2 = JSON.parse(raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" }));
   assert.deepEqual([r2.revision, r2.status], [2, "proposed"]);
   assert.equal(planFile().steps[1].subtask, "BIG-13", "the redrawn plan is the one on file");
@@ -217,6 +224,11 @@ test("one Reviewer for both steps: S1's done opens it, S4's done waits in line, 
   assert.ok(c.plan.steps.S4.seats.reviewer.surface, "S4's Reviewer window opened");
   assert.equal(c.plan.steps.S1.seats.builder.surface, null, "S1's Builder window closed: approved, slot free");
   assert.ok(c.log.some((e: { text: string }) => e.text === "The Reviewer moves to S4, next in line."));
+  // gh#357: S1's why names a risk, so its review is strict on exactly that; S4's names none.
+  const briefs = path.join(OPS_HOME, "briefs"), all = fs.readdirSync(briefs).map((f) => fs.readFileSync(path.join(briefs, f), "utf8"));
+  const rev = (sub: string) => all.find((x) => x.startsWith(`You are the Reviewer for BIG-1: `) && x.includes(`finished sub-task ${sub}`)) ?? assert.fail(`no Reviewer brief for ${sub}`);
+  assert.match(rev("BIG-11"), /\nThis step is risky: writes to Jira outside the app\. Review that risk strictly: read every line of the diff that touches it, and send the work back unless it's plainly safe\.\n/);
+  assert.doesNotMatch(rev("BIG-20"), /This step is risky/, "a step with no risk gets the usual review");
 });
 
 test("Change on the running plan: S1 keeps going, the Planner is told it's started, nothing new starts", skip, () => {
