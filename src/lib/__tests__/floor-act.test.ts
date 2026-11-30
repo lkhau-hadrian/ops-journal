@@ -31,6 +31,7 @@ function fake(lag = 0) {
   const rules = [{ id: "r_1", rule: "check commits", scope: "all" }, { id: "r_2", rule: "check commits first", scope: "all" }];
   const docs = new Set<string>();
   const rows = new Map<string, string | null>([["tmux:mc-293-s_a", "ops inbox"]]); // the beat filed 293's dialog (permission.ts)
+  const jump = { key: "ENTAPPS-746", epic: "ENTAPPS-292", state: "held", why: ["ENTAPPS-744 is in flight on every part"] }; // a held jump (gh#422)
   const w: floor.World = {
     epicOf: (k) => (k.startsWith("ENTAPPS-8") || k === "ENTAPPS-737" || k === "ENTAPPS-293" ? "ENTAPPS-292" : k === "ENTAPPS-292" ? "ENTAPPS-292" : "ENTAPPS-999"),
     plan: { read: () => { look(); return plan; }, approve: async (k, n) => { calls.push(`approve plan ${k} r${n}`); later(() => { plan.status = "approved"; }); return "S1 started"; } },
@@ -52,6 +53,7 @@ function fake(lag = 0) {
     },
     jira: { parent: (s) => (s === "ENTAPPS-845" ? "ENTAPPS-831" : null), status: () => jira, done: (s) => { calls.push(`done ${s}`); jira = { name: "Done", done: true }; return "moved"; } },
     doc: { append: (d) => { calls.push(`append ${d}`); docs.add("legal/running:s_1:1"); return { doc: "legal/running", section: "s_1", version: 1, title: "Floor plan" }; }, has: (d, s, v) => docs.has(`${d}:${s}:${v}`) },
+    jump: { read: (id) => { look(); return id === "j_1" ? jump : null; }, pick: (id, c) => { calls.push(`pick jump ${id} ${c}`); if (c === "cancel") jump.state = "cancelled"; }, start: (k) => { calls.push(`kickoff ${k} --jump`); later(() => { jump.state = "started"; }); return "Jumped ENTAPPS-746"; } },
     rules: { read: () => rules, add: (r) => { const id = `r_${rules.length + 1}`; rules.push({ id, rule: r.rule, scope: r.scope }); calls.push(`rule ${r.rule} why=${r.why}`); return { id }; }, remove: (id) => { rules.splice(rules.findIndex((r) => r.id === id), 1); calls.push(`rm ${id}`); } },
   };
   const io: floor.FloorIo = { log: (d) => { const l = { ...d, ts: "2026-11-30T12:00:00Z" } as Decision; logs.push(l); return l; }, id: () => `f_${logs.length + 1}`, wait: () => calls.push("wait"), tries: 3 };
@@ -70,6 +72,7 @@ const ACTIONS: { name: string; seat: RegExp; build: (w: floor.World) => floor.St
   { name: "done", seat: /Jira/, build: (w) => floor.doneStep(w, "ENTAPPS-845"), did: /done ENTAPPS-845/ },
   { name: "append", seat: /legal\/running/, build: (w) => floor.appendStep(w, "legal", PM), did: /append legal/ },
   { name: "rule", seat: /playbook/, build: (w) => floor.ruleStep(w, undefined, undefined, "all", PM), did: /rule yes, approve it/ },
+  { name: "jump", seat: /ENTAPPS-746's kick-off/, build: (w) => floor.jumpStep(w, "j_1", "side"), did: /kickoff ENTAPPS-746 --jump/ },
   { name: "fold", seat: /playbook/, build: (w) => floor.foldStep(w, ["r_1", "r_2"], "Check for a commit first", undefined, PM), did: /rm r_1/ },
 ];
 

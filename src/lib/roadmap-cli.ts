@@ -199,6 +199,8 @@ export async function show(epic: string, io: RoadmapIo) {
   const base = lastApproved(cur, io), diff = base && base.revision !== cur.revision ? diffRoadmap(base, cur) : null;
   const lines = [
     `${epic} · ${b.epic.title} · roadmap r${cur.revision} · ${cur.status}${cur.approved ? ` · last approved r${cur.approved.revision}` : ""} · wip ${cur.wip} · due ${fmt(cur.window.due)}${cur.window.from === "lannon" ? " (his)" : ""}`,
+    ...(cur.absorbed ? [`r${cur.revision} absorbs a jump (gh#422): ${cur.absorbed.key} went ahead of ${cur.absorbed.ahead.join(", ") || "nothing"} on his word ("${cur.absorbed.words.slice(0, 160)}"); order only, no date moved`] : []),
+    ...(cur.jump && cur.status === "proposed" ? [`r${cur.revision} is a jump's (${cur.jump}): it moves dates, so it waits on his Approve`] : []),
     ...(diff ? [`what moved since r${base!.revision}: ${[...diff.moved.map((m) => `${m.key} ${m.startDays ? `start ${days(m.startDays)} · ` : ""}end ${days(m.endDays)}`), ...diff.added.map((k) => `${k} added`), ...diff.dropped.map((x) => `${x.key} dropped ("${x.because}")`), ...(diff.window ? [`due ${fmt(diff.window.from)} → ${fmt(diff.window.to)}`] : [])].join("; ") || "nothing"}`] : []),
     ...cur.rows.map((r) => {
       const t = by.get(r.key), j = cur.jira?.[r.key];

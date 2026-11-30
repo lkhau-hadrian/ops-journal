@@ -6,6 +6,7 @@
 //   - a seat stopped at a choice menu in its own window (the heartbeat's read of its pane, gh#412)
 //   - a seat stopped on a permission prompt, and the D1 allow-list proposal (the heartbeat's read of its pane, gh#417)
 //   - a merge, whoever made it: a sub-task's prepared Done once its checks passed, or a failed check as a flag (gh#416)
+//   - a jump held because it would step on a running ticket: his three buttons (gh#422, jump.ts)
 //   - a seat that can't go on by itself (agents-live's stuck)
 //   - an open PR main moved under, rebased cleanly, waiting on his Push (follow-main.ts, gh#415)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
@@ -26,6 +27,7 @@ import { openUnsent, unsentTitle } from "@/lib/unsent";
 import { choiceLine, ordered, settleChoices, type ChoiceOption } from "@/lib/choice";
 import { alwaysPattern, permissionLine, settlePermissions, type Answer } from "@/lib/permission";
 import { D1, readAllowList, rolePlural } from "@/lib/allow-list";
+import { heldJumps, jumpRow, type JumpPick } from "@/lib/jump";
 import { letter } from "@/lib/ask";
 import { askedRow } from "@/lib/follow-main";
 import { mergeRows, readMerges, type Answer as MergeAnswer } from "@/lib/merge-watch";
@@ -54,12 +56,13 @@ export type Action =
   | { do: "allow-list"; label: string; choice: number }       // Lannon's D1 answer: the allow-list for agents' own jobs
   | { do: "rebase"; label: string; push: boolean; to: string } // push the clean rebase to its PR, or leave it (gh#415)
   | { do: "pr-open"; label: string; url: string }             // the PR on GitHub, in a new tab
-  | { do: "after-merge"; label: string; id: string; answer: MergeAnswer; key?: string }; // a merge's row: Done, Not yet, Check again (gh#416)
+  | { do: "after-merge"; label: string; id: string; answer: MergeAnswer; key?: string }  // a merge's row: Done, Not yet, Check again (gh#416)
+  | { do: "jump"; label: string; id: string; pick: JumpPick }; // his pick on a held jump: side by side, pause, or cancel (gh#422)
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase" | "merged" | "flag";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase" | "merged" | "flag" | "jump";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -170,6 +173,12 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     const always = p.role && alwaysPattern(p.command) ? [{ do: "permit", label: `Always for ${rolePlural(p.role)}`, id: p.id, answer: "always" } as Action] : [];
     items.push({ id: `p:${p.id}`, rank: 6, kind: "permission", who: p.title, seat: p.seat ?? "", key: p.key, ticket: p.key ? titleOf(p.key) : null, subtask: null, dept: p.key ? deptOf(p.key) : null, title, detail, since: p.since,
       actions: [{ do: "permit", label: "Allow once", id: p.id, answer: "once" }, ...always, { do: "permit", label: "No", id: p.id, answer: "no" }] });
+  }
+  // 0e: a jump he started onto parts a running ticket holds (gh#422): one row per jump, nothing started until he picks.
+  for (const j of heldJumps()) {
+    const r = jumpRow(j);
+    items.push({ id: `j:${j.id}`, rank: 7, kind: "jump", who: j.who, seat: `mgr:${j.key}`, key: j.key, ticket: titleOf(j.key), subtask: null, dept: deptOf(j.key), title: r.title, detail: r.detail, since: j.at,
+      actions: r.actions.map((a) => ({ do: "jump", label: a.label, id: j.id, pick: a.pick }) as Action) });
   }
   // D1 (gh#417): the proposed allow-list for agents' own jobs, until he answers. Nothing on it is allowed before then.
   if (!allow.d1) items.push({ id: "d1:allow-list", rank: 28, kind: "permission", who: "Mission Control", seat: "", key: null, ticket: null, subtask: null, dept: null,

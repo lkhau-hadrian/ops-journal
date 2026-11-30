@@ -31,6 +31,7 @@ import { blueprintNews } from "../lib/blueprint-read.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
 import { beatFloors, type EpicKickoff, type FloorWord } from "../lib/kickoff-epic.ts";
 import { readFloorWords } from "../lib/hot-parts.ts";
+import { beatJumpsLive } from "./jumps.ts";
 import { sleptFrom } from "../lib/revive.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
@@ -297,6 +298,8 @@ async function tick() {
       for (const l of lines) if (l.did === "made" || l.did === "refreshed" || l.did === "skipped") console.log(`[writeup] ${l.dept}/${l.doc} ${l.subject}: ${l.did}${l.version ? ` v${l.version}` : ""}${l.parts?.length ? ` (${l.parts.join(", ")})` : ""}${l.why ? ` · ${l.why}` : ""}`);
     } catch (e) { console.error("write-up refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
+  // Jumps (gh#422): one that merged frees what waited on it before the floor runs, so the next starts this beat.
+  try { for (const l of beatJumpsLive()) console.log(`[jump] ${l}`); } catch (e) { console.error("jump beat failed:", e); }
   // The floor (gh#397): each epic Lannon kicked off is run again on his kept word, after the boards above are cached, so a
   // project's next ticket starts once the one before it merges. ops kickoff --epic <EPIC> --stop ends it.
   try {

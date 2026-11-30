@@ -120,6 +120,8 @@ export type PlanCrew = {
   floor?: string;
   /** Parked on Lannon's word (gh#436): the scheduler and Auto start none of its steps until it's un-parked; running ones finish. */
   parked?: { at: string; because: string; by: string };
+  /** Why its next steps wait, as last told: Lannon paused it until a jumped ticket merges (gh#422, jump.ts). */
+  paused?: string;
   desk?: { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] }; // the one Reviewer: the step it's on, and the line (plan-desk.ts)
   /** What each stacked step is built on (plan-stack.ts): the commit its branch starts from, and each unmerged step under it at its approved head. */
   stacks?: Record<StepId, Stack>;
