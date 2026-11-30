@@ -2,7 +2,8 @@
 // and proposes it; only Lannon approves, pinned to the version he saw; a refusal drops the proposal and
 // keeps its line. Every version's history goes with it, and an approval writes one decision-log line.
 //
-//   propose  the PM's draft through checkNorthStar; saved as v<n+1> proposed (or replacing the one proposed)
+//   propose  the PM's draft through checkNorthStar; saved as v<n+1> proposed (or replacing the one proposed); --dry only checks
+//   draft    northstar-draft.ts: a first draft from the epic's repo's imports, for the PM to correct (gh#381)
 //   approve  his word on exactly the proposed version; the one before it stays on disk
 //   refuse   his words: the version before comes back, and the line stays in the history
 //   show     the current version, what changed against the approved one, and what waits
@@ -36,8 +37,8 @@ const errorsOf = (f: Finding[]) => f.filter((x) => x.level === "error").map((x) 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const mcOnly = (epic: string) => { if (isIssueKey(epic)) refuse(MC_POINTER); };
 
-/** `ops northstar propose <EPIC> --file <draft> [--from "<KEY> r<n>, S<n>"]` (the PM): v<n+1>, proposed; plans keep the approved one. */
-export function propose(epic: string, raw: unknown, io: NorthStarIo, from?: string): { northStar: NorthStar; base: NorthStar | null; warnings: Finding[] } {
+/** `ops northstar propose <EPIC> --file <draft> [--from "<KEY> r<n>, S<n>"] [--dry]` (the PM): v<n+1>, proposed; plans keep the approved one. Dry: checked, never saved. */
+export function propose(epic: string, raw: unknown, io: NorthStarIo, from?: string, o: { dry?: boolean } = {}): { northStar: NorthStar; base: NorthStar | null; warnings: Finding[] } {
   mcOnly(epic);
   const findings = checkNorthStar(raw);
   if (findings.some((f) => f.level === "error")) refuse(`the north star is refused:\n${errorsOf(findings)}`);
@@ -52,7 +53,7 @@ export function propose(epic: string, raw: unknown, io: NorthStarIo, from?: stri
   };
   const what = typeof d.what === "string" && d.what.trim() ? d.what.trim() : base ? partsLine(diffNorthStar(base, next)) : `${next.design.parts.length} parts, drawn from ${next.repo} at ${next.read_from.commit}`;
   next.history = [...next.history, { version, at, by: "the project manager", words: "", what, ...(from?.trim() ? { from: from.trim() } : {}) }];
-  io.save(next);
+  if (!o.dry) io.save(next);
   return { northStar: next, base, warnings: findings.filter((f) => f.level === "warn") };
 }
 
