@@ -51,6 +51,8 @@ export type Io = {
   contract?: (subtask: string) => Contract | null;
   /** The branch's HEAD now: the commit a review is of. */
   head?: () => string | null;
+  /** Every file the commits after `from` touch, up to HEAD, so staleReview can let the item's own screenshots through; null if it can't be told. */
+  touchedSince?: (from: string) => string[] | null;
   /** The files the branch changes against its base, for do-not-touch. */
   changedFiles?: () => string[];
   /** Appends a line to the ticket's decision log (decisions.ts). */
@@ -250,8 +252,8 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   if (i.state === "pr-open" && i.pr) return { item: i, pr: i.pr, already: true };
   if (i.pr && !i.pr.merged) refuse(`${subtask}'s PR #${i.pr.number} is already open and GitHub sent it back (${i.state}); its fix is pushed to that PR when the Reviewer approves it`);
   if (!isApproved(i)) refuse(`${subtask} is ${i.state}${i.rounds.at(-1) ? ` (last review: ${i.rounds.at(-1)!.verdict})` : ""}; open its PR after the review approves it`);
-  const head = io.head?.();
-  if (staleReview(i, head)) refuse(`the review approved ${i.rounds.at(-1)!.head!.slice(0, 7)}, but the branch is at ${head!.slice(0, 7)} now: the verdict is stale. The Builder runs done again, and the Reviewer looks at the new commits`);
+  const head = io.head?.(), at = i.rounds.at(-1)?.head;
+  if (staleReview(i, head, at && head && at !== head ? io.touchedSince?.(at) : null)) refuse(`the review approved ${i.rounds.at(-1)!.head!.slice(0, 7)}, but the branch is at ${head!.slice(0, 7)} now: the verdict is stale. The Builder runs done again, and the Reviewer looks at the new commits`);
   const base = io.baseOnMain();
   const why = prBaseRefusal(base.ok, base.basedOn);
   if (why) refuse(why);

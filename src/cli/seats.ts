@@ -17,7 +17,7 @@ import { current as loopCurrent, type Loop, type SeatRole } from "../lib/build-l
 import * as loop from "../lib/loop-cli.ts";
 import { knownBlueprint } from "../lib/blueprint-read.ts";
 import { parseContract } from "../lib/criteria.ts";
-import { baseOnMain, checkWorktree, ensureWorktree, pushBranch, repoSlug } from "../lib/loop-git.ts";
+import { baseOnMain, checkWorktree, ensureWorktree, pushBranch, repoSlug, touchedSince } from "../lib/loop-git.ts";
 import { unlabel } from "../lib/review-labels.ts";
 import { addDecision, decidedBefore } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
@@ -264,6 +264,7 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
     contract: (sub) => { try { const j = jiraGet<{ fields: { description?: string | null } }>(`/issue/${sub}`, { fields: "description" }); return j ? parseContract(j.fields.description, sub, now()) : null; } catch { return null; } },
     head: () => { try { return git(l.worktree, "rev-parse", "HEAD"); } catch { return null; } },
+    touchedSince: (from) => touchedSince(l.worktree, from),
     changedFiles: () => { try { return git(l.worktree, "diff", "--name-only", `${l.base}...HEAD`).split("\n").filter(Boolean); } catch { return []; } },
     decide: (d) => { addDecision({ ...d, key }); },
     // Triage (gh#172): to the task lead's inbox; its doorbell rings on the heartbeat's last step.
