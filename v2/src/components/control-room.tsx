@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { LiveAgent } from "@/lib/agents-live";
 import type { Report } from "@/lib/chain";
+import { post } from "@v2/lib/flow-ui";
 import { Conversation } from "./conversation";
 
 type Ticket = { key: string; title: string; status: string; owner: string; end: string | null };
@@ -30,13 +31,6 @@ const ago = (iso: string | null, now: number) => {
 // The one phrase a line shows.
 const phrase = (a: LiveAgent | undefined, now: number) =>
   !a ? "Not running" : a.state === "working" ? a.doing : a.state === "waiting" ? `Waiting for you · ${ago(a.lastAt, now)}` : a.state === "idle" ? `Idle · ${ago(a.lastAt, now)}` : "Closed";
-
-async function post(url: string, body?: unknown) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-  const b = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
-  return b;
-}
 
 export function ControlRoom({ depts }: { depts: OrgDept[] }) {
   const [d, setD] = useState<Data | null>(null);

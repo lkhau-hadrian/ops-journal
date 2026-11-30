@@ -1,12 +1,12 @@
 # Mission Control blueprint
 
-The whole app's system design, read from the code on `main` at `6fa4805` (2026-11-30). Version 8. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
+The whole app's system design, read from the code on `main` at `50e54e1` (2026-11-30). Version 9. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
 
 - **blueprint.md** (this): the reading version.
 - **blueprint.json**: the data. `design` is #174's design-picture shape (`parts`, `links`, `machines`) and passes `checkPlan`'s shape rules, so `plan-view.tsx`'s `DesignPicture` draws it like any plan. Beside it: every part's files, tests, rules and owned `~/.ops` files; each link's reason and the files that carry it; the epics; the hot files; `history`.
 - **blueprint.html**: the picture, clickable. Open it in a browser.
 
-**17 parts · 319 source files (47,672 lines) · 165 tests and fixtures · 65 links · 9 `ops` commands · 6 open epics · 3 of 37 sub-issues open.**
+**17 parts · 328 source files (47,867 lines) · 165 tests and fixtures · 65 links · 9 `ops` commands · 6 open epics · 3 of 37 sub-issues open.**
 
 ## In one paragraph
 
@@ -87,11 +87,9 @@ flowchart LR
   terminal -->|drives| desktop
   terminal -->|writes| store
   flowmap -->|draws| loop
-  flowmap -->|draws| plans
   flowmap -->|draws| chain
   flowmap -->|reads| tracker
   flowmap -->|reads| github
-  flowmap -->|opens| terminal
   flowmap -->|opens| docs
   flowmap -->|draws| inbox
   ticket -->|reads| tracker
@@ -108,11 +106,13 @@ flowchart LR
   workshop -->|opens| terminal
   workshop -->|shows| docs
   ticket -->|opens| workshop
-  flowmap -->|opens| workshop
   cli -->|runs| blueprint
   blueprint -->|reads| github
   blueprint -->|reads| plans
   workshop -->|reads| github
+  flowmap -->|draws| plans
+  flowmap -->|opens| terminal
+  flowmap -->|opens| workshop
 ```
 
 ## C4 levels
@@ -161,7 +161,7 @@ The parts above are C4's level 3 and their files level 4. Over them:
 - Heartbeat **rings** Terminal server: The doorbell in a seat's window when its inbox has a message.
 - Terminal server **writes** JSON store: What was sent and what didn't land, each seat's life.
 
-Every link between two parts is backed by imports between their files (`ops blueprint check`, at `6fa4805`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
+Every link between two parts is backed by imports between their files (`ops blueprint check`, at `50e54e1`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
 
 ## The parts
 
@@ -177,10 +177,10 @@ The issue named eleven parts. Four more came out of the code: the reporting chai
 | [Plans](#plans) | module | 39 | 5,954 | 37 | A big ticket or issue starts with a Planner, not a Builder. | `plans/<KEY>.json (and <KEY>.r<N>.json history)` `drafts/` |
 | [PRs and scoreboard](#prs) | module | 10 | 1,095 | 5 | Every pull request the work opened, across every repo a project works in, from gh only, tied to its ticket by the key in its title or branch. | – |
 | [Docs and ink](#docs) | module | 38 | 6,042 | 24 | One running HTML doc per department or project that agents add sections to, instead of a new file per request. | `docs/<dept>/<doc>/ (doc.json, sections, ink.json)` `backups/` |
-| [Reporting chain and reports](#chain) | seats | 17 | 2,409 | 10 | Who reports to whom: task leads to their project's PM (or their director), PMs and directors up to the VP, and Lannon can ask any of them. | `reports-chain/` `requests/` `reports/` `reports-on/` `digests/` |
+| [Reporting chain and reports](#chain) | seats | 17 | 2,403 | 10 | Who reports to whom: task leads to their project's PM (or their director), PMs and directors up to the VP, and Lannon can ask any of them. | `reports-chain/` `requests/` `reports/` `reports-on/` `digests/` |
 | [Inbox, pings and questions](#inbox) | module | 11 | 1,028 | 3 | Everything that has to reach someone. | `inbox/` `pings.json` `decisions/<KEY>.jsonl` |
 | [Terminal, sessions and windows](#terminal) | module | 30 | 3,537 | 25 | Where seats actually run. | `unsent.json` `undelivered.json` `revive.json` `resuming.json` |
-| [Flow map](#flowmap) | screen | 33 | 4,791 | 9 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
+| [Flow map](#flowmap) | screen | 42 | 4,992 | 9 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
 | [Jira tracker](#tracker) | module | 17 | 2,117 | 5 | The departments' Gantt and board: a 1:1 TypeScript port of LITT's /pm (Hadrian-MTV/litt @ 19d4b1c) that talks to Jira Data Center directly with ~/.ops/jira.token. | `pm-reads.json` `pm-sessions.json` `jira.token / jira.url (read)` |
 | [Ticket page and stage map](#ticket) | screen | 13 | 2,260 | 3 | /t/<dept>/<KEY>: one ticket's life cycle. | `manager/<KEY>.json` |
 | [App server and shell](#app) | server | 13 | 3,291 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
@@ -430,7 +430,7 @@ A big ticket or issue starts with a Planner, not a Builder. Its plan is steps (e
 - **asks** Inbox, pings and questions: The Planner's question with its default, the approval waiting on Lannon. (`lib/plan-cli.ts`, `lib/plan-beat.ts`)
 - **reads** PRs and scoreboard: The plan's scoreboard rows come from scoreboard.ts and each step's PR. (`lib/plan-score.ts`)
 
-**Acted on by:** The ops CLI (runs), Build loop and crew (beats), Flow map (draws), Ticket page and stage map (draws), Workshops (draws), Blueprint (reads).
+**Acted on by:** The ops CLI (runs), Build loop and crew (beats), Ticket page and stage map (draws), Workshops (draws), Blueprint (reads), Flow map (draws).
 
 **Open work on it:** 195-6 (#246), 288-6 (#294).
 
@@ -685,7 +685,7 @@ Who reports to whom: task leads to their project's PM (or their director), PMs a
 - `v2/src/app/api/requests/route.ts` (46)
 - `v2/src/app/org/page.tsx` (19)
 - `v2/src/components/ask-bar.tsx` (92)
-- `v2/src/components/control-room.tsx` (248)
+- `v2/src/components/control-room.tsx` (242)
 - `v2/src/components/lead.tsx` (66)
 - `v2/src/components/report-on.tsx` (87)
 
@@ -734,7 +734,7 @@ Everything that has to reach someone. Down to a seat: the heartbeat writes long 
 - `v2/src/app/api/pings/route.ts` (17)
 - `v2/src/components/ask-options.tsx` (40)
 - `v2/src/components/bell.tsx` (84)
-- `v2/src/components/inbox-panel.tsx` (125)
+- `v2/src/components/flow-panels/inbox.tsx` (125)
 - `v2/src/lib/inbox.ts` (166)
 
 Tests and fixtures:
@@ -759,7 +759,7 @@ Where seats actually run. Each seat's Claude lives in a tmux session on Mission 
 - **drives** WezTerm and tmux: tmux -L mc sessions, WezTerm windows, keystrokes and screen reads. (`lib/tmux.ts`, `lib/surface.ts`, `lib/term-server.ts`)
 - **writes** Store and data model: unsent.json, undelivered.json, revive.json, screenshots as ticket artifacts. (`lib/unsent.ts`, `lib/undelivered.ts`, `lib/life.ts`, `lib/shots.ts`)
 
-**Acted on by:** Heartbeat and field journal (beats), The ops CLI (opens), Reporting chain and reports (reads), Inbox, pings and questions (rings), Flow map (opens), Workshops (opens).
+**Acted on by:** Heartbeat and field journal (beats), The ops CLI (opens), Reporting chain and reports (reads), Inbox, pings and questions (rings), Workshops (opens), Flow map (opens).
 
 **Open work on it:** none.
 
@@ -838,18 +838,18 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 **It acts on**
 
 - **draws** Build loop and crew: Each task lead's loop and seats. (`v2/lib/flow.ts`)
-- **draws** Plans: A planned ticket's step graph and design in the drawer. (`v2/components/flow-map.tsx`, `v2/components/plan-view.tsx`)
 - **draws** Reporting chain and reports: The org tree and every message as a pulse: agents-live and the chain's reports. (`v2/lib/flow.ts`)
 - **reads** Jira tracker: Epics as projects, sub-tasks per card, from the tracker's service. (`v2/lib/flow.ts`, `v2/lib/subtasks.ts`)
 - **reads** GitHub (gh): Mission Control's own open issues as its branch's leaves. (`lib/gh-issues.ts`)
-- **opens** Terminal, sessions and windows: The drawer's chat and live terminal for the seat picked. (`v2/components/flow-map.tsx`)
 - **opens** Docs and ink: The seat's running doc beside its chat (doc-panel). (`v2/components/flow-map.tsx`)
 - **draws** Inbox, pings and questions: The inbox panel and a seat's question as buttons. (`v2/components/flow-map.tsx`)
-- **opens** Workshops: The Workshop in the drawer, from a task lead's or a PM's card. (`v2/components/flow-map.tsx`)
+- **draws** Plans: A planned ticket's step graph and design in the drawer. (`v2/components/flow-canvas.tsx`, `v2/components/plan-view.tsx`)
+- **opens** Terminal, sessions and windows: The drawer's chat and live terminal for the seat picked. (`v2/components/flow-slot.tsx`)
+- **opens** Workshops: The Workshop in the drawer, from a task lead's or a PM's card. (`v2/components/flow-slot.tsx`)
 
 **Open work on it:** 195-5 (#245).
 
-<details><summary>33 files, 9 tests</summary>
+<details><summary>42 files, 9 tests</summary>
 
 - `src/lib/gh-issues.ts` (70)
 - `v2/src/app/api/branches/route.ts` (16)
@@ -861,9 +861,17 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - `v2/src/app/flow/page.tsx` (8)
 - `v2/src/components/branch-filter.tsx` (57)
 - `v2/src/components/drawer.tsx` (106)
-- `v2/src/components/flow-map.tsx` (1163)
+- `v2/src/components/flow-canvas.tsx` (556)
+- `v2/src/components/flow-header.tsx` (61)
+- `v2/src/components/flow-map.tsx` (328)
+- `v2/src/components/flow-panels/epic.tsx` (55)
+- `v2/src/components/flow-panels/issue.tsx` (45)
+- `v2/src/components/flow-panels/parts.tsx` (50)
+- `v2/src/components/flow-panels/project.tsx` (60)
+- `v2/src/components/flow-panels/seat.tsx` (92)
+- `v2/src/components/flow-slot.tsx` (46)
 - `v2/src/components/gantt-tab.tsx` (108)
-- `v2/src/components/mc-epic.tsx` (89)
+- `v2/src/components/mc-epic.tsx` (42)
 - `v2/src/components/meeting-end.tsx` (151)
 - `v2/src/components/recent-panel.tsx` (99)
 - `v2/src/components/seat-peek.tsx` (143)
@@ -872,6 +880,7 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - `v2/src/lib/flow-layout.ts` (119)
 - `v2/src/lib/flow-parse.ts` (129)
 - `v2/src/lib/flow-projects.ts` (74)
+- `v2/src/lib/flow-ui.ts` (118)
 - `v2/src/lib/flow-wires.ts` (233)
 - `v2/src/lib/flow.ts` (628)
 - `v2/src/lib/mc-epics.ts` (57)
@@ -1289,7 +1298,7 @@ Files that many epics share: named by three or more sub-issues of the open epics
 | `src/lib/plan-run.ts` | Plans | 0 | 4 | #291 #327 #331 #344 | #288 #324 #343 | 9 | 205 |
 | `src/lib/framework-facts.ts` | Docs and ink | 0 | 4 | #327 #344 #358 #368 | #324 #343 #362 | 7 | 294 |
 | `v2/src/components/plan-view.tsx` | Plans | 0 | 3 | #244 #328 #344 | #195 #324 #343 | 11 | 261 |
-| `v2/src/components/flow-map.tsx` | Flow map | 1 | 4 | #243 **#245** #346 #353 | #195 #343 | 35 | 1,163 |
+| `v2/src/components/flow-map.tsx` | Flow map | 1 | 4 | #243 **#245** #346 #353 | #195 #343 | 35 | 328 |
 | `v2/src/lib/flow.ts` | Flow map | 1 | 2 | **#245** #326 | #195 #324 | 17 | 628 |
 | `v2/src/components/workshop.tsx` | Workshops | 0 | 8 | #327 #328 #331 #344 #345 #346 #353 #356 | #324 #343 | 18 | 378 |
 | `src/lib/plan-cli.ts` | Plans | 0 | 5 | #327 #328 #331 #344 #345 | #324 #343 | 13 | 590 |
@@ -1321,6 +1330,7 @@ How it grows (257-4): an epic's plan proposes its blueprint change (parts added,
 
 Newest first. Each version is the blueprint read again from the code after PRs merged (`ops blueprint fold`).
 
+- **v9** · 2026-11-30 · gh#389 · `50e54e1`: flow-map.tsx split into its canvas, header, slot and side panels (gh#389): every new file in flowmap, the inbox panel moved to flow-panels/ and kept in inbox; the map's plans, terminal and Workshop links carried by the files that now import them; the hot-file board names flow-canvas.tsx beside flow-map.tsx, the two pieces most map changes still touch
 - **v8** · 2026-11-30 · gh#377, gh#380, gh#381, gh#382, gh#386 · `6fa4805` · PRs #378 #379 #383 #384 #385 #387: The map reads at a glance: leaves in blocks, elbow wires around cards, Recent chats; and a first north star from any repo's import graph
 - **v7** · 2026-11-30 · gh#374 · `8bc5ccb` · PRs #375: ops.ts split into one module per command family (gh#374): every new file in cli; the hot-file board names the three still hot (seats.ts, briefs.ts, commands/agent.ts) in ops.ts's place
 - **v6** · 2026-11-30 · gh#373 · `aabedef` · PRs #372: C4 levels (gh#373): the context (Lannon, the seats, Mission Control's four outside systems and LITT's Box, Okta and Bedrock, which the seats work in) and five containers over the parts, each part in the container it runs in. Every link between parts is checked against the import graph; the three that are process calls with no import behind them (loop, inbox and flow map → ops CLI) are dropped here and drawn between the containers. The epics without a label (#324, #343, #361, #362) are on the list.

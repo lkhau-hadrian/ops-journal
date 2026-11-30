@@ -1,11 +1,11 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 8,
+  "version": 9,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "6fa4805",
+    "commit": "50e54e1",
     "date": "2026-11-30"
   },
   "history": [
@@ -430,14 +430,52 @@
         "files": [],
         "links": []
       }
+    },
+    {
+      "version": 9,
+      "at": "2026-11-30",
+      "by": "gh#389",
+      "commit": "50e54e1",
+      "what": "flow-map.tsx split into its canvas, header, slot and side panels (gh#389): every new file in flowmap, the inbox panel moved to flow-panels/ and kept in inbox; the map's plans, terminal and Workshop links carried by the files that now import them; the hot-file board names flow-canvas.tsx beside flow-map.tsx, the two pieces most map changes still touch",
+      "added": {
+        "parts": [],
+        "files": [
+          "v2/src/components/flow-canvas.tsx",
+          "v2/src/components/flow-header.tsx",
+          "v2/src/components/flow-slot.tsx",
+          "v2/src/components/flow-panels/epic.tsx",
+          "v2/src/components/flow-panels/issue.tsx",
+          "v2/src/components/flow-panels/parts.tsx",
+          "v2/src/components/flow-panels/project.tsx",
+          "v2/src/components/flow-panels/seat.tsx",
+          "v2/src/components/flow-panels/inbox.tsx",
+          "v2/src/lib/flow-ui.ts"
+        ],
+        "links": [
+          "flowmap → plans",
+          "flowmap → terminal",
+          "flowmap → workshop"
+        ]
+      },
+      "removed": {
+        "parts": [],
+        "files": [
+          "v2/src/components/inbox-panel.tsx"
+        ],
+        "links": [
+          "flowmap → plans",
+          "flowmap → terminal",
+          "flowmap → workshop"
+        ]
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 319,
+    "source_files": 328,
     "test_files": 165,
-    "files": 484,
-    "lines": 47672,
+    "files": 493,
+    "lines": 47867,
     "links": 65,
     "epics": 6,
     "sub_issues": 37,
@@ -755,11 +793,6 @@
       },
       {
         "from": "flowmap",
-        "to": "plans",
-        "label": "draws"
-      },
-      {
-        "from": "flowmap",
         "to": "chain",
         "label": "draws"
       },
@@ -772,11 +805,6 @@
         "from": "flowmap",
         "to": "github",
         "label": "reads"
-      },
-      {
-        "from": "flowmap",
-        "to": "terminal",
-        "label": "opens"
       },
       {
         "from": "flowmap",
@@ -859,11 +887,6 @@
         "label": "opens"
       },
       {
-        "from": "flowmap",
-        "to": "workshop",
-        "label": "opens"
-      },
-      {
         "from": "cli",
         "to": "blueprint",
         "label": "runs"
@@ -882,6 +905,21 @@
         "from": "workshop",
         "to": "github",
         "label": "reads"
+      },
+      {
+        "from": "flowmap",
+        "to": "plans",
+        "label": "draws"
+      },
+      {
+        "from": "flowmap",
+        "to": "terminal",
+        "label": "opens"
+      },
+      {
+        "from": "flowmap",
+        "to": "workshop",
+        "label": "opens"
       }
     ],
     "machines": [
@@ -2367,7 +2405,7 @@
         },
         {
           "path": "v2/src/components/control-room.tsx",
-          "loc": 248
+          "loc": 242
         },
         {
           "path": "v2/src/components/lead.tsx",
@@ -2464,7 +2502,7 @@
           "loc": 84
         },
         {
-          "path": "v2/src/components/inbox-panel.tsx",
+          "path": "v2/src/components/flow-panels/inbox.tsx",
           "loc": 125
         },
         {
@@ -2721,8 +2759,40 @@
           "loc": 106
         },
         {
+          "path": "v2/src/components/flow-canvas.tsx",
+          "loc": 556
+        },
+        {
+          "path": "v2/src/components/flow-header.tsx",
+          "loc": 61
+        },
+        {
           "path": "v2/src/components/flow-map.tsx",
-          "loc": 1163
+          "loc": 328
+        },
+        {
+          "path": "v2/src/components/flow-panels/epic.tsx",
+          "loc": 55
+        },
+        {
+          "path": "v2/src/components/flow-panels/issue.tsx",
+          "loc": 45
+        },
+        {
+          "path": "v2/src/components/flow-panels/parts.tsx",
+          "loc": 50
+        },
+        {
+          "path": "v2/src/components/flow-panels/project.tsx",
+          "loc": 60
+        },
+        {
+          "path": "v2/src/components/flow-panels/seat.tsx",
+          "loc": 92
+        },
+        {
+          "path": "v2/src/components/flow-slot.tsx",
+          "loc": 46
         },
         {
           "path": "v2/src/components/gantt-tab.tsx",
@@ -2730,7 +2800,7 @@
         },
         {
           "path": "v2/src/components/mc-epic.tsx",
-          "loc": 89
+          "loc": 42
         },
         {
           "path": "v2/src/components/meeting-end.tsx",
@@ -2763,6 +2833,10 @@
         {
           "path": "v2/src/lib/flow-projects.ts",
           "loc": 74
+        },
+        {
+          "path": "v2/src/lib/flow-ui.ts",
+          "loc": 118
         },
         {
           "path": "v2/src/lib/flow-wires.ts",
@@ -3990,17 +4064,6 @@
     },
     {
       "from": "flowmap",
-      "to": "plans",
-      "label": "draws",
-      "why": "A planned ticket's step graph and design in the drawer.",
-      "via": [
-        "v2/src/components/flow-map.tsx",
-        "v2/src/components/plan-view.tsx"
-      ],
-      "imports": 14
-    },
-    {
-      "from": "flowmap",
       "to": "chain",
       "label": "draws",
       "why": "The org tree and every message as a pulse: agents-live and the chain's reports.",
@@ -4018,7 +4081,7 @@
         "v2/src/lib/flow.ts",
         "v2/src/lib/subtasks.ts"
       ],
-      "imports": 9
+      "imports": 10
     },
     {
       "from": "flowmap",
@@ -4028,16 +4091,6 @@
       "via": [
         "src/lib/gh-issues.ts"
       ]
-    },
-    {
-      "from": "flowmap",
-      "to": "terminal",
-      "label": "opens",
-      "why": "The drawer's chat and live terminal for the seat picked.",
-      "via": [
-        "v2/src/components/flow-map.tsx"
-      ],
-      "imports": 4
     },
     {
       "from": "flowmap",
@@ -4201,16 +4254,6 @@
       "imports": 2
     },
     {
-      "from": "flowmap",
-      "to": "workshop",
-      "label": "opens",
-      "why": "The Workshop in the drawer, from a task lead's or a PM's card.",
-      "via": [
-        "v2/src/components/flow-map.tsx"
-      ],
-      "imports": 6
-    },
-    {
       "from": "cli",
       "to": "blueprint",
       "label": "runs",
@@ -4248,6 +4291,37 @@
       "via": [
         "v2/src/lib/director-read.ts"
       ]
+    },
+    {
+      "from": "flowmap",
+      "to": "plans",
+      "label": "draws",
+      "why": "A planned ticket's step graph and design in the drawer.",
+      "via": [
+        "v2/src/components/flow-canvas.tsx",
+        "v2/src/components/plan-view.tsx"
+      ],
+      "imports": 16
+    },
+    {
+      "from": "flowmap",
+      "to": "terminal",
+      "label": "opens",
+      "why": "The drawer's chat and live terminal for the seat picked.",
+      "via": [
+        "v2/src/components/flow-slot.tsx"
+      ],
+      "imports": 4
+    },
+    {
+      "from": "flowmap",
+      "to": "workshop",
+      "label": "opens",
+      "why": "The Workshop in the drawer, from a task lead's or a PM's card.",
+      "via": [
+        "v2/src/components/flow-slot.tsx"
+      ],
+      "imports": 8
     }
   ],
   "minor_links": [
@@ -4265,12 +4339,12 @@
     {
       "from": "flowmap",
       "to": "app",
-      "imports": 13,
+      "imports": 20,
       "via": [
-        "v2/src/app/api/flow/route.ts → v2/src/lib/shared.ts",
-        "v2/src/app/api/seat/[id]/peek/route.ts → v2/src/lib/shared.ts",
-        "v2/src/components/flow-map.tsx → v2/src/components/status-dot.tsx",
-        "v2/src/components/flow-map.tsx → v2/src/lib/status-dot.ts"
+        "v2/src/components/flow-canvas.tsx → v2/src/lib/status-dot.ts",
+        "v2/src/components/flow-canvas.tsx → v2/src/components/status-dot.tsx",
+        "v2/src/components/flow-header.tsx → v2/src/lib/status-dot.ts",
+        "v2/src/components/flow-header.tsx → v2/src/components/status-dot.tsx"
       ]
     },
     {
@@ -4476,8 +4550,8 @@
       "to": "plans",
       "imports": 4,
       "via": [
+        "v2/src/components/flow-panels/inbox.tsx → v2/src/components/plan-view.tsx",
         "v2/src/app/api/answer/route.ts → src/lib/plan.ts",
-        "v2/src/components/inbox-panel.tsx → v2/src/components/plan-view.tsx",
         "v2/src/lib/inbox.ts → src/lib/plan-store.ts",
         "v2/src/lib/inbox.ts → src/lib/plan.ts"
       ]
@@ -4671,6 +4745,15 @@
       ]
     },
     {
+      "from": "chain",
+      "to": "flowmap",
+      "imports": 2,
+      "via": [
+        "v2/src/app/api/requests/route.ts → v2/src/lib/flow.ts",
+        "v2/src/components/control-room.tsx → v2/src/lib/flow-ui.ts"
+      ]
+    },
+    {
       "from": "docs",
       "to": "app",
       "imports": 2,
@@ -4738,7 +4821,7 @@
       "to": "tracker",
       "imports": 2,
       "via": [
-        "v2/src/components/inbox-panel.tsx → v2/src/lib/depts.ts",
+        "v2/src/components/flow-panels/inbox.tsx → v2/src/lib/depts.ts",
         "v2/src/lib/inbox.ts → v2/src/lib/depts.ts"
       ]
     },
@@ -4851,14 +4934,6 @@
       "imports": 1,
       "via": [
         "v2/src/app/blueprint/route.ts → v2/src/lib/local-only.ts"
-      ]
-    },
-    {
-      "from": "chain",
-      "to": "flowmap",
-      "imports": 1,
-      "via": [
-        "v2/src/app/api/requests/route.ts → v2/src/lib/flow.ts"
       ]
     },
     {
@@ -6109,7 +6184,7 @@
         343
       ],
       "commits_30d": 35,
-      "loc": 1163
+      "loc": 328
     },
     {
       "path": "v2/src/lib/flow.ts",
@@ -6475,6 +6550,7 @@
   ],
   "board": [
     "v2/src/components/flow-map.tsx",
+    "v2/src/components/flow-canvas.tsx",
     "src/cli/seats.ts",
     "src/cli/briefs.ts",
     "src/cli/commands/agent.ts",
