@@ -28,10 +28,10 @@ const git = (repo: string, args: string[], input?: string) =>
   execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
 
 /** The full sha a ref names in the repo. */
-const commitOf = (repo: string, ref = "HEAD") => git(repo, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+export const commitOf = (repo: string, ref = "HEAD") => git(repo, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
 
 /** Each path's blob at the sha, in one git process. Missing paths are left out. */
-function readBlobs(repo: string, sha: string, paths: string[]): Map<string, string> {
+export function readBlobs(repo: string, sha: string, paths: string[]): Map<string, string> {
   const out = new Map<string, string>();
   if (!paths.length) return out;
   const buf = execFileSync("git", ["-C", repo, "cat-file", "--batch"], { input: paths.map((p) => `${sha}:${p}`).join("\n") + "\n", maxBuffer: 1 << 30 });
@@ -167,15 +167,15 @@ function readImportGraph(repo: string, sha: string): ImportGraph {
   return { sha, files, edges };
 }
 
-/** The graph at a commit (default HEAD), from the cache when this sha was read before. */
-export function importGraph(repo: string, sha = "HEAD"): ImportGraph & { cached: boolean } {
+/** The graph at a commit (default HEAD), from the cache when this sha was read before; `write: false` leaves the cache as it is. */
+export function importGraph(repo: string, sha = "HEAD", o: { write?: boolean } = {}): ImportGraph & { cached: boolean } {
   const full = commitOf(repo, sha), file = path.join(importsCacheDir(), `${full}.json`);
   try {
     const c = JSON.parse(fs.readFileSync(file, "utf8")) as ImportGraph & { v: number };
     if (c.v === VERSION && c.sha === full) return { sha: c.sha, files: c.files, edges: c.edges, cached: true };
   } catch { /* not cached yet */ }
   const g = readImportGraph(repo, full);
-  writeFileAtomic(file, JSON.stringify({ v: VERSION, ...g }));
+  if (o.write !== false) writeFileAtomic(file, JSON.stringify({ v: VERSION, ...g }));
   return { ...g, cached: false };
 }
 
