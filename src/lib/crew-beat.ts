@@ -16,7 +16,7 @@ import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } 
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
 import { current, type Item, type Loop } from "./build-loop.ts";
-import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
+import { prState, pushRead, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
@@ -289,6 +289,8 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
       return r;
     },
     progress: (item, since) => loopProgress(c, item, since),
+    pushRead: () => { try { return pushRead(l.worktree, l.branch); } catch { return null; } },
+    ...(step ? { step } : {}),
     // A step waiting in line for the one Reviewer (plan-desk.ts) is waiting on the desk, not quiet: its Reviewer's clock reads now.
     lastActive: (role) => (role === "reviewer" && waitingReview ? new Date().toISOString() : seatLastActive(c, role)),
     showing: (s) => {

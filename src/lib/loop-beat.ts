@@ -5,7 +5,7 @@
 // mid-item, raises what waits on Lannon once a day, reports a line of progress, and tells the task lead what's new, exactly once,
 // the way crew-beat does for the old path. Pure enough to test: GitHub, git and the windows
 // are handed in. Server only.
-import { approved, current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
+import { approved, current, HOLDS_BRANCH, SENT_BACK, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
@@ -13,6 +13,7 @@ import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKin
 import { seatOf } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
+import { pushStep, unpushedText, type PushRead } from "./unpushed.ts";
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
@@ -44,6 +45,10 @@ export type LoopIo = Io & {
   director?: (text: string, key: string) => boolean;
   /** A step of a planned ticket (gh#174): the plan's beat tells the task lead once for all its steps, so this loop's beat doesn't. */
   quietLead?: boolean;
+  /** Where the worktree stands against the PR's branch on origin (loop-git.ts pushRead, gh#414); null when git can't say. */
+  pushRead?: () => PushRead | null;
+  /** The planned ticket's step this loop is (S1), for the task lead's message. */
+  step?: string;
   /** Lannon answered: his open question pings about the sub-task are marked seen. */
   answered?: (subtask: string) => void;
   at?: string;
@@ -143,6 +148,24 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     log(c, `No answer from Lannon on ${cur.key} by its time: the builder goes with its default, (${String.fromCharCode(97 + a.default!)}) ${a.options[a.default!]}.${heard ? "" : " Its window is closed: it reads the decision when it wakes."}`, null, cur.key);
     cur.quiet = { lastMove: at }; // the Builder's clock starts again from the answer, like any answer
   }
+
+  // 3d. Not pushed (unpushed.ts, gh#414): the item with an open PR has commits or files its PR
+  //     doesn't. 30 minutes unpushed with the Builder idle, or 60 since GitHub sent it back with no
+  //     push since, is one message in the task lead's inbox per head; the Builder card shows it.
+  if (cur?.pr && !cur.pr.merged && io.pushRead) {
+    const sent = (cur.github ?? []).filter((g) => SENT_BACK.includes(g.kind)).map((g) => g.at).sort().at(-1) ?? null;
+    const pushed = [cur.pushed?.at, ...(cur.github ?? []).filter((g) => g.kind === "pushed").map((g) => g.at)].filter((x): x is string => !!x).sort().at(-1) ?? null;
+    const { unpushed, flag } = pushStep(cur.unpushed, io.pushRead(), { builder: io.lastActive?.("builder") ?? null, sent, pushed, state: cur.state }, at);
+    if (unpushed && flag) {
+      const text = unpushedText({ key: c.key, step: io.step, sub: cur.key, pr: cur.pr.number, worktree: l.worktree, u: unpushed, flag, at });
+      if (io.toLead?.(text, `unpushed:${cur.key}:${unpushed.head}:${flag.why}`)) {
+        unpushed.flagged = { at, head: unpushed.head, why: flag.why };
+        log(c, `${cur.key}: ${flag.why === "changes" ? `sent back ${flag.minutes} minutes ago with nothing pushed since` : `${unpushed.ahead} commit${unpushed.ahead === 1 ? "" : "s"} not pushed to PR #${cur.pr.number} for ${flag.minutes} minutes, the Builder idle`}. The task lead has been told.`, null, cur.key);
+      }
+    }
+    cur.unpushed = unpushed;
+  }
+  for (const i of l.items) if (i !== cur) i.unpushed = undefined; // only the item on the branch has its worktree
 
   // 4. Quiet too long (quiet.ts, Trailboss's stuck rule): 90 minutes with nothing new on the
   //    item → one nudge in the seat's window; 30 more → stuck, and the task lead triages it (4c). The seat is the
