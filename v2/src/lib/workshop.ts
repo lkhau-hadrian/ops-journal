@@ -6,7 +6,8 @@
 //   seatsOf  which session each agent node opens in place: the task lead's, the Planner's, the
 //            Builder of the step in each lane now, the Reviewer on the step it's on
 //   nodeLook each box's look on the template (gh#346): its state's tint, its two plain lines, and the
-//            needs-you dot (the plan waiting on him, or a question in its window); a stuck seat reads stuck
+//            needs-you dot (the plan waiting on him, or a question in its window); a stuck seat reads stuck;
+//            a plan's checks are the Reviewer's third line (gh#356), never boxes of their own
 //   headLine the header's plan line
 //
 // Client-safe: types and pure helpers only.
@@ -133,8 +134,11 @@ export function nodeLook(n: Pick<AgentNode, "id" | "kind" | "steps" | "at">, a: 
     }
     if (n.kind === "reviewer") {
       const on = Object.keys(c.boxes).find((s) => box(s).state === "in review" && box(s).word === "reviewing"), line = Object.values(c.boxes).filter((b) => b.line).length;
-      if (approved && on) return { st: "review", s: `${on} · reviewing`, s2: line ? `${line} in line` : "none in line", dot: false };
-      return { st: "off", s: "shared, one step at a time", s2: approved ? (line ? `${line} in line` : "free") : "", dot: false };
+      // A plan's checks, in words on its third line (gh#356): the inspector and each step list them.
+      const k = p?.agents?.checks.length ?? 0, checks = k ? `+ ${k} check${k === 1 ? "" : "s"}` : "";
+      const and = (t: string) => (checks ? (t ? `${t} · ${checks}` : `${checks}, see the step`) : t);
+      if (approved && on) return { st: "review", s: `${on} · reviewing`, s2: and(line ? `${line} in line` : "none in line"), dot: false };
+      return { st: "off", s: "shared, one step at a time", s2: and(approved ? (line ? `${line} in line` : "free") : ""), dot: false };
     }
     if (n.kind === "check") {
       const s0 = n.steps[0], where = n.at === "end" ? "at the end" : n.at === "before" ? `before ${s0}` : `after ${s0}`;

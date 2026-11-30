@@ -105,16 +105,16 @@ test("agents: the template's places (gh#346), left to right on a page, top to bo
   const nodes = [{ id: "lead", kind: "lead" }, { id: "planner", kind: "planner" }, { id: "lane:1", kind: "lane" }, { id: "lane:2", kind: "lane" }, { id: "reviewer", kind: "reviewer" }, { id: "check:C1", kind: "check" }, { id: "you", kind: "you" }];
   const edges = [{ from: "lead", to: "lane:1", label: "step brief" }, { from: "lead", to: "lane:2", label: "step brief" }, { from: "lane:1", to: "reviewer", label: "diff of the step" }, { from: "lane:2", to: "reviewer", label: "diff of the step" }, { from: "planner", to: "lead", label: "plan r2", back: true }];
   const xy = (l: ReturnType<typeof layoutAgents>) => Object.fromEntries(l.boxes.map((b) => [b.id, [b.x, b.y]]));
-  // docs/ticket-workshop-wireframes.html's POS.page and POS.panel, box for box.
+  // docs/ticket-workshop-wireframes.html's POS.panel box for box, and POS.page's rows with its columns spread to 860 (gh#356: no label on a box).
   const lr = layoutAgents(nodes, edges, "lr");
-  assert.deepEqual(xy(lr), { lead: [8, 150], planner: [8, 14], "lane:1": [240, 80], "lane:2": [240, 214], reviewer: [440, 147], "check:C1": [626, 24], you: [626, 232] });
-  assert.deepEqual([lr.w, lr.h, lr.boxes[0].w], [790, 300, AGENT_BOX.lr.w]);
+  assert.deepEqual(xy(lr), { lead: [28, 150], planner: [28, 14], "lane:1": [258, 80], "lane:2": [258, 214], reviewer: [516, 147], "check:C1": [696, 24], you: [696, 232] });
+  assert.deepEqual([lr.w, lr.h, lr.boxes[0].w], [860, 300, AGENT_BOX.lr.w]);
   const tb = layoutAgents(nodes, edges, "tb");
   assert.deepEqual(xy(tb), { lead: [20, 10], planner: [348, 10], "lane:1": [20, 118], "lane:2": [348, 118], reviewer: [184, 236], "check:C1": [20, 366], you: [348, 366] });
   assert.deepEqual([tb.w, tb.h], [528, 440]);
   // Each lane's "step brief" goes to a different box, so both are drawn; "diff of the step" into the Reviewer once.
   assert.deepEqual(lr.edges.map((e) => e.label ?? null), ["step brief", "step brief", "diff of the step", null, "plan r2"]);
-  assert.ok(lr.edges[4].back && lr.edges[4].d.startsWith("M98,"), "a return runs 12px off its pair");
+  assert.ok(lr.edges[4].back && lr.edges[4].d.startsWith("M118,"), "a return runs 12px off its pair");
   // The kick-off: the two boxes side by side.
   assert.deepEqual(xy(layoutAgents(nodes.slice(0, 2), [], "kick")), { lead: [8, 26], planner: [316, 26] });
   // Three Builders on a page still clear one another; with no Reviewer (one branch), You come up a row in the panel.

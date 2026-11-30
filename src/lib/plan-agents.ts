@@ -10,6 +10,8 @@
 //                the result goes through checkPlan like any proposal, and is saved as r+1
 //   agentGraph   the nodes and who hands what to whom, drawn from the plan: edges aren't stored,
 //                so the picture can't disagree with what runs (as the step graph is drawn from depends_on)
+//   agentView    what the canvas draws of it (gh#356): the template's boxes and wires at any size, no
+//                check on it (the Reviewer's box says how many; the inspector lists them)
 //   agentStates  each node in the step boxes' own states and words (stepState), so the two agree
 //   linked       what lights together when he hovers a step, a node or a timeline row
 //
@@ -278,6 +280,20 @@ export function agentGraph(p: Pick<Plan, "steps" | "agents" | "revision"> & { ke
   if (one) add({ from: laneId(1), to: "you", label: "the PR, on your word" });
   else if (!gate) add({ from: "reviewer", to: "you", label: "PR ready" });
   return { nodes, edges: [...edges.values()] };
+}
+
+/**
+ * The graph as the canvas draws it (gh#356): the template's, however big the plan. Only the task lead,
+ * the Planner, the lanes, the Reviewer and You, and only the template's wires (kick-off payload, plan rN,
+ * step brief, diff of the step, PR ready): no check, and no fail, pass or back wire. The checks are the
+ * Reviewer box's words and the inspector's list.
+ */
+export function agentView(g: { nodes: AgentNode[]; edges: AgentEdge[] }): { nodes: AgentNode[]; edges: AgentEdge[] } {
+  const isCheck = (id: string) => id.startsWith("check:");
+  const edges = g.edges.filter((e) => !isCheck(e.from) && !isCheck(e.to) && (!e.back || e.from === "planner"));
+  // An end check that blocks took the PR ready wire (agentGraph): on the canvas it's the Reviewer's again.
+  const gated = g.nodes.some((n) => n.kind === "reviewer") && !edges.some((e) => e.to === "you");
+  return { nodes: g.nodes.filter((n) => n.kind !== "check"), edges: gated ? [...edges, { from: "reviewer", to: "you", label: "PR ready" }] : edges };
 }
 
 export type AgentState = BoxState | "idle";

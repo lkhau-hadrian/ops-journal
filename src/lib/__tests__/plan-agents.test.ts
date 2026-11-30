@@ -1,7 +1,7 @@
 // Who runs a plan (gh#193): the orchestration's rules, his edits, the agent graph and what lights together.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentGraph, agentStates, applyEdits, checkAgents, checkWord, editWords, linked, readAgents, widest, type Check, type Orchestration } from "../plan-agents.ts";
+import { agentGraph, agentStates, agentView, applyEdits, checkAgents, checkWord, editWords, linked, readAgents, widest, type Check, type Orchestration } from "../plan-agents.ts";
 import { agentsOf, checkPlan, readPlan, refusal, type Box, type Plan, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id}.ts`], depends_on, criteria: [`${id} passes`], size: { est: "S", loc: 100 } });
@@ -223,4 +223,44 @@ test("his edits place a check before a step or at the end, in one place at a tim
   const moved = applyEdits(e.plan as never, [{ op: "check", id: "C1", before: "S3" }]).plan;
   assert.deepEqual(agentsOf(moved as never).checks.map((c) => [c.before ?? null, c.after ?? null])[0], ["S3", null], "moved before a step: no longer at the end");
   assert.equal(editWords(p as never, [{ op: "add-check", check: { kind: "integrate", after: "end", brief: "b", criteria: ["c"] } }]), "added C2, an integration check at the end");
+});
+
+// ---- gh#356: the canvas keeps the template's shape however big the plan -----
+
+// ENTAPPS-293's plan r1: ten steps, three Builders, four checks (two second reviewers, two verifiers).
+const ten = [step("S1"), step("S2"), step("S3", ["S2"]), step("S4", ["S3"]), step("S5", ["S4"]), step("S6", ["S1", "S3"]), step("S7", ["S1"]), step("S8", ["S5"]), step("S9"), step("S10", ["S9"])];
+const C293 = [check({ id: "C1", kind: "review", after: "S3" }), check({ id: "C2", kind: "verify", after: "S9", blocks: false }), check({ id: "C3", kind: "review", after: "S10" }), check({ id: "C4", kind: "verify", after: "S6", blocks: false })];
+const L293 = { S2: 1, S3: 1, S4: 1, S5: 1, S8: 1, S1: 2, S6: 2, S7: 2, S9: 3, S10: 3 };
+const g293 = agentGraph({ key: "ENTAPPS-293", steps: ten, revision: 1, agents: { runner: "steps", cap: 3, checks: C293 } }, L293);
+
+test("gh#356: ENTAPPS-293 on the canvas is the template's graph: no check, only the template's wires", () => {
+  const v = agentView(g293);
+  // Task lead, Planner, a lane per Builder, Reviewer, You: four and the lanes, whatever the steps or checks.
+  assert.deepEqual(v.nodes.map((n) => n.id), ["lead", "planner", "lane:1", "lane:2", "lane:3", "reviewer", "you"]);
+  assert.deepEqual(v.nodes.find((n) => n.id === "lane:1")!.steps, ["S2", "S3", "S4", "S5", "S8"], "a lane's steps in the order it builds them");
+  assert.deepEqual(v.edges.map((e) => `${e.from}>${e.to}: ${e.label}`), [
+    "lead>planner: kick-off payload", "planner>lead: plan r1",
+    "lead>lane:1: step brief", "lane:1>reviewer: diff of the step", "lead>lane:2: step brief", "lane:2>reviewer: diff of the step", "lead>lane:3: step brief", "lane:3>reviewer: diff of the step",
+    "reviewer>you: PR ready",
+  ]);
+  assert.deepEqual([...new Set(v.edges.map((e) => e.label))], ["kick-off payload", "plan r1", "step brief", "diff of the step", "PR ready"], "the template's five wires and no other");
+});
+
+test("gh#356: a check never reaches the canvas, wherever it sits; with none, the graph less its returns, as before", () => {
+  for (const c of [check(), check({ after: undefined, before: "S2", kind: "tests" }), check({ after: "end", kind: "integrate" })]) {
+    const v = agentView(agentGraph({ steps: five, revision: 1, agents: { runner: "steps", cap: 2, checks: [c] } }, lanes));
+    assert.deepEqual(v.nodes.map((n) => n.id), ["lead", "planner", "lane:1", "lane:2", "reviewer", "you"], JSON.stringify(c));
+    assert.deepEqual(v.edges.filter((e) => e.to === "you").map((e) => `${e.from}>${e.to}: ${e.label}`), ["reviewer>you: PR ready"], "even when an end check gates the PR");
+  }
+  // ENTAPPS-999 (the template's plan, no checks): the same boxes and wires as before gh#356.
+  const g999 = agentGraph({ steps: five, revision: 2, agents: { runner: "steps", cap: 2, checks: [] } }, lanes);
+  assert.deepEqual(agentView(g999).nodes, g999.nodes);
+  assert.deepEqual(agentView(g999).edges, g999.edges.filter((e) => !(e.from === "reviewer" && e.back)));
+  // A Mission Control issue's plan: one Builder, its PR on your word, as before.
+  assert.deepEqual(agentView(agentGraph({ key: "gh#191", steps: five, revision: 1 })).edges.map((e) => e.label), ["kick-off payload", "plan r1", "the steps, in turn", "the PR, on your word"]);
+});
+
+test("gh#356: hovering a step still lights its lane", () => {
+  assert.deepEqual(linked({ kind: "step", id: "S4" }, g293).nodes, ["lane:1"]);
+  assert.ok(linked({ kind: "step", id: "S3" }, g293).nodes.includes("lane:1"));
 });

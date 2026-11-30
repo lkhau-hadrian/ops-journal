@@ -2071,6 +2071,9 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-detail h5 { font: 700 10.5px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 6px 0 0; }
 .wk-detail button.pri { align-self: flex-start; }
 .wk-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px; }
+/* A list whose rows open what they name (the Checks box's checks, a lane's steps, gh#356). */
+.wk-picks .wk-pick { all: unset; cursor: pointer; display: inline; font-size: 12.5px; color: var(--ink); }
+.wk-picks .wk-pick:hover, .wk-picks .wk-pick:focus-visible { text-decoration: underline; }
 .wk-small, .wk-why { font-size: 12.5px; color: var(--ink-2); }
 .wk-score { padding: 16px 20px 24px; }
 /* In the map's middle panel: the slot's own padding, no inner rules down the sides. */
