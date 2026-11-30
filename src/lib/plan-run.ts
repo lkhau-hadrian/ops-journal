@@ -147,6 +147,7 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
   const on = io.stackBase ? STARTS_ON : "merged";
   const { start, ready } = nextSteps(p, run, cap, on);
   const started: StepId[] = [];
+  if (c.plan.parked) return { started, ready: [...start, ...ready] }; // parked (gh#436): nothing starts until it's un-parked
   // No brief without the ticket's context (gh#291): its due steps wait, said once, and the first beat after it's written starts them.
   if (start.length && !contextReady(c, io.context, at)) return { started, ready: [...start, ...ready] };
   // One ticket at a time in its project (gh#397): its first step waits its turn, said once; once one has started, the rest follow.
@@ -202,7 +203,7 @@ export function contextReady(c: Planned, check: (() => string | null) | undefine
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap: number = agentsOf(p).cap, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck, checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap: number = agentsOf(p).cap, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !c.plan.parked ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck, checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);

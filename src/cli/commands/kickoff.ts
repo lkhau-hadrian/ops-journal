@@ -1,7 +1,7 @@
 // ops kickoff: a ticket's or an epic's kick-off.
 import { execFile } from "node:child_process";
 import { listProjects, listTickets, now } from "../../lib/store.ts";
-import { isActive, readCrew, saveCrew } from "../../lib/crew.ts";
+import { isActive, log, readCrew, saveCrew } from "../../lib/crew.ts";
 import * as plan from "../../lib/plan-cli.ts";
 import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
@@ -78,6 +78,7 @@ async function kickoffKey(key: string, because: string, a: Args, o: { lead?: fal
     lead = await startLead(t, key, by === "pm" ? "pm" : "workshop", because, { parts, epic });
   }
   const c = readCrew(key);
+  if (c.plan?.parked) { delete c.plan.parked; log(c, `${key} is un-parked by its kick-off ("${because}").`); } // a kick-off un-parks (gh#436)
   const io: plan.KickoffIo = { ...planIo(t, key, c), readKickoff: () => store.readKickoffFile(key), saveKickoff: store.saveKickoffFile, file: store.kickoffFile(key) };
   const r = (() => { try { return plan.kickoff(c, { lead: by !== "workshop", because }, k, io); } catch (e) { if (e instanceof plan.Refused) no(e.message); throw e; } })();
   saveCrew(c);
