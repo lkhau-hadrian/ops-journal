@@ -11,6 +11,12 @@ import { endOfDayPT, layoutTime } from "@v2/lib/timeline";
 import { checkWord } from "@/lib/plan-agents";
 import type { WorkshopData } from "@v2/lib/workshop";
 
+/** The rows as the template orders them: steps by when they start (an unplaced one last), each check right after its step. */
+const byStart = (f: WorkshopData["forecast"]): WorkshopData["forecast"] => {
+  const steps = f.rows.filter((r) => r.kind === "step").map((r, i) => ({ r, i })).sort((a, b) => (a.r.start ?? Infinity) - (b.r.start ?? Infinity) || a.i - b.i).map((x) => x.r);
+  const after = (id: string) => { const at = f.rows.findIndex((r) => r.id === id), out = []; for (let i = at + 1; i < f.rows.length && f.rows[i].kind === "check"; i++) out.push(f.rows[i]); return out; };
+  return { ...f, rows: steps.flatMap((r) => [r, ...after(r.id)]) };
+};
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "") : "");
 
 export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: string | null; lit: string[]; onHover: (row: string | null) => void }) {
@@ -24,7 +30,7 @@ export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: stri
     return () => ro.disconnect();
   }, []);
   const hatch = `wk-hatch-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
-  const f = d.forecast, now = Date.parse(d.at);
+  const f = byStart(d.forecast), now = Date.parse(d.at);
   const stuck = new Set(Object.entries(d.states).filter(([, b]) => b.state === "stuck").map(([id]) => id));
   const l = width ? layoutTime(f, { now, due: due ? endOfDayPT(due) : null, width, stuck }) : null;
   const on = new Set(lit);

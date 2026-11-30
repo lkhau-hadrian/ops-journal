@@ -6,6 +6,10 @@
 // While it reads, each source shows as it answers (gh#320, ?progress=1), and a slow one by name. Client component: types only.
 import { useEffect, useState } from "react";
 import type { Kickoff } from "@/lib/kickoff";
+import type { AgentNode } from "@/lib/plan-agents";
+import { nodeLook } from "@v2/lib/workshop";
+import { useCols } from "./workshop";
+import { AgentGraph } from "./workshop-graph";
 
 type Got = { payload: Kickoff; file: string; open: string } | { brief: string; cwd: string } | { error: string };
 type Src = { label: string; ms?: number; late?: true };
@@ -20,7 +24,13 @@ function Sources({ srcs, stopped }: { srcs: Src[]; stopped?: boolean }) {
   );
 }
 
-export function KickoffView({ ticketKey, onDone, onToast }: { ticketKey: string; onDone: () => void; onToast: (t: string) => void }) {
+// The kick-off's agents: the task lead and the Planner that Kick off starts; the rest is the Planner's to propose.
+const KICK_NODES: AgentNode[] = [{ id: "lead", kind: "lead", label: "Task lead", steps: [] }, { id: "planner", kind: "planner", label: "Planner", steps: [] }];
+const KICK_EDGES = [{ from: "lead", to: "planner", label: "kick-off payload" }, { from: "planner", to: "lead", label: "the plan", back: true }];
+
+/** `head` draws the header (the Workshop's, with Kick off and Auto in it), given what Kick off does and whether it's under way. */
+export function KickoffView({ ticketKey, onDone, onToast, head }: { ticketKey: string; onDone: () => void; onToast: (t: string) => void; head?: (go: () => void, busy: boolean) => React.ReactNode }) {
+  const [ref, cols] = useCols();
   const [got, setGot] = useState<Got | null>(null);
   const [srcs, setSrcs] = useState<Src[]>([]);
   const [words, setWords] = useState("");
@@ -59,10 +69,12 @@ export function KickoffView({ ticketKey, onDone, onToast }: { ticketKey: string;
     onToast(b.note ?? "Kicked off: the Planner is reading");
     onDone();
   };
-  if (!got) return <div><p className="pc-wait">Reading the project manager&apos;s records…</p><Sources srcs={srcs} /></div>;
-  if ("error" in got) return <div><p className="pc-err">{got.error}</p><Sources srcs={srcs} stopped /></div>;
+  const top = head?.(() => void go(), busy);
+  if (!got) return <div>{top}<p className="pc-wait">Reading the project manager&apos;s records…</p><Sources srcs={srcs} /></div>;
+  if ("error" in got) return <div>{top}<p className="pc-err">{got.error}</p><Sources srcs={srcs} stopped /></div>;
   if ("brief" in got) return (
-    <div className="wk-kick">
+    <div className="wk-kick brief">
+      {top}
       <section className="wk-sec">
         <div className="wk-sec-h"><h4>Kick off</h4><span>Plan first: starts one Planner on this issue</span></div>
         <div className="wk-detail">
@@ -81,36 +93,61 @@ export function KickoffView({ ticketKey, onDone, onToast }: { ticketKey: string;
   );
   const k = got.payload, pm = k.pm;
   const list = (items: string[], none: string) => (items.length ? <ul className="wk-list">{items.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="quiet wk-small">{none}</p>);
+  const looks = Object.fromEntries(KICK_NODES.map((n) => [n.id, nodeLook(n, undefined, { key: ticketKey, plan: null, boxes: {} })]));
+  const agents = (
+    <section className="wk-sec">
+      <div className="wk-sec-h"><h4>Agents</h4></div>
+      <AgentGraph nodes={KICK_NODES} edges={KICK_EDGES} looks={looks} dir="kick" ticket={ticketKey} />
+    </section>
+  );
+  const kick = (
+    <section className="wk-sec">
+      <div className="wk-sec-h"><h4>Kick off</h4></div>
+      <div className="wk-detail">
+        <label className="wk-small" htmlFor={`kick-${ticketKey}`}>Your words (optional), carried to the Planner</label>
+        <textarea id={`kick-${ticketKey}`} className="wk-words" rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder={`let's work on ${ticketKey}`} />
+        <div className="wk-row"><button type="button" className="pri" disabled={busy} onClick={() => void go()}>{busy ? "Kicking off…" : "Kick off"}</button>
+          <span className="quiet wk-small">Starts one Planner with this payload. Saying &ldquo;let&apos;s work on {ticketKey}&rdquo; to the project manager sends the same one. Nothing is built until you approve the plan.</span></div>
+      </div>
+    </section>
+  );
+  const payload = (
+    <section className="wk-sec">
+      <div className="wk-sec-h"><h4>The kick-off payload</h4><span>what the Planner gets, read from the project manager&apos;s records</span></div>
+      <div className="wk-detail">
+        <h5>The ticket</h5>
+        <p>{k.ticket.key} · {k.ticket.title} · {k.ticket.status}{k.ticket.due ? ` · due ${k.ticket.due}` : ""}</p>
+        {list(k.subtasks.map((s) => `${s.key} ${s.title} [${s.status}]${s.criteria.length ? ` · ${s.criteria.length} criteria` : ""}`), "No sub-tasks in Jira.")}
+        <h5>From the project manager&apos;s doc{pm.epic ? ` (${pm.epic})` : ""}</h5>
+        {list([...pm.doc.map((d) => `${d.title} (${d.chapter}): ${d.line}`), ...(pm.standing ? [`Where things stand${pm.standing.outlook ? ` (${pm.standing.outlook})` : ""}: ${pm.standing.headline}`] : [])], pm.epic ? "Its doc has nothing on this ticket." : "This ticket is in no project, so there's no project manager's doc.")}
+        <h5>Waiting</h5>
+        {list(pm.waiting.map((w) => `${w.what} (on ${w.on})`), "Nothing is waiting on this ticket.")}
+        <h5>Already decided</h5>
+        {list(pm.decisions.map((d) => d.replace(/^- /, "")), "No decisions yet on this ticket.")}
+        <h5>Its pull requests</h5>
+        {list(pm.prs.map((p) => `${p.repo} #${p.number} ${p.title} (${p.waits})`), "None open.")}
+        <h5>The project manager&apos;s last report</h5>
+        {list(pm.report, "Its last report doesn't name this ticket.")}
+        <p className="quiet wk-small mono">{got.file}</p>
+      </div>
+    </section>
+  );
+  const time = <section className="wk-sec"><div className="wk-sec-h"><h4>Timeline</h4></div><p className="quiet wk-small">Drawn from the plan&apos;s steps once the Planner proposes them.</p></section>;
+  const next = (
+    <section className="wk-sec">
+      <div className="wk-sec-h"><h4>What happens next</h4></div>
+      <ol className="wk-list"><li>The task lead&apos;s inbox gets the payload</li><li>The Planner opens with it in its brief</li><li>When it proposes, the needs-you dot shows on the task lead</li></ol>
+    </section>
+  );
+  // As the template lays it out: one column in the middle panel; two on a 15" page; three on a monitor.
   return (
     <div className="wk-kick">
-      <section className="wk-sec">
-        <div className="wk-sec-h"><h4>Kick off</h4><span>starts one Planner with this payload</span></div>
-        <div className="wk-detail">
-          <label className="wk-small" htmlFor={`kick-${ticketKey}`}>Your words (optional), carried to the Planner</label>
-          <textarea id={`kick-${ticketKey}`} className="wk-words" rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder={`let's work on ${ticketKey}`} />
-          <button type="button" className="pri" disabled={busy} onClick={() => void go()}>{busy ? "Kicking off…" : "Kick off"}</button>
-          <p className="quiet wk-small">Telling the project manager &ldquo;let&apos;s work on {ticketKey}&rdquo; sends this same payload. Nothing is built until you approve the plan.</p>
-        </div>
-      </section>
-      <section className="wk-sec">
-        <div className="wk-sec-h"><h4>The kick-off payload</h4><span>what the Planner gets, read from the project manager&apos;s records</span></div>
-        <div className="wk-detail">
-          <h5>The ticket</h5>
-          <p>{k.ticket.key} · {k.ticket.title} · {k.ticket.status}{k.ticket.due ? ` · due ${k.ticket.due}` : ""}</p>
-          {list(k.subtasks.map((s) => `${s.key} ${s.title} [${s.status}]${s.criteria.length ? ` · ${s.criteria.length} criteria` : ""}`), "No sub-tasks in Jira.")}
-          <h5>From the project manager&apos;s doc{pm.epic ? ` (${pm.epic})` : ""}</h5>
-          {list([...pm.doc.map((d) => `${d.title} (${d.chapter}): ${d.line}`), ...(pm.standing ? [`Where things stand${pm.standing.outlook ? ` (${pm.standing.outlook})` : ""}: ${pm.standing.headline}`] : [])], pm.epic ? "Its doc has nothing on this ticket." : "This ticket is in no project, so there's no project manager's doc.")}
-          <h5>Waiting</h5>
-          {list(pm.waiting.map((w) => `${w.what} (on ${w.on})`), "Nothing is waiting on this ticket.")}
-          <h5>Already decided</h5>
-          {list(pm.decisions.map((d) => d.replace(/^- /, "")), "No decisions yet on this ticket.")}
-          <h5>Its pull requests</h5>
-          {list(pm.prs.map((p) => `${p.repo} #${p.number} ${p.title} (${p.waits})`), "None open.")}
-          <h5>The project manager&apos;s last report</h5>
-          {list(pm.report, "Its last report doesn't name this ticket.")}
-          <p className="quiet wk-small mono">{got.file}</p>
-        </div>
-      </section>
+      {top}
+      <div ref={ref} className={`wk-kb c${cols}`}>
+        {cols === 1 ? <>{kick}{payload}{agents}{time}</>
+          : cols === 2 ? <><div className="wk-col">{agents}{kick}{time}</div><div className="wk-col">{payload}</div></>
+          : <><div className="wk-col">{agents}{time}</div><div className="wk-col">{payload}</div><div className="wk-col">{kick}{next}</div></>}
+      </div>
     </div>
   );
 }

@@ -100,19 +100,27 @@ test("no box ever sits above the frame: a two-step column beside one-step ones s
   }
 });
 
-test("agents: four bands, left to right on a page and top to bottom in the panel; a repeated label drawn once", async () => {
+test("agents: the template's places (gh#346), left to right on a page, top to bottom in the panel; a label into the same box drawn once", async () => {
   const { layoutAgents, AGENT_BOX } = await import("../plan-layout.ts");
-  const nodes = [{ id: "lead", kind: "lead" }, { id: "planner", kind: "planner" }, { id: "lane:1", kind: "lane" }, { id: "lane:2", kind: "lane" }, { id: "reviewer", kind: "reviewer" }, { id: "you", kind: "you" }];
-  const edges = [{ from: "lead", to: "lane:1", label: "step brief" }, { from: "lead", to: "lane:2", label: "step brief" }, { from: "reviewer", to: "lane:1", label: "changes", back: true }, { from: "lead", to: "planner", label: "kick-off payload" }];
-  const lr = layoutAgents(nodes, edges, "lr"), b = (l: typeof lr, id: string) => l.boxes.find((x) => x.id === id)!;
-  assert.deepEqual(["planner", "lead", "lane:1", "reviewer", "you"].map((id) => b(lr, id).col), [0, 0, 1, 2, 3]);
-  assert.ok(b(lr, "planner").y < b(lr, "lead").y, "the Planner sits over the task lead");
-  assert.equal(b(lr, "lane:1").x, b(lr, "lead").x + AGENT_BOX.w + 76);
-  assert.deepEqual(lr.edges.map((e) => e.label ?? null), ["step brief", null, "changes", "kick-off payload"]);
-  assert.ok(lr.edges[2].back && lr.edges[2].d.startsWith(`M${b(lr, "reviewer").x},`), "a return leaves the side facing its box");
+  const nodes = [{ id: "lead", kind: "lead" }, { id: "planner", kind: "planner" }, { id: "lane:1", kind: "lane" }, { id: "lane:2", kind: "lane" }, { id: "reviewer", kind: "reviewer" }, { id: "check:C1", kind: "check" }, { id: "you", kind: "you" }];
+  const edges = [{ from: "lead", to: "lane:1", label: "step brief" }, { from: "lead", to: "lane:2", label: "step brief" }, { from: "lane:1", to: "reviewer", label: "diff of the step" }, { from: "lane:2", to: "reviewer", label: "diff of the step" }, { from: "planner", to: "lead", label: "plan r2", back: true }];
+  const xy = (l: ReturnType<typeof layoutAgents>) => Object.fromEntries(l.boxes.map((b) => [b.id, [b.x, b.y]]));
+  // docs/ticket-workshop-wireframes.html's POS.page and POS.panel, box for box.
+  const lr = layoutAgents(nodes, edges, "lr");
+  assert.deepEqual(xy(lr), { lead: [8, 150], planner: [8, 14], "lane:1": [240, 80], "lane:2": [240, 214], reviewer: [440, 147], "check:C1": [626, 24], you: [626, 232] });
+  assert.deepEqual([lr.w, lr.h, lr.boxes[0].w], [790, 300, AGENT_BOX.lr.w]);
   const tb = layoutAgents(nodes, edges, "tb");
-  assert.ok(b(tb, "lane:1").y > b(tb, "lead").y && b(tb, "lane:1").y === b(tb, "lane:2").y);
-  assert.ok(tb.w < lr.w && tb.h > lr.h);
+  assert.deepEqual(xy(tb), { lead: [20, 10], planner: [348, 10], "lane:1": [20, 118], "lane:2": [348, 118], reviewer: [184, 236], "check:C1": [20, 366], you: [348, 366] });
+  assert.deepEqual([tb.w, tb.h], [528, 440]);
+  // Each lane's "step brief" goes to a different box, so both are drawn; "diff of the step" into the Reviewer once.
+  assert.deepEqual(lr.edges.map((e) => e.label ?? null), ["step brief", "step brief", "diff of the step", null, "plan r2"]);
+  assert.ok(lr.edges[4].back && lr.edges[4].d.startsWith("M98,"), "a return runs 12px off its pair");
+  // The kick-off: the two boxes side by side.
+  assert.deepEqual(xy(layoutAgents(nodes.slice(0, 2), [], "kick")), { lead: [8, 26], planner: [316, 26] });
+  // Three Builders on a page still clear one another; with no Reviewer (one branch), You come up a row in the panel.
+  const three = layoutAgents([...nodes.slice(0, 4), { id: "lane:3", kind: "lane" }, { id: "you", kind: "you" }], [], "lr").boxes.filter((b) => b.id.startsWith("lane")).map((b) => b.y);
+  assert.ok(three[1] - three[0] >= 58 + 20 && three[2] - three[1] >= 58 + 20);
+  assert.equal(layoutAgents([nodes[0], nodes[1], nodes[2], nodes[6]], [], "tb").boxes.find((b) => b.id === "you")!.y, 236);
 });
 
 test("steps: maxRows splits a tall column side by side, and edges stay forward (gh#195's roadmap tree)", () => {

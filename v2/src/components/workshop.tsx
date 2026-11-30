@@ -10,10 +10,10 @@
 // which are /api/plan's as before. Client component.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { agentGraph, agentStates, checkNode, checkWord, linked, type Focus } from "@/lib/plan-agents";
-import { planLine, stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
+import { agentGraph, agentStates, checkNode, checkWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
+import { stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
-import type { WorkshopData } from "@v2/lib/workshop";
+import { headLine, nodeLook, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
 import { Conversation } from "./conversation";
 import { BlueprintChange, DesignPicture, PlanGraph } from "./plan-view";
@@ -31,11 +31,11 @@ import { WriteupPane } from "./writeup-pane";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
-/** /api/workshop/<KEY>, asked again 4 s after each answer, never while one is out or the tab is hidden. */
+/** /api/workshop/<KEY>, asked again 4 s after each answer, never while one is out or the tab is hidden. With no plan yet, its auto switch (the kick-off's header). */
 function useWorkshop(key: string) {
   const [d, setD] = useState<WorkshopData | null>(null);
   const [err, setErr] = useState("");
-  const [none, setNone] = useState(false); // no plan yet: the kick-off (193-4)
+  const [none, setNone] = useState<NoPlan | null>(null); // no plan yet: the kick-off (193-4)
   const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true, timer = 0;
@@ -44,7 +44,7 @@ function useWorkshop(key: string) {
         const r = await fetch(`/api/workshop/${encodeURIComponent(key)}`, { cache: "no-store" }).catch(() => null);
         const b = r ? await r.json().catch(() => null) : null;
         if (!alive) return;
-        if (r?.ok && b) { setD(b); setErr(""); setNone(false); } else { setErr(b?.error ?? "Couldn't reach Mission Control"); setNone(r?.status === 404); }
+        if (r?.ok && b) { setD(b); setErr(""); setNone(null); } else { setErr(b?.error ?? "Couldn't reach Mission Control"); setNone(r?.status === 404 ? { auto: b?.auto ?? null } : null); }
       }
       if (alive) timer = window.setTimeout(tick, 4000);
     };
@@ -73,12 +73,44 @@ function useLinked(d: WorkshopData | null) {
   return { focus, setFocus, lit: d ? linked(focus, d.graph, d.states) : { steps: [], nodes: [], rows: [] } };
 }
 
+/** The ticket's own head on the page (gh#346): the template puts it in one row with the plan's line and its buttons. */
+export type PageHead = { back: { href: string; label: string }; facts?: React.ReactNode };
+/** "Due Tue 1 Dec", from Jira's YYYY-MM-DD. */
+const dueWord = (due?: string | null) => (due ? `Due ${new Date(`${due}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "")}` : null);
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * The header, as the template draws it. On a page, one row: the ticket (when `head` is given), the plan's
+ * line, Due, Jira stages, then Plan to verify, the buttons and Auto. In the middle panel, the line and
+ * Due over a row of the buttons, Auto at its right.
+ */
+function WkHead({ size, ticketKey, title, head, line, due, href, mark, bad, acts, auto }: { size: "panel" | "page"; ticketKey: string; title?: string; head?: PageHead; line: string; due: string | null; href?: string; mark?: React.ReactNode; bad?: boolean; acts?: React.ReactNode; auto?: React.ReactNode }) {
+  if (size === "panel") return (
+    <div className="wk-h">
+      <span className="wk-line">{line}{due ? ` · ${due}` : ""}{bad && <span className="wk-bad"> · no longer passes the check</span>}</span>
+      <div className="wk-acts">{mark}{acts}<span className="wk-sp" />{auto}</div>
+    </div>
+  );
+  return (
+    <div className={`wk-h${head ? " wk-top" : ""}`}>
+      {head && <><Link href={head.back.href} className="tc-back">← {head.back.label}</Link><span className="tc-key">{ticketKey}</span>{title && <h1 className="wk-title">{title}</h1>}</>}
+      <span className="wk-fact">{line}</span>
+      {due && <span className="wk-fact">{due}</span>}
+      {bad && <span className="wk-bad">no longer passes the check</span>}
+      {head?.facts}
+      {href && <Link href={`${href}?view=stages`} className="wk-fact wk-link">Jira stages ↗</Link>}
+      <span className="wk-sp" />
+      {mark}{acts}{auto}
+    </div>
+  );
+}
+
 /**
  * `size` "panel" is the map's middle slot (its own header, Open full, ×); "page" sits under the
- * ticket page's header. `title` and `href` come from whoever opens it (the map's seat, the page);
- * `auto` is the slot auto mode's switch takes (gh#193 §8).
+ * ticket page's header, or is the page's header itself when `head` is given. `title` and `href` come from
+ * whoever opens it (the map's seat, the page); `auto` is the slot auto mode's switch takes (gh#193 §8).
  */
-export function Workshop({ ticketKey, title, href, due, size, color, auto, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
+export function Workshop({ ticketKey, title, href, due, size, color, auto, head, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; head?: PageHead; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
   const { d: saved, err, none, reload } = useWorkshop(ticketKey);
   const ed = useEdits(saved?.plan ?? null);
   // While he edits, every pane draws the draft: its agents, steps and boxes from the pure rules (193-5).
@@ -90,11 +122,17 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
   const [ref, cols] = useCols();
   const { focus, setFocus, lit } = useLinked(d ?? null);
   const [picked, setPicked] = useState<Pick>(null);
-  const [tab, setTab] = useState<"steps" | "pick">("steps");
+  const [tab, setTab] = useState<"steps" | "plan" | "pick">("steps");
   const [seatOpen, setSeatOpen] = useState(false);
   const toast = onToast ?? (() => {});
-  if (!d && none) return <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}><KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload} /></Frame>;
-  if (!d) return <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}><p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p></Frame>;
+  const due0 = dueWord(due);
+  const frame = (body: React.ReactNode) => <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}>{body}</Frame>;
+  if (!d && none) {
+    const sw = none.auto?.allowed ? <AutoSwitch ticketKey={ticketKey} mode={none.auto.mode} approved={false} onToast={toast} onDone={reload} /> : null;
+    return frame(<KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload}
+      head={(go, busy) => <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line="No plan yet" due={due0} href={href} acts={<button type="button" className="pri" disabled={busy} onClick={go}>{busy ? "Kicking off…" : "Kick off"}</button>} auto={auto ?? sw} />} />);
+  }
+  if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p>);
   const p = d.plan, verify = toVerify(p);
   const pickNode = (id: string) => { setPicked({ kind: "node", id }); setTab("pick"); setSeatOpen(!!d.seats[id]); };
   const pickStep = (id: string) => { setPicked({ kind: "step", id }); setTab("pick"); setSeatOpen(false); };
@@ -104,55 +142,64 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, onClo
   // The middle panel: an open seat takes the whole slot, with the way back.
   if (size === "panel" && seatPane) return seatPane;
 
-  const line = planLine({ key: p.key, revision: p.revision, status: p.status, steps: p.steps.map((s) => ({ ...s, box: d.states[s.id] })), asking: !!d.ask });
-  const steps = p.steps.map((s) => ({ ...s, box: d.states[s.id] }));
+  const steps = p.steps.map((s) => ({ ...s, box: d.states[s.id] && { ...d.states[s.id], word: cap(d.states[s.id].word) } }));
   const lightStep = (id: string | null) => setFocus(id ? { kind: "step", id } : null);
+  const nParts = p.design.parts.length, nLinks = p.design.links.length;
+  const design = <><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} />{p.blueprint && <BlueprintChange change={p.blueprint} />}</>;
   const stepsAndDesign = (
     <>
-      <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><PlanGraph steps={steps} lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
-      <Sec h="Design"><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} />{p.blueprint && <BlueprintChange change={p.blueprint} />}</Sec>
+      <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><PlanGraph steps={steps} words lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
+      {/* The middle panel folds the design to its count, as the template does; a click opens it. */}
+      <Sec h="Design">{cols === 1 && nParts ? <details className="wk-fold"><summary>{nParts} part{nParts === 1 ? "" : "s"}, {nLinks} link{nLinks === 1 ? "" : "s"}</summary>{design}</details> : design}</Sec>
     </>
   );
-  const graph = <Sec h="Agents" note={cols === 1 ? "click one to open its session" : "click an agent to open its session in place"}><AgentGraph d={d} fresh={ed.on ? (p.agents?.checks ?? []).filter((c) => !saved!.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : []} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
-  const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
-  const inspector = seatPane || detail;
-  const head = (
-    <div className={`wk-h s-${p.status}`}>
-      {verify && <VerifyMark v={verify} />}
-      <span className="wk-line">{line}</span>
-      {p.status === "approved" && p.approved?.by === "auto" && <span className="wk-autoby" title={p.approved.words}>Approved by Auto</span>}
-      {d.findings.some((f) => f.level === "error") && <span className="wk-bad">no longer passes the check</span>}
-      <span className="wk-sp" />
-      {!ed.on && <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />}
-      {!ed.on && p.status === "proposed" && <button type="button" onClick={() => { ed.start(); setPicked(null); setSeatOpen(false); }} title="Add a verifier or a second reviewer, set the Builders at once, or drag a step's dependency; saved as the next revision, still yours to approve">Edit</button>}
-      {auto ?? (!ed.on && d.auto?.allowed && <AutoSwitch d={d} onToast={toast} onDone={reload} />)}
-      {size === "page" && href && <Link href={`${href}?view=stages`} className="wk-link">Jira stages ↗</Link>}
-    </div>
+  const fresh = ed.on ? (p.agents?.checks ?? []).filter((c) => !saved!.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : [];
+  const looks = Object.fromEntries(d.graph.nodes.map((n) => [n.id, nodeLook(n, d.agents[n.id], { key: ticketKey, plan: p, boxes: d.states, seat: d.seats[n.id], auto: d.auto?.mode, verify: verify?.words ?? null, editing: ed.on, fresh: fresh.includes(n.id) })]));
+  const tip = (n: AgentNode) => { const k = looks[n.id], s = d.seats[n.id]; return `${n.label}: ${k.s}${k.s2 ? ` · ${k.s2}` : ""}${k.dot ? " · needs you" : ""}${s ? `. Click to open its ${s.live ? "live terminal" : "session"}` : ""}`; };
+  const graph = <Sec h="Agents" note={p.status === "approved" ? "click a node to open its terminal" : "click a node to inspect it"}><AgentGraph nodes={d.graph.nodes} edges={d.graph.edges} looks={looks} ticket={d.key} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} tip={tip} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
+  const planH = `Planner · r${p.revision}`;
+  const planDetail = <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
+  const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : planDetail;
+  const held = d.auto?.held.length ? <Sec h="Auto mode held back" note="nothing here rang your bell"><HeldList d={d} /></Sec> : null;
+  const head0 = (
+    <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line={headLine(p, d.states)} due={due0} href={href} bad={d.findings.some((f) => f.level === "error")}
+      mark={<>{verify && <VerifyMark v={verify} />}{p.status === "approved" && p.approved?.by === "auto" && <span className="wk-autoby" title={p.approved.words}>Approved by Auto</span>}</>}
+      acts={!ed.on && <>
+        <ProposalActions p={planProposal(ticketKey, p)} onToast={toast} onDone={reload} />
+        {p.status === "proposed" && <button type="button" onClick={() => { ed.start(); setPicked(null); setSeatOpen(false); }} title="Add a verifier or a second reviewer, set the Builders at once, or drag a step's dependency; saved as the next revision, still yours to approve">Edit</button>}
+      </>}
+      auto={auto ?? (!ed.on && d.auto?.allowed && <AutoSwitch ticketKey={ticketKey} mode={d.auto.mode} approved={p.status === "approved"} onToast={toast} onDone={reload} />)} />
   );
-  const time = <Sec h="Timeline" note={`hatched: estimated · solid: what happened${due ? "" : " · no due date in Jira"}`}><Timeline d={d} due={due} lit={lit.rows} onHover={(id) => setFocus(id ? { kind: "row", id } : null)} /></Sec>;
+  const time = <Sec h="Timeline" note={`${p.status === "approved" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians"}${due ? "" : " · no due date in Jira"}`}><Timeline d={d} due={due} lit={lit.rows} onHover={(id) => setFocus(id ? { kind: "row", id } : null)} /></Sec>;
   const score = size === "page" && p.status === "approved" && <div className="wk-score"><PlanScoreboard ticketKey={ticketKey} /></div>;
-  return (
-    <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}>
+  // The inspector's column at 1920: the pick (or its session), else the plan as the Planner proposed it.
+  const side = seatPane || (picked || ed.on ? <Sec h={ed.on && !picked ? "Add a check" : label} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec> : <Sec h={planH}>{planDetail}</Sec>);
+  const right = tab === "pick" && picked ? <div className="wk-insp">{seatPane || detail}</div> : tab === "plan" && !ed.on ? <Sec h={planH}>{planDetail}</Sec> : stepsAndDesign;
+  return frame(
+    <>
+      {head0}
       {/* His ink on the Workshop (gh#216): on a step, a part or a scoreboard row it's shared with every view of the plan; on anything else, this size's own. */}
       <Inked view={planInk(ticketKey)} host={`workshop-${size}`} draws={["step:", "part:", "state:", "score:"]}>
       <div ref={ref} className={`wk c${cols}`}>
-        {head}
         {ed.on && <EditBar ed={ed} plan={saved!.plan} onSave={async (note) => { const e = await saveEdits(ticketKey, saved!.plan.revision, ed.edits, note); if (!e) { toast(`Saved as r${saved!.plan.revision + 1}: approve it when you're ready`); ed.stop(); reload(); } return e; }} />}
         {cols === 1 ? (
-          <div className="wk-one">{graph}{picked && <Sec h={label} onClear={() => setPicked(null)}>{detail}</Sec>}{stepsAndDesign}{time}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
+          <div className="wk-one">{graph}{(picked || ed.on) && <Sec h={picked ? label : "Add a check"} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec>}{stepsAndDesign}{time}{held}{!picked && !ed.on && <Sec h={planH}>{planDetail}</Sec>}</div>
         ) : cols === 2 ? (
-          <><div className="wk-two"><div className="wk-col">{graph}{!picked && <Sec h="The plan">{detail}</Sec>}</div>
-            <div className="wk-col"><div className="wk-tabs" role="tablist"><button type="button" role="tab" aria-selected={tab === "steps" || !picked} className={tab === "steps" || !picked ? "on" : ""} onClick={() => setTab("steps")}>Steps and design</button>{picked && <button type="button" role="tab" aria-selected={tab === "pick"} className={tab === "pick" ? "on" : ""} onClick={() => setTab("pick")}>{label}</button>}</div>
-              {tab === "steps" || !picked ? stepsAndDesign : <div className="wk-insp">{inspector}</div>}</div></div><div className="wk-full">{time}</div></>
+          <><div className="wk-two"><div className="wk-col">{graph}{held}{ed.on && <Sec h={picked ? label : "Add a check"} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec>}</div>
+            <div className="wk-col"><div className="wk-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === "steps" || (tab === "pick" && !picked)} onClick={() => setTab("steps")}>Steps and design</button>
+              {!ed.on && <button type="button" role="tab" aria-selected={tab === "plan"} onClick={() => setTab("plan")}>{planH}</button>}
+              {picked && <button type="button" role="tab" aria-selected={tab === "pick"} onClick={() => setTab("pick")}>{label}{seat?.live ? " ●" : ""}</button>}
+            </div>{right}</div></div><div className="wk-full">{time}</div></>
         ) : (
-          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp wk-tall">{inspector}</div><div className="wk-col wk-span">{time}</div></div>
+          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp wk-tall">{side}{held}</div><div className="wk-col wk-span">{time}</div></div>
         )}
         {score}
       </div>
       </Inked>
       {/* The ticket's write-up (gh#232): the doc's own page and ink, so it sits outside the Workshop's ink. */}
       <div className="wk-wu"><Sec h="The write-up" note={d.writeup ? "the ticket's eight parts, as in its doc" : undefined}><WriteupPane at={d.writeup ?? null} ticketKey={ticketKey} /></Sec></div>
-    </Frame>
+    </>,
   );
 }
 
@@ -197,18 +244,22 @@ function SeatPane({ label, seat, color, state, onBack }: { label: string; seat: 
   );
 }
 
-/** Nothing picked: the plan itself, as the Planner proposed it, and its open question. */
+const pt = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
+const KICKED_BY: Record<string, string> = { pm: "the project manager", "task-lead": "the task lead", workshop: "you, in the Workshop" };
+/** Nothing picked: the plan itself, as the Planner proposed it, under the template's heads, and its open question. */
 function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticketKey: string; onToast: (t: string) => void; onDone: () => void }) {
   const p = d.plan, warns = p.warnings ?? [], errs = d.findings.filter((f) => f.level === "error");
   return (
     <div className="wk-detail">
-      {p.summary && <p className="pc-sum">{p.summary}</p>}
-      {p.agents?.why && <p className="wk-why">{p.agents.why}</p>}
+      {p.summary && <><h5>Plan r{p.revision} · from the Planner</h5><p className="pc-sum">{p.summary}</p></>}
+      {p.agents?.why && <><h5>Its orchestration</h5><p className="wk-why">{p.agents.why}</p></>}
+      <h5>Check</h5>
+      {!errs.length && !warns.length && <p className="quiet wk-small">Passes · no warnings</p>}
       {errs.length > 0 && <ul className="pc-warn">{errs.map((f, i) => <li key={i}><b>Refused now</b> {f.text}</li>)}</ul>}
       {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
+      {p.kickoff && <><h5>Drawn from</h5><p className="wk-small">Kick-off {pt(p.kickoff.at)} PT by {KICKED_BY[p.kickoff.by] ?? p.kickoff.by}</p></>}
       {d.ask && <AskOptions ask={d.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={onDone} />}
       {p.changes.length > 0 && <p className="pc-changes">Your changes so far: {p.changes.map((c) => `r${c.revision}: “${c.note}”`).join(" · ")}</p>}
-      {d.auto?.held && <HeldList d={d} />}
       {d.revisions.length > 1 && <p className="quiet wk-small">Revisions: {d.revisions.map((r) => `r${r.revision} ${r.status}`).join(" · ")}</p>}
     </div>
   );
