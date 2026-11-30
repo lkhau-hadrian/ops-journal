@@ -7,7 +7,7 @@ import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { becomes, becomesTable, loopPart } from "../../lib/kickoff-loop.ts";
 import { liveLead, planIo, startLead } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, resolveJira, DEPT_NAMES, currentSessionRole, type BoardRow, boardCache, BOARD_URL, rowsOfBoard, cachedBoard, boardRows, allRows, boardUp } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, resolveJira, DEPT_NAMES, currentSessionRole, currentChainScope, type BoardRow, boardCache, BOARD_URL, rowsOfBoard, cachedBoard, boardRows, allRows, boardUp } from "../shared.ts";
 
 /** The board row for a key and its department (gh#320): cached boards first, the rest read at once, done as
  *  soon as the first department (in board order, as deptOfKey) that has it and every one before it have answered. */
@@ -54,7 +54,7 @@ async function kickoffKey(key: string, because: string, a: Args, o: { lead?: fal
   const parts = await readKickoffParts(key, where, undefined, { onTime: a.timings === true || a.progress === true ? onTime : undefined, slow: process.env.OPS_KICKOFF_SLOW || undefined })
     .catch((e: unknown) => no(e instanceof SlowSource ? `${e.message}: the kick-off can't be read without it` : String(e)));
   const { epic } = await where(), { answered } = await board;
-  if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) no(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}: a project manager only kicks off its own project's tickets`);
+  if (sender === "pm" && epic !== currentChainScope()) no(!answered ? `can't check which project ${key} is in: Mission Control's board on :3010 isn't answering` : `${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${currentChainScope()}: a project manager only kicks off its own project's tickets`);
   // A ticket on the build loop (gh#331): the loop's part, always in the preview; kicked off only with --from-loop.
   const c0 = readCrew(key), fromLoop = a["from-loop"] === true, dry = a.dry === true || a["dry-run"] === true;
   if (fromLoop && !c0.loop) no(`${key} isn't on the build loop: kick it off without --from-loop`);
@@ -93,7 +93,7 @@ async function kickoffEpicCmd(a: Args) {
   if (process.env.OPS_SEAT || process.env.OPS_WORKER) die("a seat can't kick off a plan: the project manager, or Lannon from his terminal");
   const sender = currentSessionRole();
   if (sender === "manager") die("a task lead only kicks off its own ticket: ops kickoff <its KEY>");
-  if (sender === "pm" && epic !== process.env.OPS_CHAIN_SCOPE) die(`you're ${process.env.OPS_CHAIN_SCOPE}'s project manager: a project manager only kicks off its own project's tickets`);
+  if (sender === "pm" && epic !== currentChainScope()) die(`you're ${currentChainScope()}'s project manager: a project manager only kicks off its own project's tickets`);
   const [{ kickoffEpic }, { readRoadmapFile }, parts] = await Promise.all([import("../../lib/kickoff-epic.ts"), import("../../lib/roadmap-store.ts"), import("../../lib/hot-parts.ts")]);
   if (a.stop === true) return out({ ok: true, epic, stopped: parts.dropFloorWord(epic), note: `The beat no longer starts ${epic}'s next ticket; what's in flight carries on.` });
   const map = readRoadmapFile(epic);

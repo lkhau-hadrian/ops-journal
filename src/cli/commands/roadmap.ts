@@ -2,14 +2,14 @@
 import fs from "node:fs";
 import { planKeyOf } from "../../lib/plan.ts";
 import { livePeers, peersText } from "../../lib/peers.ts";
-import { type Args, str, out, die, JIRA_KEY, GH_EPIC, leadHome } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, GH_EPIC, leadHome, currentSessionRole } from "../shared.ts";
 
 export const cmds = {
   async roadmap(a) {
     const sub = a._.shift(), usage = "usage: ops roadmap propose|change|approve|write|show <EPIC> | all [--file <draft>] [--because \"<his words>\"] [--revision <n>]";
     // ops roadmap all (gh#259): every live roadmap, each row as it stands today, and the hot files.
     if (sub === "all") { const x = livePeers(leadHome()); return a.json === true ? out(x) : console.log(peersText(x.plans, x.holds, x.waits).join("\n")); }
-    if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE)) die("approving a roadmap is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
+    if (sub === "approve" && (process.env.OPS_SEAT || process.env.OPS_WORKER || currentSessionRole())) die("approving a roadmap is Lannon's word, from the app or his own terminal: the PM proposes it and never approves its own");
     const epic = planKeyOf(a._[0] ?? die(usage));
     if (!JIRA_KEY.test(epic) && !GH_EPIC.test(epic)) die(`${epic} isn't a Jira key or a Mission Control epic (gh#N)`);
     const r = await import("../../lib/roadmap-cli.ts"), store = await import("../../lib/roadmap-store.ts");

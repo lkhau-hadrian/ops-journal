@@ -12,6 +12,22 @@ import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../../
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../../lib/docs-types.ts";
 import { type Args, arr, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, leadTitle, BOARD_URL, DOCS_URL, boardRows, boardUp } from "../shared.ts";
 
+/** ops doc append's page into a department's running doc (ops floor append too): checked as append checks it. */
+export function appendFrom(a: Args, dept: string, by: string) {
+  const five = CHAPTERS.map((c) => `${c.id} (${c.title})`).join(", ");
+  const chapter = isChapter(a.chapter) ? a.chapter : die(`${a.chapter === undefined ? "which chapter?" : `no chapter "${String(a.chapter)}".`} Every section goes in one of the five: --chapter ${five}. Nothing was added.`);
+  const file = str(a.html) ?? str(a.body) ?? die('usage: ops doc append <dept> --chapter <chapter> [--doc <name>] --title "…" --html <file> | --body <file> [--living]');
+  const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`);
+  const needs = str(a.body) ? CHAPTER_BLOCK[chapter].needs : null;
+  if (needs && !raw.includes(needs)) die(`a ${chapter} page is ${CHAPTER_BLOCK[chapter].block.split("\n")[0]} It needs ${needs}; see ops doc kit ${chapter}. Nothing was added.`);
+  const title = str(a.title) ?? (/<title>([^<]*)<\/title>/i.exec(raw)?.[1].trim() || die("pass --title"));
+  const facts = arr(a.fact).map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)] as [string, string]);
+  const html = str(a.body) ? kitPage({ title, eyebrow: str(a.eyebrow), lede: str(a.lede), facts, foot: arr(a.foot), body: raw }) : raw;
+  const r = appendSection(dept, { title, html, chapter, project: str(a.project), doc: str(a.doc), living: a.living === true, key: str(a.key), line: str(a.line) ?? str(a.lede), by });
+  const live = r.doc.sections.filter((s) => !s.deleted).length;
+  return { ok: true, doc: `${r.doc.dept}/${r.doc.id}`, chapter, section: r.section.id, title: r.section.title, updated: r.updated, version: r.section.versions.at(-1)!.n, sections: live, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` };
+}
+
 export const cmds = {
   // ops writeup <KEY|EPIC|gh#N|dept> [--part stands|risks --html <file>]… [--outlook <word>] [--line "…"] [--ticket|--project] [--dry]
   // (gh#227): the subject's one living write-up in chapter stand, its facts read fresh, the seat's
@@ -68,20 +84,7 @@ export const cmds = {
     const sub = a._.shift();
     const dept = () => deptIdFor(a._[0] ?? die("which department? e.g. legal"));
     const agent = () => !!(process.env.OPS_ROLE || process.env.OPS_SEAT || process.env.OPS_WORKER);
-    if (sub === "append") {
-      const five = CHAPTERS.map((c) => `${c.id} (${c.title})`).join(", ");
-      const chapter = isChapter(a.chapter) ? a.chapter : die(`${a.chapter === undefined ? "which chapter?" : `no chapter "${String(a.chapter)}".`} Every section goes in one of the five: --chapter ${five}. Nothing was added.`);
-      const file = str(a.html) ?? str(a.body) ?? die('usage: ops doc append <dept> --chapter <chapter> [--doc <name>] --title "…" --html <file> | --body <file> [--living]');
-      const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`);
-      const needs = str(a.body) ? CHAPTER_BLOCK[chapter].needs : null;
-      if (needs && !raw.includes(needs)) die(`a ${chapter} page is ${CHAPTER_BLOCK[chapter].block.split("\n")[0]} It needs ${needs}; see ops doc kit ${chapter}. Nothing was added.`);
-      const title = str(a.title) ?? (/<title>([^<]*)<\/title>/i.exec(raw)?.[1].trim() || die("pass --title"));
-      const facts = arr(a.fact).map((f) => [f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)] as [string, string]);
-      const html = str(a.body) ? kitPage({ title, eyebrow: str(a.eyebrow), lede: str(a.lede), facts, foot: arr(a.foot), body: raw }) : raw;
-      const r = appendSection(dept(), { title, html, chapter, project: str(a.project), doc: str(a.doc), living: a.living === true, key: str(a.key), line: str(a.line) ?? str(a.lede), by: process.env.OPS_SEAT || process.env.OPS_ROLE || "you" });
-      const live = r.doc.sections.filter((s) => !s.deleted).length;
-      return out({ ok: true, doc: `${r.doc.dept}/${r.doc.id}`, chapter, section: r.section.id, title: r.section.title, updated: r.updated, version: r.section.versions.at(-1)!.n, sections: live, open: `${DOCS_URL}/docs/${r.doc.dept}/${r.doc.id}#s=${r.section.id}` });
-    }
+    if (sub === "append") return out(appendFrom(a, deptIdFor(a._[0] ?? die("which department? e.g. legal")), process.env.OPS_SEAT || process.env.OPS_ROLE || "you"));
     if (sub === "list" || sub === undefined) {
       const d = a._[0] ? dept() : undefined;
       return out(listDocs(d).map((r) => ({ doc: `${r.dept}/${r.id}`, title: r.title, status: r.status, sections: r.count, updated: r.updated, ...(r.project ? { project: r.project } : {}) })));
