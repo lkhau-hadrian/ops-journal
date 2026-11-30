@@ -19,9 +19,9 @@ import { diffNorthStar, partsLine, type NorthStar, type StarPart } from "./north
 export type FileChange = { path: string; change: "added" | "removed" | "modified"; add: number; del: number; from?: string };
 /** One merged change set: its step, its PR and the commit it merged as. */
 export type MergedSet = { step: string; title: string; number: number; url: string; sha: string; merged: string; files: FileChange[] };
-/** Each importer's in-repo imports at a commit, resolved to files (blueprint-read.ts importsOf for TS, goImportsOf for Go). */
+/** Each importer's in-repo imports at a commit, resolved to files (imports.ts importGraph, TS and Go). */
 export type Imports = Record<string, string[]>;
-export type ArchFacts = {
+type ArchFacts = {
   key: string;
   revision: number;
   epic: string | null;
@@ -36,10 +36,10 @@ export type ArchFacts = {
   inScope?: (file: string) => boolean;
 };
 
-export type TouchedFile = FileChange & { prs: number[] };
-export type TouchedPart = { id: string; label: string; files: TouchedFile[]; add: number; del: number; added: number; removed: number };
-export type NewLink = { from: string; to: string; via: string[]; drawn: boolean };
-export type Unplaced = TouchedFile & { suggest: { part: string; why: string } | null };
+type TouchedFile = FileChange & { prs: number[] };
+type TouchedPart = { id: string; label: string; files: TouchedFile[]; add: number; del: number; added: number; removed: number };
+type NewLink = { from: string; to: string; via: string[]; drawn: boolean };
+type Unplaced = TouchedFile & { suggest: { part: string; why: string } | null };
 export type ArchReport = {
   key: string;
   revision: number;

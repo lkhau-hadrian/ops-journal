@@ -36,7 +36,7 @@ export type StandsFact = { outlook?: Outlook; why?: string; by: string; at: stri
 export type NeedFact = Waiting & { from: "doc" | "ping"; at?: string; key?: string };
 export type PlanFact = { key: string; revision: number; status: Plan["status"]; summary: string; steps: number; done: number; building: number; stuck: number };
 /** A ticket's plan design, and once its last change set merged, its Architecture report (gh#358); a project's: one line per finished ticket. */
-export type DesignFact = { key: string; revision: number; parts: number; links: number; arch?: ArchReport; lines?: { key: string; line: string }[] };
+type DesignFact = { key: string; revision: number; parts: number; links: number; arch?: ArchReport; lines?: { key: string; line: string }[] };
 export type CommitFact = { sha: string; text: string; at: string; url?: string };
 export type DatesFact = { key: string; status: string; done: boolean; due: string; late: number };
 export type ScoreFact = { line: string; rows: Row[] };
@@ -220,14 +220,14 @@ export const livePlaceholder = (what: "plan" | "design", key: string, rev: numbe
 export const needsHtml = (xs: NeedFact[]) => `<ul class="open">${xs.map((w) => `<li${w.key ? ` data-ink="ping:${esc(w.key)}"` : ""}><strong>${esc(w.what)}</strong>${chip(`Waits on ${w.on}`)}</li>`).join("")}</ul>`;
 
 /** The design part's line: the plan's parts and links, its Architecture once done, a project's finished tickets. */
-export const designLine = (d: DesignFact) => [
+const designLine = (d: DesignFact) => [
   d.parts ? `${d.parts} parts, ${d.links} links` : "",
   d.arch ? `Architecture: ${archLine(d.arch)}` : "",
   d.lines?.length ? `${d.lines.length} ticket${d.lines.length === 1 ? "" : "s"} done, what each did to the architecture` : "",
 ].filter(Boolean).join(" · ");
 
 /** The design part's blocks: the live picture, the Architecture section, one line per finished ticket. */
-export const designHtml = (d: DesignFact) => [
+const designHtml = (d: DesignFact) => [
   d.parts ? livePlaceholder("design", d.key, d.revision) : "",
   d.arch ? archHtml(d.arch) : "",
   d.lines?.length ? `<ul>${d.lines.map((l) => `<li data-ink="arch:${esc(l.key)}"><strong>${esc(l.key)}</strong>: ${esc(l.line)}</li>`).join("")}</ul>` : "",
