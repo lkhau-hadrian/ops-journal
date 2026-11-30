@@ -1,12 +1,12 @@
 # Mission Control blueprint
 
-The whole app's system design, read from the code on `main` at `aabedef` (2026-11-29). Version 6. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
+The whole app's system design, read from the code on `main` at `8bc5ccb` (2026-11-29). Version 7. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
 
 - **blueprint.md** (this): the reading version.
 - **blueprint.json**: the data. `design` is #174's design-picture shape (`parts`, `links`, `machines`) and passes `checkPlan`'s shape rules, so `plan-view.tsx`'s `DesignPicture` draws it like any plan. Beside it: every part's files, tests, rules and owned `~/.ops` files; each link's reason and the files that carry it; the epics; the hot files; `history`.
 - **blueprint.html**: the picture, clickable. Open it in a browser.
 
-**17 parts · 298 source files (46,720 lines) · 162 tests and fixtures · 65 links · 51 `ops` commands · 6 open epics · 5 of 35 sub-issues open.**
+**17 parts · 315 source files (46,968 lines) · 162 tests and fixtures · 65 links · 9 `ops` commands · 6 open epics · 4 of 35 sub-issues open.**
 
 ## In one paragraph
 
@@ -161,7 +161,7 @@ The parts above are C4's level 3 and their files level 4. Over them:
 - Heartbeat **rings** Terminal server: The doorbell in a seat's window when its inbox has a message.
 - Terminal server **writes** JSON store: What was sent and what didn't land, each seat's life.
 
-Every link between two parts is backed by imports between their files (`ops blueprint check`, at `aabedef`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
+Every link between two parts is backed by imports between their files (`ops blueprint check`, at `8bc5ccb`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
 
 ## The parts
 
@@ -170,7 +170,7 @@ The issue named eleven parts. Four more came out of the code: the reporting chai
 | Part | Kind | Files | Lines | Tests | What it is | Owns in `~/.ops` |
 |---|---|---:|---:|---:|---|---|
 | [Store and data model](#store) | store | 10 | 848 | 7 | Every fact Mission Control keeps is a plain JSON file under ~/.ops. | `tickets/` `projects.json` `events.jsonl` `artifacts/` `summaries/` `branches.json` `playbook.json` |
-| [The ops CLI](#cli) | command | 1 | 3,700 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
+| [The ops CLI](#cli) | command | 18 | 3,948 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
 | [Heartbeat and field journal](#heartbeat) | module | 11 | 1,566 | 4 | The outside reader. | `tickets/<id>.json journal and changelog (through the store)` `summaries/` |
 | [V1 desk helpers](#desk) | module | 11 | 778 | 0 | Server and client helpers that the V1 desk on :3002 (src/app, src/components) uses: Today, the standup, the notes pages, the reMarkable Library and the Stream Deck bus. | `days/` `standups/` |
 | [Build loop and crew](#loop) | module | 16 | 3,053 | 15 | How a ticket gets built. | `crew/<KEY>.json` `review-labels.json` |
@@ -249,9 +249,26 @@ Tests and fixtures:
 
 **Open work on it:** GATE-3 (#374).
 
-<details><summary>1 file, 1 test</summary>
+<details><summary>18 files, 1 test</summary>
 
-- `src/cli/ops.ts` (3700)
+- `src/cli/briefs.ts` (700)
+- `src/cli/commands/agent.ts` (772)
+- `src/cli/commands/app.ts` (36)
+- `src/cli/commands/blueprint.ts` (12)
+- `src/cli/commands/digest.ts` (48)
+- `src/cli/commands/doc.ts` (188)
+- `src/cli/commands/jira.ts` (66)
+- `src/cli/commands/kickoff.ts` (117)
+- `src/cli/commands/lead.ts` (184)
+- `src/cli/commands/northstar.ts` (64)
+- `src/cli/commands/plan.ts` (238)
+- `src/cli/commands/pr.ts` (62)
+- `src/cli/commands/roadmap.ts` (50)
+- `src/cli/commands/session.ts` (344)
+- `src/cli/commands/ticket.ts` (251)
+- `src/cli/ops.ts` (50)
+- `src/cli/seats.ts` (516)
+- `src/cli/shared.ts` (250)
 
 Tests and fixtures:
 
@@ -415,7 +432,7 @@ A big ticket or issue starts with a Planner, not a Builder. Its plan is steps (e
 
 **Acted on by:** The ops CLI (runs), Build loop and crew (beats), Flow map (draws), Ticket page and stage map (draws), Workshops (draws), Blueprint (reads).
 
-**Open work on it:** 195-6 (#246), 288-6 (#294), C4-2 (#373).
+**Open work on it:** 195-6 (#246), 288-6 (#294).
 
 <details><summary>39 files, 37 tests</summary>
 
@@ -1080,7 +1097,7 @@ This blueprint as code (#261): it reads the code at a commit (files, lines, impo
 
 **Acted on by:** The ops CLI (runs).
 
-**Open work on it:** C4-2 (#373).
+**Open work on it:** none.
 
 <details><summary>12 files, 7 tests</summary>
 
@@ -1231,12 +1248,12 @@ Kick-off, manual or automatic: begin → plan → Approve (or Auto) → change s
 
 ### #361 See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first)
 
-See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first) **On main already:** Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit.
+See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first) **On main already:** Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit; C4-2 Mission Control's blueprint at C4 levels, checked against the real imports.
 
 | Sub-issue | Parts | Files it names |
 |---|---|---|
 | ~~#363 C4-1 The import graph reader: TypeScript and Go, read only, at a commit~~ (closed) | Blueprint, The ops CLI | `src/cli/ops.ts`, `lib/imports.ts` |
-| #373 C4-2 Mission Control's blueprint at C4 levels, checked against the real imports | Blueprint, Plans | `lib/blueprint-c4.ts`, `lib/blueprint.ts`, `lib/blueprint-cli.ts`, `lib/blueprint-read.ts`, `lib/blueprint-render.ts`, `v2/lib/plan-layout.ts` |
+| ~~#373 C4-2 Mission Control's blueprint at C4 levels, checked against the real imports~~ (closed) | Blueprint, Plans | `lib/blueprint-c4.ts`, `lib/blueprint.ts`, `lib/blueprint-cli.ts`, `lib/blueprint-read.ts`, `lib/blueprint-render.ts`, `v2/lib/plan-layout.ts` |
 
 ### #362 The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass
 
@@ -1256,10 +1273,10 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 | File | Part | Open | All | Sub-issues | Epics | Commits, 30 days | Lines |
 |---|---|---:|---:|---|---|---:|---:|
-| `src/cli/ops.ts` | The ops CLI | 1 | 14 | #242 #291 #326 #327 #328 #331 #344 #345 #347 #357 #358 #363 #364 **#374** | #195 #288 #324 #343 #361 #362 | 61 | 3,700 |
-| `v2/src/lib/plan-layout.ts` | Plans | 1 | 5 | #326 #344 #346 #356 **#373** | #324 #343 #361 | 8 | 306 |
+| `src/cli/ops.ts` | The ops CLI | 1 | 14 | #242 #291 #326 #327 #328 #331 #344 #345 #347 #357 #358 #363 #364 **#374** | #195 #288 #324 #343 #361 #362 | 61 | 50 |
 | `v2/src/app/globals.css` | App server and shell | 0 | 7 | #243 #326 #328 #331 #345 #346 #356 | #195 #324 #343 | 65 | 2,283 |
 | `src/lib/plan.ts` | Plans | 0 | 7 | #291 #327 #328 #331 #344 #345 #358 | #288 #324 #343 | 24 | 556 |
+| `v2/src/lib/plan-layout.ts` | Plans | 0 | 5 | #326 #344 #346 #356 #373 | #324 #343 #361 | 9 | 306 |
 | `src/lib/plan-run.ts` | Plans | 0 | 4 | #291 #327 #331 #344 | #288 #324 #343 | 9 | 205 |
 | `src/lib/framework-facts.ts` | Docs and ink | 0 | 4 | #327 #344 #358 #368 | #324 #343 #362 | 7 | 294 |
 | `v2/src/components/plan-view.tsx` | Plans | 0 | 3 | #244 #328 #344 | #195 #324 #343 | 11 | 261 |
@@ -1295,6 +1312,7 @@ How it grows (257-4): an epic's plan proposes its blueprint change (parts added,
 
 Newest first. Each version is the blueprint read again from the code after PRs merged (`ops blueprint fold`).
 
+- **v7** · 2026-11-30 · gh#374 · `8bc5ccb` · PRs #375: ops.ts split into one module per command family (gh#374): every new file in cli; the hot-file board names the three still hot (seats.ts, briefs.ts, commands/agent.ts) in ops.ts's place
 - **v6** · 2026-11-30 · gh#373 · `aabedef` · PRs #372: C4 levels (gh#373): the context (Lannon, the seats, Mission Control's four outside systems and LITT's Box, Okta and Bedrock, which the seats work in) and five containers over the parts, each part in the container it runs in. Every link between parts is checked against the import graph; the three that are process calls with no import behind them (loop, inbox and flow map → ops CLI) are dropped here and drawn between the containers. The epics without a label (#324, #343, #361, #362) are on the list.
 - **v5** · 2026-11-30 · gh#326, gh#327, gh#328, gh#331, gh#344, gh#345, gh#347, gh#356, gh#358, gh#363, gh#364, gh#368 · `932dd6c` · PRs #348 #371 #355 #369 #349 #351 #350 #360 #365 #366 #367 #370: The kick-off loop, the north star and the code picture: north star per epic, plans aligned to it, change sets, the lower deck, leaving the loop, the architecture report, the import graph and the PR gate
 - **v4** · 2026-11-29 · gh#290, gh#317, gh#325, gh#320, gh#261 · `2293f41` · PRs #334 #335 #336 #337 #338 #339: gh#290, gh#317, gh#325, gh#320, gh#261: 6 files placed. The hot-file board's list now lives in the blueprint (`board`), still the three #259 named, and the app serves this page at /blueprint.

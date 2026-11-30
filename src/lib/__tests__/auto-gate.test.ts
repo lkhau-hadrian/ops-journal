@@ -115,7 +115,7 @@ test("DNT / AC-3: no code on the auto path merges, opens a PR or runs gh; only a
   const strip = (x: string) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "").replace(/`[^`]*`|"[^"\n]*"/g, '""');
   const code = (f: string) => strip(fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8"));
   const between = (x: string, from: string, to: string) => { const i = x.indexOf(from), j = x.indexOf(to, i + 1); assert.ok(i >= 0 && j > i, `found ${from}`); return x.slice(i, j); };
-  const ops = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "cli", "ops.ts"), "utf8");
+  const ops = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "cli", "commands", "plan.ts"), "utf8");
   const cli = fs.readFileSync(path.join(import.meta.dirname, "..", "plan-cli.ts"), "utf8");
   // The auto path end to end: the switch, the gate, the approval in propose, and ops plan propose's auto branch.
   const auto = between(ops, "  async auto(a) {", "  // ops plan — ");

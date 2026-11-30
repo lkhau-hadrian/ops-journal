@@ -11,6 +11,7 @@ import test from "node:test";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "ops-hot-"));
 process.env.OPS_HOME = home;
 process.env.OPS_HOT_FILES = path.join(home, "hot-files.json");
+process.env.OPS_BLUEPRINT = path.join(home, "no-blueprint.json"); // the #259 board (HOT_FILES), not the live blueprint's
 const hot = await import("../hot-files.ts");
 const issue = await import("../plan-issue.ts");
 const run = await import("../plan-run.ts");
