@@ -55,7 +55,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   /** The seat as the map reads it, for the header's live state. */
   seat?: { state: SeatState; stuck: string | null; pr?: PrLike | null } | null;
   onChat: () => void; onClose: () => void;
-  /** Back to the plan in the drawer, on a planned ticket's seat (gh#174). */
+  /** The Workshop tab: back to the ticket's plan or kick-off in the drawer (gh#174, gh#353). */
   onPlan?: () => void;
 }) {
   // An update's reload (#210) handed over a live pane: it starts on "Reconnecting…", not "Finding…".
@@ -260,7 +260,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         <div className="trm-h-r">
           {live && <button type="button" className="trm-wez" disabled={!!busy} onClick={() => void act("window")} title="Attach a WezTerm window to this same session; closing it only detaches">{busy === "window" ? "Opening…" : "Open in WezTerm ↗"}</button>}
           <div className="trm-seg" role="group" aria-label="View">
-            {onPlan && <button type="button" onClick={onPlan}>Plan</button>}
+            {onPlan && <button type="button" onClick={onPlan}>Workshop</button>}
             <button type="button" onClick={onChat}>Chat</button>
             <button type="button" className="on" aria-pressed="true">Terminal</button>
           </div>

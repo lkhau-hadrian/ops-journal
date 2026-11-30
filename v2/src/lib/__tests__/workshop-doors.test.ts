@@ -1,7 +1,7 @@
 // The issue card's door into the Workshop (gh#311): Kick off… before a plan, Open the plan after; the kick-off it opens is Plan first.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { issueDoor, kickoffCall, roadmapDoor } from "../workshop-doors.ts";
+import { issueDoor, kickoffCall, leadDoor, roadmapDoor } from "../workshop-doors.ts";
 
 test("issue kick-off door: an issue with no plan shows Kick off… on gh#N", () => {
   assert.deepEqual(issueDoor({ issue: { number: 311 } }), { label: "Kick off…", key: "gh#311" });
@@ -24,4 +24,13 @@ test("PM's Workshop door (gh#317): a Mission Control epic opens on gh#N, a Jira 
   assert.equal(roadmapDoor({ kind: "project", project: { epic: "ENTAPPS-980" } }), "ENTAPPS-980");
   assert.equal(roadmapDoor({ kind: "project", project: { epic: null } }), null, "Issues with no epic");
   assert.equal(roadmapDoor({ kind: "issue", epic: { number: 195 } }), null, "only a project seat");
+});
+
+test("a task lead's Workshop tab (gh#353): its plan, else its kick-off, on the loop too; other seats have none", () => {
+  assert.equal(leadDoor({ kind: "manager", title: "ENTAPPS-320" }), "ENTAPPS-320", "no plan: the kick-off on its key");
+  assert.equal(leadDoor({ kind: "manager", title: "ENTAPPS-301", plan: { key: "ENTAPPS-301" } }), "ENTAPPS-301");
+  assert.equal(leadDoor({ kind: "issue", title: "Workshop tab", issue: { number: 353 } }), "gh#353");
+  assert.equal(leadDoor({ kind: "planner", title: "Planner", plan: { key: "gh#191" } }), "gh#191");
+  assert.equal(leadDoor({ kind: "builder", title: "Builder" }), null);
+  assert.equal(leadDoor({ kind: "project", title: "Legal" }), null);
 });
