@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PLAN_SEAT, parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
-import { layout, route } from "../flow-layout.ts";
+import { layout, route, type Pt } from "../flow-layout.ts";
 
 const names: Record<string, string> = { "Agent 1": "w_a", "Agent 2": "w_b" };
 const byName = (n: string) => names[n];
@@ -230,6 +230,42 @@ test("layout: the two seats sit in one row under their task lead, Builder left o
   assert.ok(b.x < r.x, "Builder left of Reviewer");
   assert.ok(b.y > m.y, "under the task lead");
   assert.ok(Math.abs((b.x + r.x) / 2 - m.x) < 1, "centred under it");
+});
+
+test("layout: a task lead's leaves wrap into a block, at most 3 across, 4 as 2×2, centred, none overlapping (gh#377)", () => {
+  const rowsOf = (n: number) => (n <= 3 ? [n] : n === 4 ? [2, 2] : Array.from({ length: Math.ceil(n / 3) }, (_, r) => Math.min(3, n - r * 3)));
+  for (let n = 1; n <= 8; n++) {
+    const leaves = Array.from({ length: n }, (_, i) => ({ id: `seat:K:S${i + 1}:builder`, kind: "builder", parent: "mgr:K", dept: "legal" }));
+    const seats = [
+      { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
+      { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" }, { id: "mgr:K", kind: "manager", parent: "dir:legal", dept: "legal" },
+      { id: "mgr:L", kind: "manager", parent: "dir:legal", dept: "legal" }, ...leaves,
+    ];
+    const at = layout(seats), m = at.get("mgr:K")!, ps = leaves.map((l) => at.get(l.id)!);
+    const rows = [...new Set(ps.map((p) => p.y))].sort((a, b) => a - b).map((y) => ps.filter((p) => p.y === y).length);
+    assert.deepEqual(rows, rowsOf(n), `${n} leaves: rows of ${rowsOf(n).join(" + ")}`);
+    assert.ok(Math.max(...rows) <= 3, `${n} leaves: never more than 3 across`);
+    // left to right, top to bottom, in step order
+    ps.forEach((p, i) => { if (i % rows[0]) { assert.equal(p.y, ps[i - 1].y); assert.ok(p.x > ps[i - 1].x); } });
+    const W = 216, H = 86, box = (p: Pt) => ({ l: p.x - W / 2, r: p.x + W / 2, t: p.y - H / 2, b: p.y + H / 2 });
+    const all = [...ps, m, at.get("mgr:L")!].map(box);
+    all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, `${n} leaves: no two cards overlap`)));
+    const bs = ps.map(box), mid = (Math.min(...bs.map((b) => b.l)) + Math.max(...bs.map((b) => b.r))) / 2;
+    assert.ok(Math.abs(mid - m.x) < 1, `${n} leaves: the block is centred under its task lead`);
+    assert.ok(Math.min(...bs.map((b) => b.t)) > m.y + 126 / 2, `${n} leaves: the block sits below its task lead`);
+  }
+});
+
+test("layout: leaves run Planner, Builders (running first, then by step), Reviewer, then your sessions", () => {
+  const L = (id: string, kind: string, live?: boolean) => ({ id, kind, parent: "mgr:K", dept: "legal", ...(live === undefined ? {} : { live }) });
+  const seats = [
+    { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
+    { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" }, { id: "mgr:K", kind: "manager", parent: "dir:legal", dept: "legal" },
+    L("sess:K", "session", true), L("seat:K:reviewer", "reviewer", true), L("seat:K:S1:builder", "builder", false), L("seat:K:S2:builder", "builder", false),
+    L("seat:K:S7:builder", "builder", true), L("seat:K:S3:builder", "builder", true), L("seat:K:planner", "planner", true),
+  ];
+  const at = layout(seats), order = seats.slice(4).map((s) => s.id).sort((a, b) => at.get(a)!.y - at.get(b)!.y || at.get(a)!.x - at.get(b)!.x);
+  assert.deepEqual(order, ["seat:K:planner", "seat:K:S3:builder", "seat:K:S7:builder", "seat:K:S1:builder", "seat:K:S2:builder", "seat:K:reviewer", "sess:K"]);
 });
 
 // ── the loop's log lines as messages along the ring ───────────────────────────
