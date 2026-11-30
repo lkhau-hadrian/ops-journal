@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { PICKS, Refused, jumpById, pickJump, pickLabel, tellIo, type JumpPick } from "@/lib/jump";
 import { notLocal } from "@v2/lib/local-only";
@@ -9,13 +10,17 @@ const OPS = path.join(process.cwd(), "..", "src", "cli", "ops.ts"); // this chec
 // The app's own process isn't a seat: it runs as Lannon, from Needs you.
 const env = () => ({ ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin`, OPS_SEAT: "", OPS_WORKER: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "" });
 
-/** The kick-off the jump was held from, as his Kick off runs it: it reads his pick and starts. */
-const kickoff = (key: string, words: string) => new Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }>((resolve) => {
-  execFile("node", ["--no-warnings", OPS, "kickoff", key, "--jump", "--by", "workshop", "--because", words], { env: env(), timeout: 120_000, maxBuffer: 16 << 20 }, (e, out, err) => {
-    if (!e) { try { return resolve({ ok: true, body: JSON.parse(out) as Record<string, unknown> }); } catch { /* fall through */ } }
-    resolve({ ok: false, error: String(err || e?.message || "ops kickoff said nothing").trim().split("\n").pop()!.replace(/^ops: /, "").slice(-400) });
-  });
-});
+/** The kick-off the jump was held from, as his Kick off runs it: it reads his pick and starts. Promisified, as the answer route does: Turbopack can't build a callback execFile on a path (gh#422). */
+const run = promisify(execFile);
+const kickoff = async (key: string, words: string): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }> => {
+  try {
+    const { stdout } = await run("node", ["--no-warnings", OPS, "kickoff", key, "--jump", "--by", "workshop", "--because", words], { env: env(), timeout: 120_000, maxBuffer: 16 << 20 });
+    return { ok: true, body: JSON.parse(stdout) as Record<string, unknown> };
+  } catch (e) {
+    const x = e as { stderr?: string; message?: string };
+    return { ok: false, error: String(x.stderr || x.message || "ops kickoff said nothing").trim().split("\n").pop()!.replace(/^ops: /, "").slice(-400) };
+  }
+};
 
 // POST { id, pick: "side" | "pause" | "cancel" } → his button on a held jump's Needs you row (gh#422): the pick
 // recorded with his click as his words; Cancel ends it, the other two run the kick-off it was held from.
