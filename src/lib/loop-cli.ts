@@ -71,8 +71,14 @@ export type Io = {
   ops?: string;
   /** A wake went into this window: the heartbeat checks the seat answers (life.ts, gh#114). */
   woke?: (surface: string, role: SeatRole) => void;
-  /** The open window a running session on this seat holds (its segment's seat_id), or null. */
-  liveSeat?: (seatId: string) => string | null;
+  /** The open window this seat is live in: its tmux pane in its worktree (gh#413), else a running segment's with its seat_id; or null. */
+  liveSeat?: (seatId: string, worktree?: string) => string | null;
+  /** Waits for a window just opened or resumed to have its Claude's input box up (gh#413); false when it never came. */
+  ready?: (surface: string) => boolean;
+  /** Whether a window is open with its Claude exited to the shell: a session ended, not a window closed (gh#413). */
+  ended?: (surface: string) => boolean;
+  /** A seat whose Claude exited to its shell, resumed there on its own conversation and its input box up (gh#413): the surface, or null. */
+  revive?: (role: SeatRole) => string | null;
   now?: () => string;
 };
 
@@ -83,7 +89,7 @@ export type Io = {
  */
 export function reclaim(seat: Seat, io: Pick<Io, "alive" | "liveSeat">): boolean {
   if (io.alive(seat.surface)) return true;
-  const live = io.liveSeat?.(seat.id) ?? null;
+  const live = io.liveSeat?.(seat.id, seat.worktree) ?? null;
   if (!live || !io.alive(live)) return false;
   seat.surface = live;
   return true;
@@ -123,8 +129,11 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
 export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string, msg?: Msg): string {
   const seat = c.loop.seats[role];
   const at = io.now?.() ?? new Date().toISOString();
+  // A window still starting (a wake a moment ago) is waited for before it's typed into (ENTAPPS-293, gh#413);
+  // with a Msg the words go to its inbox either way, and the doorbell rings once it's up.
+  const told = (surface: string) => { if (!note) return true; const up = io.ready?.(surface) ?? true; return (up || !!msg) && io.tell(surface, note, msg); };
   if (reclaim(seat, io)) {
-    if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
+    if (!told(seat.surface!)) refuse(`couldn't type into the ${role}'s window (${seat.surface}): its Claude isn't at its input box`);
     if (note) io.woke?.(seat.surface!, role);
     return seat.surface!;
   }
@@ -133,7 +142,7 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
   if (resumed) {
     seat.surface = resumed;
     seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
-    if (note && !io.tell(resumed, note, msg)) refuse(`couldn't type into the ${role}'s window`);
+    if (!told(resumed)) refuse(`couldn't type into the ${role}'s window (${resumed}): it opened, but its Claude didn't reach its input box`);
     io.woke?.(resumed, role);
     return resumed;
   }
@@ -316,7 +325,13 @@ export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io:
   const open = role === "builder" ? cur?.ask : undefined;
   const choice = open ? choiceOf(text, open.options) : null;
   const typed = open && choice !== null ? answerText(open, choice) : text;
-  if (!reclaim(seat, io)) refuse(`the ${role}'s window is closed; wake it first`);
+  if (!reclaim(seat, io)) {
+    // Its Claude exited to the shell (ENTAPPS-214 S1, 30 Nov): resumed in that window first, then told.
+    const back = io.revive?.(role) ?? null;
+    if (!back) refuse(`the ${role}'s window is closed; wake it first`);
+    seat.surface = back;
+    log(c, `The ${role}'s session had ended; it was resumed in its own window (${back}) before Lannon's words went in.`, null, cur?.key);
+  }
   // Open but not typed: words already sitting in its input box block a paste (surface.ts typeAndSubmit).
   if (!io.tell(seat.surface!, typed)) refuse(`the ${role}'s window (${seat.surface}) is open but couldn't be typed into: its input box may hold unsent words. Ask Lannon to send or clear them there; your words wait in ops unsent until then`);
   if (open) io.decide?.(settled(cur!.key, open, choice, text, "Lannon"));

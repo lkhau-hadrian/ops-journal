@@ -10,7 +10,7 @@ import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
 import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
-import { seatOf } from "./inbox.ts";
+import { seatOf, type InboxMsg } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
 import { pushStep, unpushedText, type PushRead } from "./unpushed.ts";
@@ -51,8 +51,13 @@ export type LoopIo = Io & {
   step?: string;
   /** Lannon answered: his open question pings about the sub-task are marked seen. */
   answered?: (subtask: string) => void;
+  /** A seat's unread inbox files; [] for a Reviewer whose step waits in line for the desk (plan-desk.ts). */
+  unread?: (role: "builder" | "reviewer") => InboxMsg[];
   at?: string;
 };
+
+/** One heartbeat: a resubmission unread longer than this with no live Reviewer means the Reviewer isn't running (gh#413). */
+export const BEAT_MS = 10 * 60_000;
 
 const SEAT_NAME = { builder: "Builder", reviewer: "Reviewer", lead: "Task lead" } as const;
 
@@ -105,11 +110,33 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const seat = l.seats[role];
     if (reclaim(seat, io) || !seat.surface) continue; // a live window it lost is taken back first (gh#408)
     const onIt = role === "builder" ? cur && ["building", "changes"].includes(cur.state) : cur && cur.state === "in review";
-    if (onIt) log(c, `The ${role}'s window closed while ${cur!.key} was ${cur!.state}. Its work is on the branch; the seat wakes again on the next command.`, null, cur!.key);
+    // Its Claude exited to the shell, the window still open (gh#413): its session ended, and it resumes there.
+    const ended = !!io.ended?.(seat.surface);
+    const what = ended ? `session ended (its Claude exited to the shell in ${seat.surface})` : "window closed";
+    const back = ended ? "the next wake or answer resumes its conversation in that window" : "the seat wakes again on the next command";
+    if (onIt) log(c, `The ${role}'s ${what} while ${cur!.key} was ${cur!.state}. Its work is on the branch; ${back}.`, null, cur!.key);
     if (onIt && !approved(cur!)) {
-      io.ping({ kind: "stuck", subtask: cur!.key, title: `The ${SEAT_NAME[role]}'s window closed on ${cur!.key} (${cur!.state})`, body: `Its work is on the branch; the seat wakes again on the next command. Last on record: ${seat.history.at(-1)?.what ?? "nothing"}` });
+      io.ping({ kind: "stuck", subtask: cur!.key, title: `The ${SEAT_NAME[role]}'s ${ended ? "session ended" : "window closed"} on ${cur!.key} (${cur!.state})`, body: `Its work is on the branch; ${back}. Last on record: ${seat.history.at(-1)?.what ?? "nothing"}` });
     }
     seat.surface = null;
+  }
+
+  // 2b. A resubmission unread in the Reviewer's inbox for over a beat, with no live Reviewer window
+  //     (ENTAPPS-293, 30 Nov: three PRs sat for hours): stuck, reviewer not running, said once per
+  //     resubmission, and Mission Control wakes it itself. Lannon hears only if that wake fails.
+  const waiting = cur?.state === "in review" && io.unread ? io.unread("reviewer").find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS) : undefined;
+  if (cur && waiting && !reclaim(l.seats.reviewer, io)) {
+    const fresh = cur.reviewerDown?.msg !== waiting.name;
+    if (fresh) {
+      cur.reviewerDown = { msg: waiting.name, at };
+      log(c, `stuck: reviewer not running. ${cur.key}'s resubmission has waited unread in the Reviewer's inbox since ${waiting.at.slice(11, 16)} UTC with no live Reviewer window; Mission Control wakes it.`, null, cur.key);
+    }
+    const s = io.spawn("reviewer", "", `${c.key} · reviewer · ${cur.key}`);
+    if (s) { l.seats.reviewer.surface = s; log(c, `The Reviewer is woken on ${cur.key} (${s}): its inbox doorbell rings there.`, null, cur.key); }
+    else if (!cur.reviewerDown!.failed) {
+      cur.reviewerDown!.failed = at;
+      io.ping({ kind: "stuck", subtask: cur.key, title: `stuck: reviewer not running on ${cur.key}`, body: `Its resubmission has waited unread since ${waiting.at}, and Mission Control couldn't wake the Reviewer. It tries again each beat.` });
+    }
   }
 
   // 3. Progress: a line for the item being built, from the branch and the Builder's words.

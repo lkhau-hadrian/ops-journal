@@ -390,6 +390,32 @@ export function openSurfaces(): Set<string> {
   return new Set([...(wezPanes() ?? []).map((p) => p.surface), ...(listSessions() ?? []).map((s) => tmuxSurface(s.name))]);
 }
 
+/** A shell in a pane's foreground: every seat's script ends in `exec $SHELL -l`, so its Claude has exited. */
+export const SHELL = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh)$/;
+/** A pane younger than this is starting (its script runs before Claude does), never ended. OPS_PANE_START_MS: a test's own. */
+export const startingMs = () => Number(process.env.OPS_PANE_START_MS ?? 60_000);
+
+/**
+ * A tmux pane's life, from what runs in its foreground (gh#413). "ended": Claude exited to the
+ * shell the seat's script ends in (ENTAPPS-214 S1, 30 Nov), so the window is open but no one is
+ * in it. "live" otherwise: Claude, or the script still starting it (npm ci, the shell before claude).
+ */
+export function paneLife(s: { command: string; created: string }, at = Date.now()): "live" | "ended" {
+  return SHELL.test(s.command) && at - (Date.parse(s.created) || 0) > startingMs() ? "ended" : "live";
+}
+
+/** The tmux sessions whose Claude has exited to its shell: open, but nothing there reads a message. */
+export function endedSurfaces(sessions = listSessions(), at = Date.now()): Set<string> {
+  return new Set((sessions ?? []).filter((s) => paneLife(s, at) === "ended").map((s) => tmuxSurface(s.name)));
+}
+
+/** Every surface a seat can be reached in now: openSurfaces without the sessions at a shell. */
+export function liveSurfaces(): Set<string> {
+  const sessions = listSessions() ?? [];
+  const ended = endedSurfaces(sessions);
+  return new Set([...(wezPanes() ?? []).map((p) => p.surface), ...sessions.map((s) => tmuxSurface(s.name)).filter((x) => !ended.has(x))]);
+}
+
 /** Type a message into a seat's terminal and submit it, with the same read-back as WezTerm's (typeAndSubmit). */
 export function typeIntoPane(surface: string, text: string): "sent" | "queued" | "undelivered" | "closed" | "no-wezterm" {
   const name = tmuxNameOf(surface);

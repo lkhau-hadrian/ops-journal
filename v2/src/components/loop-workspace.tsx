@@ -35,7 +35,7 @@ const COLS: { id: string; label: string; of: (s: ItemState) => boolean }[] = [
   { id: "pr", label: "PR open", of: (s) => s === "pr-open" },
   { id: "merged", label: "Merged", of: (s) => s === "merged" || s === "closed" },
 ];
-const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", off: "off" };
+const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", ended: "session ended", off: "off" };
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const ago = (iso: string | null | undefined, now: number) => { if (!iso) return ""; const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 /** Who is on an item at its stage: the Builder while it's built or fixed, the Reviewer while it's reviewed. */

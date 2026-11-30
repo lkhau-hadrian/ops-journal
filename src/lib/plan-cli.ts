@@ -32,7 +32,7 @@ import type { Decision } from "./decisions.ts";
 import { checkChange, type Known } from "./blueprint.ts";
 import type { Msg } from "./inbox.ts";
 import { askedOf, checkNorth, liftNorth, northDraft, type NorthCtx, type NorthStar } from "./northstar.ts";
-import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, subsOf, type Box, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep, type StepId } from "./plan.ts";
+import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, subsOf, type Box, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep, type PlannerSeat, type StepId } from "./plan.ts";
 import { owed, type Deck, type DeckSkip } from "./plan-deck.ts";
 import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
 /** His edits as the CLI reads them (plan-agents.ts Edit). */
@@ -68,6 +68,12 @@ export type PlanIo = {
   /** Tells a window; with a Msg, to the seat's inbox and the doorbell rings (inbox.ts). */
   tell: (surface: string, text: string, msg?: Msg) => boolean;
   alive: (surface: string | null) => boolean;
+  /** Waits for a window just opened or resumed to reach its input box (gh#413); false when it never came. */
+  ready?: (surface: string) => boolean;
+  /** The Planner's live tmux pane in its worktree (gh#413), when its record lost it; null if none. */
+  livePane?: (seat: PlannerSeat) => string | null;
+  /** The Planner's Claude exited to its shell: resumed there, its input box up (gh#413); the surface, or null. */
+  revive?: (seat: PlannerSeat) => string | null;
   close: (surface: string | null) => void;
   /** Removes the Planner's worktree once the plan is approved. */
   dropWorktree?: (worktree: string) => void;
@@ -127,7 +133,9 @@ export const withKickoff = (brief: string, section?: string) => {
 export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): string {
   const seat = c.plan.planner ?? refuse(`${c.key} has no Planner yet: ops plan start ${c.key}`);
   const at = io.now?.() ?? new Date().toISOString();
-  if (io.alive(seat.surface)) {
+  const live = io.alive(seat.surface) ? seat.surface : io.livePane?.(seat) ?? null; // its live pane first: a second wake opens nothing (gh#413)
+  if (live) {
+    seat.surface = live;
     if (note && !io.tell(seat.surface!, note, msg)) refuse("couldn't reach the Planner's window");
     return seat.surface!;
   }
@@ -135,7 +143,7 @@ export function wakePlanner(c: Planned, io: PlanIo, note?: string, msg?: Msg): s
   if (back) {
     seat.surface = back;
     seat.history.push({ at, what: "the Planner resumed its conversation" });
-    if (note && !io.tell(back, note, msg)) refuse("couldn't reach the Planner's window");
+    if (note && !(((io.ready?.(back) ?? true) || !!msg) && io.tell(back, note, msg))) refuse("couldn't reach the Planner's window: it opened, but its Claude didn't reach its input box");
     return back;
   }
   if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
@@ -240,7 +248,10 @@ export function tell(c: Planned, text: string, io: PlanIo, question?: string): {
   const choice = open ? choiceOf(text, open.options) : null;
   const typed = open && choice !== null ? answerText(open, choice) : text;
   const seat = c.plan.planner;
-  if (!seat || !io.alive(seat.surface) || !io.tell(seat.surface!, typed)) refuse("the Planner's window is closed; wake it first (ops plan wake " + c.key + ")");
+  // Its live pane if the record lost it, else its session resumed in the window it exited in (gh#413).
+  const live = !seat ? null : io.alive(seat.surface) ? seat.surface : io.livePane?.(seat) ?? io.revive?.(seat) ?? null;
+  if (seat && live) seat.surface = live;
+  if (!seat || !live || !io.tell(live, typed)) refuse("the Planner's window is closed; wake it first (ops plan wake " + c.key + ")");
   if (open) { io.decide?.(settled(open, choice, text, "Lannon")); c.plan.ask = undefined; io.answered?.("question"); }
   c.plan.quiet = { lastMove: io.now?.() ?? new Date().toISOString() };
   log(c, `Lannon told the Planner: "${typed.slice(0, 200)}"`);

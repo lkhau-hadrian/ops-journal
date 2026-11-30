@@ -15,6 +15,7 @@ import { boardFiles, grant as grantHot, holdsOf, mcPlans, readBoard } from "../.
 import { Refused as IssueRefused, stepDone } from "../../lib/plan-issue.ts";
 import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
 import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
+import { SeatTaken } from "../../lib/seat-panes.ts";
 
 /** Approve's Jira step (gh#328, plan-cli writeDates): each open sub-task's Target dates from its change set, never Due date. An issue's plan has none. */
 async function writePlanDates(key: string): Promise<plan.DatesWritten | { error: string }> {
@@ -87,7 +88,7 @@ export const cmds = {
     let made: plan.PlanIo | null = null;
     const io = () => (made ??= planIo(t ?? die(`${key} has no Mission Control ticket yet: start it from its leaf on the map`), key, c));
     const b = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
-    const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof plan.Refused) die((e as Error).message); throw e; } };
+    const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof plan.Refused || e instanceof SeatTaken) die((e as Error).message); throw e; } };
     const planned = () => (plan.onPlan(c) ? c : die(`${key} isn't on a plan${c.plan?.skipped ? " (it was skipped: it runs on the build loop)" : `: ops plan start ${key}`}`));
     // Lannon's switches: no Builder, Reviewer or Planner window may approve, change or skip its own plan.
     const lannons = () => { if (process.env.OPS_SEAT || process.env.OPS_WORKER) die(`only Lannon (from the app, or the task lead on his word) can ${sub} a plan; a seat can't`); };

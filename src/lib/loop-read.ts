@@ -16,8 +16,9 @@ import { listTickets } from "./store.ts";
 const slugs = new Map<string, string>();
 const slugOf = (repo: string) => { if (!slugs.has(repo)) slugs.set(repo, repoSlug(repo)); return slugs.get(repo)!; };
 
-/** A seat's state from the agent reading of its newest window: dead-auth beats everything, then waiting, live, idle; no window or none today is off. */
+/** A seat's state from the agent reading of its newest window: dead-auth beats everything, then waiting, live, idle; a window whose Claude exited is ended; no window or none today is off. */
 export function seatState(a: LiveAgent | undefined): SeatState {
+  if (a?.ended) return "ended";
   if (!a || !a.live) return "off";
   if (a.stuck && /logged out|login|401|403|unauthori/i.test(a.stuck)) return "dead-auth";
   if (a.state === "waiting") return "waiting";

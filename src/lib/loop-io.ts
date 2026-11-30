@@ -2,10 +2,11 @@
 // itself for what the CLI owns (waking a seat with its brief, a ping). Server only.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { closeSurface } from "./surface.ts";
+import { closeSurface, isTmuxSurface } from "./surface.ts";
 
 export function closePane(surface: string, open: Set<string>) {
-  if (!open.has(surface)) return;
+  // A tmux seat is closed even when it reads as gone from `open`: its Claude may have exited to the shell (gh#413).
+  if (!open.has(surface) && !isTmuxSurface(surface)) return;
   if (closeSurface(surface)) open.delete(surface);
 }
 

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
-import { isPaneSurface, openSurfaces, promptOn, screenOf } from "./surface.ts";
+import { endedSurfaces, isPaneSurface, openSurfaces, promptOn, screenOf } from "./surface.ts";
 import { deptOf } from "./departments.ts";
 import { hint } from "./chat-status.ts";
 import type { Segment, Ticket } from "./types.ts";
@@ -22,7 +22,8 @@ export type LiveAgent = {
   name: string; // "VP" · "Legal director" · "ENTAPPS-292 project manager" · "ENTAPPS-99 task lead" · "Agent 3"
   scope: string; // "all" · "legal" · "ENTAPPS-99" · "ENTAPPS-143"
   parent: string | null; // the Jira key a worker's manager owns
-  live: boolean; // its window is open
+  live: boolean; // its window is open, with its Claude in it
+  ended?: boolean; // its window is open but its Claude exited to the shell: "Session ended" (gh#413)
   busy: boolean; // wrote to its transcript in the last 90s
   state: "working" | "waiting" | "idle" | "closed"; // waiting = it ended its turn on a real question for you
   stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error", "Waiting at the trust-this-folder question"
@@ -144,7 +145,7 @@ function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
 }
 
 /** Every agent session: open ones, plus each agent's last session if it closed today. */
-export function liveAgents(at = Date.now(), open = openSurfaces()): LiveAgent[] {
+export function liveAgents(at = Date.now(), open = openSurfaces(), ended = endedSurfaces()): LiveAgent[] {
   const workers = new Map<string, { w: Worker; key: string }>();
   const crews = new Map<string, Worker[]>();
   const out: LiveAgent[] = [];
@@ -170,7 +171,8 @@ export function liveAgents(at = Date.now(), open = openSurfaces()): LiveAgent[] 
   for (const { t, g } of newest.values()) {
     const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
     const kind = kindOf(g, ag?.w)!;
-    const live = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id);
+    const shut = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id) && ended.has(g.surface_id);
+    const live = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id) && !shut;
     if (!live && (g.ended_at ?? g.started_at) < today) continue;
     if (!g.session_ref && g.session_id) { const ref = findTranscript(g.session_id); if (ref) { g.session_ref = ref; saveTicket(t); } }
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
@@ -192,10 +194,10 @@ export function liveAgents(at = Date.now(), open = openSurfaces()): LiveAgent[] 
       id: g.id, ticketId: t.id, kind, name,
       scope: kind === "session" ? alias : kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
       parent: kind === "worker" || kind === "reviewer" ? key : null,
-      live, busy,
+      live, busy, ...(shut ? { ended: true } : {}),
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
       stuck, ask, prompt,
-      doing: !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
+      doing: shut ? "Session ended" : !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
       lastSaid: tail?.lastSaid ?? "", lastAt: tail?.lastAt ?? null, started: from,
       metrics: { ...(tail?.m ?? { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 }), minutes: Math.round(((live ? at : Date.parse(g.ended_at ?? from)) - Date.parse(from)) / 60_000) },
       recent: tail?.recent ?? [],

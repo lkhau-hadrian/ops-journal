@@ -28,6 +28,7 @@ import { prHold, restackDue } from "../../lib/plan-stack.ts";
 import { workerBrief, reviewerBrief } from "../briefs.ts";
 import { nudgeManager, closeAgentWindow, launchEnv, seatScript, spawnClaude, typeInto, notDelivered, loopCwd, seatEnv, loopIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
 import { type Args, arr, str, out, die, JIRA_KEY, resolveJira, deptOf, git, opsBinPath, askOf, askNote, subtasksOfKey } from "../shared.ts";
+import { SeatTaken } from "../../lib/seat-panes.ts";
 
 /** The worker's own session, so a ping can open how it did the work. */
 function workerSession(w: Worker): { ticketId: string; segmentId: string } | undefined {
@@ -238,7 +239,7 @@ export const cmds = {
         return { t: j.t, key: j.jira_key, crew: readCrew(j.jira_key), subtask: j.jira_subtask ?? null };
       };
       const byLead = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
-      const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof loop.Refused || (e as Error).constructor?.name === "Refused") die((e as Error).message); throw e; } };
+      const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof loop.Refused || e instanceof SeatTaken || (e as Error).constructor?.name === "Refused") die((e as Error).message); throw e; } };
       // ops agent loop <KEY> [--dry]: put the ticket on the loop (its one branch and worktree), or show it.
       if (sub === "loop") {
         const x = sel(a._[0]) ?? die("usage: ops agent loop <JIRA-KEY> [--dry]");

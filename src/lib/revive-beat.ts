@@ -17,15 +17,13 @@ import { addChange } from "./repo.ts";
 import { SEAT_DENY } from "./loop-cli.ts";
 import { CARRY_ON, RING_TEXT, SIGNED_OUT, restartClaude, resumeLine, reviveAll, type Seat } from "./revive.ts";
 import { getTicket, listProjects, listTickets, now, saveTicket } from "./store.ts";
-import { interruptPane, isPaneSurface, promptLine, screenOf, tmuxNameOf, typeIntoPane } from "./surface.ts";
+import { SHELL, interruptPane, isPaneSurface, promptLine, screenOf, tmuxNameOf, typeIntoPane } from "./surface.ts";
 import { paneCommand, pasteText, sendBytes } from "./tmux.ts";
 import { deliver, went } from "./undelivered.ts";
 import { seatOf as windowSeat } from "./windows.ts";
 import type { Segment, Ticket } from "./types.ts";
 
 type Where = { t: Ticket; g: Segment } | null;
-
-const SHELL = /^-?(zsh|bash|fish|sh|dash|ksh|tcsh)$/;
 
 /** The line that brings a seat's conversation back in its window, as ops launched it: the env its
  *  SessionStart hook binds by (ops.ts launchEnv), and a loop seat's denies (as ops resume gives them). */

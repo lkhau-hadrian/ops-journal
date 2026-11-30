@@ -4,8 +4,9 @@ import fs from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { OPS_HOME, createTicket, listProjects, listTickets, liveSeatSurface, newId, now, runningSegments } from "../lib/store.ts";
 import { findTranscript } from "../lib/harvest.ts";
-import { closeSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
-import { hasSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
+import { closeSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, liveSurfaces, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
+import { hasSession, respawn, sessionInfo, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
+import { SeatTaken, findSeat, issueSeatId, liveSeatPane, placeSeat, waitForBox, withSeatLock } from "../lib/seat-panes.ts";
 import type { Ticket } from "../lib/types.ts";
 import { jiraGet, jiraPost } from "../lib/jira.ts";
 import { addPing, markSeenWhere } from "../lib/pings.ts";
@@ -167,15 +168,43 @@ export function needsInstall(dir: string): boolean {
  * detaches. With tmux off (OPS_TMUX=0, or not installed), a WezTerm window, as before. Returns the
  * surface Mission Control talks to, the segment it will be (tmux only) and the WezTerm pane, when one opened.
  */
-export function openTerminal(ticketId: string, cwd: string, script: string, title: string, o: { window?: boolean } = {}): { surface: string; pane: string | null; segment?: string } {
+export function openTerminal(ticketId: string, cwd: string, script: string, title: string, o: { window?: boolean; seat?: { id: string; worktree: string } } = {}): { surface: string; pane: string | null; segment?: string } {
   if (!tmuxOn()) {
     const pane = execFileSync("wezterm", ["cli", "spawn", "--new-window", "--cwd", cwd, "--", "zsh", "-lic", script], { encoding: "utf8" }).trim();
     return { surface: `wezterm:${pane}`, pane };
   }
-  const segment = newId("s_");
-  const name = sessionName(ticketId, segment);
-  startSession({ name, cwd, ticket: ticketId, segment, title: title.replace(/ · (starting|resuming)…$/, ""), command: ["zsh", "-lic", script], env: { OPS_SEGMENT_ID: segment, OPS_TMUX_SESSION: name } });
-  return { surface: tmuxSurface(name), segment, pane: o.window === true ? openViewer(name, cwd) : null };
+  const start = () => {
+    const segment = newId("s_");
+    const name = sessionName(ticketId, segment);
+    startSession({ name, cwd, ticket: ticketId, segment, title: title.replace(/ · (starting|resuming)…$/, ""), seat: o.seat?.id, command: ["zsh", "-lic", script], env: { OPS_SEGMENT_ID: segment, OPS_TMUX_SESSION: name } });
+    return { surface: tmuxSurface(name), segment, pane: o.window === true ? openViewer(name, cwd) : null };
+  };
+  const seat = o.seat;
+  if (!seat) return start();
+  // A seat's window (gh#413): one per seat. A live one in its worktree refuses (SeatTaken, naming
+  // it); its own pane whose Claude exited to the shell runs the script again, in the same window.
+  return withSeatLock(seat.id, () => {
+    const p = findSeat(seat);
+    const reuse = p ? placeSeat(p, seat.id).reuse : null;
+    if (reuse && respawn(reuse.name, cwd, ["zsh", "-lic", script])) return { surface: tmuxSurface(reuse.name), pane: o.window === true ? openViewer(reuse.name, cwd) : null };
+    return start();
+  });
+}
+
+/** A window ready to be typed into: its Claude's input box up now, or, for one opened in the last
+ *  3 minutes (still starting), once it comes, up to 90 seconds (gh#413, ENTAPPS-293). */
+export function paneReady(surface: string): boolean {
+  const created = isTmuxSurface(surface) ? sessionInfo(tmuxNameOf(surface)!)?.created : undefined;
+  const young = !!created && Date.now() - Date.parse(created) < 3 * 60_000;
+  return waitForBox(surface, young ? 90_000 : 0);
+}
+
+/** The seat a window opens for, from its launch env (OPS_SEAT), with its worktree: the checkout `cwd` is in. */
+export function seatOfLaunch(env: Record<string, string>, cwd: string): { id: string; worktree: string } | undefined {
+  if (!env.OPS_SEAT) return undefined;
+  let worktree = cwd;
+  try { worktree = git(cwd, "rev-parse", "--show-toplevel"); } catch { /* not a checkout: the folder itself */ }
+  return { id: env.OPS_SEAT, worktree };
 }
 
 /** A builder's or reviewer's Claude flags: the commands it can never run (loop.SEAT_DENY), last, since the flag takes every word after it. */
@@ -192,7 +221,7 @@ export function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title:
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, firstMessage);
-  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { brief: file }), title).surface;
+  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { brief: file }), title, { seat: seatOfLaunch(env, cwd) }).surface;
 }
 
 /**
@@ -202,7 +231,7 @@ export function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title:
  */
 function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
   if (!findTranscript(session)) return null;
-  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { session }), title).surface;
+  return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { session }), title, { seat: seatOfLaunch(env, cwd) }).surface;
 }
 
 /** The window a surface is, in words, for a receipt: its seat's name, else its pane. */
@@ -242,8 +271,17 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     // there even if the doorbell couldn't be typed, and the heartbeat rings again. Lannon's own
     // words (ops agent tell, no Msg) are typed.
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
-    alive: (surface) => !!surface && openSurfaces().has(surface),
-    liveSeat: (id) => liveSeatSurface(id, openSurfaces()),
+    // Open means Claude is there: a pane at the shell its Claude exited to is a session ended (gh#413).
+    alive: (surface) => !!surface && liveSurfaces().has(surface),
+    liveSeat: (id, worktree) => (worktree ? liveSeatPane({ id, worktree }) : null) ?? liveSeatSurface(id, liveSurfaces()),
+    // A seat whose Claude exited to its shell comes back there, on its own conversation, before it's told (gh#413).
+    revive: (role) => {
+      const seat = l.seats[role];
+      if (!seat.session || !findSeat(seat)?.ended) return null;
+      const s = resumeClaude(t, cwd, seat.session, `${t.id} · ${key} · ${role} · resumed`, seatEnv(key, l, role));
+      return s && waitForBox(s) ? s : null;
+    },
+    ready: (surface) => paneReady(surface),
     close: (surface) => closeAgentWindow(surface),
     brief: (role, item, note) => {
       if (role === "builder") return /-s\d+$/.test(l.branch) ? stepBrief(t, key, l, item, note) : builderBrief(t, key, l, item, note);
@@ -355,11 +393,11 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath(), context: contextBlock(key), checklist: checklistBlock(repoSlug(top), "builder") }));
       const title = `${t.id} · #${n} · ${s.id} builder`;
-      const env = launchEnv(t.id, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: `seat:${key}:${s.id}:builder` });
+      const env = launchEnv(t.id, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: issueSeatId(key, s.id) });
       // A new worktree gets its own packages before Claude starts (gh#87), as launchIssue's does.
       const npm = needsInstall(r.worktree) ? `echo "Mission Control · installing this worktree's own packages (npm ci)…"; npm ci --no-audit --no-fund || echo "npm ci failed; carrying on without it"; ` : "";
       const script = `printf '\\033]0;${title}\\007'; cd ${sh(r.worktree)} && { ${npm}${envVars(env)} claude "$(cat ${sh(file)})"${seatDeny()}; }; exec $SHELL -l`;
-      return openTerminal(t.id, r.worktree, script, title).surface;
+      return openTerminal(t.id, r.worktree, script, title, { seat: { id: issueSeatId(key, s.id), worktree: r.worktree } }).surface;
     },
     close: (surface) => closeAgentWindow(surface),
     hot: hotFor(key),
@@ -374,15 +412,20 @@ export function scheduleIssue(t: Ticket, n: number, o: { rewake?: boolean } = {}
   noteMerges(c, prOfBranch);
   const io = issueStepIo(t, n, p);
   const started = startIssueStep(c, p, io);
-  let woke: string | undefined;
+  let woke: string | undefined, taken: string | undefined;
   const at = Object.entries(c.plan.issue ?? {}).find(([, r]) => r.pr?.merged === undefined && !r.pr?.closed);
-  if (!started && o.rewake && at && !(at[1].surface && openSurfaces().has(at[1].surface))) {
+  // Its live window first (gh#413): a record that lost it is re-bound, and a second wake opens nothing.
+  const live = at ? liveSeatPane({ id: issueSeatId(key, at[0]), worktree: at[1].worktree }) : null;
+  if (at && live && at[1].surface !== live) { at[1].surface = live; log(c, `${at[0]}'s Builder is live in ${live}: its record is re-bound there.`); }
+  if (!started && o.rewake && at && !live && !(at[1].surface && liveSurfaces().has(at[1].surface))) {
     const s = p.steps.find((x) => x.id === at[0]);
-    if (s) { at[1].surface = io.wake(s, at[1]); woke = at[0]; log(c, `${at[0]}'s Builder window opened again, in its own worktree.`); }
+    try { if (s) { at[1].surface = io.wake(s, at[1]); woke = at[0]; log(c, `${at[0]}'s Builder window opened again, in its own worktree.`); } }
+    catch (e) { if (!(e instanceof SeatTaken)) throw e; taken = e.message; } // another live Builder holds the worktree: named, nothing opened
   }
   saveCrew(c);
   // Why nothing started: the step at work hasn't merged, one is stuck, or they all have.
   const why = started || woke ? undefined
+    : taken ? taken
     : at ? `${at[0]} is ${at[1].done ? "ready for Lannon's review" : "being built"}: the next step starts once it merges`
     : Object.values(c.plan.stuck ?? {})[0] ?? "every step has merged";
   return { started, ...(started ? { branch: c.plan.issue![started].branch } : {}), ...(woke ? { woke } : {}), ...(why ? { why } : {}) };
@@ -423,7 +466,14 @@ export function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
     resume: (session) => resumeClaude(t, cwd(), session, title, env()),
     brief: (note) => (issue ? issuePlannerBrief(t, readIssue(n), cwd(), note) : plannerBrief(t, key, note)),
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
-    alive: (surface) => !!surface && openSurfaces().has(surface),
+    alive: (surface) => !!surface && liveSurfaces().has(surface),
+    livePane: (seat) => liveSeatPane(seat),
+    ready: (surface) => paneReady(surface),
+    revive: (seat) => {
+      if (!seat.session || !findSeat(seat)?.ended) return null;
+      const s = resumeClaude(t, cwd(), seat.session, title, env());
+      return s && waitForBox(s) ? s : null;
+    },
     close: (surface) => closeAgentWindow(surface),
     dropWorktree: (wt) => { try { const top = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").replace(/\/\.git$/, ""); git(top, "worktree", "remove", "--force", wt); } catch { /* already gone */ } },
     ping: (p) => { gatePing(key, p, (q) => addPing({ kind: q.kind, key, dept: issue ? "mc" : deptOf(t.id), subtask: "plan", title: q.title, body: q.body }), { mustAsk: !!c.plan?.ask?.mustAsk }); },
