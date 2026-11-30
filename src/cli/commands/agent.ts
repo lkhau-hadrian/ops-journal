@@ -232,6 +232,9 @@ export const cmds = {
         if (!JIRA_KEY.test(up)) return null;
         const j = resolveJira(up);
         if (!j) return null;
+        // A ticket that is itself a sub-task plans on its own key (ENTAPPS-831, gh#408): its steps' seats are there, not on its parent's.
+        const own = j.jira_subtask ? readCrew(up) : null;
+        if (own && plan.onPlan(own)) return { t: j.t, key: up, crew: own, subtask: up };
         return { t: j.t, key: j.jira_key, crew: readCrew(j.jira_key), subtask: j.jira_subtask ?? null };
       };
       const byLead = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
@@ -304,8 +307,11 @@ export const cmds = {
       }
       // A planned ticket's sub-task (gh#174): the same commands, on that step's own loop (plan-run.ts stepView).
       const planStep = x && x.subtask && plan.onPlan(x.crew) && !x.crew.loop ? (() => {
-        const st = planStepOf(readPlanFile(x.key), x.subtask!);
-        return st && x.crew.plan?.steps?.[st.id] ? st.id : null;
+        const p = readPlanFile(x.key), started = x.crew.plan?.steps ?? {};
+        // Its own key is on every step: the one at work now, else the first.
+        const at = x.subtask === x.key ? p?.steps.find((s) => s.subtask === x.key && started[s.id] && loopCurrent(started[s.id])) : null;
+        const st = at ?? planStepOf(p, x.subtask!);
+        return st && started[st.id] ? st.id : null;
       })() : null;
       if (x && x.subtask && plan.onPlan(x.crew) && !x.crew.loop && !planStep && sub !== "hand") die(`${x.subtask} isn't a step that has started on ${x.key}'s plan: ops plan show ${x.key}`);
       if (x && (x.crew.loop || planStep || (sub === "hand" && !str(a.on) && !oldPathHolds(x.crew)))) {

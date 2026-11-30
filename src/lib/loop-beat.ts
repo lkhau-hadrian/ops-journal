@@ -7,7 +7,7 @@
 // are handed in. Server only.
 import { approved, current, HOLDS_BRANCH, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
-import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, wake, type Io } from "./loop-cli.ts";
+import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
 import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
 import { seatOf } from "./inbox.ts";
@@ -98,7 +98,7 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const cur = current(l);
   for (const role of ["builder", "reviewer"] as const) {
     const seat = l.seats[role];
-    if (!seat.surface || io.alive(seat.surface)) continue;
+    if (reclaim(seat, io) || !seat.surface) continue; // a live window it lost is taken back first (gh#408)
     const onIt = role === "builder" ? cur && ["building", "changes"].includes(cur.state) : cur && cur.state === "in review";
     if (onIt) log(c, `The ${role}'s window closed while ${cur!.key} was ${cur!.state}. Its work is on the branch; the seat wakes again on the next command.`, null, cur!.key);
     if (onIt && !approved(cur!)) {

@@ -260,9 +260,15 @@ export class Service {
   /** A board ticket, or a sub-task whose parent is one. A key Jira doesn't know is simply not ours. */
   async onBoardOrChild(key: string): Promise<boolean> {
     if (await this.onBoard(key)) return true;
+    const parent = await this.parentOf(key);
+    return parent ? this.onBoard(parent) : false;
+  }
+
+  /** A sub-task's parent key (Jira's parent field); null for a ticket with none, or a key Jira doesn't know. */
+  async parentOf(key: string): Promise<string | null> {
     let is: Issue;
-    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) return false; throw e; }
-    return is.fields.parent ? this.onBoard(is.fields.parent.key) : false;
+    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) return null; throw e; }
+    return is.fields.parent?.key ?? null;
   }
 
   // ── plan ──────────────────────────────────────────────────────────────────

@@ -14,7 +14,8 @@ import { applyMarks, hasMarks, markTexts, planMarks } from "../../lib/marks.ts";
 import { expireIdle, expireVanished, finalizeSegment } from "../../lib/segment.ts";
 import { IDLE_MINUTES, guessTickets, idleMinutes, inferTicket, ticketHome } from "../../lib/bind.ts";
 import { APP_PORT } from "../../lib/app-release.ts";
-import { type Args, arr, str, out, die, must, badge, JIRA_KEY, resolveJira, openSegment } from "../shared.ts";
+import { homeIo, homeOf, remapPlan } from "../../lib/key-home.ts";
+import { type Args, arr, str, out, die, must, badge, JIRA_KEY, resolveJira, openSegment, allRows } from "../shared.ts";
 
 // Badge (or clear) another WezTerm window, by its pane's tty: the window a ticket moved away from.
 function badgeAt(surface: string, arg: string) {
@@ -102,6 +103,29 @@ export const cmds = {
     t.project_id = p.id; saveTicket(t);
     logEvent({ ts: now(), type: "ticket.move", ticket_id: t.id, project_id: p.id });
     out({ ok: true, ticket_id: t.id, project: p });
+  },
+  // ops tickets remap [--dry] [--because "<his words>"] (gh#408): the one-time fix for tickets the old rule filed
+  // under EntApps' project by their key's prefix. Each moves to its department's project (key-home.ts), each
+  // move logged (events.jsonl and the ticket's changelog). --dry lists them and writes nothing. Lannon's word:
+  // never from a seat; a lead carries his words in --because.
+  tickets(a) {
+    if (a._[0] !== "remap") die('usage: ops tickets remap [--dry] [--because "<his words>"]');
+    const dry = a.dry === true;
+    if (!dry && (process.env.OPS_SEAT || process.env.OPS_WORKER)) die("refused: a seat can't remap tickets; only Lannon, or a lead on his word (--because)");
+    if (!dry && process.env.OPS_ROLE && !str(a.because)?.trim()) die(`refused: remapping tickets is Lannon's word: pass --because "<what he said>"`);
+    const io = homeIo({ rows: allRows });
+    const plan = remapPlan(listTickets(), listProjects(), (k) => homeOf(k, io));
+    const rows = plan.move.map((m) => ({ ticket: m.id, key: m.key, from: m.from, to: m.to, via: m.via === "parent" ? `parent ${m.through.at(-1)}` : m.via, title: m.title.slice(0, 80) }));
+    if (dry) return out({ ok: true, dry: true, move: rows, stay: plan.stay.map((x) => ({ ticket: x.id, key: x.key, dept: x.dept, why: x.why })) });
+    const at = now(), because = str(a.because)?.trim() ?? null;
+    for (const m of plan.move) {
+      const t = getTicket(m.id)!, to = findProject(m.to)!;
+      t.project_id = to.id;
+      addChange(t, { ts: at, kind: "move", text: `moved from ${m.from} to ${m.to}: ${m.key}'s department (${m.via === "parent" ? `through its parent ${m.through.at(-1)}` : m.via === "board" ? "its board row" : m.via}), not its key's prefix (gh#408)`, ref: `remap:${m.from}:${m.to}` });
+      saveTicket(t);
+      logEvent({ ts: at, type: "ticket.move", ticket_id: t.id, project_id: to.id, data: { remap: "gh#408", key: m.key, from: m.from, to: m.to, via: m.via, through: m.through, because } });
+    }
+    out({ ok: true, moved: rows, stay: plan.stay.map((x) => ({ ticket: x.id, key: x.key, dept: x.dept, why: x.why })) });
   },
   project(a) {
     // ops project create <name> [--repo path] [--jira KEY [--board 160] [--jql ..]] | ops project agree <name> "<rule>" | ops project term <name> "<term>" "<definition>" | ops project show <name>

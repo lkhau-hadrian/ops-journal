@@ -4,7 +4,8 @@
 // Jira issues follow the same shape with the issue key ("ENTAPPS-19") as alias.
 import { sh } from "./harvest.ts";
 import { browseUrl, jiraBoardJql, jiraConfig, jiraSearch } from "./jira.ts";
-import { createTicket, findProject, listProjects, listTickets, saveTicket } from "./store.ts";
+import { homeIo, homeOf } from "./key-home.ts";
+import { createProject, createTicket, findProject, listProjects, listTickets, saveTicket } from "./store.ts";
 import type { Project, Ticket } from "./types.ts";
 
 type GhIssue = { number: number; title: string; body: string; url: string; state: string; labels: { name: string }[]; createdAt: string; updatedAt: string; author?: { login?: string }; milestone?: { title?: string } | null };
@@ -95,6 +96,10 @@ export function pullJira(project: Project): PullResult {
     issues = jiraSearch(`(${scope}) AND assignee = currentUser() AND statusCategory != Done AND issuetype not in subTaskIssueTypes() ORDER BY updated DESC`);
   } catch (e) { res.error = (e as Error).message; return res; }
   const all = listTickets();
+  // Each issue's own project, by its department (key-home.ts), never the binding's: that put Legal's
+  // ENTAPPS-746 under EntApps' repo (gh#408). Each issue's title and labels are already here.
+  const io = homeIo({ known: Object.fromEntries(issues.map((i) => [i.key.toUpperCase(), { summary: i.fields.summary, labels: i.fields.labels ?? [], parent: null }])) });
+  const homeProject = (key: string) => homeOf(key, io).project;
   for (const i of issues) {
     const alias = i.key;
     const url = browseUrl(i.key)!;
@@ -111,11 +116,11 @@ export function pullJira(project: Project): PullResult {
       let changed = false;
       if (existing.source === "jira" && existing.title !== f.summary) { existing.title = f.summary; changed = true; }
       if (!existing.context.resources.includes(url)) { existing.context.resources.push(url); changed = true; }
-      if (!existing.project_id) { existing.project_id = project.id; changed = true; }
+      if (!existing.project_id) { existing.project_id = createProject(homeProject(i.key)).id; changed = true; }
       if (changed) { saveTicket(existing); res.updated.push(existing.id); } else res.skipped++;
       continue;
     }
-    const t = createTicket({ title: f.summary, situation, project: project.id, aliases: [alias], source: "jira", priority: jiraPriority(f.priority?.name), resources: [url] });
+    const t = createTicket({ title: f.summary, situation, project: homeProject(i.key), aliases: [alias], source: "jira", priority: jiraPriority(f.priority?.name), resources: [url] });
     res.created.push(t.id);
   }
   return res;

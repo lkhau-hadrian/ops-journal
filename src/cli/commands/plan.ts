@@ -1,7 +1,9 @@
 // ops auto|plan|hot|architecture: a big ticket's plan and its auto mode, the hot-file board, the architecture check.
 import path from "node:path";
 import fs from "node:fs";
-import { listTickets, now } from "../../lib/store.ts";
+import { listProjects, listTickets, now } from "../../lib/store.ts";
+import { current as loopCurrent, stepBranch } from "../../lib/build-loop.ts";
+import { ensureWorktree, mergeBase } from "../../lib/loop-git.ts";
 import { addPing } from "../../lib/pings.ts";
 import { log, readCrew, saveCrew } from "../../lib/crew.ts";
 import { addDecision } from "../../lib/decisions.ts";
@@ -12,7 +14,7 @@ import { contextRefusal } from "../../lib/ticket-context.ts";
 import { boardFiles, grant as grantHot, holdsOf, mcPlans, readBoard } from "../../lib/hot-files.ts";
 import { Refused as IssueRefused, stepDone } from "../../lib/plan-issue.ts";
 import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
+import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
 
 /** Approve's Jira step (gh#328, plan-cli writeDates): each open sub-task's Target dates from its change set, never Due date. An issue's plan has none. */
 async function writePlanDates(key: string): Promise<plan.DatesWritten | { error: string }> {
@@ -70,6 +72,7 @@ export const cmds = {
   //   ops plan wake <KEY>                            the Planner's window again (its own conversation)
   //   ops plan next <KEY>                            the scheduler: start the steps that may start now (the heartbeat runs it too)
   //   ops plan write <KEY>                           Jira's sub-tasks: the Target dates an approved revision still owes, never Due date
+  //   ops plan move <KEY> <S1> [--worktree <path>|--from <ref>] [--dry]   a started step to its project's repo, seats and conversation kept (gh#408)
   plan(a) {
     const sub = a._.shift();
     const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|write <JIRA-KEY|gh#N> …";
@@ -167,6 +170,45 @@ export const cmds = {
       case "write": {
         if (issue) die(`${key} is a Mission Control issue: its steps have no Jira sub-tasks to write`);
         return void writePlanDates(key).then((w) => { if ("error" in w) die(w.error); out({ ok: true, key, jira: w, note: datesWords(key, w) }); });
+      }
+      case "move": {
+        // A step started in the wrong repo (its ticket was filed under the wrong project, gh#408) moves to a worktree in its
+        // project's repo. One its Builder already made is adopted, never a second: --worktree names it, else any worktree there
+        // on the step's branch; only with neither is one made (from --from, else main). Its item, seats, windows and
+        // conversations stay as they are; the old worktree goes once no window is in it. Work in the old repo can't move.
+        lannons();
+        if (issue) die(`${key} is a Mission Control issue: its steps run in this repo`);
+        const p = planned(), id = (a._[1] ?? die(`usage: ops plan move ${key} <S1> [--from <ref>] [--dry]`)).toUpperCase();
+        const l = p.plan.steps?.[id] ?? die(`${id} hasn't started on ${key}'s plan: it starts in its project's repo by itself`);
+        const repo = (t?.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null) ?? die(`ticket ${t?.id}'s project has no repo to move to`);
+        if (!fs.existsSync(repo)) die(`${repo} isn't on this machine`);
+        const top = git(repo, "rev-parse", "--show-toplevel"), was = (() => { try { return git(l.worktree, "rev-parse", "--show-toplevel"); } catch { return l.repo; } })();
+        if (was === top || l.repo === top) die(`${id} already works in ${top}`);
+        // Its work so far: commits on its branch and changed files, in the old repo. Another repo can't take them.
+        const commits = (() => { try { return git(l.worktree, "log", "--oneline", `${l.base}..HEAD`); } catch { return ""; } })();
+        const dirty = (() => { try { return git(l.worktree, "status", "--porcelain"); } catch { return ""; } })();
+        if (commits || dirty) die(`${id} has work in ${l.worktree} (${commits ? `${commits.split("\n").length} commit(s)` : ""}${commits && dirty ? ", " : ""}${dirty ? `${dirty.split("\n").length} changed file(s)` : ""}): it can't move to another repo. Carry it over by hand, then move`);
+        const from = str(a.from) ? (() => { try { return git(top, "rev-parse", "--verify", `${str(a.from)}^{commit}`); } catch { return die(`${top} has no ${str(a.from)}: git fetch there first`); } })() : undefined;
+        // The worktrees already in the project's repo, with their branches: a step that moved itself is one of them.
+        const trees = git(top, "worktree", "list", "--porcelain").split("\n\n").map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1] ?? "", branch: b.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? "" })).filter((x) => x.path);
+        const real = (f: string) => { try { return fs.realpathSync(f); } catch { return f; } };
+        const named = str(a.worktree) ? path.resolve(str(a.worktree)!.replace(/^~(?=\/)/, process.env.HOME!)) : null;
+        const own = named ? trees.find((x) => real(x.path) === real(named)) ?? die(`${named} isn't a worktree of ${top}`) : trees.find((x) => x.branch === stepBranch(key, id));
+        if (own && !own.branch) die(`${own.path} is on no branch: check out the step's branch there first`);
+        const open = new Set([l.seats.builder.surface, l.seats.reviewer.surface].filter(Boolean));
+        if (a.dry === true) return out({ ok: true, dry: true, key, step: id, from: l.worktree, to_repo: top, ...(own ? { would_adopt: own.path, branch: own.branch } : { would_make: true, from_ref: from ?? "origin/main" }), item: loopCurrent(l)?.key ?? null });
+        const wt = own ? { worktree: own.path, branch: own.branch, base: from ?? mergeBase(own.path), made: false } : ensureWorktree(top, key, id, from);
+        const old = { repo: l.repo, worktree: l.worktree, branch: l.branch };
+        Object.assign(l, { repo: top, worktree: wt.worktree, branch: wt.branch, base: wt.base });
+        for (const seat of [l.seats.builder, l.seats.reviewer]) Object.assign(seat, { repo: top, worktree: wt.worktree, branch: wt.branch });
+        // The old worktree goes now only when no seat's window could be sitting in it.
+        let dropped = false;
+        if (!open.size) { try { git(old.repo, "worktree", "remove", old.worktree); git(old.repo, "branch", "-D", old.branch); dropped = true; } catch { /* left for by hand */ } }
+        log(p, `${id} of ${key}'s plan moved from ${old.worktree} to ${wt.worktree} (${wt.made ? "made" : "already there, adopted"}, ${wt.branch} at ${wt.base.slice(0, 7)}), its project's repo. Its item, seats and conversations are kept.${dropped ? " The old worktree is gone." : ""}`, null, loopCurrent(l)?.key);
+        saveCrew(c);
+        return out({ ok: true, key, step: id, worktree: wt.worktree, branch: wt.branch, base: wt.base, adopted: !wt.made, item: loopCurrent(l)?.key ?? null,
+          old_worktree: dropped ? null : old.worktree, ...(dropped ? {} : { remove_later: `git -C ${old.repo} worktree remove ${old.worktree} && git -C ${old.repo} branch -D ${old.branch}` }),
+          note: `${id} works in ${wt.worktree} now. Its Builder's window is still where it was: tell it to work there from now on (ops agent tell <its sub-task> builder "…").` });
       }
       case "next": {
         if (issue) return out({ ok: true, key, ...scheduleIssue(t!, issueOf(key)!) }); // its own runner, one step at a time (gh#221)

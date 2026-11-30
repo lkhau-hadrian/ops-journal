@@ -9,7 +9,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
-import { listProjects, listTickets, now } from "./store.ts";
+import { listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
 import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
 import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
@@ -269,6 +269,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
     tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key}${step ? ` ${step}` : ""} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
+    liveSeat: (id) => liveSeatSurface(id, open),
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
     openPr: () => { throw new Error("the beat never opens a PR"); },

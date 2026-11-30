@@ -1,6 +1,6 @@
 import type { ChangeEvent } from "@/lib/types";
 import { fmtDate, fmtTime } from "@/lib/format";
-const LABEL: Record<ChangeEvent["kind"], string> = { start: "start", stop: "stop", close: "close", reopen: "reopen", commit: "commit", "pr.open": "PR opened", "pr.merged": "PR merged", "pr.closed": "PR closed", "ci.pass": "CI green", "ci.fail": "CI red", entry: "entry", docs: "docs", seat: "seat" };
+const LABEL: Record<ChangeEvent["kind"], string> = { start: "start", stop: "stop", close: "close", reopen: "reopen", commit: "commit", "pr.open": "PR opened", "pr.merged": "PR merged", "pr.closed": "PR closed", "ci.pass": "CI green", "ci.fail": "CI red", entry: "entry", docs: "docs", seat: "seat", move: "moved" };
 const TONE: Partial<Record<ChangeEvent["kind"], string>> = { "ci.fail": "text-red", "pr.closed": "text-red", "pr.merged": "text-green", "ci.pass": "text-green", start: "text-green", close: "text-amber", entry: "text-violet", commit: "text-ink", seat: "text-amber" };
 export function Changelog({ events, limit }: { events: ChangeEvent[]; limit?: number }) {
   // Commits, PRs, CI, docs. Journal entries are excluded: the stream already
