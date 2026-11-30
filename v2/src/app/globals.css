@@ -977,12 +977,28 @@ main { min-height: calc(100vh - 56px); }
 .fm-w-x { flex: none; border: 1px solid var(--rule); background: var(--sheet); border-radius: 6px; padding: 2px 8px; font: 600 11.5px var(--f-body); color: var(--ink-2); cursor: pointer; }
 .fm-w-x:hover { color: var(--ink); border-color: var(--ink-3); }
 .fm-w-note { font-size: 12px; margin-top: 12px; }
+
+/* the recent panel (gh#382): the row in the slot has a solid bar in its department's colour, one opened this visit a thin one */
+.fm-recent { max-height: none; flex: 1; overflow: auto; }
+.fm-rclist { list-style: none; margin: 12px -18px 0; padding: 0; }
+.fm-rclist li { display: flex; align-items: center; gap: 6px; padding: 7px 10px 7px 18px; border-bottom: 1px solid var(--rule-soft); }
+.fm-rclist li.seen { box-shadow: inset 2px 0 0 var(--c); }
+.fm-rclist li.now { box-shadow: inset 5px 0 0 var(--c); background: var(--sheet-2); }
+.fm-rclist li > .sdot { margin: 0 2px 0 0; }
+.fm-rc-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; border: 0; background: none; padding: 0; font: inherit; color: var(--ink); cursor: pointer; }
+.fm-rc-open b, .fm-rc-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-rc-open b { font-size: 13px; font-weight: 600; }
+.fm-rc-open span { font-size: 11.5px; color: var(--ink-3); }
+.fm-rc-open:hover b { text-decoration: underline; }
+.fm-rc-b { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid transparent; background: none; padding: 0; font: 600 16px/1 var(--f-body); color: var(--ink-3); cursor: pointer; }
+.fm-rc-b:hover:not(:disabled) { color: var(--ink); border-color: var(--rule); background: var(--sheet); }
+.fm-rc-b:disabled { opacity: .35; cursor: default; }
 .fm-ctl button.on { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
 
 /* side-panel tabs, the inbox, toasts */
 .fm-tabs { display: flex; gap: 0; padding: 8px 28px 0 6px; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
-/* Five tabs and a three-digit count fit the panel's default 360px (#179). */
-.fm-tabs button { flex: 0 1 auto; min-width: 0; border: 0; background: none; padding: 8px 4px; white-space: nowrap; font: 600 13px var(--f-body); color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; display: flex; gap: 4px; align-items: center; }
+/* Six tabs (Recent is an icon, gh#382) and a three-digit count fit the panel's default 360px (#179). */
+.fm-tabs button { flex: 0 1 auto; min-width: 0; border: 0; background: none; padding: 8px 3px; white-space: nowrap; font: 600 12.5px var(--f-body); color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; display: flex; gap: 4px; align-items: center; }
 .fm-tabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
 .fm-tabs button b { flex: none; font: 700 11px var(--f-mono); background: var(--ink); color: var(--sheet); border-radius: 999px; padding: 1px 4px; }
 .ib { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }

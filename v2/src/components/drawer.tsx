@@ -7,13 +7,14 @@
 // the look (rules, paper, ink) stays in globals.css under .dr-*.
 import { useEffect, useState } from "react";
 
-const ICON = {
+export const ICON = {
   inbox: "M3 12h4l1.5 2.5h3L13 12h4M3 12l2-8h10l2 8v5H3z",
   feed: "M3 4h14v10H8l-4 3v-3H3zM6 8h8M6 11h5",
   gantt: "M3 5h8M6 10h10M4 15h6",
   windows: "M3 4h14v12H3zM3 7.5h14",
   details: "M3 3h14v14H3zM10 9v5M10 6v1",
   doc: "M5 2h7l4 4v12H5zM12 2v4h4M8 10h5M8 13h5",
+  recent: "M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM10 6v4l3 2",
 };
 export type DrawerTab = { id: string; label: string; icon: keyof typeof ICON; n?: number };
 export type DrawerToggle = { label: string; icon: keyof typeof ICON; on: boolean; onClick: () => void };
