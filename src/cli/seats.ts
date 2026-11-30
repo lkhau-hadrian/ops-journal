@@ -406,6 +406,7 @@ export function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
       return ns;
     },
     subtasks: () => (issue ? null : subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null),
+    ...(issue ? {} : { isSubtask: () => isJiraSubtask(key) }),
     worktree,
     spawn: (brief) => spawnClaude(t, cwd(), brief, title, env()),
     resume: (session) => resumeClaude(t, cwd(), session, title, env()),
@@ -423,6 +424,16 @@ export function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
 }
 
 // ── a planned ticket's steps (gh#174 piece 4, plan-run.ts) ───────────────────
+
+/** Whether a Jira key is itself a sub-task (its issue type says so); false when Jira can't be read. */
+const subtaskKind = new Map<string, boolean>();
+function isJiraSubtask(key: string): boolean {
+  if (subtaskKind.has(key)) return subtaskKind.get(key)!;
+  try {
+    const r = jiraGet<{ fields?: { issuetype?: { subtask?: boolean } } }>(`/issue/${key}`, { fields: "issuetype" });
+    const v = !!r.fields?.issuetype?.subtask; subtaskKind.set(key, v); return v;
+  } catch { return false; }
+}
 
 /** Makes a Jira sub-task under the ticket, its key or null; the parent's project and the Sub-task type, read from Jira. */
 function makeSubtask(key: string, title: string, body: string): string | null {

@@ -164,7 +164,7 @@ export type Stack = { base: string; on: { step: StepId; head: string }[]; at: st
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, the steps already started (as approved), and whether it's an issue's plan (no Jira sub-tasks).
  *  From the loop (gh#331, kickoff-loop.ts): `doneOnLoop`, sub-tasks done there (merged or Done in Jira), and `adopt`, the item running on it, with its PR and the PR's base. */
-export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; started?: PlanStep[]; issue?: boolean; doneOnLoop?: string[]; adopt?: { key: string; pr?: number; base?: string }[] };
+export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; self?: string; started?: PlanStep[]; issue?: boolean; doneOnLoop?: string[]; adopt?: { key: string; pr?: number; base?: string }[] };
 
 const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
 const warn = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "warn", text, ...(step ? { step } : {}) });
@@ -263,6 +263,8 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     if (ctx.issue) { out.push(err("P-SUBTASK", `${s.id} names ${sub}, but an issue's steps have no Jira sub-task: its subtask is null`, s.id)); continue; }
     const k = sub.toUpperCase();
     if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${sub} isn't a Jira key`, s.id));
+    // A ticket that is itself a sub-task (Jira can't nest them): each step carries the ticket's own key.
+    else if (ctx.self && k === ctx.self.toUpperCase()) continue;
     else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of this ticket's sub-tasks`, s.id));
     if (owner.get(k) === s.id) out.push(err("P-SUBTASK", `${s.id} lists ${k} twice`, s.id));
     else if (owner.has(k)) out.push(err("P-SUBTASK", `${owner.get(k)} and ${s.id} are both ${k}`, s.id));

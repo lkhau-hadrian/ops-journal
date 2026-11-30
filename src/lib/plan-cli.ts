@@ -44,6 +44,8 @@ const refuse = (why: string): never => { throw new Refused(why); };
 
 /** The outside world, as the commands need it. */
 export type PlanIo = {
+  /** True when the ticket is itself a Jira sub-task: its steps carry its own key, since Jira can't nest sub-tasks. */
+  isSubtask?: () => boolean;
   /** The ticket's plan file, and saving it (plan-store.ts). */
   read: () => Plan | null;
   save: (p: Plan) => void;
@@ -257,7 +259,7 @@ export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">
 /** The steps that have started, as they were when they did (plan-run.ts records them): what a Change can't rewrite. */
 const startedOf = (c: Crew): PlanStep[] => Object.values(c.plan?.started ?? {}).map((x) => x.step);
 /** The check's context: the ticket's sub-tasks, and the steps that have started (P-LAUNCHED). */
-const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}), ...(c ? crewLoopCtx(c, s) : {}) }; };
+const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(c && io.isSubtask?.() ? { self: c.key } : {}), ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}), ...(c ? crewLoopCtx(c, s) : {}) }; };
 
 /**
  * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any
@@ -507,7 +509,12 @@ function approveRevision(c: Planned, revision: number, words: string, b: { lead:
   // A change set (gh#344) links the sub-tasks it names: one PR carries them all.
   const sets = cur.steps.filter((s) => subsOf(s).length > 1);
   if (!issue && sets.length) log(c, `Change sets in ${c.key}'s plan r${cur.revision}, one PR each: ${sets.map((s) => `${s.id} holds ${subsOf(s).join(", ")}`).join("; ")}.`);
-  if (!issue && cur.steps.some((s) => !s.subtask)) {
+  // A ticket that is itself a sub-task: Jira can't nest one under it, so every step without a key takes the ticket's own.
+  if (!issue && io.isSubtask?.() && cur.steps.some((s) => !s.subtask)) {
+    withKeys = { ...cur, steps: cur.steps.map((s) => (s.subtask ? s : { ...s, subtask: c.key.toUpperCase() })) };
+    io.save(withKeys);
+    log(c, `${c.key} is itself a Jira sub-task, so its plan r${cur.revision}'s steps carry its own key: ${withKeys.steps.map((s) => s.id).join(", ")}.`);
+  } else if (!issue && cur.steps.some((s) => !s.subtask)) {
     if (!io.makeSubtask) refuse(`${cur.steps.filter((s) => !s.subtask).map((s) => s.id).join(", ")} ${cur.steps.filter((s) => !s.subtask).length === 1 ? "has" : "have"} no Jira sub-task, and Jira can't be written from here`);
     const r = subtasksOnApprove(cur, io.makeSubtask!);
     if (r.made.length) { io.save(r.plan); log(c, `Jira sub-tasks made for ${c.key}'s plan r${cur.revision}: ${r.made.map((m) => `${m.step} is ${m.key}`).join(", ")}.`); }
