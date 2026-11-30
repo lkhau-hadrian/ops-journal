@@ -279,6 +279,25 @@ export function layoutAgents(nodes: { id: string; kind: string; at?: "before" | 
   return { boxes, edges: placeLabels(out, boxes, W, H), w: W, h: H };
 }
 
+/** Boxes at their own places (a C4 level, gh#373), wired and labelled as the template's agent graph is: across or down, each label clear of every box and label. */
+export function layoutPlaced(boxes: LBox[], edges: { from: string; to: string; label?: string; back?: boolean }[], W: number, H: number): Laid {
+  const at = new Map(boxes.map((b) => [b.id, b])), out: (LEdge & { q: LPt[]; across: boolean })[] = [];
+  for (const e of edges) {
+    const a = at.get(e.from), b = at.get(e.to);
+    if (a && b && a !== b) out.push({ from: e.from, to: e.to, ...agentWire(a, b, !!e.back, false), ...(e.back ? { back: true } : {}), ...(e.label ? { label: e.label } : {}) });
+  }
+  return { boxes, edges: placeLabels(out, boxes, W, H), w: W, h: H };
+}
+
+/** The template's boxes in columns by their links (sources left, as layoutDesign puts them), wired by layoutPlaced; of a pair both ways, the second is the return. */
+export function layoutColumns(nodes: { id: string }[], edges: { from: string; to: string; label?: string }[], box: Spacing = { ...AGENT_BOX.lr, gapX: 150, gapY: 44, pad: 20 }): Laid {
+  const into = new Map(nodes.map((n) => [n.id, [] as string[]]));
+  for (const e of edges) into.get(e.to)?.push(e.from);
+  const { boxes } = place(nodes.map((n) => ({ id: n.id, after: into.get(n.id)! })), box);
+  const pad = box.pad ?? PAD, W = Math.max(0, ...boxes.map((b) => b.x + b.w)) + pad, H = Math.max(0, ...boxes.map((b) => b.y + b.h)) + pad;
+  return layoutPlaced(boxes, edges.map((e, i) => ({ ...e, back: edges.slice(0, i).some((x) => x.from === e.to && x.to === e.from) })), W, H);
+}
+
 /** The box a wire's label takes on the canvas (.bp-wl, 10px italic): 5.8 a character (the browser measures 5.2 to 5.65), its halo round it. The layout test holds every label clear of the others and of every box. */
 export function labelBox(e: Pick<LEdge, "label" | "at" | "anchor">): { x: number; y: number; w: number; h: number } | null {
   if (!e.label || !e.at) return null;

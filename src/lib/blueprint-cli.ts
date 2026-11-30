@@ -1,6 +1,8 @@
 // `ops blueprint` (gh#261, docs/blueprint-stays-current.md §2.1, §2.3):
 //
-//   check   what no longer matches the code at HEAD; refused, with each mismatch, when anything doesn't
+//   check   what no longer matches the code at HEAD; refused, with each mismatch, when anything doesn't.
+//           The parts' links are checked against importGraph at the blueprint's commit (gh#373): a link
+//           no import backs is a mismatch; imports across parts no link draws are listed, with counts
 //   show    what each version added: the last one, or every one since --since <n>
 //   render  redoes the derived parts (lines, epics, hot files) and the two pages, no new version
 //   fold    the next version from what merged since this one: each merged issue's plan and its epic's
@@ -14,7 +16,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkBlueprint, derive, fold, foldedOf, hotFiles, since, type Blueprint, type Change, type Facts } from "./blueprint.ts";
 import { BLUEPRINT_DIR, mergedSince, proposalsFor, readBlueprint, readFacts, readIssues, refreshEpics, writeBlueprint } from "./blueprint-read.ts";
+import { importCheck, undrawnLine, unbackedLine } from "./blueprint-c4.ts";
 import { renderBlueprint } from "./blueprint-render.ts";
+import { importGraph } from "./imports.ts";
 
 export class Refused extends Error {}
 export type Opts = { repo?: string; by: string[]; what?: string; prs: number[]; assign: string[]; change: string[]; offline: boolean; dry: boolean; since?: string; at?: string };
@@ -40,9 +44,14 @@ export function run(sub: string | undefined, o: Opts, home: string): unknown {
   }
   const facts = readFacts(repo);
   if (sub === "check") {
-    const problems = checkBlueprint(bp, facts);
-    if (problems.length) throw new Refused(`blueprint v${bp.version} (at ${bp.read_from.commit}) doesn't match ${facts.commit}:\n- ${problems.join("\n- ")}`);
-    return { ok: true, version: bp.version, commit: facts.commit, files: facts.files.length };
+    const g = importGraph(repo, bp.read_from.commit), ic = importCheck(bp, g.edges);
+    const problems = [...checkBlueprint(bp, facts), ...ic.unbacked.map(unbackedLine)];
+    const undrawn = `${ic.undrawn.length} pairs of parts import each other with no link drawn (${ic.undrawn.reduce((a, c) => a + c.imports, 0)} imports at ${g.sha.slice(0, 7)}), most first:\n${ic.undrawn.map(undrawnLine).join("\n")}`;
+    if (problems.length) throw new Refused(`blueprint v${bp.version} (at ${bp.read_from.commit}) doesn't match ${facts.commit}:\n- ${problems.join("\n- ")}\n\n${undrawn}`);
+    const backed = Object.values(ic.strength);
+    return { ok: true, version: bp.version, commit: facts.commit, files: facts.files.length, imports_at: g.sha.slice(0, 7),
+      links: { between_parts: backed.length, backed: backed.filter(Boolean).length, imports: backed.reduce((a, n) => a + n, 0) },
+      in_code_not_drawn: ic.undrawn.map((c) => ({ from: c.from, to: c.to, imports: c.imports, first: c.via[0] })) };
   }
   if (sub === "render") {
     const next = finish(bp, facts, repo, o.offline);

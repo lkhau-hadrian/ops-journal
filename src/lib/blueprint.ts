@@ -12,6 +12,7 @@
 //
 // What a person writes (parts, each file's part, links, machines, the beat) changes only by a fold
 // or a hand edit a fold records. Everything else (lines, tests, epics, hot files) is derived.
+import { checkC4, edgesOf, importCheck } from "./blueprint-c4.ts";
 import { checkPlan, PART_KINDS, type Design } from "./plan.ts";
 
 export const FOLDERS = ["src/lib", "src/cli", "v2/src"] as const;
@@ -21,16 +22,23 @@ export type Part = {
   files: { path: string; loc: number }[]; tests: string[];
   layer?: Layer; at?: [number, number, number?]; abbr?: string; // its place on the map (x, y, width) and its short name in the matrix
   touched_by?: { epic: number; n: number; code: string; state: string }[];
+  container?: string; // the container (C4 level 2) it runs in
 };
 export type Outside = { id: string; label: string; kind: "external"; what: string; at?: [number, number] };
-export type Link = { from: string; to: string; label: string; why: string; via: string[] };
+export type Link = { from: string; to: string; label: string; why: string; via: string[]; imports?: number }; // imports: its strength, derived
+// C4 (gh#361, gh#373): level 1 is who uses the app and what it talks to, level 2 the pieces that run on
+// their own; parts are level 3, their files level 4. `line` is the box's one plain line; `at` its place.
+export type Actor = { id: string; label: string; line: string; what: string; at?: [number, number, number?] }; // at: x, y and its width when not the template's
+export type C4Link = { from: string; to: string; label: string; why: string; via: string[] };
+export type Context = { system: { id: string; label: string; line: string; what: string; at?: [number, number] }; people: Actor[]; systems: Actor[]; links: C4Link[] };
+export type Container = Actor & { runs: string };
 export type Machine = { of: string; source: string; start: string; states: string[]; moves: { from: string; to: string; on: string }[]; note?: string };
 export type Sub = { n: number; code: string; title: string; state: string; parts: string[]; files: string[]; new?: [string, string][]; planned?: string[]; outside?: string[]; note?: string };
 export type Epic = { n: number; title: string; short: string; what: string; on_main: string; subs: Sub[] };
 export type Hot = { path: string; part: string; new: boolean; subs: number[]; open: number[]; epics: number[]; commits_30d: number; loc: number | null };
 export type Version = {
   version: number; at: string; by: string | string[]; commit: string; what: string; prs?: number[];
-  added?: { parts: string[]; files: string[]; links: string[] }; removed?: { parts: string[]; files: string[]; links: string[] };
+  added?: { parts: string[]; files: string[]; links: string[]; containers?: string[] }; removed?: { parts: string[]; files: string[]; links: string[]; containers?: string[] };
   folded?: string[]; // the proposals this version took in (plan:gh#N:r3, roadmap:gh#257:r2), so none is folded twice
 };
 export type Blueprint = {
@@ -40,6 +48,7 @@ export type Blueprint = {
   stats: Record<string, number>;
   design: Design;
   parts: Part[]; outside: Outside[]; links: Link[];
+  context?: Context; containers?: Container[]; container_links?: C4Link[];
   minor_links: { from: string; to: string; imports: number; via: string[] }[];
   machines: Machine[];
   beat?: [string, string, string, string][]; // the heartbeat's tick in its order: name, what, files, part
@@ -93,6 +102,7 @@ export function checkBlueprint(bp: Blueprint, facts: Facts): string[] {
   for (const e of bp.epics) for (const s of e.subs) for (const p of s.parts) if (!ids.has(p)) out.push(`#${s.n} names the part ${p}, which isn't one`);
   for (const f of bp.board ?? []) if (!seen.has(f)) out.push(`the hot-file board names ${f}, which is in no part`);
   for (const f of designShape(bp)) out.push(`the design: ${f}`);
+  out.push(...checkC4(bp, have));
   return out;
 }
 
@@ -139,6 +149,8 @@ export type Change = {
   files?: Record<string, string>;
   links?: { add?: Link[]; drop?: { from: string; to: string }[] };
   moves?: Record<string, string>;
+  // C4 (gh#373): containers added, each part's container (`homes`), container links added and dropped, the context replaced
+  containers?: Container[]; homes?: Record<string, string>; container_links?: { add?: C4Link[]; drop?: { from: string; to: string }[] }; context?: Context;
 };
 export type FoldInput = { facts: Facts; at: string; by: string | string[]; what: string; prs?: number[]; assign?: Record<string, string>; changes?: Change[]; folded?: string[] };
 export type Folded = { ok: true; bp: Blueprint; added: NonNullable<Version["added"]>; removed: NonNullable<Version["removed"]>; skipped: string[] } | { ok: false; unplaced: { file: string; suggest: { part: string; why: string } | null }[]; problems: string[] };
@@ -147,7 +159,7 @@ export type Folded = { ok: true; bp: Blueprint; added: NonNullable<Version["adde
 export function fold(bp: Blueprint, input: FoldInput): Folded {
   const { facts } = input, have = new Set(facts.files), next: Blueprint = structuredClone(bp);
   const ids = new Set(next.parts.map((p) => p.id)), problems: string[] = [];
-  const added = { parts: [] as string[], files: [] as string[], links: [] as string[] }, removed = { parts: [] as string[], files: [] as string[], links: [] as string[] };
+  const added = { parts: [] as string[], files: [] as string[], links: [] as string[], containers: [] as string[] }, removed = { parts: [] as string[], files: [] as string[], links: [] as string[], containers: [] as string[] };
   for (const p of next.parts) {
     for (const f of p.files) if (!have.has(f.path)) removed.files.push(f.path);
     for (const t of p.tests) if (!have.has(t)) removed.files.push(t);
@@ -180,6 +192,22 @@ export function fold(bp: Blueprint, input: FoldInput): Folded {
     if (next.links.some((x) => x.from === l.from && x.to === l.to)) { problems.push(`the link ${l.from} → ${l.to} is already there`); continue; }
     next.links.push(l); added.links.push(`${l.from} → ${l.to}`);
   }
+  for (const c of input.changes ?? []) {
+    for (const k of c.containers ?? []) {
+      if ((next.containers ?? []).some((x) => x.id === k.id) || known.has(k.id)) { problems.push(`the new container ${k.id} is already one`); continue; }
+      next.containers = [...(next.containers ?? []), k]; added.containers.push(k.id);
+    }
+    for (const [p, k] of Object.entries(c.homes ?? {})) { const part = next.parts.find((q) => q.id === p); if (part) part.container = k; else problems.push(`${p} is given a container, but it isn't a part`); }
+    for (const d of c.container_links?.drop ?? []) {
+      const had = (next.container_links ?? []).length; next.container_links = (next.container_links ?? []).filter((l) => !(l.from === d.from && l.to === d.to));
+      if (next.container_links.length === had) problems.push(`the container link ${d.from} → ${d.to} to drop isn't there`); else removed.links.push(`${d.from} → ${d.to}`);
+    }
+    for (const l of c.container_links?.add ?? []) {
+      if ((next.container_links ?? []).some((x) => x.from === l.from && x.to === l.to)) { problems.push(`the container link ${l.from} → ${l.to} is already there`); continue; }
+      next.container_links = [...(next.container_links ?? []), l]; added.links.push(`${l.from} → ${l.to}`);
+    }
+    if (c.context) next.context = c.context;
+  }
   let owner = ownerOf(next);
   const unplaced = facts.files.filter((f) => !isTest(f) && !owner.has(f));
   if (unplaced.length || problems.length) return { ok: false, unplaced: unplaced.map((file) => ({ file, suggest: suggestPart(file, facts.imports, owner) })), problems };
@@ -191,6 +219,7 @@ export function fold(bp: Blueprint, input: FoldInput): Folded {
   if (problems.length) return { ok: false, unplaced: [], problems };
   for (const p of next.parts) { p.files.sort((a, b) => a.path.localeCompare(b.path)); p.tests.sort(); }
   for (const l of next.links) l.via = l.via.filter((v) => have.has(v) || !removed.files.includes(v));
+  for (const x of [added, removed] as { containers?: string[] }[]) if (!x.containers?.length) delete x.containers;
   next.version = bp.version + 1;
   next.read_from = { ...next.read_from, commit: facts.commit, date: facts.date };
   const by = Array.isArray(input.by) ? input.by : [input.by];
@@ -200,14 +229,11 @@ export function fold(bp: Blueprint, input: FoldInput): Folded {
 
 /** Lines, stats, the design and the smaller import pairs, from the facts; epics and hot files come from blueprint-read. */
 export function derive(bp: Blueprint, facts: Facts): Blueprint {
-  const out = structuredClone(bp), owner = ownerOf(out);
+  const out = structuredClone(bp);
   for (const p of out.parts) for (const f of p.files) f.loc = facts.loc[f.path] ?? f.loc;
-  const drawn = new Set(out.links.map((l) => `${l.from}>${l.to}`)), pairs = new Map<string, string[]>();
-  for (const [f, is] of Object.entries(facts.imports)) {
-    const a = owner.get(f); if (!a || isTest(f)) continue;
-    for (const i of is) { const b = owner.get(i); if (b && b !== a && !drawn.has(`${a}>${b}`)) { const k = `${a}>${b}`; pairs.set(k, [...(pairs.get(k) ?? []), `${f} → ${i}`]); } }
-  }
-  out.minor_links = [...pairs.entries()].map(([k, v]) => { const [from, to] = k.split(">"); return { from, to, imports: v.length, via: v.slice(0, 4) }; }).sort((a, b) => b.imports - a.imports || `${a.from}${a.to}`.localeCompare(`${b.from}${b.to}`));
+  const ic = importCheck(out, edgesOf(facts.imports));
+  for (const l of out.links) { const k = `${l.from}>${l.to}`; if (k in ic.strength) l.imports = ic.strength[k]; else delete l.imports; }
+  out.minor_links = ic.undrawn;
   out.design = designOf(out);
   const src = facts.files.filter((f) => !isTest(f));
   out.stats = {
@@ -288,6 +314,7 @@ export function whatOf(by: string[], added: NonNullable<Version["added"]>, remov
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
   const bits = [
     added.parts.length ? `new part${added.parts.length === 1 ? "" : "s"} ${added.parts.join(", ")}` : "",
+    added.containers?.length ? `${n(added.containers.length, "container")} drawn` : "",
     added.files.length ? `${n(added.files.length, "file")} placed` : "",
     added.links.length ? `${n(added.links.length, "link")} added` : "",
     removed.files.length ? `${n(removed.files.length, "file")} gone` : "",

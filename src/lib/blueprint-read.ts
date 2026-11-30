@@ -83,7 +83,9 @@ export function refreshEpics(bp: Blueprint, issues: GhIssue[], files: string[]):
     return { parts: [...new Set([...on.map((f) => owner.get(f)!).filter(Boolean), ...neu.map(([, p]) => p).filter((p) => p !== "?")])], files: on, ...(neu.length ? { new: neu } : {}) };
   };
   const open = issues.filter((i) => i.state === "OPEN");
-  const epicNs = new Set(open.filter((i) => i.labels.some((l) => l.name === "epic")).map((i) => i.number));
+  // An epic is labelled one, or holds sub-issues and sits under none (#324, #343, #361, #362 carry no label).
+  const parents = new Set(issues.flatMap((i) => (i.parent ? [i.parent.number] : [])));
+  const epicNs = new Set(open.filter((i) => i.labels.some((l) => l.name === "epic") || (parents.has(i.number) && !i.parent)).map((i) => i.number));
   const epics: Epic[] = [...epicNs].sort((a, b) => a - b).map((n) => {
     const e = issues.find((i) => i.number === n)!, old = wasEpic.get(n);
     const subs: Sub[] = issues.filter((i) => i.parent?.number === n).sort((a, b) => a.number - b.number).map((i) => {
