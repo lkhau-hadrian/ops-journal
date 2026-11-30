@@ -10,7 +10,7 @@ import { PARTS, isPart, partsOf, type PartData, type PartId } from "../../lib/fr
 import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, writeupPreview, deptIdFor, filePending, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../../lib/docs-types.ts";
-import { type Args, arr, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, leadTitle, BOARD_URL, DOCS_URL, boardRows, allRows } from "../shared.ts";
+import { type Args, arr, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, leadTitle, BOARD_URL, DOCS_URL, boardRows, boardUp } from "../shared.ts";
 
 export const cmds = {
   // ops writeup <KEY|EPIC|gh#N|dept> [--part stands|risks --html <file>]… [--outlook <word>] [--line "…"] [--ticket|--project] [--dry]
@@ -104,13 +104,13 @@ export const cmds = {
     // What the board says about each department and its projects, into their running docs. Facts only; a doc whose facts didn't change isn't written.
     const readBoards = (depts: string[]) => depts.flatMap((d) => refreshBoards(d, boardRows(d)));
     if (sub === "board") {
-      if (!allRows().length) die(`can't reach the board at ${BOARD_URL}: nothing changed`);
+      if (!boardUp()) die(`can't reach the board at ${BOARD_URL}: nothing changed`);
       return out({ ok: true, changed: readBoards(a._[0] ? [dept()] : Object.keys(DEPT_NAMES)) });
     }
     if (sub === "start-all") {
       const dry = a.dry === true;
       if (!dry && agent() && !str(a.word)) die('starting docs is Lannon\'s to ask for: pass --word "<where he said it>", or --dry to see what it would start');
-      if (!allRows().length) die(`can't reach the board at ${BOARD_URL}: nothing started`);
+      if (!boardUp()) die(`can't reach the board at ${BOARD_URL}: nothing started`);
       const scopes = [...new Set([...Object.keys(DEPT_NAMES), MC_SCOPE])].map((d) => ({ dept: d, name: DEPT_NAMES[d]?.name, epics: boardRows(d).filter((r) => r.isEpic && r.statusCategory !== "done").map((r) => ({ key: r.key, title: r.title })) }));
       const started = startDocs(scopes, dry);
       const notes = filePending(dry, dry ? started : []);

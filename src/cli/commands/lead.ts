@@ -13,7 +13,7 @@ import { addDecision, decidedBefore, decideOf, decisionLine, readDecisions } fro
 import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { subtaskOf, ticketPicture, chainPicture } from "../briefs.ts";
 import { openLead, typeInto, notDelivered } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, DOCS_URL, allRows, epicOf } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, DOCS_URL, boardUp, epicOf } from "../shared.ts";
 
 /**
  * `ops tell <KEY> "<words>"` (gh#400): to a task lead's inbox, its doorbell rung when its window is
@@ -24,7 +24,7 @@ function tellLead(key: string, text: string, because: string | undefined) {
   const sender = currentSessionRole(), epic = epicOf(key);
   const mine = sender === "pm" && !!epic && epic === process.env.OPS_CHAIN_SCOPE;
   if (!(sender === "vp" || sender === "director" || mine)) {
-    if (sender === "pm" && !allRows().length) die(`can't check which project ${key} is in: Mission Control's board on :3010 isn't answering`);
+    if (sender === "pm" && !boardUp()) die(`can't check which project ${key} is in: Mission Control's board on :3010 isn't answering`);
     if (sender === "pm") die(`${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
     die("a task lead hears its project manager, its director or the VP this way; Lannon talks to it in its own chat");
   }
@@ -150,7 +150,7 @@ export const cmds = {
       const ok = sender === "vp" || (sender === "director" && g.role !== "director")
         || (sender === "pm" && g.role === "manager" && !!tkey && epicOf(tkey) === process.env.OPS_CHAIN_SCOPE);
       if (!ok) {
-        if (sender === "pm" && g.role === "manager" && !allRows().length) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
+        if (sender === "pm" && g.role === "manager" && !boardUp()) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
         if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && epicOf(tkey) ? `in ${epicOf(tkey)}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
         die(`that's a ${g.role === "manager" ? "task lead" : roleWord(g.role)}; talk to it in its own chat`);
       }

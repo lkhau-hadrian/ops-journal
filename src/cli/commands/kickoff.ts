@@ -7,7 +7,7 @@ import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { becomes, becomesTable, loopPart } from "../../lib/kickoff-loop.ts";
 import { liveLead, planIo, startLead } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, resolveJira, DEPT_NAMES, currentSessionRole, type BoardRow, boardCache, BOARD_URL, rowsOfBoard, cachedBoard, boardRows, allRows } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, resolveJira, DEPT_NAMES, currentSessionRole, type BoardRow, boardCache, BOARD_URL, rowsOfBoard, cachedBoard, boardRows, allRows, boardUp } from "../shared.ts";
 
 /** The board row for a key and its department (gh#320): cached boards first, the rest read at once, done as
  *  soon as the first department (in board order, as deptOfKey) that has it and every one before it have answered. */
@@ -98,7 +98,7 @@ async function kickoffEpicCmd(a: Args) {
   if (a.stop === true) return out({ ok: true, epic, stopped: parts.dropFloorWord(epic), note: `The beat no longer starts ${epic}'s next ticket; what's in flight carries on.` });
   const map = readRoadmapFile(epic);
   const rows = (map?.dept && DEPT_NAMES[map.dept] ? boardRows(map.dept) : allRows()).filter((r) => r.epic === epic && !r.isEpic);
-  if (!rows.length) die(!allRows().length ? `can't read ${epic}'s tickets: Mission Control's board on :3010 isn't answering` : `${epic} has no tickets on any department's board`);
+  if (!rows.length) die(!boardUp() ? `can't read ${epic}'s tickets: Mission Control's board on :3010 isn't answering` : `${epic} has no tickets on any department's board`);
   const leads = new Set(listTickets().flatMap((t) => t.segments).filter((g) => g.role === "manager" && g.jira_key).map((g) => planKeyOf(g.jira_key!)));
   // The repo's hot-part board: other projects' planned tickets there, by the first of the epic's tickets with a repo.
   const own = new Set(rows.map((r) => planKeyOf(r.key))), w = { tickets: listTickets(), projects: listProjects() };

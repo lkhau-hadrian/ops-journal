@@ -207,12 +207,23 @@ export function boardRows(dept: string): BoardRow[] {
   return boardCache.get(dept)!;
 }
 export const allRows = () => Object.keys(DEPT_NAMES).flatMap((d) => boardRows(d).map((r) => ({ ...r, dept: d })));
+/** The first row that matches: boards already read or fresh on disk first, then the rest one by one (gh#426: a stale cache made every lookup fetch all 15). */
+export function findRow(pred: (r: BoardRow) => boolean): (BoardRow & { dept: string }) | null {
+  const ds = Object.keys(DEPT_NAMES), cheap = ds.filter((d) => boardCache.has(d) || cachedBoard(d));
+  for (const d of [...cheap, ...ds.filter((d) => !cheap.includes(d))]) { const r = boardRows(d).find(pred); if (r) return { ...r, dept: d }; }
+  return null;
+}
+/** Whether any department's board answers: stops at the first that has rows. */
+export const boardUp = () => findRow(() => true) !== null;
 /** A ticket's project: the epic Jira links it to, or null. */
-export function epicOf(key: string): string | null { return allRows().find((r) => r.key === key && !r.isEpic)?.epic || null; }
+export function epicOf(key: string): string | null { return findRow((r) => r.key === key && !r.isEpic)?.epic || null; }
 /** The epic itself, as its department's board knows it. */
-export function epicRow(epic: string) { return allRows().find((r) => r.key === epic && r.isEpic) ?? null; }
-/** A project's tickets, in the board's order. */
-export function epicTickets(epic: string) { return allRows().filter((r) => r.epic === epic && !r.isEpic); }
+export function epicRow(epic: string) { return findRow((r) => r.key === epic && r.isEpic); }
+/** A project's tickets, in the board's order: from the epic's own board, or every board when no board has the epic. */
+export function epicTickets(epic: string) {
+  const er = epicRow(epic), rows = er ? boardRows(er.dept).map((r) => ({ ...r, dept: er.dept })) : allRows();
+  return rows.filter((r) => r.epic === epic && !r.isEpic);
+}
 /** The department a project belongs to: the board that knows it (Legal, until another department has epics). */
 export function epicDept(epic: string): string { return GH_EPIC.test(epic) ? MC_SCOPE : epicRow(epic)?.dept ?? epicTickets(epic)[0]?.dept ?? "legal"; }
 

@@ -33,7 +33,7 @@ import { claimLine, held, readClaims } from "../lib/claims.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
 import { unpushedLine } from "../lib/unpushed.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
-import { projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, allRows, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
+import { projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, findRow, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /**
  * The first message a launched session starts with: who this is for, what to do, what
@@ -221,7 +221,7 @@ function docLine(dept: string | null, epic?: string | null): string | null {
   return `Your running doc is "${d.title}" (${DOCS_URL}/docs/${d.dept}/${d.id}). When Lannon asks for an HTML report, a digest, a plan or a write-up, build it as you would, then add it there with \`${opsBinPath()} doc append ${dept}${flag} --chapter <stand|decisions|changes|notes|open> --title "…" --html <file>\` and reply with the link it prints. A new stand-alone file only when he says "new doc".`;
 }
 /** The department whose board holds a ticket, or null. */
-function deptOfKey(key: string): string | null { return allRows().find((r) => r.key === key)?.dept ?? null; }
+function deptOfKey(key: string): string | null { return findRow((r) => r.key === key)?.dept ?? null; }
 /** The scopes (departments, epics) whose project manager or director has a live window right now. */
 function liveChainScopes(role: "pm" | "director"): Set<string> {
   const panes = openSurfaces();

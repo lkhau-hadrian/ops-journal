@@ -44,7 +44,7 @@ import { readChecklist, stampOf } from "../lib/coderabbit.ts";
 import { ticketHome } from "../lib/bind.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
 import { startTaskLead, type LeadBy, type LeadStarted } from "../lib/lead-start.ts";
-import { out, die, JIRA_KEY, deptOf, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadTitle, leadHome, readIssue, issueWorktreePath, allRows, epicRow, epicTickets, epicDept, sh, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
+import { out, die, JIRA_KEY, deptOf, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadTitle, leadHome, readIssue, issueWorktreePath, findRow, boardUp, epicRow, epicTickets, epicDept, sh, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /** The app in front right now (the browser showing Mission Control), to put back after a spawn. */
 export function frontApp(): string | null {
@@ -117,7 +117,7 @@ function officeTicket(level: Lead, scope: string): Ticket {
   return createTicket({ title, situation: `The ${whose} office: its sessions, chat and memory live here.`, project, aliases: [alias] });
 }
 /** Whether some board knows the epic. True when no board can be reached: the key is trusted then. */
-function knownEpic(epic: string): boolean { return !allRows().length || !!epicRow(epic) || epicTickets(epic).length > 0; }
+function knownEpic(epic: string): boolean { return !boardUp() || !!epicRow(epic) || epicTickets(epic).length > 0; }
 
 /** Open (or bring forward) a lead's window: the VP, a department's director or a project's manager. */
 export function openLead(level: Lead, scope: string, dry: boolean) {
@@ -581,7 +581,7 @@ const leadScript = (env: Record<string, string>, cwd: string, title: string, fil
  */
 export async function startLead(t: Ticket, key: string, by: LeadBy, words: string | undefined, o: { dry?: boolean; parts?: Pick<Kickoff, "ticket" | "subtasks" | "pm">; epic?: string | null } = {}): Promise<LeadStarted & { command?: string }> {
   const epic = o.epic !== undefined ? o.epic : planEpic(key);
-  const dept = allRows().find((r) => r.key === key)?.dept ?? (epic ? epicDept(epic) : null);
+  const dept = findRow((r) => r.key === key)?.dept ?? (epic ? epicDept(epic) : null);
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   const r = await startTaskLead(key, { by, words }, {
     now,
