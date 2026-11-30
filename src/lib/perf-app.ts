@@ -75,11 +75,14 @@ export function treeAt(repo: string, sha: string): { tree: string; drop: () => v
 export type App = { port: number; tree: string; env: NodeJS.ProcessEnv; stop: () => void };
 
 /** `next build` then `next start` of tree/v2 on a free port. The build goes to v2/.perf/dist-<pid>, and
- *  next-env.d.ts is put back, so the checkout's own .next and typecheck are left as they were. */
-export async function startApp(repo: string, tree: string, home: string, log: (s: string) => void = () => {}): Promise<App> {
-  const port = await freePort(), env = perfEnv(home, port), cwd = path.join(tree, "v2");
-  const dist = path.join(".perf", `dist-${process.pid}-${port}`), appEnv = { ...env, MC_DIST: dist };
+ *  next-env.d.ts is put back, so the checkout's own .next and typecheck are left as they were. `app: "v1"` is the
+ *  repo root's app instead, built into v2/.perf too (ops audit, gh#402); `env` is added to the build's and server's. */
+export async function startApp(repo: string, tree: string, home: string, log: (s: string) => void = () => {}, o: { app?: "v1" | "v2"; env?: Record<string, string> } = {}): Promise<App & { cwd: string; dist: string }> {
+  const port = await freePort(), env = perfEnv(home, port), v1 = o.app === "v1", cwd = v1 ? tree : path.join(tree, "v2");
+  const dist = path.join(...(v1 ? ["v2", ".perf", `v1-dist-${process.pid}-${port}`] : [".perf", `dist-${process.pid}-${port}`])), appEnv = { ...env, ...o.env, MC_DIST: dist };
   const envDts = path.join(cwd, "next-env.d.ts"), dts = fs.existsSync(envDts) ? fs.readFileSync(envDts, "utf8") : null;
+  // next build adds its distDir's types to tsconfig.json's include: put it back as it was.
+  const tsconfig = path.join(cwd, "tsconfig.json"), tsc = fs.existsSync(tsconfig) ? fs.readFileSync(tsconfig, "utf8") : null;
   const t = Date.now();
   const built = await new Promise<{ code: number | null; out: string }>((done) => {
     const c = spawn(process.execPath, [nextBin(repo), "build"], { cwd, env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
@@ -89,6 +92,7 @@ export async function startApp(repo: string, tree: string, home: string, log: (s
     c.on("close", (code) => { clearTimeout(kill); done({ code, out }); });
   });
   if (dts === null) fs.rmSync(envDts, { force: true }); else fs.writeFileSync(envDts, dts);
+  if (tsc !== null && fs.readFileSync(tsconfig, "utf8") !== tsc) fs.writeFileSync(tsconfig, tsc);
   const rmDist = () => fs.rmSync(path.join(cwd, dist), { recursive: true, force: true });
   if (built.code !== 0) { rmDist(); throw new Error(`next build failed: ${built.out.trim().split("\n").slice(-4).join(" / ").slice(0, 400)}`); }
   log(`built in ${((Date.now() - t) / 1000).toFixed(0)}s; starting on :${port}`);
@@ -98,15 +102,15 @@ export async function startApp(repo: string, tree: string, home: string, log: (s
   const until = Date.now() + READY_MS;
   while (Date.now() < until) {
     if (child.exitCode !== null) { stop(); throw new Error(`next start stopped (exit ${child.exitCode})`); }
-    if (await answers(port)) return { port, tree, env, stop };
+    if (await answers(port, v1 ? "/api/projects" : "/api/app")) return { port, tree, env, stop, cwd, dist: path.join(cwd, dist) };
     await new Promise((r) => setTimeout(r, 250));
   }
   stop();
   throw new Error(`the app didn't answer on :${port} within ${READY_MS / 1000}s`);
 }
 
-/** Any answer at all on /api/app: the server is up. */
-const answers = (port: number) => new Promise<boolean>((done) => {
-  const r = http.get({ host: "127.0.0.1", port, path: "/api/app", agent: false, timeout: 5000 }, (res) => { res.resume(); done(true); });
+/** Any answer at all on /api/app (v1: /api/projects): the server is up. */
+const answers = (port: number, p = "/api/app") => new Promise<boolean>((done) => {
+  const r = http.get({ host: "127.0.0.1", port, path: p, agent: false, timeout: 5000 }, (res) => { res.resume(); done(true); });
   r.on("timeout", () => r.destroy()); r.on("error", () => done(false));
 });

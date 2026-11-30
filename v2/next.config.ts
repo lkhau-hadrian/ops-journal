@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["node-pty", "ws"],
   // React's Profiler in a production build, for the Workshop speed lab's commit count (gh#395); off unless asked.
   reactProductionProfiling: process.env.REACT_PROFILE === "1",
+  // ops audit (gh#402): source maps in its scratch build only, so each file's share of the bundle can be read.
+  productionBrowserSourceMaps: process.env.MC_AUDIT_MAPS === "1",
 };
 
 export default nextConfig;
