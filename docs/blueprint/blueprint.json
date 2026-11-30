@@ -1,12 +1,12 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 7,
+  "version": 8,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "8bc5ccb",
-    "date": "2026-11-29"
+    "commit": "6fa4805",
+    "date": "2026-11-30"
   },
   "history": [
     {
@@ -391,18 +391,57 @@
         "files": [],
         "links": []
       }
+    },
+    {
+      "version": 8,
+      "at": "2026-11-30",
+      "by": [
+        "gh#377",
+        "gh#380",
+        "gh#381",
+        "gh#382",
+        "gh#386"
+      ],
+      "commit": "6fa4805",
+      "what": "The map reads at a glance: leaves in blocks, elbow wires around cards, Recent chats; and a first north star from any repo's import graph",
+      "prs": [
+        378,
+        379,
+        383,
+        384,
+        385,
+        387
+      ],
+      "added": {
+        "parts": [],
+        "files": [
+          "src/lib/northstar-draft.ts",
+          "v2/src/components/recent-panel.tsx",
+          "v2/src/lib/flow-wires.ts",
+          "v2/src/lib/recent.ts",
+          "src/lib/__tests__/northstar-draft.test.ts",
+          "v2/src/lib/__tests__/flow-wires.test.ts",
+          "v2/src/lib/__tests__/recent.test.ts"
+        ],
+        "links": []
+      },
+      "removed": {
+        "parts": [],
+        "files": [],
+        "links": []
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 315,
-    "test_files": 162,
-    "files": 477,
-    "lines": 46968,
+    "source_files": 319,
+    "test_files": 165,
+    "files": 484,
+    "lines": 47672,
     "links": 65,
     "epics": 6,
-    "sub_issues": 35,
-    "open_sub_issues": 4,
+    "sub_issues": 37,
+    "open_sub_issues": 3,
     "ops_commands": 9
   },
   "design": {
@@ -1144,7 +1183,7 @@
         },
         {
           "path": "src/cli/commands/northstar.ts",
-          "loc": 64
+          "loc": 79
         },
         {
           "path": "src/cli/commands/plan.ts",
@@ -1172,7 +1211,7 @@
         },
         {
           "path": "src/cli/seats.ts",
-          "loc": 516
+          "loc": 517
         },
         {
           "path": "src/cli/shared.ts",
@@ -1271,7 +1310,7 @@
           "epic": 362,
           "n": 374,
           "code": "GATE-3",
-          "state": "open"
+          "state": "closed"
         }
       ],
       "layer": "runs",
@@ -1441,7 +1480,7 @@
       "files": [
         {
           "path": "src/lib/build-loop.ts",
-          "loc": 380
+          "loc": 382
         },
         {
           "path": "src/lib/crew-beat.ts",
@@ -1461,11 +1500,11 @@
         },
         {
           "path": "src/lib/loop-cli.ts",
-          "loc": 445
+          "loc": 447
         },
         {
           "path": "src/lib/loop-git.ts",
-          "loc": 140
+          "loc": 150
         },
         {
           "path": "src/lib/loop-io.ts",
@@ -2679,11 +2718,11 @@
         },
         {
           "path": "v2/src/components/drawer.tsx",
-          "loc": 105
+          "loc": 106
         },
         {
           "path": "v2/src/components/flow-map.tsx",
-          "loc": 1144
+          "loc": 1163
         },
         {
           "path": "v2/src/components/gantt-tab.tsx",
@@ -2696,6 +2735,10 @@
         {
           "path": "v2/src/components/meeting-end.tsx",
           "loc": 151
+        },
+        {
+          "path": "v2/src/components/recent-panel.tsx",
+          "loc": 99
         },
         {
           "path": "v2/src/components/seat-peek.tsx",
@@ -2711,7 +2754,7 @@
         },
         {
           "path": "v2/src/lib/flow-layout.ts",
-          "loc": 151
+          "loc": 119
         },
         {
           "path": "v2/src/lib/flow-parse.ts",
@@ -2720,6 +2763,10 @@
         {
           "path": "v2/src/lib/flow-projects.ts",
           "loc": 74
+        },
+        {
+          "path": "v2/src/lib/flow-wires.ts",
+          "loc": 233
         },
         {
           "path": "v2/src/lib/flow.ts",
@@ -2750,6 +2797,10 @@
           "loc": 47
         },
         {
+          "path": "v2/src/lib/recent.ts",
+          "loc": 44
+        },
+        {
           "path": "v2/src/lib/sketch-archive.ts",
           "loc": 60
         },
@@ -2764,10 +2815,12 @@
       ],
       "tests": [
         "src/lib/__tests__/gh-issues.test.ts",
+        "v2/src/lib/__tests__/flow-wires.test.ts",
         "v2/src/lib/__tests__/flow.test.ts",
         "v2/src/lib/__tests__/mc-epics.test.ts",
         "v2/src/lib/__tests__/meeting.test.ts",
         "v2/src/lib/__tests__/peek-read.test.ts",
+        "v2/src/lib/__tests__/recent.test.ts",
         "v2/src/lib/__tests__/sketch-archive.test.ts",
         "v2/src/lib/__tests__/sketch.test.ts"
       ],
@@ -2806,6 +2859,12 @@
           "epic": 343,
           "n": 353,
           "code": "#353",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 386,
+          "code": "#386",
           "state": "closed"
         }
       ],
@@ -3069,7 +3128,7 @@
         },
         {
           "path": "v2/src/app/globals.css",
-          "loc": 2283
+          "loc": 2300
         },
         {
           "path": "v2/src/app/layout.tsx",
@@ -3163,7 +3222,7 @@
           "epic": 362,
           "n": 374,
           "code": "GATE-3",
-          "state": "open"
+          "state": "closed"
         }
       ],
       "layer": "runs",
@@ -3384,7 +3443,11 @@
         },
         {
           "path": "src/lib/northstar-cli.ts",
-          "loc": 134
+          "loc": 135
+        },
+        {
+          "path": "src/lib/northstar-draft.ts",
+          "loc": 292
         },
         {
           "path": "src/lib/northstar-store.ts",
@@ -3405,6 +3468,7 @@
         "src/lib/__tests__/blueprint-c4.test.ts",
         "src/lib/__tests__/blueprint.test.ts",
         "src/lib/__tests__/imports.test.ts",
+        "src/lib/__tests__/northstar-draft.test.ts",
         "src/lib/__tests__/northstar.test.ts",
         "src/lib/__tests__/plan-north.test.ts"
       ],
@@ -3443,6 +3507,12 @@
           "epic": 362,
           "n": 368,
           "code": "#368",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 386,
+          "code": "#386",
           "state": "closed"
         }
       ],
@@ -3593,7 +3663,7 @@
         "src/cli/ops.ts",
         "src/lib/store.ts"
       ],
-      "imports": 23
+      "imports": 24
     },
     {
       "from": "cli",
@@ -3948,7 +4018,7 @@
         "v2/src/lib/flow.ts",
         "v2/src/lib/subtasks.ts"
       ],
-      "imports": 8
+      "imports": 9
     },
     {
       "from": "flowmap",
@@ -4138,7 +4208,7 @@
       "via": [
         "v2/src/components/flow-map.tsx"
       ],
-      "imports": 5
+      "imports": 6
     },
     {
       "from": "cli",
@@ -4148,7 +4218,7 @@
       "via": [
         "src/lib/blueprint-cli.ts"
       ],
-      "imports": 13
+      "imports": 14
     },
     {
       "from": "blueprint",
@@ -4168,7 +4238,7 @@
         "src/lib/blueprint.ts",
         "src/lib/blueprint-render.ts"
       ],
-      "imports": 15
+      "imports": 16
     },
     {
       "from": "workshop",
@@ -4193,6 +4263,17 @@
       ]
     },
     {
+      "from": "flowmap",
+      "to": "app",
+      "imports": 13,
+      "via": [
+        "v2/src/app/api/flow/route.ts → v2/src/lib/shared.ts",
+        "v2/src/app/api/seat/[id]/peek/route.ts → v2/src/lib/shared.ts",
+        "v2/src/components/flow-map.tsx → v2/src/components/status-dot.tsx",
+        "v2/src/components/flow-map.tsx → v2/src/lib/status-dot.ts"
+      ]
+    },
+    {
       "from": "docs",
       "to": "plans",
       "imports": 11,
@@ -4201,17 +4282,6 @@
         "src/lib/docs.ts → src/lib/plan-store.ts",
         "src/lib/framework-facts.ts → src/lib/plan.ts",
         "src/lib/framework-facts.ts → src/lib/plan-run.ts"
-      ]
-    },
-    {
-      "from": "flowmap",
-      "to": "app",
-      "imports": 11,
-      "via": [
-        "v2/src/app/api/flow/route.ts → v2/src/lib/shared.ts",
-        "v2/src/app/api/seat/[id]/peek/route.ts → v2/src/lib/shared.ts",
-        "v2/src/components/flow-map.tsx → v2/src/components/status-dot.tsx",
-        "v2/src/components/flow-map.tsx → v2/src/lib/status-dot.ts"
       ]
     },
     {
@@ -5772,9 +5842,17 @@
             "src/lib/blueprint-render.ts",
             "v2/src/lib/plan-layout.ts"
           ]
+        },
+        {
+          "n": 381,
+          "code": "C4-5",
+          "title": "ops northstar draft: a first north star for any epic, drawn from its repo's import graph",
+          "state": "closed",
+          "parts": [],
+          "files": []
         }
       ],
-      "on_main": "Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit; C4-2 Mission Control's blueprint at C4 levels, checked against the real imports."
+      "on_main": "Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit; C4-2 Mission Control's blueprint at C4 levels, checked against the real imports; C4-5 ops northstar draft: a first north star for any epic, drawn from its repo's import graph."
     },
     {
       "n": 362,
@@ -5817,7 +5895,7 @@
           "n": 374,
           "code": "GATE-3",
           "title": "Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "cli",
             "app"
@@ -5835,9 +5913,28 @@
               "app"
             ]
           ]
+        },
+        {
+          "n": 386,
+          "code": "#386",
+          "title": "Tidy: unexport what nothing imports from tonight's merges (#381, #382, #380), found by ops pr gate",
+          "state": "closed",
+          "parts": [
+            "flowmap",
+            "blueprint"
+          ],
+          "files": [
+            "v2/src/lib/flow-wires.ts",
+            "src/lib/northstar-draft.ts",
+            "v2/src/components/recent-panel.tsx",
+            "v2/src/lib/recent.ts",
+            "src/lib/__tests__/northstar-draft.test.ts",
+            "v2/src/lib/__tests__/flow-wires.test.ts",
+            "v2/src/lib/__tests__/recent.test.ts"
+          ]
         }
       ],
-      "on_main": "Closed: GATE-1 ops pr gate <n>: the net-value line on an MC PR; #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365)."
+      "on_main": "Closed: GATE-1 ops pr gate <n>: the net-value line on an MC PR; #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365); GATE-3 Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged; #386 Tidy: unexport what nothing imports from tonight's merges (#381, #382, #380), found by ops pr gate."
     }
   ],
   "loose_issues": [],
@@ -5862,9 +5959,7 @@
         364,
         374
       ],
-      "open": [
-        374
-      ],
+      "open": [],
       "epics": [
         195,
         288,
@@ -5873,7 +5968,7 @@
         361,
         362
       ],
-      "commits_30d": 61,
+      "commits_30d": 62,
       "loc": 50
     },
     {
@@ -5895,8 +5990,8 @@
         324,
         343
       ],
-      "commits_30d": 65,
-      "loc": 2283
+      "commits_30d": 67,
+      "loc": 2300
     },
     {
       "path": "src/lib/plan.ts",
@@ -6013,8 +6108,8 @@
         195,
         343
       ],
-      "commits_30d": 33,
-      "loc": 1144
+      "commits_30d": 35,
+      "loc": 1163
     },
     {
       "path": "v2/src/lib/flow.ts",
@@ -6258,6 +6353,22 @@
       "loc": 25
     },
     {
+      "path": "src/lib/imports.ts",
+      "part": "blueprint",
+      "new": false,
+      "subs": [
+        363,
+        368
+      ],
+      "open": [],
+      "epics": [
+        361,
+        362
+      ],
+      "commits_30d": 3,
+      "loc": 190
+    },
+    {
       "path": "src/lib/roadmap-store.ts",
       "part": "plans",
       "new": false,
@@ -6304,22 +6415,6 @@
       ],
       "commits_30d": 2,
       "loc": 226
-    },
-    {
-      "path": "src/lib/imports.ts",
-      "part": "blueprint",
-      "new": false,
-      "subs": [
-        363,
-        368
-      ],
-      "open": [],
-      "epics": [
-        361,
-        362
-      ],
-      "commits_30d": 2,
-      "loc": 190
     }
   ],
   "beat": [
