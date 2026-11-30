@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agentGraph } from "../../../../src/lib/plan-agents.ts";
 import type { PlanStep } from "../../../../src/lib/plan.ts";
-import { nodeDot, seatsOf } from "../workshop.ts";
+import { headLine, nodeLook, seatsOf } from "../workshop.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: id, subtask: null, changes: [], depends_on, criteria: ["c"], size: { est: "S" } });
 const steps = [step("S1"), step("S2"), step("S3")];
@@ -29,15 +29,35 @@ test("193-2: each node opens its own seat's session: the lane's step at work, th
   assert.equal(seatsOf("ENT-10", g, boxes, loops, { on: null }, tickets, () => true).reviewer.segmentId, "rv2");
 });
 
-test("193-2: a node's LED, by gh#200's table: its session's own state first, else the plan's", () => {
-  assert.equal(nodeDot("lane", "building", { live: true, state: "working" }), "working");
-  assert.equal(nodeDot("lane", "building", { live: true, state: "idle", stuck: "Logged out" }), "stuck");
-  assert.equal(nodeDot("lane", "building", { live: false }), "off", "at work with its window shut: a hollow ring");
-  assert.equal(nodeDot("lane", "building"), "working");
-  assert.equal(nodeDot("planner", "waiting"), "waiting", "its proposal needs you");
-  assert.equal(nodeDot("lead", "idle", { live: true, state: "waiting" }), "waiting", "a question in its window");
-  assert.equal(nodeDot("lead", "idle", { live: true, state: "idle" }), "idle");
-  assert.equal(nodeDot("check", "waiting"), "none", "no session yet: an empty slot");
-  assert.equal(nodeDot("you", "waiting"), "done", "a PR waits only on your merge");
-  assert.equal(nodeDot("you", "idle"), "none");
+test("gh#346: each box in the template's words: the plan waiting puts Plan to verify and the dot on the task lead", () => {
+  const plan = { key: "ENT-10", status: "proposed" as const, revision: 2, steps: [step("S1"), step("S2", ["S1"]), step("S3", ["S1"])], agents: { runner: "steps" as const, cap: 2 as const, checks: [] } };
+  const boxes = { S1: { state: "ready", word: "starts on approval" }, S2: { state: "waiting", word: "waits on S1" }, S3: { state: "waiting", word: "waits on S1" } } as never;
+  const gr = agentGraph(plan, { S1: 1, S2: 1, S3: 2 }), n = (id: string) => gr.nodes.find((x) => x.id === id)!;
+  const look = (id: string, c: object = {}) => nodeLook(n(id), undefined, { plan, boxes, verify: "Plan to verify", ...c });
+  assert.deepEqual(look("lead"), { st: "verify", s: "plan r2", s2: "", dot: true, verify: "Plan to verify" });
+  assert.deepEqual(look("planner"), { st: "ok", s: "r2 proposed", s2: "closes on approve", dot: false });
+  assert.deepEqual(look("lane:1"), { st: "off", s: "S1 → S2", s2: "starts on approval", dot: false }, "dashed until it starts");
+  assert.deepEqual(look("lane:2"), { st: "off", s: "S3", s2: "starts after S1", dot: false });
+  assert.deepEqual(look("reviewer"), { st: "off", s: "shared, one step at a time", s2: "", dot: false });
+  assert.deepEqual(look("you"), { st: "you", s: "merge each PR", s2: "always your word", dot: false });
+  // No plan yet (the kick-off): the task lead at work on the ticket, the Planner not started.
+  assert.deepEqual(nodeLook(n("lead"), undefined, { key: "ENT-10", plan: null, boxes: {} }), { st: "work", s: "ENT-10", s2: "from the PM, or Kick off here", dot: false });
+  assert.equal(nodeLook(n("planner"), undefined, { plan: null, boxes: {} }).st, "off");
+});
+
+test("gh#346: running, each box carries its step's state; a question in a seat's window gives it the dot, stuck reads stuck", () => {
+  const plan = { key: "ENT-10", status: "approved" as const, revision: 3, steps: [step("S1"), step("S2", ["S1"]), step("S3", ["S1"]), step("S4", ["S2"])], agents: { runner: "steps" as const, cap: 2 as const, checks: [] } };
+  const boxes = { S1: { state: "approved", word: "PR #212 open", pr: 212 }, S2: { state: "building", word: "building" }, S3: { state: "in review", word: "reviewing" }, S4: { state: "waiting", word: "waits on S2" } } as never;
+  const gr = agentGraph(plan, { S1: 1, S2: 1, S4: 1, S3: 2 }), n = (id: string) => gr.nodes.find((x) => x.id === id)!;
+  const look = (id: string, c: object = {}) => nodeLook(n(id), undefined, { plan, boxes, ...c });
+  assert.deepEqual(look("lead", { auto: { on: true, at: "2026-11-28T22:02:00Z", by: "Lannon" } }), { st: "work", s: "auto mode on", s2: "since 14:02, by you", dot: false });
+  assert.deepEqual(look("lane:1"), { st: "work", s: "S2 · building", s2: "next S4", dot: false });
+  assert.deepEqual(look("lane:2"), { st: "review", s: "S3 · in review", s2: "its last step", dot: false });
+  assert.deepEqual(look("reviewer"), { st: "review", s: "S3 · reviewing", s2: "none in line", dot: false });
+  assert.deepEqual(look("you"), { st: "you", s: "1 PR to merge", s2: "#212 (S1)", dot: false });
+  assert.equal(look("lane:1", { seat: { live: true, state: "waiting" } }).dot, true);
+  assert.deepEqual(look("lane:1", { seat: { live: true, state: "idle", stuck: "Logged out" } }).st, "stuck");
+  assert.equal(headLine({ ...plan, approved: { at: "2026-11-28T22:02:00Z", revision: 3, words: "" } }, boxes), "plan r3 · approved 14:02 · 1 building · 1 in review · 1 PR open");
+  assert.equal(headLine({ ...plan, status: "proposed", revision: 2, approved: null }, boxes), "plan r2 · proposed");
+  assert.equal(headLine(null, {}), "No plan yet");
 });

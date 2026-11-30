@@ -31,8 +31,8 @@ export async function GET(_req: Request, ctx: Ctx) {
   const key = planKeyOf(decodeURIComponent((await ctx.params).key));
   if (!JIRA.test(key) && !isIssueKey(key)) return NextResponse.json({ error: "bad ticket" }, { status: 400 });
   const plan = readPlanFile(key);
-  if (!plan) return NextResponse.json({ error: `${key} has no plan` }, { status: 404 });
   const c = readCrew(key);
+  if (!plan) return NextResponse.json({ error: `${key} has no plan`, auto: { allowed: autoAllowed(key), mode: c.auto ?? null } }, { status: 404 });
   const issue = isIssueKey(key), prOf = issue ? prsByBranch(readPrs(MC_REPO).prs) : undefined;
   const loops = issue ? issueRun(plan, c.plan, prOf).steps : c.plan?.steps ?? {}, desk = c.plan?.desk;
   const run = { steps: loops, stuck: c.plan?.stuck, checks: c.plan?.checks, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };

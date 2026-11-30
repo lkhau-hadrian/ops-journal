@@ -59,19 +59,28 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const view = ticketView({ planned, hasCrew, tab, view: shown });
   const base = `/t/${d.id}/${t.key}`;
   const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
+  const back = { href: d.id === "legal" ? "/" : `/d/${d.id}`, label: `${d.name} Gantt` };
+  const prFacts = (cls: string) => prs.map((p) => (
+    <span key={p.url} className={`${cls} tc-pr`} title={`${p.repo} #${p.number}: ${p.title}`}>
+      <a href={p.url} target="_blank" rel="noreferrer">PR #{p.number}</a> <span className={`pr-why on-${p.waits.on}`}>{p.waits.why}</span>
+    </span>
+  ));
+  // A planned ticket's Workshop is the page's header too, in one row as its template draws it (gh#346).
+  if (planned && view === "workshop") return (
+    <div className="tc" style={{ "--dept": d.color } as React.CSSProperties}>
+      <Workshop size="page" ticketKey={t.key} title={t.title} href={base} due={t.planEnd || null} color={d.color}
+        head={{ back, facts: <>{prFacts("wk-fact")}<a href={t.url} target="_blank" rel="noreferrer" className="wk-fact wk-link">Open in Jira ↗</a></> }} />
+    </div>
+  );
   return (
     <div className="tc" style={{ "--dept": d.color } as React.CSSProperties}>
       <header className="tc-head">
-        <Link href={d.id === "legal" ? "/" : `/d/${d.id}`} className="tc-back">← {d.name} Gantt</Link>
+        <Link href={back.href} className="tc-back">← {back.label}</Link>
         <span className="tc-key">{t.key}</span>
         <h1>{t.title}</h1>
         <span className="tc-fact">{steps.filter((s) => s.status === "done").length}/{steps.length} sub-tasks</span>
         <span className="tc-fact">{t.planEnd ? `Due ${new Date(t.planEnd + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : "No due date"}</span>
-        {prs.map((p) => (
-          <span key={p.url} className="tc-fact tc-pr" title={`${p.repo} #${p.number}: ${p.title}`}>
-            <a href={p.url} target="_blank" rel="noreferrer">PR #{p.number}</a> <span className={`pr-why on-${p.waits.on}`}>{p.waits.why}</span>
-          </span>
-        ))}
+        {prFacts("tc-fact")}
         <a href={t.url} target="_blank" rel="noreferrer" className="tc-jira">Open in Jira ↗</a>
       </header>
       {planned ? (

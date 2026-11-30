@@ -53,6 +53,8 @@ type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number }
 
 const KIND_WORD: Record<Message["kind"], string> = { ask: "asked", answer: "answered", order: "told", handoff: "handed work to", done: "finished, to", review: "reviewed, to", report: "reported to", read: "was read by", nudge: "asked for a report from", action: "did, for" };
 // A seat's state on its card or panel: its LED and the word beside it (gh#200). none: no session yet, an empty slot.
+/** Its plan waits on Lannon (gh#207): the card reads needs you, whatever its window is doing, unless it's stuck (gh#346). */
+const planWaits = (s: Seat) => !!s.verify && !s.stuck;
 const St = ({ s, none }: { s: Seat; none?: boolean }) => <><StatusDot state={none ? null : s.state} stuck={s.stuck} ready={prReady(s.pr)} />{dotWord(none ? null : s.state, s.stuck, prReady(s.pr))}</>;
 // What a leaf's state word means, on hover (gh#194).
 const STATE_TIP: Record<Seat["state"] | "none", string> = {
@@ -503,7 +505,7 @@ export function FlowMap() {
             const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
             const dim = (!!litPath && !litPath.has(s.id)) || (!!lighting && seatLit(s) !== lighting);
             return (
-              <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+              <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${planWaits(s) ? "waiting" : s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
                 style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
                 onPointerDown={(e) => down(e, s.id)} {...peek.bind(s.id)}
                 onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { foldOf(s); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
@@ -678,11 +680,11 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}>{s.kind !== "you" && <St s={s} />}</span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : planWaits(s) ? "waiting" : s.state}`}>{s.kind !== "you" && (planWaits(s) ? <><StatusDot dot="waiting" />needs you</> : <St s={s} />)}</span>
       </div>
       {s.kind === "manager" ? (
         <>
-          {s.verify && <VerifyMark v={s.verify} />}
+          {s.verify && <VerifyMark v={s.verify} rev />}
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
           <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.auto && <span className="fm-c-auto" title="Auto mode: it runs to PRs ready without stopping for Lannon">Auto</span>}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
           {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}

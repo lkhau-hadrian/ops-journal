@@ -5,7 +5,8 @@
 import type { Verify } from "@/lib/plan";
 import { StatusDot } from "./status-dot";
 
-export function VerifyMark({ v, compact }: { v: Verify; compact?: boolean }) {
+/** `rev`: its revision after the words, as the task lead's card shows it ("Plan to verify · r2"). */
+export function VerifyMark({ v, compact, rev }: { v: Verify; compact?: boolean; rev?: boolean }) {
   const tip = `Revision ${v.revision} waits on your approval, since ${new Date(v.since).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: open it to approve or change it`;
-  return <span className={`vfy${compact ? " s" : ""}`} title={tip}><StatusDot dot="waiting" />{v.words}</span>;
+  return <span className={`vfy${compact ? " s" : ""}`} title={tip}><StatusDot dot="waiting" />{v.words}{rev && !v.words.includes(`r${v.revision}`) ? ` · r${v.revision}` : ""}</span>;
 }

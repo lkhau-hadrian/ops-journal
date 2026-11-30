@@ -1,53 +1,57 @@
 "use client";
-// The Workshop's agent graph (gh#193 §3.2): the task lead, the Planner, a lane per Builder slot, the
-// shared Reviewer, each check, and You at the merge. Wires in SVG from layoutAgents, each labelled
-// with what it carries; nodes are HTML over them, the way the flow map's cards are, so each carries
-// its status LED (gh#200's StatusDot) and its state in the step boxes' own words. It fits its frame's width: left to
-// right on a page, top to bottom in the middle panel. Client component: pure helpers only.
-import { useEffect, useRef, useState } from "react";
+// The Workshop's agent graph (gh#193 §3.2), drawn as the template draws it (docs/ticket-workshop-wireframes.html,
+// gh#346): the task lead and the Planner, a lane per Builder slot, the shared Reviewer, each check, and
+// You at the merge. Each box has its name and two plain lines (workshop.ts nodeLook), dashed until it
+// starts and tinted by its state in the blueprint's classes (gh#272); the task lead carries Plan to
+// verify and the needs-you dot while a plan waits. Each wire is labelled with what it carries. Left to
+// right on a page, top to bottom in the middle panel, two boxes at the kick-off. Client component: pure helpers only.
+import { useId } from "react";
 import { layoutAgents } from "@v2/lib/plan-layout";
-import { nodeDot, type WorkshopData } from "@v2/lib/workshop";
-import { StatusDot } from "./status-dot";
+import type { NodeLook } from "@v2/lib/workshop";
+import type { AgentEdge, AgentNode } from "@/lib/plan-agents";
+import { BpDefs, bpId, bpRefs } from "./blueprint";
 
-export function AgentGraph({ d, dir, lit, picked, fresh = [], onHover, onPick }: { d: WorkshopData; dir: "lr" | "tb"; lit: string[]; picked: string | null; fresh?: string[]; onHover: (node: string | null) => void; onPick: (node: string) => void }) {
-  const l = layoutAgents(d.graph.nodes, d.graph.edges, dir);
+/** A line cut to what its box can hold, at about `px` per character. */
+const fit = (t: string, w: number, px: number) => { const n = Math.floor(w / px); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked = null, tip, onHover, onPick }: {
+  nodes: AgentNode[]; edges: AgentEdge[]; looks: Record<string, NodeLook>; dir: "lr" | "tb" | "kick"; ticket: string; lit?: string[]; picked?: string | null;
+  tip?: (n: AgentNode) => string; onHover?: (node: string | null) => void; onPick?: (node: string) => void;
+}) {
+  // The Reviewer's "changes" back to each lane isn't drawn: the template carries a verdict on the diff's own wire.
+  const shown = edges.filter((e) => !(e.from === "reviewer" && e.back)).map((e) => (dir === "kick" && e.back ? { ...e, label: "" } : e));
+  const l = layoutAgents(nodes, shown, dir);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const k = width ? Math.min(1, width / l.w) : 1;
-  const on = new Set(lit);
+  const id = bpId(useId()), ref = bpRefs(id), on = new Set(lit);
+  const H = dir === "kick" ? l.h + 22 : l.h;
   return (
-    <div ref={box} className="wk-g" style={{ height: l.h * k }} role="group" aria-label={`The agents on ${d.key} and what they hand each other`}>
-      <div className="wk-g-in" style={{ width: l.w, height: l.h, transform: `scale(${k})` }}>
-        <svg className="wk-g-svg" width={l.w} height={l.h} aria-hidden="true">
-          <defs><marker id="wk-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" className="pv-head" /></marker></defs>
-          {l.edges.map((e) => (
-            <g key={`${e.from}>${e.to}`}>
-              <path d={e.d} className={`pv-wire${e.back ? " back" : ""}${on.has(e.from) && on.has(e.to) ? " lit" : ""}`} markerEnd="url(#wk-arrow)" />
-              {e.label && e.at && <text x={e.at.x} y={e.at.y} textAnchor={e.anchor ?? "middle"} className="pv-verb">{e.label}</text>}
-            </g>
-          ))}
-        </svg>
-        {d.graph.nodes.map((n) => {
-          const b = at.get(n.id)!, a = d.agents[n.id] ?? { state: "idle", word: "" }, seat = d.seats[n.id];
-          const dot = nodeDot(n.kind, a.state, seat);
+    <div className="wk-g bp-svgf bp-ground">
+      <svg className="bp-svg" viewBox={`0 0 ${l.w} ${H}`} style={{ minWidth: Math.round(l.w * 0.7), maxWidth: l.w }} role="group" aria-label={`The agents on ${ticket} and what they hand each other`}>
+        <BpDefs id={id} />
+        {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`bp-wire${e.back ? " back" : ""}${looks[e.from]?.st === "new" || looks[e.to]?.st === "new" ? " new" : ""}${on.has(e.from) && on.has(e.to) ? " lit" : ""}`} markerEnd={ref.arrow} />)}
+        {nodes.map((n) => {
+          const b = at.get(n.id), k = looks[n.id];
+          if (!b || !k) return null;
+          const pick = onPick ? () => onPick(n.id) : undefined;
           return (
-            <button key={n.id} type="button" className={`wk-node k-${n.kind} st-${a.state.replace(" ", "-")}${on.has(n.id) ? " lit" : ""}${picked === n.id ? " sel" : ""}${fresh.includes(n.id) ? " new" : ""}`}
-              style={{ left: b.x, top: b.y, width: b.w, height: b.h }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(n.id)} onBlur={() => onHover(null)} onClick={() => onPick(n.id)}
-              title={seat ? `${n.label}: ${a.word}. Click to open its ${seat.live ? "live terminal" : "session"}` : `${n.label}: ${a.word}`}>
-              <span className="wk-n-h"><StatusDot dot={dot} /><b>{n.label}</b>{seat && <i className={`wk-n-term${seat.live ? " live" : ""}`}>{seat.live ? "terminal" : "session"}</i>}{fresh.includes(n.id) && <i className="wk-n-term wk-new">new</i>}</span>
-              <span className="wk-n-w">{seat?.live && seat.stuck ? `stuck: ${seat.stuck}` : a.word}</span>
-            </button>
+            <g key={n.id} className={`bp-part wk-an st-${k.st}${on.has(n.id) ? " lit" : ""}${picked === n.id ? " sel" : ""}${pick ? " click" : ""}`} transform={`translate(${b.x} ${b.y})`}
+              tabIndex={pick ? 0 : undefined} role={pick ? "button" : undefined} aria-label={`${n.label}: ${k.s}${k.verify ? `, ${k.verify}` : k.s2 ? `, ${k.s2}` : ""}`}
+              onMouseEnter={() => onHover?.(n.id)} onMouseLeave={() => onHover?.(null)} onFocus={() => onHover?.(n.id)} onBlur={() => onHover?.(null)} onClick={pick}
+              onKeyDown={pick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } : undefined}>
+              <title>{tip?.(n) ?? `${n.label}: ${k.s}${k.s2 ? ` · ${k.s2}` : ""}`}</title>
+              <rect width={b.w} height={b.h} />
+              <text x={9} y={17} className="bp-t">{fit(n.label, b.w - (k.st === "new" ? 40 : 18), 6.6)}</text>
+              <text x={9} y={33} className="bp-s">{fit(k.s, b.w - 18, 5.2)}</text>
+              {k.verify ? <text x={9} y={49} className="bp-st wk-dw">● {fit(k.verify, b.w - 30, 5.6)}</text> : k.s2 && <text x={9} y={49} className="bp-s2">{fit(k.s2, b.w - 18, 5)}</text>}
+              {k.dot && <circle className="bp-led waiting wk-dot" cx={b.w} cy={0} r={7}><title>Needs you</title></circle>}
+              {k.st === "new" && <text x={b.w - 8} y={17} textAnchor="end" className="bp-new">new</text>}
+            </g>
           );
         })}
-      </div>
+        {/* The labels over the boxes, haloed, so one that runs past its wire's end is still read whole. */}
+        {l.edges.map((e) => e.label && e.at && <text key={`${e.from}>${e.to}`} x={e.at.x} y={e.at.y} textAnchor={e.anchor ?? "middle"} className="bp-wl">{e.label}</text>)}
+        {dir === "kick" && <text x={8} y={H - 8} className="bp-wl">The Builders, the Reviewer and any checks are the Planner&apos;s to propose.</text>}
+      </svg>
     </div>
   );
 }
