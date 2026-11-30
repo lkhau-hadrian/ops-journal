@@ -59,6 +59,9 @@ export function lineUp(io: Omit<EpicKickoffIo, "kick">): LineUp {
   // Another project's tickets in the same repo hold only the parts they name: projects run side by side (#396).
   const held: Holder[] = (io.holds?.() ?? []).filter((h) => h.parts !== null).map((h) => ({ ...h, flight: true })), idle: string[] = [];
   for (const key of keys) {
+    // Parked on his word (gh#436): it starts nothing and holds no part, so the next in line can run.
+    const pk = io.crew(key).plan?.parked;
+    if (pk) { out.skipped.push({ key, why: `parked: "${pk.because}" (ops plan unpark ${key})` }); continue; }
     const s = standing(io.crew(key), io.plan(key));
     if (s.at === "flight") { out.running.push({ key, why: `in flight: ${s.why}; holds ${partsWord(s.holds)}` }); held.push({ key, parts: s.holds, flight: true }); }
     else if (s.at === "merged") out.skipped.push({ key, why: s.why });
