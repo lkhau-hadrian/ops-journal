@@ -3511,6 +3511,22 @@ const cmds: Record<string, (a: Args) => void> = {
   //   preview into ~/.ops/digests/teams/, the draft into Mission Control's doc. Never posts.
   // ops digest post --to entapps|test [--week <thu>] --go "<Lannon's words>"
   //   Posts that week's payload to the channel's webhook. Only on Lannon's go; the webhook is never printed.
+  // ops imports <repo|project> [--sha <ref>] [--top <n>] [--json] (gh#363): the import graph at a commit,
+  // TypeScript and Go, read from git's objects (never the work tree) and cached per sha.
+  imports(a) {
+    const ref = a._[0] ?? die("usage: ops imports <repo|project> [--sha <ref>] [--top <n>] [--json]");
+    const repo = fs.existsSync(ref) ? path.resolve(ref) : findProject(ref)?.repo ?? die(`${ref} isn't a folder or a project with a repo`);
+    return import("../lib/imports.ts").then((m) => {
+      const t = Date.now();
+      let g: ReturnType<typeof m.importGraph>;
+      try { g = m.importGraph(repo, str(a.sha) ?? "HEAD"); } catch (e) { return die(`can't read ${repo} at ${str(a.sha) ?? "HEAD"}: ${((e as { stderr?: string }).stderr || (e as Error).message).trim()}`); }
+      const ms = Date.now() - t, cross = m.crossFolder(g.edges), top = Number(str(a.top) ?? 15);
+      if (a.json === true) return out({ repo, ...g, ms, cross: cross.slice(0, top) });
+      const go = g.files.filter((f) => f.endsWith(".go")).length, nCross = cross.reduce((s, c) => s + c.n, 0);
+      console.log(`${repo} at ${g.sha.slice(0, 12)}: ${g.files.length} files (${g.files.length - go} TypeScript/JS, ${go} Go), ${g.edges.length} edges, ${nCross} across folders; ${g.cached ? "cached" : "read"} in ${ms} ms`);
+      if (cross.length) console.log(`top ${Math.min(top, cross.length)} of ${cross.length} cross-folder edges:\n${cross.slice(0, top).map((c) => `${String(c.n).padStart(6)}  ${c.from} → ${c.to}`).join("\n")}`);
+    });
+  },
   blueprint(a) {
     // The master blueprint (gh#261): check it against the code, fold a change in, show what changed.
     return import("../lib/blueprint-cli.ts").then((b) => {
