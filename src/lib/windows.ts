@@ -10,8 +10,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { readCrew } from "./crew.ts";
 import { listTickets } from "./store.ts";
-import { closeSurface, screenOf, tmuxSurface, wezPanes } from "./surface.ts";
-import { clients } from "./tmux.ts";
+import { seatOfSession } from "./seat-panes.ts";
+import { closeSurface, paneLife, screenOf, tmuxSurface, wezPanes } from "./surface.ts";
+import { clients, listSessions, type SessionInfo } from "./tmux.ts";
+import { seatName, type SeatScreen } from "./choice.ts";
 import { deptOf } from "./departments.ts";
 import type { Segment, Ticket } from "./types.ts";
 
@@ -40,14 +42,13 @@ export function seatOf(t: Ticket, g: Segment, crewWorker: (workerId: string) => 
   return { kind: "session", id: `sess:${g.id}`, title: `${t.id}${key ? ` · ${key}` : ""}${sub} · ${t.title}`.slice(0, 80), ticketId: t.id, segmentId: g.id, dept: null };
 }
 
-/** Every open WezTerm window, with its seat, newest segment first per window. */
-export function listWindows(): Win[] {
-  const panes = wezPanes() ?? [];
-  if (!panes.length) return [];
-  const viewing = new Map(clients().map((c) => [c.tty, tmuxSurface(c.session)])); // a pane's tty → the tmux session it shows
+type CrewWorker = (workerId: string) => { key: string; name: string; role: "worker" | "reviewer"; subtask: string } | null;
+
+/** A crew worker by its id, reading each ticket's crew once. */
+function crewWorkers(tickets: Ticket[]): CrewWorker {
   const crews = new Map<string, ReturnType<typeof readCrew>>();
-  const crewWorker = (id: string) => {
-    for (const t of listTickets()) {
+  return (id) => {
+    for (const t of tickets) {
       const key = t.segments.find((g) => g.worker_id === id)?.jira_key ?? t.aliases.find((a) => JIRA.test(a));
       if (!key) continue;
       const c = crews.get(key) ?? crews.set(key, readCrew(key)).get(key)!;
@@ -56,12 +57,27 @@ export function listWindows(): Win[] {
     }
     return null;
   };
+}
+
+/** Each surface's newest open segment. */
+function openSegments(tickets: Ticket[]): Map<string, { t: Ticket; g: Segment }> {
   const bySurface = new Map<string, { t: Ticket; g: Segment }>();
-  for (const t of listTickets()) for (const g of t.segments) {
+  for (const t of tickets) for (const g of t.segments) {
     if (g.ended_at !== null || !g.surface_id) continue;
     const prev = bySurface.get(g.surface_id);
     if (!prev || g.started_at > prev.g.started_at) bySurface.set(g.surface_id, { t, g });
   }
+  return bySurface;
+}
+
+/** Every open WezTerm window, with its seat, newest segment first per window. */
+export function listWindows(): Win[] {
+  const panes = wezPanes() ?? [];
+  if (!panes.length) return [];
+  const viewing = new Map(clients().map((c) => [c.tty, tmuxSurface(c.session)])); // a pane's tty → the tmux session it shows
+  const tickets = listTickets();
+  const crewWorker = crewWorkers(tickets);
+  const bySurface = openSegments(tickets);
   let titles: Map<number, string>;
   try {
     const raw = execFileSync(WEZ, ["cli", "--no-auto-start", "list", "--format", "json"], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
@@ -86,11 +102,33 @@ export function listWindows(): Win[] {
   return wins;
 }
 
-/** Every window's input line now, for the unsent scan: its seat's name (or WezTerm's title)
- *  and the bottom of its screen. */
-export function windowScreens(wins = listWindows()): { surface: string; title: string; screen: string | null }[] {
-  const one = [...new Map(wins.map((w) => [w.surface, w])).values()]; // a tmux session shown twice is read once
-  return one.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, screen: screenOf(w.surface, 30) }));
+const seatKey = (seat: string | null) => seat?.match(/^seat:([^:]+):/)?.[1] ?? null;
+/** The seat id and ticket of a segment's window: a loop or plan seat's, or a crew worker's. A task lead's, a PM's or the VP's is none. */
+function seatOfSeg(g: Segment | undefined, tmuxSeat = ""): { seat: string | null; key: string | null } {
+  const seat = g?.seat_id ?? (g?.worker_id ? `agent:${g.worker_id}` : null) ?? (tmuxSeat || null);
+  return { seat, key: seat ? (g?.jira_key ?? seatKey(seat)) : null };
+}
+
+/**
+ * Every seat's pane now, for the beat's scans (unsent text, choice menus: gh#412): each WezTerm
+ * window, and every live Mission Control tmux session no window shows, so a Builder running
+ * unwatched is read too. A tmux session shown twice is read once. `lines`: how far up to read.
+ */
+export function windowScreens(wins = listWindows(), sessions: SessionInfo[] | null = listSessions(), lines = 60): SeatScreen[] {
+  const tickets = listTickets();
+  const bySurface = openSegments(tickets);
+  const one = [...new Map(wins.map((w) => [w.surface, w])).values()];
+  const out: SeatScreen[] = one.map((w) => ({ surface: w.surface, title: w.seat.kind === "untracked" ? w.title.replace(/^[✳◑◐✻*·\s]+/, "") : w.seat.title, ...seatOfSeg(bySurface.get(w.surface)?.g), screen: screenOf(w.surface, lines) }));
+  const seen = new Set(out.map((w) => w.surface));
+  const seatOfS = seatOfSession(tickets), crewWorker = crewWorkers(tickets);
+  for (const s of sessions ?? []) {
+    const surface = tmuxSurface(s.name);
+    if (seen.has(surface) || paneLife(s) === "ended") continue; // a shell reads nothing and asks nothing
+    const hit = bySurface.get(surface), at = seatOfS(s) ?? "";
+    const title = at ? seatName(at) : hit ? seatOf(hit.t, hit.g, crewWorker).title : s.title || s.name;
+    out.push({ surface, title, ...seatOfSeg(hit?.g, at), screen: screenOf(surface, lines) });
+  }
+  return out;
 }
 
 /** Pin each tracked window's name to its seat, through the ops_seat user var the WezTerm

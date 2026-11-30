@@ -22,9 +22,10 @@ import { keepFromBoard, readRoadmapFile, roadmapKeys } from "../lib/roadmap-stor
 import { beatWriteups, cacheReaders, type CachedPrs } from "../lib/writeup-beat.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
-import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { flagUnsent, openUnsent, refreshUnsent } from "../lib/unsent.ts";
+import { refreshChoices } from "../lib/choice.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
-import { post as postInbox, ringAll } from "../lib/inbox.ts";
+import { post as postInbox, ringAll, seatOf as inboxSeat } from "../lib/inbox.ts";
 import { blueprintNews } from "../lib/blueprint-read.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
 import { beatFloors, type EpicKickoff, type FloorWord } from "../lib/kickoff-epic.ts";
@@ -200,8 +201,17 @@ async function tick() {
   } catch (e) { console.error("idle expiry failed:", e); }
   // Every agent window wears its seat's name (VP, Legal director, ENTAPPS-99 manager,
   // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
-  // Text sitting unsent in any window's input box: an inbox line each (unsent.ts).
-  try { const u = openUnsent(refreshUnsent(windowScreens())); if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`); } catch (e) { console.error("unsent scan failed:", e); }
+  // Every seat's pane, read once for both scans (gh#412): text sitting unsent in its input box (an
+  // inbox line each, and its task lead told once after two minutes, never sent), and a choice menu
+  // it's stopped at (a Needs you row with its options: choice.ts).
+  let screens: ReturnType<typeof windowScreens> = [];
+  try { screens = windowScreens(); } catch (e) { console.error("window read failed:", e); }
+  try {
+    const u = openUnsent(refreshUnsent(screens));
+    if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`);
+    for (const f of flagUnsent((key, text, msgKey) => { const lead = inboxSeat({ role: "manager", key }); if (!lead) return false; postInbox(lead, { kind: "unsent", key: msgKey, text }); return true; })) console.log(`[unsent] ${f.key} task lead told: ${f.title}`);
+  } catch (e) { console.error("unsent scan failed:", e); }
+  try { const c = refreshChoices(screens); if (c.length) console.log(`[choice] ${c.length} waiting on Lannon: ${c.map((x) => x.title).join(", ")}`); } catch (e) { console.error("choice scan failed:", e); }
   // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
   try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }

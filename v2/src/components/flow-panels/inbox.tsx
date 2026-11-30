@@ -9,7 +9,7 @@ import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "../ask-options";
 import { PlanGraph } from "../plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -40,6 +40,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "resume") { await post("/api/resume", { ticket: a.ticketId, segment: a.segmentId }); onToast(`Reopening ${it.who}`); }
       else if (a.do === "resend") { await post("/api/undelivered", { id: a.id, action: "resend" }); onToast(`Sent to ${it.who}`); }
       else if (a.do === "dismiss") { await post("/api/undelivered", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
+      else if (a.do === "choose") { const r = await post("/api/choice", { id: a.id, n: a.n }) as { cleared?: boolean }; onToast(r.cleared ? `Chose ${a.label} in ${it.who}'s window` : `Pressed ${a.label} in ${it.who}'s window; the line clears once it takes it`); }
       else if (a.do === "send-unsent") { await post("/api/unsent", { id: a.id, action: "send" }); onToast(`Sent in ${it.who}`); }
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
@@ -99,9 +100,26 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               {it.detail && it.detail !== it.title && it.kind !== "decision" && <p className={`ib-detail${it.ask ? " full" : ""}`}>{it.detail}</p>}
               {it.steps && it.steps.length > 0 && <div className="ib-plan"><PlanGraph steps={it.steps} wrap={2} /></div>}
               {it.ask && it.key && <AskOptions ask={it.ask} ticketKey={it.key} subtask={it.subtask} agent={(it.actions.find((a) => a.do === "tell") as { agent?: string } | undefined)?.agent} planner={it.planner} onToast={onToast} onDone={() => void load()} />}
-              {it.actions.length > 0 && lastOfGroup && (
+              {it.choice && (
+                <div className="ask-opts">
+                  <ol>
+                    {it.actions.flatMap((a) => a.do === "choose" ? [a] : []).map((a) => {
+                      const o = it.choice!.options.find((x) => x.n === a.n)!;
+                      return (
+                        <li key={a.n}>
+                          <button type="button" className={o.recommended ? "rec" : ""} disabled={!!busy || it.choice!.sent !== null} onClick={() => void run(it, a)}>
+                            <b>{o.n}</b><span>{o.label.replace(/\s*\(Recommended\)\s*$/i, "")}{o.desc && <i>{o.desc}</i>}</span>{o.recommended && <em>Recommended</em>}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {it.choice.options.length > 0 && !it.actions.length && <p className="ask-by">{it.choice.options.map((o) => `${o.n}. ${o.label}`).join(" · ")}</p>}
+                </div>
+              )}
+              {it.actions.some((a) => a.do !== "choose") && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.filter((a) => a.do !== "choose").map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (
