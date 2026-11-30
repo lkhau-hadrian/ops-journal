@@ -9,7 +9,7 @@ import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "../ask-options";
 import { PlanGraph } from "../plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission", rebase: "Behind main" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission", rebase: "Behind main", merged: "Merged", flag: "Flag" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -46,6 +46,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "permit") { const r = await post("/api/permission", { id: a.id, answer: a.answer }) as { cleared?: boolean }; onToast(`${a.label}: ${r.cleared ? `answered in ${it.who}'s window` : `sent to ${it.who}'s window, waiting for it to take it`}`); }
       else if (a.do === "allow-list") { await post("/api/permission", { d1: a.choice }); onToast(`D1 recorded: ${a.label}. Seats still ask until the list is applied to them`); }
+      else if (a.do === "after-merge") { const r = await post("/api/after-merge", { id: a.id, answer: a.answer, key: a.key }) as { note?: string }; onToast(r.note ?? a.label); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
       else if (a.do === "plan-approve") { await post(`/api/plan/${encodeURIComponent(it.key!)}`, { action: "approve", revision: a.revision }); onToast(`Approved plan r${a.revision}. Nothing is built yet: steps start once the scheduler runs them`); }

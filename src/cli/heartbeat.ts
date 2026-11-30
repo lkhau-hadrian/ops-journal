@@ -38,6 +38,7 @@ import { directorChildren, listReports, rollup, type Level } from "../lib/chain.
 import { hiddenBranches } from "../lib/branches.ts";
 import { saveBoardCache } from "../lib/board-cache.ts";
 import { beatCodeRabbit, ghGet } from "../lib/coderabbit.ts";
+import { beatMerges, liveMergeIo } from "../lib/merge-watch.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -229,6 +230,8 @@ async function tick() {
   } catch (e) { console.error("crew beat failed:", e); }
   // Each learned CodeRabbit checklist (gh#398): one GET a repo, and a relearn after a merge.
   try { for (const l of await beatCodeRabbit(ghGet)) console.log(`[coderabbit] ${l}`); } catch (e) { console.error("coderabbit beat failed:", e); }
+  // After any merge on a project repo, whoever merged (gh#416): Build & Push, the pods on its digest, a prepared Done, the PM's line.
+  try { for (const l of await beatMerges(liveMergeIo())) console.log(`[merges] ${l}`); } catch (e) { console.error("merge beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.
   try {
     // Each department's board, once a tick: its tickets (epics are projects, not tickets) and
