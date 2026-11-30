@@ -23,6 +23,21 @@ async function fake(delays: Record<string, number>): Promise<{ port: number; see
   return { port: (s.address() as { port: number }).port, seen, close: () => s.close() };
 }
 
+/** A fake app under ETags (gh#395): /api/e answers 304 to its current ETag; its answer changes after the `changeAt`th ask. */
+async function tagged(changeAt: number): Promise<{ port: number; seen: (string | undefined)[]; close: () => void }> {
+  const seen: (string | undefined)[] = [];
+  let n = 1;
+  const s = http.createServer((req, res) => {
+    const inm = req.headers["if-none-match"] as string | undefined, tag = `"v${n}"`;
+    seen.push(inm);
+    if (seen.length === changeAt) n++;
+    if (inm === tag) { res.writeHead(304, { etag: tag }); return res.end(); }
+    res.writeHead(200, { "content-type": "application/json", etag: tag }); res.end(`{"n":${n}}`);
+  });
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  return { port: (s.address() as { port: number }).port, seen, close: () => s.close() };
+}
+
 /** A tree whose `ops` sleeps the ms it's given. */
 const tree = () => {
   const t = fs.mkdtempSync(path.join(os.tmpdir(), "perf-tree-"));
@@ -97,12 +112,37 @@ test("a path that errors is failed and stops sampling; a cli path's exit counts"
   } finally { app.close(); }
 });
 
-test("the checked-in budget: the issue's seven paths and limits, and a bad file says which field", () => {
+test("a revalidate path sends back its ETag and times the 304s; one that changed is taken again under the new ETag", async () => {
+  const app = await tagged(2);
+  try {
+    const t: Target = { port: app.port, tree: tree(), env: process.env };
+    const b: Budget = { ...BUDGET, paths: [{ id: "/api/e 304", kind: "get", path: "/api/e", ms: 100, revalidate: true }] };
+    const [[r]] = await measure([t], b);
+    assert.equal(r.why, undefined);
+    assert.equal(r.samples.length, 3);
+    // The warm-up asks with nothing; the first sample is a 304; the answer then changes, so the second is a 200 under
+    // "v1", taken again under "v2" (a 304), and the third is a 304 under "v2".
+    assert.deepEqual(app.seen, [undefined, `"v1"`, `"v1"`, `"v2"`, `"v2"`]);
+  } finally { app.close(); }
+});
+
+test("a revalidate path whose route gives no ETag fails, saying so", async () => {
+  const app = await fake({ "/api/fast": 1 });
+  try {
+    const t: Target = { port: app.port, tree: tree(), env: process.env };
+    const [[r]] = await measure([t], { ...BUDGET, paths: [{ id: "x", kind: "get", path: "/api/fast", ms: 100, revalidate: true }] });
+    assert.equal(r.ms, null);
+    assert.equal(r.why, "no ETag to send back");
+  } finally { app.close(); }
+});
+
+test("the checked-in budget: the issue's seven paths and limits, the Workshop's 304 (gh#395), and a bad file says which field", () => {
   const b = parseBudget(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "..", BUDGET_FILE), "utf8"));
   assert.deepEqual(b.paths.map((p) => [p.id, p.ms]), [
-    ["/api/flow", 1000], ["/api/workshop/<KEY>", 800], ["/api/roadmap/<EPIC>", 800], ["/api/director", 2500],
-    ["/flow first byte", 500], ["ops kickoff <KEY> --dry", 5000], ["ops imports .", 1000],
+    ["/api/flow", 1000], ["/api/workshop/<KEY>", 150], ["/api/roadmap/<EPIC>", 800], ["/api/director", 2500],
+    ["/flow first byte", 500], ["ops kickoff <KEY> --dry", 5000], ["ops imports .", 1000], ["/api/workshop/<KEY> 304", 30],
   ]);
+  assert.equal(b.paths.at(-1)!.revalidate, true);
   assert.equal(b.samples, 5);
   assert.equal(b.slower, 0.25);
   assert.deepEqual(fill(b.paths[2], { EPIC: "gh#362" }).path, "/api/roadmap/gh%23362");

@@ -9,6 +9,7 @@
 //            needs-you dot (the plan waiting on him, or a question in its window); a stuck seat reads stuck;
 //            a plan's checks are the Reviewer's third line (gh#356), never boxes of their own
 //   headLine the header's plan line
+//   pollMs   how soon the Workshop asks again (gh#395): often while something is at work, seldom while it waits
 //
 // Client-safe: types and pure helpers only.
 import type { Ask } from "@/lib/ask";
@@ -18,6 +19,7 @@ import type { AgentEdge, AgentNode, AgentState } from "@/lib/plan-agents";
 import type { Box, Finding, NorthHold, Plan, StepId } from "@/lib/plan";
 import type { Deck } from "@/lib/plan-deck";
 import type { Forecast } from "@/lib/plan-time";
+import type { PlanScore } from "@/lib/plan-score";
 
 /** What the step inspector shows of a started step's loop (the Workspace tab's facts). */
 export type StepFacts = { branch: string; worktree: string; state: string; started: string | null; pr: { number: number; url: string } | null; rounds: { verdict: string; at: string; notes: string }[] };
@@ -42,7 +44,26 @@ export type WorkshopData = {
   deck?: Deck;
   /** The north star its parts build on (gh#327): the epic, the approved version, each part's label by id, and the asks holding steps. */
   north?: { epic: string; version: number | null; labels: Record<string, string>; waits: NorthHold["waits"] };
+  /** An approved plan's scoreboard (gh#174 piece 7) and the boxes /api/plan gives it, read here so the page's
+   *  scoreboard needs no poll of its own (gh#395). */
+  score?: { of: PlanScore; boxes: Record<StepId, Box> } | null;
 };
+
+/** The clock the forecast and the deck are read on (gh#395): five-minute ticks, so an answer stays the same answer, and
+ *  its ETag with it, while nothing else changes. The timeline's now moves a tick at a time. */
+export const CLOCK_MS = 5 * 60_000;
+export const clockAt = (ms: number) => new Date(Math.floor(ms / CLOCK_MS) * CLOCK_MS).toISOString();
+
+export const POLL_BUSY_MS = 4000, POLL_IDLE_MS = 15_000;
+/** How soon the Workshop asks again (gh#395): every 4 s while the Planner draws, a step builds or is in review, or a
+ *  seat is at work (or there's no plan to read yet); every 15 s while it waits on him or nothing moves. */
+export function pollMs(d: Pick<WorkshopData, "plan" | "states" | "seats"> | null): number {
+  if (!d) return POLL_BUSY_MS;
+  const busy = d.plan.status === "drafting" || d.plan.status === "changes"
+    || Object.values(d.states).some((b) => b.state === "building" || b.state === "in review")
+    || Object.values(d.seats).some((s) => s.live && s.state === "working");
+  return busy ? POLL_BUSY_MS : POLL_IDLE_MS;
+}
 
 /** A step's north star in words (gh#327, §2.2): what its design parts build on, and the ask holding it, if any. */
 export function northWords(d: Pick<WorkshopData, "plan" | "north">, step: StepId): { builds: string | null; waits: string | null } {

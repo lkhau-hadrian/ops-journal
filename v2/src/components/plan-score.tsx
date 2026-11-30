@@ -3,12 +3,12 @@
 // then a row per step, in plan order: where it is, its PR, the Reviewer's rounds and yours, CI
 // cycles, lines against the 600 budget and against the Planner's estimate, the hours it spent
 // building, in review, in line for the one Reviewer and waiting on you, and how often it was
-// restacked. "–" means not measured, never zero. Reads from the plan route, which it shares with
-// the plan card above it (usePlan). Client component: types and pure helpers only.
+// restacked. "–" means not measured, never zero. Its rows and boxes come in the Workshop's own answer
+// (gh#395), so it has no poll of its own. Client component: types and pure helpers only.
+import { memo } from "react";
 import { FLAG_LABEL, hrs, n } from "@/lib/scoreboard";
 import { planScoreLine, type PlanScore, type StepRow } from "@/lib/plan-score";
 import type { Box } from "@/lib/plan";
-import { usePlan } from "./plan-view";
 
 const STATE: Record<string, string> = { queued: "not started", building: "building", changes: "fixing", "in review": "in review", "pr-open": "PR open", merged: "merged", closed: "closed" };
 
@@ -23,11 +23,7 @@ function Lines({ r }: { r: StepRow }) {
   );
 }
 
-export function PlanScoreboard({ ticketKey }: { ticketKey: string }) {
-  const { got } = usePlan(ticketKey, 15_000);
-  const s = (got as { score?: PlanScore | null } | null)?.score;
-  const boxes = (got as { states?: Record<string, Box> } | null)?.states ?? {};
-  if (!s) return null;
+export const PlanScoreboard = memo(function PlanScoreboard({ score: s, boxes }: { score: PlanScore; boxes: Record<string, Box> }) {
   return (
     <section className="sc" aria-label="The plan's scoreboard">
       <header className="sc-h">
@@ -70,4 +66,4 @@ export function PlanScoreboard({ ticketKey }: { ticketKey: string }) {
       </div>
     </section>
   );
-}
+});

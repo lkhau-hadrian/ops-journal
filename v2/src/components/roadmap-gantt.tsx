@@ -11,7 +11,7 @@
 // timeline's and #272's coming bp-*, to move onto it. gh#326: the epic's north star under the roadmap,
 // its inspector beside it (northstar-view.tsx), and "North star to verify" in the header while a version waits on him.
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
 import { isIssueKey, issueOf } from "@/lib/plan";
 import { workdays } from "@/lib/roadmap";
@@ -116,7 +116,8 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
   }, []);
   const id = useId().replace(/[^A-Za-z0-9_-]/g, ""), hatch = `rg-h-${id}`, head = `rg-a-${id}`;
   const L = compact ? 172 : 300, rowH = compact ? 24 : 26, track = Math.max(compact ? 300 : 420, width - L);
-  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf({ roadmap: d.roadmap, base: d.base ?? null })?.window?.from ?? null, rowH, groupH, pending, frame, finish, ...(frame ? { top: 48 } : {}) }) : null;
+  // Laid out again only when what it's laid out from changes (gh#395), not on every hover.
+  const l = useMemo(() => (width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf({ roadmap: d.roadmap, base: d.base ?? null })?.window?.from ?? null, rowH, groupH, pending, frame, finish, ...(frame ? { top: 48 } : {}) }) : null), [width, lines, track, d.today, d.roadmap, d.epic.planEnd, d.base, rowH, groupH, pending, frame, finish]);
   const on = (k: string) => k === lit || k === picked;
   const keyList = (ks: string[]) => (ks.length > 3 ? `${ks.slice(0, 3).join(" ")} +${ks.length - 3}` : ks.join(" "));
   return (

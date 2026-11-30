@@ -138,10 +138,13 @@ export const BP_DRAW_CSS = `
 .bp-tl .due { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
 .bp-tl .due.late { fill: var(--late); }
 
+/* At work, a box breathes: its ease-in-out curve held a frame at a time, about 4 a second, so a page redraws it 4 times a
+   second, not 60 (gh#395). Held still where data-still is set: off screen, or the tab hidden (still.ts). */
 @media (prefers-reduced-motion: no-preference) {
-  .bp-part.st-building > rect, .bp-part.st-work > rect { animation: bp-breathe 2.4s ease-in-out infinite; }
+  .bp-part.st-building > rect, .bp-part.st-work > rect { animation: bp-breathe 2.4s step-end infinite; }
 }
-@keyframes bp-breathe { 50% { fill-opacity: .55; } }
+@keyframes bp-breathe { 0%, 100% { fill-opacity: .99; } 10% { fill-opacity: .92; } 20% { fill-opacity: .78; } 30% { fill-opacity: .63; } 40%, 50% { fill-opacity: .56; } 60% { fill-opacity: .63; } 70% { fill-opacity: .78; } 80% { fill-opacity: .92; } 90% { fill-opacity: .99; } }
+[data-still] .bp-part > rect { animation-play-state: paused; }
 `;
 
 /** Every blueprint rule, for the app. */
