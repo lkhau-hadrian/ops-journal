@@ -1,12 +1,12 @@
 # Mission Control blueprint
 
-The whole app's system design, read from the code on `main` at `2293f41` (2026-11-29). Version 4. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
+The whole app's system design, read from the code on `main` at `932dd6c` (2026-11-29). Version 5. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
 
 - **blueprint.md** (this): the reading version.
 - **blueprint.json**: the data. `design` is #174's design-picture shape (`parts`, `links`, `machines`) and passes `checkPlan`'s shape rules, so `plan-view.tsx`'s `DesignPicture` draws it like any plan. Beside it: every part's files, tests, rules and owned `~/.ops` files; each link's reason and the files that carry it; the epics; the hot files; `history`.
 - **blueprint.html**: the picture, clickable. Open it in a browser.
 
-**17 parts · 283 source files (43,466 lines) · 146 tests and fixtures · 68 links · 49 `ops` commands · 6 open epics · 8 of 50 sub-issues open.**
+**17 parts · 297 source files (46,511 lines) · 161 tests and fixtures · 68 links · 51 `ops` commands · 2 open epics · 3 of 15 sub-issues open.**
 
 ## In one paragraph
 
@@ -125,22 +125,22 @@ The issue named eleven parts. Four more came out of the code: the reporting chai
 | Part | Kind | Files | Lines | Tests | What it is | Owns in `~/.ops` |
 |---|---|---:|---:|---:|---|---|
 | [Store and data model](#store) | store | 10 | 848 | 7 | Every fact Mission Control keeps is a plain JSON file under ~/.ops. | `tickets/` `projects.json` `events.jsonl` `artifacts/` `summaries/` `branches.json` `playbook.json` |
-| [The ops CLI](#cli) | command | 1 | 3,483 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
+| [The ops CLI](#cli) | command | 1 | 3,700 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
 | [Heartbeat and field journal](#heartbeat) | module | 11 | 1,566 | 4 | The outside reader. | `tickets/<id>.json journal and changelog (through the store)` `summaries/` |
 | [V1 desk helpers](#desk) | module | 11 | 778 | 0 | Server and client helpers that the V1 desk on :3002 (src/app, src/components) uses: Today, the standup, the notes pages, the reMarkable Library and the Stream Deck bus. | `days/` `standups/` |
-| [Build loop and crew](#loop) | module | 16 | 3,020 | 14 | How a ticket gets built. | `crew/<KEY>.json` `review-labels.json` |
-| [Plans](#plans) | module | 35 | 5,117 | 29 | A big ticket or issue starts with a Planner, not a Builder. | `plans/<KEY>.json (and <KEY>.r<N>.json history)` `drafts/` |
-| [PRs and scoreboard](#prs) | module | 8 | 794 | 3 | Every pull request the work opened, across every repo a project works in, from gh only, tied to its ticket by the key in its title or branch. | – |
-| [Docs and ink](#docs) | module | 38 | 6,017 | 24 | One running HTML doc per department or project that agents add sections to, instead of a new file per request. | `docs/<dept>/<doc>/ (doc.json, sections, ink.json)` `backups/` |
+| [Build loop and crew](#loop) | module | 16 | 3,053 | 15 | How a ticket gets built. | `crew/<KEY>.json` `review-labels.json` |
+| [Plans](#plans) | module | 39 | 5,935 | 37 | A big ticket or issue starts with a Planner, not a Builder. | `plans/<KEY>.json (and <KEY>.r<N>.json history)` `drafts/` |
+| [PRs and scoreboard](#prs) | module | 10 | 1,095 | 5 | Every pull request the work opened, across every repo a project works in, from gh only, tied to its ticket by the key in its title or branch. | – |
+| [Docs and ink](#docs) | module | 38 | 6,042 | 24 | One running HTML doc per department or project that agents add sections to, instead of a new file per request. | `docs/<dept>/<doc>/ (doc.json, sections, ink.json)` `backups/` |
 | [Reporting chain and reports](#chain) | seats | 17 | 2,409 | 10 | Who reports to whom: task leads to their project's PM (or their director), PMs and directors up to the VP, and Lannon can ask any of them. | `reports-chain/` `requests/` `reports/` `reports-on/` `digests/` |
 | [Inbox, pings and questions](#inbox) | module | 11 | 1,028 | 3 | Everything that has to reach someone. | `inbox/` `pings.json` `decisions/<KEY>.jsonl` |
 | [Terminal, sessions and windows](#terminal) | module | 30 | 3,537 | 25 | Where seats actually run. | `unsent.json` `undelivered.json` `revive.json` `resuming.json` |
-| [Flow map](#flowmap) | screen | 30 | 4,414 | 7 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
-| [Jira tracker](#tracker) | module | 17 | 2,074 | 5 | The departments' Gantt and board: a 1:1 TypeScript port of LITT's /pm (Hadrian-MTV/litt @ 19d4b1c) that talks to Jira Data Center directly with ~/.ops/jira.token. | `pm-reads.json` `pm-sessions.json` `jira.token / jira.url (read)` |
-| [Ticket page and stage map](#ticket) | screen | 13 | 2,251 | 3 | /t/<dept>/<KEY>: one ticket's life cycle. | `manager/<KEY>.json` |
-| [App server and shell](#app) | server | 13 | 3,224 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
-| [Workshops](#workshop) | screen | 17 | 1,670 | 3 | One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. | – |
-| [Blueprint](#blueprint) | module | 5 | 1,236 | 2 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
+| [Flow map](#flowmap) | screen | 30 | 4,427 | 7 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
+| [Jira tracker](#tracker) | module | 17 | 2,117 | 5 | The departments' Gantt and board: a 1:1 TypeScript port of LITT's /pm (Hadrian-MTV/litt @ 19d4b1c) that talks to Jira Data Center directly with ~/.ops/jira.token. | `pm-reads.json` `pm-sessions.json` `jira.token / jira.url (read)` |
+| [Ticket page and stage map](#ticket) | screen | 13 | 2,260 | 3 | /t/<dept>/<KEY>: one ticket's life cycle. | `manager/<KEY>.json` |
+| [App server and shell](#app) | server | 13 | 3,274 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
+| [Workshops](#workshop) | screen | 19 | 2,164 | 3 | One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. | – |
+| [Blueprint](#blueprint) | module | 11 | 2,278 | 6 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
 
 ### <a id="store"></a>Store and data model
 
@@ -208,7 +208,7 @@ Tests and fixtures:
 
 <details><summary>1 file, 1 test</summary>
 
-- `src/cli/ops.ts` (3483)
+- `src/cli/ops.ts` (3700)
 
 Tests and fixtures:
 
@@ -313,16 +313,16 @@ How a ticket gets built. A Builder and a Reviewer seat stay for the life of the 
 
 **Acted on by:** Heartbeat and field journal (beats), The ops CLI (runs), Plans (runs), PRs and scoreboard (reads), Inbox, pings and questions (reads), Flow map (draws), Ticket page and stage map (draws), Workshops (reads).
 
-**Open work on it:** 288-4 (#292), 288-5 (#293), 288-6 (#294), 288-7 (#295).
+**Open work on it:** 288-6 (#294).
 
-<details><summary>16 files, 14 tests</summary>
+<details><summary>16 files, 15 tests</summary>
 
 - `src/lib/build-loop.ts` (380)
-- `src/lib/crew-beat.ts` (438)
+- `src/lib/crew-beat.ts` (468)
 - `src/lib/crew.ts` (230)
 - `src/lib/criteria.ts` (109)
 - `src/lib/loop-beat.ts` (274)
-- `src/lib/loop-cli.ts` (442)
+- `src/lib/loop-cli.ts` (445)
 - `src/lib/loop-git.ts` (140)
 - `src/lib/loop-io.ts` (17)
 - `src/lib/loop-read.ts` (131)
@@ -345,6 +345,7 @@ Tests and fixtures:
 - `src/lib/__tests__/fixtures/litt-153.json`
 - `src/lib/__tests__/loop-beat.test.ts`
 - `src/lib/__tests__/loop-cli.test.ts`
+- `src/lib/__tests__/loop-fixture.ts`
 - `src/lib/__tests__/loop-git.test.ts`
 - `src/lib/__tests__/loop-read.test.ts`
 - `src/lib/__tests__/quiet.test.ts`
@@ -372,61 +373,72 @@ A big ticket or issue starts with a Planner, not a Builder. Its plan is steps (e
 
 **Acted on by:** The ops CLI (runs), Build loop and crew (beats), Flow map (draws), Ticket page and stage map (draws), Workshops (draws), Blueprint (reads).
 
-**Open work on it:** 195-6 (#246), 257-4 (#261), 288-4 (#292), 288-5 (#293), 288-6 (#294), 288-7 (#295), 288-8 (#296).
+**Open work on it:** 195-6 (#246), 288-6 (#294).
 
-<details><summary>35 files, 29 tests</summary>
+<details><summary>39 files, 37 tests</summary>
 
 - `src/lib/auto-held.ts` (19)
-- `src/lib/auto.ts` (93)
+- `src/lib/auto.ts` (94)
 - `src/lib/check-evidence.ts` (123)
 - `src/lib/check-shot.ts` (98)
 - `src/lib/hot-files.ts` (127)
+- `src/lib/kickoff-epic.ts` (84)
+- `src/lib/kickoff-loop.ts` (102)
 - `src/lib/kickoff-read.ts` (132)
-- `src/lib/kickoff.ts` (109)
+- `src/lib/kickoff.ts` (112)
 - `src/lib/peers.ts` (50)
-- `src/lib/plan-agents.ts` (346)
+- `src/lib/plan-agents.ts` (362)
 - `src/lib/plan-beat.ts` (100)
 - `src/lib/plan-check.ts` (172)
-- `src/lib/plan-cli.ts` (401)
+- `src/lib/plan-cli.ts` (590)
+- `src/lib/plan-deck-read.ts` (93)
+- `src/lib/plan-deck.ts` (146)
 - `src/lib/plan-desk.ts` (140)
 - `src/lib/plan-git.ts` (139)
 - `src/lib/plan-issue.ts` (173)
 - `src/lib/plan-restack.ts` (107)
-- `src/lib/plan-run.ts` (169)
+- `src/lib/plan-run.ts` (205)
 - `src/lib/plan-score.ts` (102)
 - `src/lib/plan-stack.ts` (94)
 - `src/lib/plan-store.ts` (56)
-- `src/lib/plan-time.ts` (249)
-- `src/lib/plan.ts` (498)
+- `src/lib/plan-time.ts` (250)
+- `src/lib/plan.ts` (556)
 - `src/lib/pool-read.ts` (46)
 - `src/lib/roadmap-cli.ts` (274)
-- `src/lib/roadmap-store.ts` (58)
+- `src/lib/roadmap-store.ts` (62)
 - `src/lib/roadmap.ts` (262)
 - `src/lib/ticket-context.ts` (73)
-- `v2/src/app/api/kickoff/[key]/route.ts` (83)
+- `v2/src/app/api/kickoff/[key]/route.ts` (84)
 - `v2/src/app/api/plan/[key]/route.ts` (60)
-- `v2/src/app/api/roadmap/[epic]/route.ts` (71)
+- `v2/src/app/api/roadmap/[epic]/route.ts` (80)
 - `v2/src/components/plan-score.tsx` (73)
-- `v2/src/components/plan-view.tsx` (245)
-- `v2/src/components/proposal.tsx` (57)
-- `v2/src/lib/plan-layout.ts` (238)
-- `v2/src/lib/plan-svg.ts` (80)
+- `v2/src/components/plan-view.tsx` (261)
+- `v2/src/components/proposal.tsx` (65)
+- `v2/src/lib/plan-layout.ts` (287)
+- `v2/src/lib/plan-svg.ts` (82)
 
 Tests and fixtures:
 
 - `src/cli/__tests__/ops-hot.test.ts`
 - `src/cli/__tests__/ops-plan.test.ts`
 - `src/cli/__tests__/ops-stack.test.ts`
+- `src/lib/__tests__/auto-approve.test.ts`
 - `src/lib/__tests__/auto-gate.test.ts`
 - `src/lib/__tests__/auto.test.ts`
 - `src/lib/__tests__/check-evidence.test.ts`
+- `src/lib/__tests__/deck-fixture.ts`
 - `src/lib/__tests__/hot-files.test.ts`
+- `src/lib/__tests__/kickoff-epic.test.ts`
+- `src/lib/__tests__/kickoff-loop.test.ts`
 - `src/lib/__tests__/kickoff-read.test.ts`
 - `src/lib/__tests__/kickoff.test.ts`
 - `src/lib/__tests__/peers.test.ts`
+- `src/lib/__tests__/plan-adopt.test.ts`
 - `src/lib/__tests__/plan-agents.test.ts`
+- `src/lib/__tests__/plan-changeset.test.ts`
 - `src/lib/__tests__/plan-check.test.ts`
 - `src/lib/__tests__/plan-cli.test.ts`
+- `src/lib/__tests__/plan-deck.test.ts`
 - `src/lib/__tests__/plan-desk.test.ts`
 - `src/lib/__tests__/plan-git.test.ts`
 - `src/lib/__tests__/plan-issue.test.ts`
@@ -439,6 +451,7 @@ Tests and fixtures:
 - `src/lib/__tests__/roadmap-cli.test.ts`
 - `src/lib/__tests__/roadmap.test.ts`
 - `src/lib/__tests__/ticket-context.test.ts`
+- `v2/src/lib/__tests__/agent-layout.test.ts`
 - `v2/src/lib/__tests__/plan-layout.test.ts`
 - `v2/src/lib/__tests__/plan-svg.test.ts`
 - `v2/src/lib/__tests__/roadmap-gantt.test.ts`
@@ -464,8 +477,10 @@ Every pull request the work opened, across every repo a project works in, from g
 
 **Open work on it:** none.
 
-<details><summary>8 files, 3 tests</summary>
+<details><summary>10 files, 5 tests</summary>
 
+- `src/lib/pr-gate-cli.ts` (69)
+- `src/lib/pr-gate.ts` (232)
 - `src/lib/pr-groups.ts` (37)
 - `src/lib/prs.ts` (261)
 - `src/lib/scoreboard.ts` (166)
@@ -477,6 +492,8 @@ Every pull request the work opened, across every repo a project works in, from g
 
 Tests and fixtures:
 
+- `src/cli/__tests__/ops-pr-gate.test.ts`
+- `src/lib/__tests__/pr-gate.test.ts`
 - `src/lib/__tests__/pr-groups.test.ts`
 - `src/lib/__tests__/prs.test.ts`
 - `src/lib/__tests__/scoreboard.test.ts`
@@ -512,7 +529,7 @@ One running HTML doc per department or project that agents add sections to, inst
 - `src/lib/doc-stamp.ts` (21)
 - `src/lib/docs-types.ts` (141)
 - `src/lib/docs.ts` (1011)
-- `src/lib/framework-facts.ts` (269)
+- `src/lib/framework-facts.ts` (294)
 - `src/lib/framework.ts` (99)
 - `src/lib/ink-anchor.ts` (343)
 - `src/lib/ink-blocks.ts` (273)
@@ -591,7 +608,7 @@ Who reports to whom: task leads to their project's PM (or their director), PMs a
 
 **Acted on by:** Heartbeat and field journal (beats), The ops CLI (writes), Flow map (draws).
 
-**Open work on it:** 195-6 (#246), 257-4 (#261).
+**Open work on it:** 195-6 (#246).
 
 <details><summary>17 files, 10 tests</summary>
 
@@ -773,7 +790,7 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - **calls** The ops CLI: Sessions start only from the map: api/launch runs `ops launch`. (`v2/app/api/launch/route.ts`)
 - **opens** Workshops: The Workshop in the drawer, from a task lead's or a PM's card. (`v2/components/flow-map.tsx`)
 
-**Open work on it:** 195-5 (#245), 257-4 (#261).
+**Open work on it:** 195-5 (#245).
 
 <details><summary>30 files, 7 tests</summary>
 
@@ -787,17 +804,17 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - `v2/src/app/flow/page.tsx` (8)
 - `v2/src/components/branch-filter.tsx` (57)
 - `v2/src/components/drawer.tsx` (105)
-- `v2/src/components/flow-map.tsx` (1136)
+- `v2/src/components/flow-map.tsx` (1144)
 - `v2/src/components/gantt-tab.tsx` (108)
 - `v2/src/components/mc-epic.tsx` (89)
 - `v2/src/components/meeting-end.tsx` (151)
 - `v2/src/components/seat-peek.tsx` (143)
 - `v2/src/components/sketch-layer.tsx` (639)
-- `v2/src/components/verify-mark.tsx` (11)
+- `v2/src/components/verify-mark.tsx` (12)
 - `v2/src/lib/flow-layout.ts` (151)
 - `v2/src/lib/flow-parse.ts` (129)
 - `v2/src/lib/flow-projects.ts` (74)
-- `v2/src/lib/flow.ts` (624)
+- `v2/src/lib/flow.ts` (628)
 - `v2/src/lib/mc-epics.ts` (57)
 - `v2/src/lib/meeting.ts` (79)
 - `v2/src/lib/order.ts` (85)
@@ -844,7 +861,7 @@ The departments' Gantt and board: a 1:1 TypeScript port of LITT's /pm (Hadrian-M
 - `src/lib/jira.ts` (135)
 - `src/lib/pm/jira.ts` (326)
 - `src/lib/pm/reads.ts` (51)
-- `src/lib/pm/service.ts` (864)
+- `src/lib/pm/service.ts` (907)
 - `src/lib/pm/sessions.ts` (119)
 - `src/lib/pm/sources.ts` (33)
 - `src/lib/pm/task.ts` (249)
@@ -891,7 +908,7 @@ Tests and fixtures:
 - `src/lib/manager.ts` (113)
 - `v2/src/app/api/manager/[dept]/[key]/route.ts` (36)
 - `v2/src/app/lab/page.tsx` (28)
-- `v2/src/app/t/[dept]/[key]/page.tsx` (116)
+- `v2/src/app/t/[dept]/[key]/page.tsx` (125)
 - `v2/src/components/canvas.tsx` (255)
 - `v2/src/components/live-map.tsx` (72)
 - `v2/src/components/stage-map.tsx` (694)
@@ -933,13 +950,13 @@ How V2 is served and framed. app-serve.ts holds :3010 and hands requests to one 
 - `src/cli/app-serve.ts` (203)
 - `src/lib/app-release.ts` (188)
 - `v2/src/app/api/app/route.ts` (35)
-- `v2/src/app/globals.css` (2238)
+- `v2/src/app/globals.css` (2283)
 - `v2/src/app/layout.tsx` (22)
 - `v2/src/components/blueprint.tsx` (18)
 - `v2/src/components/nav.tsx` (153)
 - `v2/src/components/status-dot.tsx` (10)
 - `v2/src/lib/app-version.ts` (36)
-- `v2/src/lib/blueprint.ts` (143)
+- `v2/src/lib/blueprint.ts` (148)
 - `v2/src/lib/shared.ts` (50)
 - `v2/src/lib/status-dot.ts` (44)
 - `v2/src/lib/view-keep.ts` (84)
@@ -977,25 +994,27 @@ One page per planned ticket and per epic (#193, #195): the plan's step graph and
 
 **Open work on it:** none.
 
-<details><summary>17 files, 3 tests</summary>
+<details><summary>19 files, 3 tests</summary>
 
 - `v2/src/app/api/auto/[key]/route.ts` (32)
 - `v2/src/app/api/director/route.ts` (12)
-- `v2/src/app/api/workshop/[key]/route.ts` (63)
+- `v2/src/app/api/workshop/[key]/route.ts` (77)
 - `v2/src/components/director-workshop.tsx` (134)
-- `v2/src/components/roadmap-gantt.tsx` (195)
+- `v2/src/components/northstar-view.tsx` (117)
+- `v2/src/components/roadmap-gantt.tsx` (227)
 - `v2/src/components/workshop-auto.tsx` (43)
+- `v2/src/components/workshop-deck.tsx` (43)
 - `v2/src/components/workshop-edit.tsx` (97)
-- `v2/src/components/workshop-graph.tsx` (53)
-- `v2/src/components/workshop-kickoff.tsx` (116)
-- `v2/src/components/workshop-time.tsx` (65)
-- `v2/src/components/workshop.tsx` (271)
+- `v2/src/components/workshop-graph.tsx` (59)
+- `v2/src/components/workshop-kickoff.tsx` (179)
+- `v2/src/components/workshop-time.tsx` (71)
+- `v2/src/components/workshop.tsx` (378)
 - `v2/src/lib/director-read.ts` (73)
 - `v2/src/lib/director-workshop.ts` (101)
-- `v2/src/lib/roadmap-gantt.ts` (211)
+- `v2/src/lib/roadmap-gantt.ts` (222)
 - `v2/src/lib/timeline.ts` (86)
-- `v2/src/lib/workshop-doors.ts` (20)
-- `v2/src/lib/workshop.ts` (98)
+- `v2/src/lib/workshop-doors.ts` (25)
+- `v2/src/lib/workshop.ts` (188)
 
 Tests and fixtures:
 
@@ -1023,18 +1042,28 @@ This blueprint as code (#261): it reads the code at a commit (files, lines, impo
 
 **Open work on it:** none.
 
-<details><summary>5 files, 2 tests</summary>
+<details><summary>11 files, 6 tests</summary>
 
+- `src/lib/architecture-read.ts` (219)
+- `src/lib/architecture.ts` (226)
 - `src/lib/blueprint-cli.ts` (74)
 - `src/lib/blueprint-read.ts` (149)
 - `src/lib/blueprint-render.ts` (652)
 - `src/lib/blueprint.ts` (343)
+- `src/lib/imports.ts` (190)
+- `src/lib/northstar-cli.ts` (134)
+- `src/lib/northstar-store.ts` (44)
+- `src/lib/northstar.ts` (229)
 - `v2/src/app/blueprint/route.ts` (18)
 
 Tests and fixtures:
 
 - `src/cli/__tests__/ops-blueprint.test.ts`
+- `src/lib/__tests__/architecture.test.ts`
 - `src/lib/__tests__/blueprint.test.ts`
+- `src/lib/__tests__/imports.test.ts`
+- `src/lib/__tests__/northstar.test.ts`
+- `src/lib/__tests__/plan-north.test.ts`
 
 </details>
 
@@ -1100,58 +1129,6 @@ A failed update leaves the running version serving; nothing Lannon has open relo
 
 Every sub-issue of every open epic, and the parts its named files sit in (main part first). Closed ones are struck through.
 
-### #190 Ink that stays on its words at every size: a toggle layer on every HTML view, and pages that still condense in the middle panel
-
-Ink hooks on the block it was drawn over, so a page reflows in the middle panel and the marks follow; one ink layer for any HTML view. **On main already:** Closed: F1 Ink is never lost when the doc is open in two places; 190-3 An inked page reflows in the middle panel, and the marks follow their words; 190-4 Old ink shows where it did; 190-5 Marks too small to read become margin ticks; 190-6 The pen draws, a finger scrolls; 190-7 One ink layer for any view, starting with the plan; 190-8 Ink on the Report on… preview carries into the doc on Add; 190-10 The PDF follows the blocks, and the three sizes are proven end to end.
-
-| Sub-issue | Parts | Files it names |
-|---|---|---|
-| ~~#204 F1 Ink is never lost when the doc is open in two places~~ (closed) | Docs and ink | `lib/docs.ts`, `lib/doc-ink.ts`, `v2/app/api/docs/[dept]/[doc]/ink/route.ts` |
-| ~~#212 190-3 An inked page reflows in the middle panel, and the marks follow their words~~ (closed) | Docs and ink | `lib/ink-anchor.ts`, `v2/components/docs-reader.tsx` |
-| ~~#213 190-4 Old ink shows where it did~~ (closed) | Docs and ink | `lib/docs.ts`, `v2/components/docs-reader.tsx`, `v2/app/api/docs/[dept]/[doc]/s/[sid]/route.ts` |
-| ~~#214 190-5 Marks too small to read become margin ticks~~ (closed) | Docs and ink, App server and shell | `v2/components/docs-reader.tsx`, `lib/ink-anchor.ts`, `v2/app/globals.css` |
-| ~~#215 190-6 The pen draws, a finger scrolls~~ (closed) | Docs and ink, App server and shell | `v2/app/globals.css` |
-| ~~#216 190-7 One ink layer for any view, starting with the plan~~ (closed) | Docs and ink, Plans, Ticket page and stage map | `lib/docs.ts`, `v2/components/plan-view.tsx`, `v2/components/plan-score.tsx`, new `lib/ink-store.ts`, new `v2/app/api/ink/[...view]/route.ts`, new `v2/components/ink-layer.tsx (rename of doc-ink-layer.tsx)` |
-| ~~#217 190-8 Ink on the Report on… preview carries into the doc on Add~~ (closed) | Reporting chain and reports, Docs and ink, Flow map, Inbox, pings and questions, Ticket page and stage map | `lib/report-on.ts`, `v2/components/report-on.tsx`, `v2/components/doc-panel.tsx`, `v2/components/meeting-end.tsx`, `v2/components/inbox-panel.tsx`, `v2/components/stage-map.tsx` |
-| ~~#218 190-10 The PDF follows the blocks, and the three sizes are proven end to end~~ (closed) | Docs and ink | `lib/doc-pdf.ts`, new `v2/e2e/ink.spec.ts` |
-
-### #192 One reporting framework: every write-up has the same parts (stands, needs you, plan, design, changes, decisions, risks, scoreboard)
-
-Every write-up (ticket, project, department) has the same eight parts in the same order, read from the same facts; his edits win. **On main already:** Closed: F3 A section changes in front of him, with no page reload; 192-0 Design note for the framework; 192-1 Every write-up has the same eight parts, in the same order; 192-2 The facts behind each part, read the same way everywhere; 192-3 A planned ticket's doc section shows its live step graph and design; 192-4 One living write-up per ticket, project and department; 192-5 His edits win; the agent suggests beside them; 192-6 Thursday snapshots, by name, in the history; 192-7 He edits a part by telling the agent in its terminal; 192-8 "Report on…" fills the write-up instead of adding a dated section; 192-9 A ticket's completion report and its ticket page show the same parts; #300 Write-ups keep themselves current: the heartbeat refreshes their facts, and owners' reports update their words.
-
-| Sub-issue | Parts | Files it names |
-|---|---|---|
-| ~~#205 F3 A section changes in front of him, with no page reload~~ (closed) | Docs and ink | `lib/docs.ts`, `v2/app/api/docs/[dept]/[doc]/route.ts`, `v2/components/docs-reader.tsx` |
-| ~~#223 192-0 Design note for the framework~~ (closed) | Docs and ink | – |
-| ~~#224 192-1 Every write-up has the same eight parts, in the same order~~ (closed) | Docs and ink | new `lib/framework.ts` |
-| ~~#225 192-2 The facts behind each part, read the same way everywhere~~ (closed) | Reporting chain and reports, Docs and ink | new `lib/framework-facts.ts` |
-| ~~#226 192-3 A planned ticket's doc section shows its live step graph and design~~ (closed) | Docs and ink, Plans | `lib/docs.ts`, `v2/app/api/docs/[dept]/[doc]/s/[sid]/route.ts`, new `v2/lib/plan-svg.ts` |
-| ~~#227 192-4 One living write-up per ticket, project and department~~ (closed) | Docs and ink, The ops CLI | `lib/docs-types.ts`, `lib/docs.ts`, `src/cli/ops.ts` |
-| ~~#228 192-5 His edits win; the agent suggests beside them~~ (closed) | Docs and ink | `lib/docs-types.ts`, `lib/docs.ts`, `v2/components/docs-reader.tsx`, `v2/app/api/docs/[dept]/[doc]/route.ts` |
-| ~~#229 192-6 Thursday snapshots, by name, in the history~~ (closed) | Docs and ink, Heartbeat and field journal | `lib/docs.ts`, `lib/docs-types.ts`, `src/cli/heartbeat.ts`, `v2/components/docs-reader.tsx` |
-| ~~#230 192-7 He edits a part by telling the agent in its terminal~~ (closed) | The ops CLI, Docs and ink | `src/cli/ops.ts`, `lib/docs.ts`, agents/*.md (four) |
-| ~~#231 192-8 "Report on…" fills the write-up instead of adding a dated section~~ (closed) | Reporting chain and reports | `lib/report-on.ts`, `v2/components/report-on.tsx` |
-| ~~#232 192-9 A ticket's completion report and its ticket page show the same parts~~ (closed) | Ticket page and stage map, Reporting chain and reports, The ops CLI | `v2/app/t/[dept]/[key]/page.tsx`, `src/cli/ops.ts`, new `v2/components/workshop.tsx (from #208)`, agents/task-lead.md |
-| ~~#300 #300 Write-ups keep themselves current: the heartbeat refreshes their facts, and owners' reports update their words~~ (closed) | Docs and ink | `lib/framework-facts.ts` |
-
-### #193 The ticket Workshop: a formal kick-off, the plan's agent graph and timeline, a red dot to verify, editable orchestration, and auto mode
-
-A formal kick-off, the plan's agent graph and timeline, a red dot to verify, orchestration he can edit before approving, and auto mode. **On main already:** Closed: F5 The plan says who runs it: runner, Builder cap and extra checks; F6a A red "Plan to verify" dot on the task lead, the issue leaf and the Gantt row; F6b The Workshop shell: one page per ticket, also used for the PM's epic; F8 How long things take: one estimate rule for steps and tickets; 193-1 The kick-off payload and the auto-mode gate, as rules; 193-2 The agent graph: who's on each step, live, with a click to its terminal; 193-3 The timeline: when each step should finish, against the due date; 193-4 The kick-off, two ways in, one trigger; 193-5 He reshapes the orchestration before approving; 193-6 The checks he added run, and the cap holds; 193-7 Auto mode, per ticket.
-
-| Sub-issue | Parts | Files it names |
-|---|---|---|
-| ~~#206 F5 The plan says who runs it: runner, Builder cap and extra checks~~ (closed) | Plans, The ops CLI | `lib/plan-agents.ts`, `lib/plan.ts`, `lib/plan-cli.ts`, `src/cli/ops.ts` |
-| ~~#207 F6a A red "Plan to verify" dot on the task lead, the issue leaf and the Gantt row~~ (closed) | Flow map, Plans, App server and shell | `lib/plan.ts`, `v2/lib/flow.ts`, `v2/components/flow-map.tsx`, `v2/components/gantt-tab.tsx`, `v2/app/globals.css` |
-| ~~#208 F6b The Workshop shell: one page per ticket, also used for the PM's epic~~ (closed) | Ticket page and stage map, Plans, Flow map, App server and shell | `v2/app/t/[dept]/[key]/page.tsx`, `v2/components/plan-view.tsx`, `v2/components/flow-map.tsx`, `v2/app/globals.css`, new `v2/components/workshop.tsx`, new `v2/app/api/workshop/[key]/route.ts` |
-| ~~#209 F8 How long things take: one estimate rule for steps and tickets~~ (closed) | Plans, PRs and scoreboard | `lib/plan-time.ts`, new `lib/pool-read.ts` |
-| ~~#233 193-1 The kick-off payload and the auto-mode gate, as rules~~ (closed) | Plans | `lib/kickoff.ts`, `lib/auto.ts`, `lib/plan-cli.ts` |
-| ~~#234 193-2 The agent graph: who's on each step, live, with a click to its terminal~~ (closed) | Ticket page and stage map, Plans | `v2/lib/plan-layout.ts`, new `v2/components/workshop-graph.tsx` |
-| ~~#235 193-3 The timeline: when each step should finish, against the due date~~ (closed) | Ticket page and stage map, Plans | new `v2/components/workshop-time.tsx` |
-| ~~#236 193-4 The kick-off, two ways in, one trigger~~ (closed) | Plans, The ops CLI, Flow map, Ticket page and stage map | `src/cli/ops.ts`, `lib/plan-cli.ts`, `v2/components/flow-map.tsx`, new `lib/kickoff-read.ts`, new `v2/app/api/kickoff/[key]/route.ts`, agents/project-manager.md, agents/task-lead.md |
-| ~~#237 193-5 He reshapes the orchestration before approving~~ (closed) | Plans, The ops CLI, Ticket page and stage map | `src/cli/ops.ts`, `lib/plan-cli.ts`, `v2/app/api/plan/[key]/route.ts` |
-| ~~#238 193-6 The checks he added run, and the cap holds~~ (closed) | Plans, Build loop and crew, The ops CLI, Flow map | `lib/plan-run.ts`, `lib/plan.ts`, `lib/plan-beat.ts`, `lib/plan-score.ts`, `src/cli/ops.ts`, `lib/loop-git.ts`, `v2/lib/flow.ts` |
-| ~~#239 193-7 Auto mode, per ticket~~ (closed) | Plans, Build loop and crew, The ops CLI, Flow map, Ticket page and stage map | `lib/auto.ts`, `lib/crew.ts`, `src/cli/ops.ts`, `lib/plan-beat.ts`, `v2/components/flow-map.tsx`, new `v2/app/api/auto/[key]/route.ts` |
-
 ### #195 The PM's Workshop: each epic's roadmap as a Gantt and a tree, done tickets kept as green leaves, and requirement changes from the chat
 
 A PM per epic proposes a roadmap (order, dependencies, dates) that passes the same check as a plan; its Workshop shows the epic's Gantt with done tickets kept green. **On main already:** Closed: 195-0 Design note with HTML wireframes; 195-1 Roadmap rules: an order, dependencies and dates that pass the same check as a plan; 195-2 ops roadmap: the PM proposes, he approves, and Jira is written once; 195-3 The PM's Workshop: the epic's Gantt, with done tickets kept green; 195-4 The roadmap tree, what moved, and Approve/Change.
@@ -1166,33 +1143,22 @@ A PM per epic proposes a roadmap (order, dependencies, dates) that passes the sa
 | #245 195-5 On the map: the PM's card shows done, in progress and planned, and the red dot | Flow map | `v2/lib/flow-projects.ts`, `v2/lib/flow.ts`, `v2/components/flow-map.tsx` |
 | #246 195-6 He changes requirements in the PM's chat, and the roadmap follows | Plans, Reporting chain and reports | new `lib/roadmap-cli.ts`, agents/project-manager.md |
 
-### #257 Director → a PM per epic → builders: a master blueprint of the app, PMs that know each other's plans, and a Director's Workshop
-
-This blueprint; a PM per GitHub epic that reads the others' roadmaps; a hot-file board; the Director's Workshop; and the blueprint kept current as epics merge. **On main already:** Closed: 257-1 The master blueprint, written down from the code; 257-2 PMs know each other's plans: ops roadmap all, and a hot-file board; 257-3 The Director's Workshop: the blueprint live, every epic's lanes, who waits on him.
-
-| Sub-issue | Parts | Files it names |
-|---|---|---|
-| ~~#258 257-1 The master blueprint, written down from the code~~ (closed) | docs only | docs/blueprint/ (this) |
-| ~~#259 257-2 PMs know each other's plans: ops roadmap all, and a hot-file board~~ (closed) | The ops CLI, Plans, Reporting chain and reports, Store and data model | `src/cli/ops.ts`, new `~/.ops/hot-files.json (data, from this blueprint's hot files)` |
-| ~~#260 257-3 The Director's Workshop: the blueprint live, every epic's lanes, who waits on him~~ (closed) | Ticket page and stage map, Flow map, Plans, Reporting chain and reports | – |
-| #261 257-4 The blueprint stays current: each epic folds its change in, with history | Plans, Reporting chain and reports, Flow map | docs/blueprint/blueprint.json |
-
 ### #288 More kinds of agent, the ones the evidence supports: test writer, strict verifier, security reviewer, integration check, requirements tracer, routed by rule
 
-Checks that bring in outside evidence, routed by rule: a test writer, a strict verifier, a security reviewer, an integration check and a requirements tracer. **On main already:** Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief.
+Checks that bring in outside evidence, routed by rule: a test writer, a strict verifier, a security reviewer, an integration check and a requirements tracer. **On main already:** Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief; 288-4 Routing by rule, and a 3-round cap into triage; 288-5 Test writer: failing tests from the criteria, before the Builder starts; 288-7 Integration check before the merge: the whole stack, the story's criteria, steps side by side; 288-8 Requirements tracer on the plan, before Lannon sees it.
 
 | Sub-issue | Parts | Files it names |
 |---|---|---|
 | ~~#289 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end~~ (closed) | Plans | `lib/plan-agents.ts` |
 | ~~#290 288-2 A strict verifier: a pass needs evidence per criterion~~ (closed) | Build loop and crew, The ops CLI | – |
 | ~~#291 288-3 One context file per ticket, in every brief~~ (closed) | Plans, The ops CLI | `lib/plan-issue.ts`, `lib/plan-run.ts`, `lib/plan.ts`, `src/cli/ops.ts`, new `lib/ticket-context.ts` |
-| #292 288-4 Routing by rule, and a 3-round cap into triage | Build loop and crew, Plans | – |
-| #293 288-5 Test writer: failing tests from the criteria, before the Builder starts | Plans, Build loop and crew | – |
+| ~~#292 288-4 Routing by rule, and a 3-round cap into triage~~ (closed) | Build loop and crew, Plans | – |
+| ~~#293 288-5 Test writer: failing tests from the criteria, before the Builder starts~~ (closed) | Plans, Build loop and crew | – |
 | #294 288-6 Security reviewer, added by path rule, citing file and line | Plans, Build loop and crew | – |
-| #295 288-7 Integration check before the merge: the whole stack, the story's criteria, steps side by side | Plans, Build loop and crew | – |
-| #296 288-8 Requirements tracer on the plan, before Lannon sees it | Plans | – |
+| ~~#295 288-7 Integration check before the merge: the whole stack, the story's criteria, steps side by side~~ (closed) | Plans, Build loop and crew | – |
+| ~~#296 288-8 Requirements tracer on the plan, before Lannon sees it~~ (closed) | Plans | – |
 
-**Open issues outside an epic:** .
+**Open issues outside an epic:** #362 The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass (The ops CLI, Flow map).
 
 ## Hot files
 
@@ -1200,23 +1166,7 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 | File | Part | Open | All | Sub-issues | Epics | Commits, 30 days | Lines |
 |---|---|---:|---:|---|---|---:|---:|
-| `src/cli/ops.ts` | The ops CLI | 0 | 11 | #227 #230 #232 #206 #236 #237 #238 #239 #242 #259 #291 | #192 #193 #195 #257 #288 | 50 | 3,483 |
-| `v2/src/app/globals.css` | App server and shell | 0 | 5 | #214 #215 #207 #208 #243 | #190 #193 #195 | 59 | 2,238 |
-| `v2/src/app/t/[dept]/[key]/page.tsx` | Ticket page and stage map | 0 | 3 | #232 #208 #243 | #192 #193 #195 | 10 | 116 |
-| `v2/src/components/plan-view.tsx` | Plans | 0 | 3 | #216 #208 #244 | #190 #193 #195 | 9 | 245 |
-| `v2/src/components/flow-map.tsx` | Flow map | 1 | 6 | #207 #208 #236 #239 #243 **#245** | #193 #195 | 31 | 1,136 |
-| `v2/src/lib/flow.ts` | Flow map | 1 | 3 | #207 #238 **#245** | #193 #195 | 16 | 624 |
-| `src/lib/docs.ts` | Docs and ink | 0 | 9 | #204 #213 #216 #205 #226 #227 #228 #229 #230 | #190 #192 | 20 | 1,011 |
-| `v2/src/components/docs-reader.tsx` | Docs and ink | 0 | 6 | #212 #213 #214 #205 #228 #229 | #190 #192 | 20 | 814 |
-| `src/lib/plan.ts` | Plans | 0 | 4 | #206 #207 #238 #291 | #193 #288 | 18 | 498 |
-| `v2/src/components/workshop.tsx` | Workshops | 0 | 2 | #232 #208 | #192 #193 | 10 | 271 |
-| `v2/src/app/api/docs/[dept]/[doc]/s/[sid]/route.ts` | Docs and ink | 0 | 2 | #213 #226 | #190 #192 | 7 | 35 |
-| `src/lib/plan-agents.ts` | Plans | 0 | 2 | #206 #289 | #193 #288 | 6 | 346 |
-| `src/lib/plan-run.ts` | Plans | 0 | 2 | #238 #291 | #193 #288 | 6 | 169 |
-| `src/lib/report-on.ts` | Reporting chain and reports | 0 | 2 | #217 #231 | #190 #192 | 3 | 412 |
-| `v2/src/components/report-on.tsx` | Reporting chain and reports | 0 | 2 | #217 #231 | #190 #192 | 3 | 87 |
-| `src/lib/plan-cli.ts` | Plans | 0 | 4 | #206 #233 #236 #237 | #193 | 8 | 401 |
-| `src/lib/docs-types.ts` | Docs and ink | 0 | 3 | #227 #228 #229 | #192 | 9 | 141 |
+| `src/cli/ops.ts` | The ops CLI | 0 | 2 | #242 #291 | #195 #288 | 61 | 3,700 |
 
 ## Keeping it true
 
@@ -1224,12 +1174,13 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 How it grows (257-4): an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a `history` line, and the weekly report says what changed in the architecture.
 
-**Left out:** V1's own pages and components (`src/app`, `src/components`), the skills, `agents/*.md` and `scripts/` sit outside the three folders; they appear only as the outside boxes links land on. 76 smaller import pairs between parts (shared helpers and types) are in `blueprint.json` as `minor_links`, not drawn.
+**Left out:** V1's own pages and components (`src/app`, `src/components`), the skills, `agents/*.md` and `scripts/` sit outside the three folders; they appear only as the outside boxes links land on. 85 smaller import pairs between parts (shared helpers and types) are in `blueprint.json` as `minor_links`, not drawn.
 
 ## History
 
 Newest first. Each version is the blueprint read again from the code after PRs merged (`ops blueprint fold`).
 
+- **v5** · 2026-11-30 · gh#326, gh#327, gh#328, gh#331, gh#344, gh#345, gh#347, gh#356, gh#358, gh#363, gh#364, gh#368 · `932dd6c` · PRs #348 #371 #355 #369 #349 #351 #350 #360 #365 #366 #367 #370: The kick-off loop, the north star and the code picture: north star per epic, plans aligned to it, change sets, the lower deck, leaving the loop, the architecture report, the import graph and the PR gate
 - **v4** · 2026-11-29 · gh#290, gh#317, gh#325, gh#320, gh#261 · `2293f41` · PRs #334 #335 #336 #337 #338 #339: gh#290, gh#317, gh#325, gh#320, gh#261: 6 files placed. The hot-file board's list now lives in the blueprint (`board`), still the three #259 named, and the app serves this page at /blueprint.
 - **v3** · 2026-11-29 · gh#193, gh#218, gh#263, gh#300, gh#291, gh#289, gh#272, gh#311, gh#244, gh#260, gh#261, gh#310 · `9f7cc5e` · PRs #299 #307 #309 #312 #314 #315 #316 #318 #319 #321 #322 #313 #323 #332: gh#193, gh#218, gh#263, gh#300, gh#291, gh#289, gh#272, gh#311, gh#244, gh#260, gh#261, gh#310: 24 files placed; 1 link added. The Workshops part takes in the Director's Workshop (#260) and auto mode's switch (#239), auto mode's gate is wired, and #272's shared blueprint look sits in the app shell.
 - **v2** · 2026-11-29 · gh#261 · `500a95d`: Caught up with main since v1 (34 commits): the Workshops (#193, #195) and the blueprint itself (#261) are parts of their own, 45 source files and 29 tests are placed, and doc-ink-layer.tsx is gone (renamed ink-layer.tsx by #216). New parts: workshop, blueprint.

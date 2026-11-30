@@ -1,11 +1,11 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 4,
+  "version": 5,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "2293f41",
+    "commit": "932dd6c",
     "date": "2026-11-29"
   },
   "history": [
@@ -234,19 +234,93 @@
         "files": [],
         "links": []
       }
+    },
+    {
+      "version": 5,
+      "at": "2026-11-30",
+      "by": [
+        "gh#326",
+        "gh#327",
+        "gh#328",
+        "gh#331",
+        "gh#344",
+        "gh#345",
+        "gh#347",
+        "gh#356",
+        "gh#358",
+        "gh#363",
+        "gh#364",
+        "gh#368"
+      ],
+      "commit": "932dd6c",
+      "what": "The kick-off loop, the north star and the code picture: north star per epic, plans aligned to it, change sets, the lower deck, leaving the loop, the architecture report, the import graph and the PR gate",
+      "prs": [
+        348,
+        371,
+        355,
+        369,
+        349,
+        351,
+        350,
+        360,
+        365,
+        366,
+        367,
+        370
+      ],
+      "added": {
+        "parts": [],
+        "files": [
+          "src/lib/architecture-read.ts",
+          "src/lib/architecture.ts",
+          "src/lib/imports.ts",
+          "src/lib/northstar-cli.ts",
+          "src/lib/northstar-store.ts",
+          "src/lib/northstar.ts",
+          "src/lib/kickoff-epic.ts",
+          "src/lib/kickoff-loop.ts",
+          "src/lib/plan-deck-read.ts",
+          "src/lib/plan-deck.ts",
+          "src/lib/pr-gate-cli.ts",
+          "src/lib/pr-gate.ts",
+          "v2/src/components/northstar-view.tsx",
+          "v2/src/components/workshop-deck.tsx",
+          "src/cli/__tests__/ops-pr-gate.test.ts",
+          "src/lib/__tests__/architecture.test.ts",
+          "src/lib/__tests__/auto-approve.test.ts",
+          "src/lib/__tests__/deck-fixture.ts",
+          "src/lib/__tests__/imports.test.ts",
+          "src/lib/__tests__/kickoff-epic.test.ts",
+          "src/lib/__tests__/kickoff-loop.test.ts",
+          "src/lib/__tests__/loop-fixture.ts",
+          "src/lib/__tests__/northstar.test.ts",
+          "src/lib/__tests__/plan-adopt.test.ts",
+          "src/lib/__tests__/plan-changeset.test.ts",
+          "src/lib/__tests__/plan-deck.test.ts",
+          "src/lib/__tests__/plan-north.test.ts",
+          "src/lib/__tests__/pr-gate.test.ts",
+          "v2/src/lib/__tests__/agent-layout.test.ts"
+        ],
+        "links": []
+      },
+      "removed": {
+        "parts": [],
+        "files": [],
+        "links": []
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 283,
-    "test_files": 146,
-    "files": 429,
-    "lines": 43466,
+    "source_files": 297,
+    "test_files": 161,
+    "files": 458,
+    "lines": 46511,
     "links": 68,
-    "epics": 6,
-    "sub_issues": 50,
-    "open_sub_issues": 8,
-    "ops_commands": 49
+    "epics": 2,
+    "sub_issues": 15,
+    "open_sub_issues": 3,
+    "ops_commands": 51
   },
   "design": {
     "parts": [
@@ -940,14 +1014,7 @@
         "src/lib/__tests__/playbook.test.ts",
         "src/lib/__tests__/store-tickets.test.ts"
       ],
-      "touched_by": [
-        {
-          "epic": 257,
-          "n": 259,
-          "code": "257-2",
-          "state": "closed"
-        }
-      ],
+      "touched_by": [],
       "layer": "keeps",
       "at": [
         110,
@@ -972,7 +1039,7 @@
       "files": [
         {
           "path": "src/cli/ops.ts",
-          "loc": 3483
+          "loc": 3700
         }
       ],
       "tests": [
@@ -980,63 +1047,9 @@
       ],
       "touched_by": [
         {
-          "epic": 192,
-          "n": 227,
-          "code": "192-4",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 230,
-          "code": "192-7",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 232,
-          "code": "192-9",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 206,
-          "code": "F5",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 236,
-          "code": "193-4",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 237,
-          "code": "193-5",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 238,
-          "code": "193-6",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 239,
-          "code": "193-7",
-          "state": "closed"
-        },
-        {
           "epic": 195,
           "n": 242,
           "code": "195-2",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 259,
-          "code": "257-2",
           "state": "closed"
         },
         {
@@ -1124,14 +1137,7 @@
         "src/lib/__tests__/open-window-idle.test.ts",
         "src/lib/__tests__/tail-turns.test.ts"
       ],
-      "touched_by": [
-        {
-          "epic": 192,
-          "n": 229,
-          "code": "192-6",
-          "state": "closed"
-        }
-      ],
+      "touched_by": [],
       "layer": "runs",
       "at": [
         110,
@@ -1227,7 +1233,7 @@
         },
         {
           "path": "src/lib/crew-beat.ts",
-          "loc": 438
+          "loc": 468
         },
         {
           "path": "src/lib/crew.ts",
@@ -1243,7 +1249,7 @@
         },
         {
           "path": "src/lib/loop-cli.ts",
-          "loc": 442
+          "loc": 445
         },
         {
           "path": "src/lib/loop-git.ts",
@@ -1296,6 +1302,7 @@
         "src/lib/__tests__/fixtures/litt-153.json",
         "src/lib/__tests__/loop-beat.test.ts",
         "src/lib/__tests__/loop-cli.test.ts",
+        "src/lib/__tests__/loop-fixture.ts",
         "src/lib/__tests__/loop-git.test.ts",
         "src/lib/__tests__/loop-read.test.ts",
         "src/lib/__tests__/quiet.test.ts",
@@ -1303,18 +1310,6 @@
         "src/lib/__tests__/triage.test.ts"
       ],
       "touched_by": [
-        {
-          "epic": 193,
-          "n": 238,
-          "code": "193-6",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 239,
-          "code": "193-7",
-          "state": "closed"
-        },
         {
           "epic": 288,
           "n": 290,
@@ -1325,13 +1320,13 @@
           "epic": 288,
           "n": 292,
           "code": "288-4",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
           "n": 293,
           "code": "288-5",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
@@ -1343,7 +1338,7 @@
           "epic": 288,
           "n": 295,
           "code": "288-7",
-          "state": "open"
+          "state": "closed"
         }
       ],
       "layer": "work",
@@ -1374,7 +1369,7 @@
         },
         {
           "path": "src/lib/auto.ts",
-          "loc": 93
+          "loc": 94
         },
         {
           "path": "src/lib/check-evidence.ts",
@@ -1389,12 +1384,20 @@
           "loc": 127
         },
         {
+          "path": "src/lib/kickoff-epic.ts",
+          "loc": 84
+        },
+        {
+          "path": "src/lib/kickoff-loop.ts",
+          "loc": 102
+        },
+        {
           "path": "src/lib/kickoff-read.ts",
           "loc": 132
         },
         {
           "path": "src/lib/kickoff.ts",
-          "loc": 109
+          "loc": 112
         },
         {
           "path": "src/lib/peers.ts",
@@ -1402,7 +1405,7 @@
         },
         {
           "path": "src/lib/plan-agents.ts",
-          "loc": 346
+          "loc": 362
         },
         {
           "path": "src/lib/plan-beat.ts",
@@ -1414,7 +1417,15 @@
         },
         {
           "path": "src/lib/plan-cli.ts",
-          "loc": 401
+          "loc": 590
+        },
+        {
+          "path": "src/lib/plan-deck-read.ts",
+          "loc": 93
+        },
+        {
+          "path": "src/lib/plan-deck.ts",
+          "loc": 146
         },
         {
           "path": "src/lib/plan-desk.ts",
@@ -1434,7 +1445,7 @@
         },
         {
           "path": "src/lib/plan-run.ts",
-          "loc": 169
+          "loc": 205
         },
         {
           "path": "src/lib/plan-score.ts",
@@ -1450,11 +1461,11 @@
         },
         {
           "path": "src/lib/plan-time.ts",
-          "loc": 249
+          "loc": 250
         },
         {
           "path": "src/lib/plan.ts",
-          "loc": 498
+          "loc": 556
         },
         {
           "path": "src/lib/pool-read.ts",
@@ -1466,7 +1477,7 @@
         },
         {
           "path": "src/lib/roadmap-store.ts",
-          "loc": 58
+          "loc": 62
         },
         {
           "path": "src/lib/roadmap.ts",
@@ -1478,7 +1489,7 @@
         },
         {
           "path": "v2/src/app/api/kickoff/[key]/route.ts",
-          "loc": 83
+          "loc": 84
         },
         {
           "path": "v2/src/app/api/plan/[key]/route.ts",
@@ -1486,7 +1497,7 @@
         },
         {
           "path": "v2/src/app/api/roadmap/[epic]/route.ts",
-          "loc": 71
+          "loc": 80
         },
         {
           "path": "v2/src/components/plan-score.tsx",
@@ -1494,35 +1505,42 @@
         },
         {
           "path": "v2/src/components/plan-view.tsx",
-          "loc": 245
+          "loc": 261
         },
         {
           "path": "v2/src/components/proposal.tsx",
-          "loc": 57
+          "loc": 65
         },
         {
           "path": "v2/src/lib/plan-layout.ts",
-          "loc": 238
+          "loc": 287
         },
         {
           "path": "v2/src/lib/plan-svg.ts",
-          "loc": 80
+          "loc": 82
         }
       ],
       "tests": [
         "src/cli/__tests__/ops-hot.test.ts",
         "src/cli/__tests__/ops-plan.test.ts",
         "src/cli/__tests__/ops-stack.test.ts",
+        "src/lib/__tests__/auto-approve.test.ts",
         "src/lib/__tests__/auto-gate.test.ts",
         "src/lib/__tests__/auto.test.ts",
         "src/lib/__tests__/check-evidence.test.ts",
+        "src/lib/__tests__/deck-fixture.ts",
         "src/lib/__tests__/hot-files.test.ts",
+        "src/lib/__tests__/kickoff-epic.test.ts",
+        "src/lib/__tests__/kickoff-loop.test.ts",
         "src/lib/__tests__/kickoff-read.test.ts",
         "src/lib/__tests__/kickoff.test.ts",
         "src/lib/__tests__/peers.test.ts",
+        "src/lib/__tests__/plan-adopt.test.ts",
         "src/lib/__tests__/plan-agents.test.ts",
+        "src/lib/__tests__/plan-changeset.test.ts",
         "src/lib/__tests__/plan-check.test.ts",
         "src/lib/__tests__/plan-cli.test.ts",
+        "src/lib/__tests__/plan-deck.test.ts",
         "src/lib/__tests__/plan-desk.test.ts",
         "src/lib/__tests__/plan-git.test.ts",
         "src/lib/__tests__/plan-issue.test.ts",
@@ -1535,90 +1553,13 @@
         "src/lib/__tests__/roadmap-cli.test.ts",
         "src/lib/__tests__/roadmap.test.ts",
         "src/lib/__tests__/ticket-context.test.ts",
+        "v2/src/lib/__tests__/agent-layout.test.ts",
         "v2/src/lib/__tests__/plan-layout.test.ts",
         "v2/src/lib/__tests__/plan-svg.test.ts",
         "v2/src/lib/__tests__/roadmap-gantt.test.ts",
         "v2/src/lib/__tests__/workshop.test.ts"
       ],
       "touched_by": [
-        {
-          "epic": 190,
-          "n": 216,
-          "code": "190-7",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 226,
-          "code": "192-3",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 206,
-          "code": "F5",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 207,
-          "code": "F6a",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 208,
-          "code": "F6b",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 209,
-          "code": "F8",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 233,
-          "code": "193-1",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 234,
-          "code": "193-2",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 235,
-          "code": "193-3",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 236,
-          "code": "193-4",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 237,
-          "code": "193-5",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 238,
-          "code": "193-6",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 239,
-          "code": "193-7",
-          "state": "closed"
-        },
         {
           "epic": 195,
           "n": 240,
@@ -1656,24 +1597,6 @@
           "state": "open"
         },
         {
-          "epic": 257,
-          "n": 259,
-          "code": "257-2",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 260,
-          "code": "257-3",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 261,
-          "code": "257-4",
-          "state": "open"
-        },
-        {
           "epic": 288,
           "n": 289,
           "code": "288-1",
@@ -1689,13 +1612,13 @@
           "epic": 288,
           "n": 292,
           "code": "288-4",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
           "n": 293,
           "code": "288-5",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
@@ -1707,13 +1630,13 @@
           "epic": 288,
           "n": 295,
           "code": "288-7",
-          "state": "open"
+          "state": "closed"
         },
         {
           "epic": 288,
           "n": 296,
           "code": "288-8",
-          "state": "open"
+          "state": "closed"
         }
       ],
       "layer": "work",
@@ -1734,6 +1657,14 @@
       ],
       "owns": [],
       "files": [
+        {
+          "path": "src/lib/pr-gate-cli.ts",
+          "loc": 69
+        },
+        {
+          "path": "src/lib/pr-gate.ts",
+          "loc": 232
+        },
         {
           "path": "src/lib/pr-groups.ts",
           "loc": 37
@@ -1768,18 +1699,13 @@
         }
       ],
       "tests": [
+        "src/cli/__tests__/ops-pr-gate.test.ts",
+        "src/lib/__tests__/pr-gate.test.ts",
         "src/lib/__tests__/pr-groups.test.ts",
         "src/lib/__tests__/prs.test.ts",
         "src/lib/__tests__/scoreboard.test.ts"
       ],
-      "touched_by": [
-        {
-          "epic": 193,
-          "n": 209,
-          "code": "F8",
-          "state": "closed"
-        }
-      ],
+      "touched_by": [],
       "layer": "work",
       "at": [
         450,
@@ -1836,7 +1762,7 @@
         },
         {
           "path": "src/lib/framework-facts.ts",
-          "loc": 269
+          "loc": 294
         },
         {
           "path": "src/lib/framework.ts",
@@ -1981,116 +1907,7 @@
         "v2/src/lib/__tests__/doc-frame.test.ts",
         "v2/src/lib/__tests__/preview-csp.test.ts"
       ],
-      "touched_by": [
-        {
-          "epic": 190,
-          "n": 204,
-          "code": "F1",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 212,
-          "code": "190-3",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 213,
-          "code": "190-4",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 214,
-          "code": "190-5",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 215,
-          "code": "190-6",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 216,
-          "code": "190-7",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 217,
-          "code": "190-8",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 218,
-          "code": "190-10",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 205,
-          "code": "F3",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 223,
-          "code": "192-0",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 224,
-          "code": "192-1",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 225,
-          "code": "192-2",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 226,
-          "code": "192-3",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 227,
-          "code": "192-4",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 228,
-          "code": "192-5",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 229,
-          "code": "192-6",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 230,
-          "code": "192-7",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 300,
-          "code": "#300",
-          "state": "closed"
-        }
-      ],
+      "touched_by": [],
       "layer": "work",
       "at": [
         280,
@@ -2198,51 +2015,9 @@
       ],
       "touched_by": [
         {
-          "epic": 190,
-          "n": 217,
-          "code": "190-8",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 225,
-          "code": "192-2",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 231,
-          "code": "192-8",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 232,
-          "code": "192-9",
-          "state": "closed"
-        },
-        {
           "epic": 195,
           "n": 246,
           "code": "195-6",
-          "state": "open"
-        },
-        {
-          "epic": 257,
-          "n": 259,
-          "code": "257-2",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 260,
-          "code": "257-3",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 261,
-          "code": "257-4",
           "state": "open"
         }
       ],
@@ -2318,14 +2093,7 @@
         "src/lib/__tests__/ask.test.ts",
         "src/lib/__tests__/inbox.test.ts"
       ],
-      "touched_by": [
-        {
-          "epic": 190,
-          "n": 217,
-          "code": "190-8",
-          "state": "closed"
-        }
-      ],
+      "touched_by": [],
       "layer": "work",
       "at": [
         450,
@@ -2561,7 +2329,7 @@
         },
         {
           "path": "v2/src/components/flow-map.tsx",
-          "loc": 1136
+          "loc": 1144
         },
         {
           "path": "v2/src/components/gantt-tab.tsx",
@@ -2585,7 +2353,7 @@
         },
         {
           "path": "v2/src/components/verify-mark.tsx",
-          "loc": 11
+          "loc": 12
         },
         {
           "path": "v2/src/lib/flow-layout.ts",
@@ -2601,7 +2369,7 @@
         },
         {
           "path": "v2/src/lib/flow.ts",
-          "loc": 624
+          "loc": 628
         },
         {
           "path": "v2/src/lib/mc-epics.ts",
@@ -2651,42 +2419,6 @@
       ],
       "touched_by": [
         {
-          "epic": 190,
-          "n": 217,
-          "code": "190-8",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 207,
-          "code": "F6a",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 208,
-          "code": "F6b",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 236,
-          "code": "193-4",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 238,
-          "code": "193-6",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 239,
-          "code": "193-7",
-          "state": "closed"
-        },
-        {
           "epic": 195,
           "n": 243,
           "code": "195-3",
@@ -2696,18 +2428,6 @@
           "epic": 195,
           "n": 245,
           "code": "195-5",
-          "state": "open"
-        },
-        {
-          "epic": 257,
-          "n": 260,
-          "code": "257-3",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 261,
-          "code": "257-4",
           "state": "open"
         }
       ],
@@ -2751,7 +2471,7 @@
         },
         {
           "path": "src/lib/pm/service.ts",
-          "loc": 864
+          "loc": 907
         },
         {
           "path": "src/lib/pm/sessions.ts",
@@ -2857,7 +2577,7 @@
         },
         {
           "path": "v2/src/app/t/[dept]/[key]/page.tsx",
-          "loc": 116
+          "loc": 125
         },
         {
           "path": "v2/src/components/canvas.tsx",
@@ -2903,60 +2623,6 @@
       ],
       "touched_by": [
         {
-          "epic": 190,
-          "n": 216,
-          "code": "190-7",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 217,
-          "code": "190-8",
-          "state": "closed"
-        },
-        {
-          "epic": 192,
-          "n": 232,
-          "code": "192-9",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 208,
-          "code": "F6b",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 234,
-          "code": "193-2",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 235,
-          "code": "193-3",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 236,
-          "code": "193-4",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 237,
-          "code": "193-5",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 239,
-          "code": "193-7",
-          "state": "closed"
-        },
-        {
           "epic": 195,
           "n": 240,
           "code": "195-0",
@@ -2972,12 +2638,6 @@
           "epic": 195,
           "n": 244,
           "code": "195-4",
-          "state": "closed"
-        },
-        {
-          "epic": 257,
-          "n": 260,
-          "code": "257-3",
           "state": "closed"
         }
       ],
@@ -3016,7 +2676,7 @@
         },
         {
           "path": "v2/src/app/globals.css",
-          "loc": 2238
+          "loc": 2283
         },
         {
           "path": "v2/src/app/layout.tsx",
@@ -3040,7 +2700,7 @@
         },
         {
           "path": "v2/src/lib/blueprint.ts",
-          "loc": 143
+          "loc": 148
         },
         {
           "path": "v2/src/lib/shared.ts",
@@ -3064,30 +2724,6 @@
         "v2/src/lib/__tests__/view-keep.test.ts"
       ],
       "touched_by": [
-        {
-          "epic": 190,
-          "n": 214,
-          "code": "190-5",
-          "state": "closed"
-        },
-        {
-          "epic": 190,
-          "n": 215,
-          "code": "190-6",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 207,
-          "code": "F6a",
-          "state": "closed"
-        },
-        {
-          "epic": 193,
-          "n": 208,
-          "code": "F6b",
-          "state": "closed"
-        },
         {
           "epic": 195,
           "n": 243,
@@ -3129,18 +2765,26 @@
         },
         {
           "path": "v2/src/app/api/workshop/[key]/route.ts",
-          "loc": 63
+          "loc": 77
         },
         {
           "path": "v2/src/components/director-workshop.tsx",
           "loc": 134
         },
         {
+          "path": "v2/src/components/northstar-view.tsx",
+          "loc": 117
+        },
+        {
           "path": "v2/src/components/roadmap-gantt.tsx",
-          "loc": 195
+          "loc": 227
         },
         {
           "path": "v2/src/components/workshop-auto.tsx",
+          "loc": 43
+        },
+        {
+          "path": "v2/src/components/workshop-deck.tsx",
           "loc": 43
         },
         {
@@ -3149,19 +2793,19 @@
         },
         {
           "path": "v2/src/components/workshop-graph.tsx",
-          "loc": 53
+          "loc": 59
         },
         {
           "path": "v2/src/components/workshop-kickoff.tsx",
-          "loc": 116
+          "loc": 179
         },
         {
           "path": "v2/src/components/workshop-time.tsx",
-          "loc": 65
+          "loc": 71
         },
         {
           "path": "v2/src/components/workshop.tsx",
-          "loc": 271
+          "loc": 378
         },
         {
           "path": "v2/src/lib/director-read.ts",
@@ -3173,7 +2817,7 @@
         },
         {
           "path": "v2/src/lib/roadmap-gantt.ts",
-          "loc": 211
+          "loc": 222
         },
         {
           "path": "v2/src/lib/timeline.ts",
@@ -3181,11 +2825,11 @@
         },
         {
           "path": "v2/src/lib/workshop-doors.ts",
-          "loc": 20
+          "loc": 25
         },
         {
           "path": "v2/src/lib/workshop.ts",
-          "loc": 98
+          "loc": 188
         }
       ],
       "tests": [
@@ -3215,6 +2859,14 @@
       ],
       "files": [
         {
+          "path": "src/lib/architecture-read.ts",
+          "loc": 219
+        },
+        {
+          "path": "src/lib/architecture.ts",
+          "loc": 226
+        },
+        {
           "path": "src/lib/blueprint-cli.ts",
           "loc": 74
         },
@@ -3231,13 +2883,33 @@
           "loc": 343
         },
         {
+          "path": "src/lib/imports.ts",
+          "loc": 190
+        },
+        {
+          "path": "src/lib/northstar-cli.ts",
+          "loc": 134
+        },
+        {
+          "path": "src/lib/northstar-store.ts",
+          "loc": 44
+        },
+        {
+          "path": "src/lib/northstar.ts",
+          "loc": 229
+        },
+        {
           "path": "v2/src/app/blueprint/route.ts",
           "loc": 18
         }
       ],
       "tests": [
         "src/cli/__tests__/ops-blueprint.test.ts",
-        "src/lib/__tests__/blueprint.test.ts"
+        "src/lib/__tests__/architecture.test.ts",
+        "src/lib/__tests__/blueprint.test.ts",
+        "src/lib/__tests__/imports.test.ts",
+        "src/lib/__tests__/northstar.test.ts",
+        "src/lib/__tests__/plan-north.test.ts"
       ],
       "touched_by": []
     }
@@ -4003,6 +3675,17 @@
       ]
     },
     {
+      "from": "plans",
+      "to": "blueprint",
+      "imports": 9,
+      "via": [
+        "src/lib/plan-cli.ts → src/lib/blueprint.ts",
+        "src/lib/plan-cli.ts → src/lib/northstar.ts",
+        "src/lib/plan.ts → src/lib/blueprint.ts",
+        "src/lib/roadmap-cli.ts → src/lib/blueprint.ts"
+      ]
+    },
+    {
       "from": "cli",
       "to": "heartbeat",
       "imports": 8,
@@ -4032,18 +3715,18 @@
         "v2/src/app/api/director/route.ts → v2/src/lib/shared.ts",
         "v2/src/components/director-workshop.tsx → v2/src/lib/status-dot.ts",
         "v2/src/components/director-workshop.tsx → v2/src/components/status-dot.tsx",
-        "v2/src/components/workshop-graph.tsx → v2/src/components/status-dot.tsx"
+        "v2/src/components/northstar-view.tsx → v2/src/components/blueprint.tsx"
       ]
     },
     {
-      "from": "plans",
-      "to": "blueprint",
-      "imports": 6,
+      "from": "workshop",
+      "to": "flowmap",
+      "imports": 7,
       "via": [
-        "src/lib/plan-cli.ts → src/lib/blueprint.ts",
-        "src/lib/plan.ts → src/lib/blueprint.ts",
-        "src/lib/roadmap-cli.ts → src/lib/blueprint.ts",
-        "src/lib/roadmap-cli.ts → src/lib/blueprint-read.ts"
+        "v2/src/app/api/workshop/[key]/route.ts → src/lib/gh-issues.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/lib/flow.ts",
+        "v2/src/components/director-workshop.tsx → v2/src/components/verify-mark.tsx",
+        "v2/src/components/northstar-view.tsx → v2/src/components/verify-mark.tsx"
       ]
     },
     {
@@ -4069,14 +3752,14 @@
       ]
     },
     {
-      "from": "workshop",
-      "to": "flowmap",
-      "imports": 6,
+      "from": "blueprint",
+      "to": "store",
+      "imports": 5,
       "via": [
-        "v2/src/app/api/workshop/[key]/route.ts → src/lib/gh-issues.ts",
-        "v2/src/components/director-workshop.tsx → v2/src/lib/flow.ts",
-        "v2/src/components/director-workshop.tsx → v2/src/components/verify-mark.tsx",
-        "v2/src/components/roadmap-gantt.tsx → v2/src/components/verify-mark.tsx"
+        "src/lib/architecture-read.ts → src/lib/atomic.ts",
+        "src/lib/architecture-read.ts → src/lib/store.ts",
+        "src/lib/imports.ts → src/lib/atomic.ts",
+        "src/lib/imports.ts → src/lib/store.ts"
       ]
     },
     {
@@ -4154,6 +3837,36 @@
         "v2/src/components/inbox-panel.tsx → v2/src/components/plan-view.tsx",
         "v2/src/lib/inbox.ts → src/lib/plan-store.ts",
         "v2/src/lib/inbox.ts → src/lib/plan.ts"
+      ]
+    },
+    {
+      "from": "blueprint",
+      "to": "inbox",
+      "imports": 3,
+      "via": [
+        "src/lib/architecture-read.ts → src/lib/inbox.ts",
+        "src/lib/northstar-cli.ts → src/lib/decisions.ts",
+        "src/lib/northstar-cli.ts → src/lib/inbox.ts"
+      ]
+    },
+    {
+      "from": "blueprint",
+      "to": "loop",
+      "imports": 3,
+      "via": [
+        "src/lib/architecture-read.ts → src/lib/build-loop.ts",
+        "src/lib/architecture-read.ts → src/lib/crew.ts",
+        "src/lib/architecture-read.ts → src/lib/loop-git.ts"
+      ]
+    },
+    {
+      "from": "cli",
+      "to": "prs",
+      "imports": 3,
+      "via": [
+        "src/cli/ops.ts → src/lib/prs.ts",
+        "src/cli/ops.ts → src/lib/scoreboard.ts",
+        "src/cli/ops.ts → src/lib/pr-gate-cli.ts"
       ]
     },
     {
@@ -4237,6 +3950,36 @@
       ]
     },
     {
+      "from": "plans",
+      "to": "tracker",
+      "imports": 3,
+      "via": [
+        "src/lib/kickoff-read.ts → src/lib/jira.ts",
+        "src/lib/plan-deck-read.ts → src/lib/pm/service.ts",
+        "src/lib/roadmap-cli.ts → src/lib/pm/service.ts"
+      ]
+    },
+    {
+      "from": "plans",
+      "to": "workshop",
+      "imports": 3,
+      "via": [
+        "src/lib/plan-deck.ts → v2/src/lib/roadmap-gantt.ts",
+        "v2/src/app/api/kickoff/[key]/route.ts → v2/src/lib/workshop-doors.ts",
+        "v2/src/app/api/roadmap/[epic]/route.ts → v2/src/lib/roadmap-gantt.ts"
+      ]
+    },
+    {
+      "from": "prs",
+      "to": "blueprint",
+      "imports": 3,
+      "via": [
+        "src/lib/pr-gate-cli.ts → src/lib/blueprint.ts",
+        "src/lib/pr-gate-cli.ts → src/lib/blueprint-read.ts",
+        "src/lib/pr-gate-cli.ts → src/lib/imports.ts"
+      ]
+    },
+    {
       "from": "prs",
       "to": "store",
       "imports": 3,
@@ -4267,6 +4010,16 @@
       ]
     },
     {
+      "from": "workshop",
+      "to": "blueprint",
+      "imports": 3,
+      "via": [
+        "v2/src/app/api/workshop/[key]/route.ts → src/lib/northstar-store.ts",
+        "v2/src/components/northstar-view.tsx → src/lib/northstar.ts",
+        "v2/src/lib/roadmap-gantt.ts → src/lib/northstar.ts"
+      ]
+    },
+    {
       "from": "app",
       "to": "tracker",
       "imports": 2,
@@ -4285,15 +4038,6 @@
       ]
     },
     {
-      "from": "cli",
-      "to": "prs",
-      "imports": 2,
-      "via": [
-        "src/cli/ops.ts → src/lib/prs.ts",
-        "src/cli/ops.ts → src/lib/scoreboard.ts"
-      ]
-    },
-    {
       "from": "docs",
       "to": "app",
       "imports": 2,
@@ -4304,11 +4048,29 @@
     },
     {
       "from": "docs",
+      "to": "blueprint",
+      "imports": 2,
+      "via": [
+        "src/lib/framework-facts.ts → src/lib/architecture.ts",
+        "src/lib/framework-facts.ts → src/lib/architecture-read.ts"
+      ]
+    },
+    {
+      "from": "docs",
       "to": "tracker",
       "imports": 2,
       "via": [
         "v2/src/app/api/docs/route.ts → v2/src/lib/depts.ts",
         "v2/src/app/api/docs/waiting/route.ts → v2/src/lib/depts.ts"
+      ]
+    },
+    {
+      "from": "flowmap",
+      "to": "blueprint",
+      "imports": 2,
+      "via": [
+        "v2/src/lib/flow.ts → src/lib/northstar.ts",
+        "v2/src/lib/flow.ts → src/lib/northstar-store.ts"
       ]
     },
     {
@@ -4348,30 +4110,21 @@
       ]
     },
     {
+      "from": "loop",
+      "to": "blueprint",
+      "imports": 2,
+      "via": [
+        "src/lib/crew-beat.ts → src/lib/architecture-read.ts",
+        "src/lib/crew-beat.ts → src/lib/northstar-store.ts"
+      ]
+    },
+    {
       "from": "plans",
       "to": "app",
       "imports": 2,
       "via": [
         "v2/src/components/plan-view.tsx → v2/src/components/blueprint.tsx",
         "v2/src/lib/plan-svg.ts → v2/src/lib/blueprint.ts"
-      ]
-    },
-    {
-      "from": "plans",
-      "to": "tracker",
-      "imports": 2,
-      "via": [
-        "src/lib/kickoff-read.ts → src/lib/jira.ts",
-        "src/lib/roadmap-cli.ts → src/lib/pm/service.ts"
-      ]
-    },
-    {
-      "from": "plans",
-      "to": "workshop",
-      "imports": 2,
-      "via": [
-        "v2/src/app/api/kickoff/[key]/route.ts → v2/src/lib/workshop-doors.ts",
-        "v2/src/app/api/roadmap/[epic]/route.ts → v2/src/lib/roadmap-gantt.ts"
       ]
     },
     {
@@ -4441,6 +4194,14 @@
       "imports": 1,
       "via": [
         "src/lib/blueprint-render.ts → v2/src/lib/blueprint.ts"
+      ]
+    },
+    {
+      "from": "blueprint",
+      "to": "docs",
+      "imports": 1,
+      "via": [
+        "src/lib/architecture.ts → src/lib/doc-kit.ts"
       ]
     },
     {
@@ -4827,591 +4588,6 @@
   ],
   "epics": [
     {
-      "n": 190,
-      "title": "Ink that stays on its words at every size: a toggle layer on every HTML view, and pages that still condense in the middle panel",
-      "short": "Ink at every size",
-      "what": "Ink hooks on the block it was drawn over, so a page reflows in the middle panel and the marks follow; one ink layer for any HTML view.",
-      "subs": [
-        {
-          "n": 204,
-          "code": "F1",
-          "title": "Ink is never lost when the doc is open in two places",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "src/lib/doc-ink.ts",
-            "v2/src/app/api/docs/[dept]/[doc]/ink/route.ts"
-          ]
-        },
-        {
-          "n": 212,
-          "code": "190-3",
-          "title": "An inked page reflows in the middle panel, and the marks follow their words",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/ink-anchor.ts",
-            "v2/src/components/docs-reader.tsx"
-          ]
-        },
-        {
-          "n": 213,
-          "code": "190-4",
-          "title": "Old ink shows where it did",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "v2/src/components/docs-reader.tsx",
-            "v2/src/app/api/docs/[dept]/[doc]/s/[sid]/route.ts"
-          ]
-        },
-        {
-          "n": 214,
-          "code": "190-5",
-          "title": "Marks too small to read become margin ticks",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "app"
-          ],
-          "files": [
-            "v2/src/components/docs-reader.tsx",
-            "src/lib/ink-anchor.ts",
-            "v2/src/app/globals.css"
-          ]
-        },
-        {
-          "n": 215,
-          "code": "190-6",
-          "title": "The pen draws, a finger scrolls",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "app"
-          ],
-          "files": [
-            "v2/src/app/globals.css"
-          ]
-        },
-        {
-          "n": 216,
-          "code": "190-7",
-          "title": "One ink layer for any view, starting with the plan",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "plans",
-            "ticket"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "v2/src/components/plan-view.tsx",
-            "v2/src/components/plan-score.tsx"
-          ],
-          "new": [
-            [
-              "src/lib/ink-store.ts",
-              "docs"
-            ],
-            [
-              "v2/src/app/api/ink/[...view]/route.ts",
-              "docs"
-            ],
-            [
-              "v2/src/components/ink-layer.tsx (rename of doc-ink-layer.tsx)",
-              "docs"
-            ]
-          ],
-          "planned": []
-        },
-        {
-          "n": 217,
-          "code": "190-8",
-          "title": "Ink on the Report on… preview carries into the doc on Add",
-          "state": "closed",
-          "parts": [
-            "chain",
-            "docs",
-            "flowmap",
-            "inbox",
-            "ticket"
-          ],
-          "files": [
-            "src/lib/report-on.ts",
-            "v2/src/components/report-on.tsx",
-            "v2/src/components/doc-panel.tsx",
-            "v2/src/components/meeting-end.tsx",
-            "v2/src/components/inbox-panel.tsx",
-            "v2/src/components/stage-map.tsx"
-          ]
-        },
-        {
-          "n": 218,
-          "code": "190-10",
-          "title": "The PDF follows the blocks, and the three sizes are proven end to end",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/doc-pdf.ts"
-          ],
-          "new": [
-            [
-              "v2/e2e/ink.spec.ts",
-              "docs"
-            ]
-          ]
-        }
-      ],
-      "on_main": "Closed: F1 Ink is never lost when the doc is open in two places; 190-3 An inked page reflows in the middle panel, and the marks follow their words; 190-4 Old ink shows where it did; 190-5 Marks too small to read become margin ticks; 190-6 The pen draws, a finger scrolls; 190-7 One ink layer for any view, starting with the plan; 190-8 Ink on the Report on… preview carries into the doc on Add; 190-10 The PDF follows the blocks, and the three sizes are proven end to end."
-    },
-    {
-      "n": 192,
-      "title": "One reporting framework: every write-up has the same parts (stands, needs you, plan, design, changes, decisions, risks, scoreboard)",
-      "short": "One reporting framework",
-      "what": "Every write-up (ticket, project, department) has the same eight parts in the same order, read from the same facts; his edits win.",
-      "subs": [
-        {
-          "n": 205,
-          "code": "F3",
-          "title": "A section changes in front of him, with no page reload",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "v2/src/app/api/docs/[dept]/[doc]/route.ts",
-            "v2/src/components/docs-reader.tsx"
-          ]
-        },
-        {
-          "n": 223,
-          "code": "192-0",
-          "title": "Design note for the framework",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": []
-        },
-        {
-          "n": 224,
-          "code": "192-1",
-          "title": "Every write-up has the same eight parts, in the same order",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [],
-          "new": [
-            [
-              "src/lib/framework.ts",
-              "docs"
-            ]
-          ]
-        },
-        {
-          "n": 225,
-          "code": "192-2",
-          "title": "The facts behind each part, read the same way everywhere",
-          "state": "closed",
-          "parts": [
-            "chain",
-            "docs"
-          ],
-          "files": [],
-          "new": [
-            [
-              "src/lib/framework-facts.ts",
-              "chain"
-            ]
-          ]
-        },
-        {
-          "n": 226,
-          "code": "192-3",
-          "title": "A planned ticket's doc section shows its live step graph and design",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "plans"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "v2/src/app/api/docs/[dept]/[doc]/s/[sid]/route.ts"
-          ],
-          "new": [
-            [
-              "v2/src/lib/plan-svg.ts",
-              "plans"
-            ]
-          ]
-        },
-        {
-          "n": 227,
-          "code": "192-4",
-          "title": "One living write-up per ticket, project and department",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "cli"
-          ],
-          "files": [
-            "src/lib/docs-types.ts",
-            "src/lib/docs.ts",
-            "src/cli/ops.ts"
-          ]
-        },
-        {
-          "n": 228,
-          "code": "192-5",
-          "title": "His edits win; the agent suggests beside them",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/docs-types.ts",
-            "src/lib/docs.ts",
-            "v2/src/components/docs-reader.tsx",
-            "v2/src/app/api/docs/[dept]/[doc]/route.ts"
-          ]
-        },
-        {
-          "n": 229,
-          "code": "192-6",
-          "title": "Thursday snapshots, by name, in the history",
-          "state": "closed",
-          "parts": [
-            "docs",
-            "heartbeat"
-          ],
-          "files": [
-            "src/lib/docs.ts",
-            "src/lib/docs-types.ts",
-            "src/cli/heartbeat.ts",
-            "v2/src/components/docs-reader.tsx"
-          ]
-        },
-        {
-          "n": 230,
-          "code": "192-7",
-          "title": "He edits a part by telling the agent in its terminal",
-          "state": "closed",
-          "parts": [
-            "cli",
-            "docs"
-          ],
-          "files": [
-            "src/cli/ops.ts",
-            "src/lib/docs.ts"
-          ],
-          "outside": [
-            "agents/*.md (four)"
-          ]
-        },
-        {
-          "n": 231,
-          "code": "192-8",
-          "title": "\"Report on…\" fills the write-up instead of adding a dated section",
-          "state": "closed",
-          "parts": [
-            "chain"
-          ],
-          "files": [
-            "src/lib/report-on.ts",
-            "v2/src/components/report-on.tsx"
-          ]
-        },
-        {
-          "n": 232,
-          "code": "192-9",
-          "title": "A ticket's completion report and its ticket page show the same parts",
-          "state": "closed",
-          "parts": [
-            "ticket",
-            "chain",
-            "cli"
-          ],
-          "files": [
-            "v2/src/app/t/[dept]/[key]/page.tsx",
-            "src/cli/ops.ts"
-          ],
-          "new": [
-            [
-              "v2/src/components/workshop.tsx (from #208)",
-              "ticket"
-            ]
-          ],
-          "outside": [
-            "agents/task-lead.md"
-          ]
-        },
-        {
-          "n": 300,
-          "code": "#300",
-          "title": "Write-ups keep themselves current: the heartbeat refreshes their facts, and owners' reports update their words",
-          "state": "closed",
-          "parts": [
-            "docs"
-          ],
-          "files": [
-            "src/lib/framework-facts.ts"
-          ]
-        }
-      ],
-      "on_main": "Closed: F3 A section changes in front of him, with no page reload; 192-0 Design note for the framework; 192-1 Every write-up has the same eight parts, in the same order; 192-2 The facts behind each part, read the same way everywhere; 192-3 A planned ticket's doc section shows its live step graph and design; 192-4 One living write-up per ticket, project and department; 192-5 His edits win; the agent suggests beside them; 192-6 Thursday snapshots, by name, in the history; 192-7 He edits a part by telling the agent in its terminal; 192-8 \"Report on…\" fills the write-up instead of adding a dated section; 192-9 A ticket's completion report and its ticket page show the same parts; #300 Write-ups keep themselves current: the heartbeat refreshes their facts, and owners' reports update their words."
-    },
-    {
-      "n": 193,
-      "title": "The ticket Workshop: a formal kick-off, the plan's agent graph and timeline, a red dot to verify, editable orchestration, and auto mode",
-      "short": "The ticket Workshop",
-      "what": "A formal kick-off, the plan's agent graph and timeline, a red dot to verify, orchestration he can edit before approving, and auto mode.",
-      "subs": [
-        {
-          "n": 206,
-          "code": "F5",
-          "title": "The plan says who runs it: runner, Builder cap and extra checks",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "cli"
-          ],
-          "files": [
-            "src/lib/plan-agents.ts",
-            "src/lib/plan.ts",
-            "src/lib/plan-cli.ts",
-            "src/cli/ops.ts"
-          ]
-        },
-        {
-          "n": 207,
-          "code": "F6a",
-          "title": "A red \"Plan to verify\" dot on the task lead, the issue leaf and the Gantt row",
-          "state": "closed",
-          "parts": [
-            "flowmap",
-            "plans",
-            "app"
-          ],
-          "files": [
-            "src/lib/plan.ts",
-            "v2/src/lib/flow.ts",
-            "v2/src/components/flow-map.tsx",
-            "v2/src/components/gantt-tab.tsx",
-            "v2/src/app/globals.css"
-          ]
-        },
-        {
-          "n": 208,
-          "code": "F6b",
-          "title": "The Workshop shell: one page per ticket, also used for the PM's epic",
-          "state": "closed",
-          "parts": [
-            "ticket",
-            "plans",
-            "flowmap",
-            "app"
-          ],
-          "files": [
-            "v2/src/app/t/[dept]/[key]/page.tsx",
-            "v2/src/components/plan-view.tsx",
-            "v2/src/components/flow-map.tsx",
-            "v2/src/app/globals.css"
-          ],
-          "new": [
-            [
-              "v2/src/components/workshop.tsx",
-              "ticket"
-            ],
-            [
-              "v2/src/app/api/workshop/[key]/route.ts",
-              "ticket"
-            ]
-          ]
-        },
-        {
-          "n": 209,
-          "code": "F8",
-          "title": "How long things take: one estimate rule for steps and tickets",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "prs"
-          ],
-          "files": [
-            "src/lib/plan-time.ts"
-          ],
-          "new": [
-            [
-              "src/lib/pool-read.ts",
-              "plans"
-            ]
-          ]
-        },
-        {
-          "n": 233,
-          "code": "193-1",
-          "title": "The kick-off payload and the auto-mode gate, as rules",
-          "state": "closed",
-          "parts": [
-            "plans"
-          ],
-          "files": [
-            "src/lib/kickoff.ts",
-            "src/lib/auto.ts",
-            "src/lib/plan-cli.ts"
-          ]
-        },
-        {
-          "n": 234,
-          "code": "193-2",
-          "title": "The agent graph: who's on each step, live, with a click to its terminal",
-          "state": "closed",
-          "parts": [
-            "ticket",
-            "plans"
-          ],
-          "files": [
-            "v2/src/lib/plan-layout.ts"
-          ],
-          "new": [
-            [
-              "v2/src/components/workshop-graph.tsx",
-              "ticket"
-            ]
-          ],
-          "planned": []
-        },
-        {
-          "n": 235,
-          "code": "193-3",
-          "title": "The timeline: when each step should finish, against the due date",
-          "state": "closed",
-          "parts": [
-            "ticket",
-            "plans"
-          ],
-          "files": [],
-          "new": [
-            [
-              "v2/src/components/workshop-time.tsx",
-              "ticket"
-            ]
-          ],
-          "planned": []
-        },
-        {
-          "n": 236,
-          "code": "193-4",
-          "title": "The kick-off, two ways in, one trigger",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "cli",
-            "flowmap",
-            "ticket"
-          ],
-          "files": [
-            "src/cli/ops.ts",
-            "src/lib/plan-cli.ts",
-            "v2/src/components/flow-map.tsx"
-          ],
-          "new": [
-            [
-              "src/lib/kickoff-read.ts",
-              "plans"
-            ],
-            [
-              "v2/src/app/api/kickoff/[key]/route.ts",
-              "plans"
-            ]
-          ],
-          "planned": [],
-          "outside": [
-            "agents/project-manager.md",
-            "agents/task-lead.md"
-          ]
-        },
-        {
-          "n": 237,
-          "code": "193-5",
-          "title": "He reshapes the orchestration before approving",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "cli",
-            "ticket"
-          ],
-          "files": [
-            "src/cli/ops.ts",
-            "src/lib/plan-cli.ts",
-            "v2/src/app/api/plan/[key]/route.ts"
-          ],
-          "planned": []
-        },
-        {
-          "n": 238,
-          "code": "193-6",
-          "title": "The checks he added run, and the cap holds",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "loop",
-            "cli",
-            "flowmap"
-          ],
-          "files": [
-            "src/lib/plan-run.ts",
-            "src/lib/plan.ts",
-            "src/lib/plan-beat.ts",
-            "src/lib/plan-score.ts",
-            "src/cli/ops.ts",
-            "src/lib/loop-git.ts",
-            "v2/src/lib/flow.ts"
-          ]
-        },
-        {
-          "n": 239,
-          "code": "193-7",
-          "title": "Auto mode, per ticket",
-          "state": "closed",
-          "parts": [
-            "plans",
-            "loop",
-            "cli",
-            "flowmap",
-            "ticket"
-          ],
-          "files": [
-            "src/lib/auto.ts",
-            "src/lib/crew.ts",
-            "src/cli/ops.ts",
-            "src/lib/plan-beat.ts",
-            "v2/src/components/flow-map.tsx"
-          ],
-          "new": [
-            [
-              "v2/src/app/api/auto/[key]/route.ts",
-              "plans"
-            ]
-          ],
-          "planned": []
-        }
-      ],
-      "on_main": "Closed: F5 The plan says who runs it: runner, Builder cap and extra checks; F6a A red \"Plan to verify\" dot on the task lead, the issue leaf and the Gantt row; F6b The Workshop shell: one page per ticket, also used for the PM's epic; F8 How long things take: one estimate rule for steps and tickets; 193-1 The kick-off payload and the auto-mode gate, as rules; 193-2 The agent graph: who's on each step, live, with a click to its terminal; 193-3 The timeline: when each step should finish, against the due date; 193-4 The kick-off, two ways in, one trigger; 193-5 He reshapes the orchestration before approving; 193-6 The checks he added run, and the cap holds; 193-7 Auto mode, per ticket."
-    },
-    {
       "n": 195,
       "title": "The PM's Workshop: each epic's roadmap as a Gantt and a tree, done tickets kept as green leaves, and requirement changes from the chat",
       "short": "The PM's Workshop",
@@ -5561,75 +4737,6 @@
       "on_main": "Closed: 195-0 Design note with HTML wireframes; 195-1 Roadmap rules: an order, dependencies and dates that pass the same check as a plan; 195-2 ops roadmap: the PM proposes, he approves, and Jira is written once; 195-3 The PM's Workshop: the epic's Gantt, with done tickets kept green; 195-4 The roadmap tree, what moved, and Approve/Change."
     },
     {
-      "n": 257,
-      "title": "Director → a PM per epic → builders: a master blueprint of the app, PMs that know each other's plans, and a Director's Workshop",
-      "short": "Director, PMs and the blueprint",
-      "what": "This blueprint; a PM per GitHub epic that reads the others' roadmaps; a hot-file board; the Director's Workshop; and the blueprint kept current as epics merge.",
-      "subs": [
-        {
-          "n": 258,
-          "code": "257-1",
-          "title": "The master blueprint, written down from the code",
-          "state": "closed",
-          "parts": [],
-          "files": [],
-          "outside": [
-            "docs/blueprint/ (this)"
-          ]
-        },
-        {
-          "n": 259,
-          "code": "257-2",
-          "title": "PMs know each other's plans: ops roadmap all, and a hot-file board",
-          "state": "closed",
-          "parts": [
-            "cli",
-            "plans",
-            "chain",
-            "store"
-          ],
-          "files": [
-            "src/cli/ops.ts"
-          ],
-          "new": [
-            [
-              "~/.ops/hot-files.json (data, from this blueprint's hot files)",
-              "store"
-            ]
-          ]
-        },
-        {
-          "n": 260,
-          "code": "257-3",
-          "title": "The Director's Workshop: the blueprint live, every epic's lanes, who waits on him",
-          "state": "closed",
-          "parts": [
-            "ticket",
-            "flowmap",
-            "plans",
-            "chain"
-          ],
-          "files": []
-        },
-        {
-          "n": 261,
-          "code": "257-4",
-          "title": "The blueprint stays current: each epic folds its change in, with history",
-          "state": "open",
-          "parts": [
-            "plans",
-            "chain",
-            "flowmap"
-          ],
-          "files": [],
-          "outside": [
-            "docs/blueprint/blueprint.json"
-          ]
-        }
-      ],
-      "on_main": "Closed: 257-1 The master blueprint, written down from the code; 257-2 PMs know each other's plans: ops roadmap all, and a hot-file board; 257-3 The Director's Workshop: the blueprint live, every epic's lanes, who waits on him."
-    },
-    {
       "n": 288,
       "title": "More kinds of agent, the ones the evidence supports: test writer, strict verifier, security reviewer, integration check, requirements tracer, routed by rule",
       "short": "More kinds of agent",
@@ -5686,7 +4793,7 @@
           "n": 292,
           "code": "288-4",
           "title": "Routing by rule, and a 3-round cap into triage",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "loop",
             "plans"
@@ -5698,7 +4805,7 @@
           "n": 293,
           "code": "288-5",
           "title": "Test writer: failing tests from the criteria, before the Builder starts",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "plans",
             "loop"
@@ -5722,7 +4829,7 @@
           "n": 295,
           "code": "288-7",
           "title": "Integration check before the merge: the whole stack, the story's criteria, steps side by side",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "plans",
             "loop"
@@ -5734,7 +4841,7 @@
           "n": 296,
           "code": "288-8",
           "title": "Requirements tracer on the plan, before Lannon sees it",
-          "state": "open",
+          "state": "closed",
           "parts": [
             "plans"
           ],
@@ -5742,325 +4849,39 @@
           "note": "mapped from its title: its body names no files"
         }
       ],
-      "on_main": "Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief."
+      "on_main": "Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief; 288-4 Routing by rule, and a 3-round cap into triage; 288-5 Test writer: failing tests from the criteria, before the Builder starts; 288-7 Integration check before the merge: the whole stack, the story's criteria, steps side by side; 288-8 Requirements tracer on the plan, before Lannon sees it."
     }
   ],
-  "loose_issues": [],
+  "loose_issues": [
+    {
+      "n": 362,
+      "title": "The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass",
+      "parts": [
+        "cli",
+        "flowmap"
+      ],
+      "files": [
+        "src/cli/ops.ts",
+        "v2/src/components/flow-map.tsx"
+      ]
+    }
+  ],
   "hot_files": [
     {
       "path": "src/cli/ops.ts",
       "part": "cli",
       "new": false,
       "subs": [
-        227,
-        230,
-        232,
-        206,
-        236,
-        237,
-        238,
-        239,
         242,
-        259,
         291
       ],
       "open": [],
       "epics": [
-        192,
-        193,
         195,
-        257,
         288
       ],
-      "commits_30d": 50,
-      "loc": 3483
-    },
-    {
-      "path": "v2/src/app/globals.css",
-      "part": "app",
-      "new": false,
-      "subs": [
-        214,
-        215,
-        207,
-        208,
-        243
-      ],
-      "open": [],
-      "epics": [
-        190,
-        193,
-        195
-      ],
-      "commits_30d": 59,
-      "loc": 2238
-    },
-    {
-      "path": "v2/src/app/t/[dept]/[key]/page.tsx",
-      "part": "ticket",
-      "new": false,
-      "subs": [
-        232,
-        208,
-        243
-      ],
-      "open": [],
-      "epics": [
-        192,
-        193,
-        195
-      ],
-      "commits_30d": 10,
-      "loc": 116
-    },
-    {
-      "path": "v2/src/components/plan-view.tsx",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        216,
-        208,
-        244
-      ],
-      "open": [],
-      "epics": [
-        190,
-        193,
-        195
-      ],
-      "commits_30d": 9,
-      "loc": 245
-    },
-    {
-      "path": "v2/src/components/flow-map.tsx",
-      "part": "flowmap",
-      "new": false,
-      "subs": [
-        207,
-        208,
-        236,
-        239,
-        243,
-        245
-      ],
-      "open": [
-        245
-      ],
-      "epics": [
-        193,
-        195
-      ],
-      "commits_30d": 31,
-      "loc": 1136
-    },
-    {
-      "path": "v2/src/lib/flow.ts",
-      "part": "flowmap",
-      "new": false,
-      "subs": [
-        207,
-        238,
-        245
-      ],
-      "open": [
-        245
-      ],
-      "epics": [
-        193,
-        195
-      ],
-      "commits_30d": 16,
-      "loc": 624
-    },
-    {
-      "path": "src/lib/docs.ts",
-      "part": "docs",
-      "new": false,
-      "subs": [
-        204,
-        213,
-        216,
-        205,
-        226,
-        227,
-        228,
-        229,
-        230
-      ],
-      "open": [],
-      "epics": [
-        190,
-        192
-      ],
-      "commits_30d": 20,
-      "loc": 1011
-    },
-    {
-      "path": "v2/src/components/docs-reader.tsx",
-      "part": "docs",
-      "new": false,
-      "subs": [
-        212,
-        213,
-        214,
-        205,
-        228,
-        229
-      ],
-      "open": [],
-      "epics": [
-        190,
-        192
-      ],
-      "commits_30d": 20,
-      "loc": 814
-    },
-    {
-      "path": "src/lib/plan.ts",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        206,
-        207,
-        238,
-        291
-      ],
-      "open": [],
-      "epics": [
-        193,
-        288
-      ],
-      "commits_30d": 18,
-      "loc": 498
-    },
-    {
-      "path": "v2/src/components/workshop.tsx",
-      "part": "workshop",
-      "new": false,
-      "subs": [
-        232,
-        208
-      ],
-      "open": [],
-      "epics": [
-        192,
-        193
-      ],
-      "commits_30d": 10,
-      "loc": 271
-    },
-    {
-      "path": "v2/src/app/api/docs/[dept]/[doc]/s/[sid]/route.ts",
-      "part": "docs",
-      "new": false,
-      "subs": [
-        213,
-        226
-      ],
-      "open": [],
-      "epics": [
-        190,
-        192
-      ],
-      "commits_30d": 7,
-      "loc": 35
-    },
-    {
-      "path": "src/lib/plan-agents.ts",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        206,
-        289
-      ],
-      "open": [],
-      "epics": [
-        193,
-        288
-      ],
-      "commits_30d": 6,
-      "loc": 346
-    },
-    {
-      "path": "src/lib/plan-run.ts",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        238,
-        291
-      ],
-      "open": [],
-      "epics": [
-        193,
-        288
-      ],
-      "commits_30d": 6,
-      "loc": 169
-    },
-    {
-      "path": "src/lib/report-on.ts",
-      "part": "chain",
-      "new": false,
-      "subs": [
-        217,
-        231
-      ],
-      "open": [],
-      "epics": [
-        190,
-        192
-      ],
-      "commits_30d": 3,
-      "loc": 412
-    },
-    {
-      "path": "v2/src/components/report-on.tsx",
-      "part": "chain",
-      "new": false,
-      "subs": [
-        217,
-        231
-      ],
-      "open": [],
-      "epics": [
-        190,
-        192
-      ],
-      "commits_30d": 3,
-      "loc": 87
-    },
-    {
-      "path": "src/lib/plan-cli.ts",
-      "part": "plans",
-      "new": false,
-      "subs": [
-        206,
-        233,
-        236,
-        237
-      ],
-      "open": [],
-      "epics": [
-        193
-      ],
-      "commits_30d": 8,
-      "loc": 401
-    },
-    {
-      "path": "src/lib/docs-types.ts",
-      "part": "docs",
-      "new": false,
-      "subs": [
-        227,
-        228,
-        229
-      ],
-      "open": [],
-      "epics": [
-        192
-      ],
-      "commits_30d": 9,
-      "loc": 141
+      "commits_30d": 61,
+      "loc": 3700
     }
   ],
   "beat": [
