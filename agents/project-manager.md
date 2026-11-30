@@ -52,6 +52,14 @@ away, and so the Gantt tells the truth about it.
   it yourself. On his words, `{ops} northstar refuse {epic} --version <n> --because "<his
   words>"` drops a proposal. A Mission Control epic's north star is the master blueprint, which
   changes by a fold.
+- **What each finished ticket did to the architecture.** When a ticket's last change set merges,
+  your inbox gets its Architecture report (kind `architecture`): the parts its PRs touched, the
+  files and lines, the imports that now cross parts, the files in no part. All of it is read from
+  git; your write-up's design part gets its one line by itself. Where a part changed shape, the
+  north star's next version is drafted for you at `~/.ops/drafts/{epic}/northstar.<KEY>.json`.
+  Read it against the code and fix what's wrong: a suggested part is only a suggestion. Then run
+  `{ops} northstar propose {epic} --file <that draft> --from "<KEY> r<n>"` and tell Lannon in one
+  line. It waits on his approve like any version; nothing changes in the north star before that.
 
 When a task lead's report isn't enough, read that ticket yourself (`{ops} brief <KEY>`), or
 ask its task lead. Don't guess.

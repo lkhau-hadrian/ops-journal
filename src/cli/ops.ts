@@ -2210,6 +2210,20 @@ const cmds: Record<string, (a: Args) => void> = {
       }
     } catch (e) { if (e instanceof n.Refused) die(e.message); throw e; }
   },
+  // ops architecture <KEY|gh#N> [--send] [--epic <EPIC>] [--json] (gh#358): what a finished plan's code did to
+  // the architecture, from git and gh. --send saves it for the completion report, tells the epic's PM and drafts
+  // the north star's next version where a part changed shape; the north star itself waits on Lannon's approve.
+  async architecture(a) {
+    const key = planKeyOf(a._[0] ?? die("usage: ops architecture <JIRA-KEY|gh#N> [--send] [--epic <EPIC>] [--json]"));
+    if (!JIRA_KEY.test(key) && !isIssueKey(key)) die(`${key} isn't a Jira key or gh#<issue>`);
+    const ar = await import("../lib/architecture-read.ts"), { archLine, archText } = await import("../lib/architecture.ts");
+    try {
+      const r = ar.runArchitecture(key, await ar.liveArchIo(leadHome()), { send: a.send === true, ...(str(a.epic) ? { epic: planKeyOf(str(a.epic)!) } : {}) });
+      if (a.json === true) return out({ ok: true, ...r });
+      if (a.send !== true) return console.log(archText(r.report, { draft: r.draft, blueprint: r.blueprint }));
+      out({ ok: true, key, line: archLine(r.report), pm: r.pm, told: r.told, draft: r.draft?.path ?? null, report: ar.architectureFile(key) });
+    } catch (e) { if (e instanceof ar.Failed && a.send === true) die(`${e.message}. Recorded as failed: the heartbeat won't ask again`); if (e instanceof ar.Refused) die(e.message); throw e; }
+  },
   // ops decisions <JIRA-KEY> [--json]: the ticket's decision log, oldest first (decisions.ts).
   decisions(a) {
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die("usage: ops decisions <JIRA-KEY|gh#N> [--json]"));
