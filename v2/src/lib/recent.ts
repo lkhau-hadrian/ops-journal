@@ -9,7 +9,7 @@ const LIST = "mc-v3-recent";
 const SEEN = "mc-v3-recent-seen";
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-export type RecentKind = "chat" | "terminal" | "workshop";
+type RecentKind = "chat" | "terminal" | "workshop";
 /** What reopens it: a session's chat (or its terminal), or a Workshop by its door. */
 export type RecentOpen = {
   chat?: { title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null };
