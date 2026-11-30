@@ -47,6 +47,8 @@ import { dotWord, headerCounts, prReady, seatLit, type Lit } from "@v2/lib/statu
 import { EpicCard, EpicPanel } from "./mc-epic";
 import { issueDoor, leadDoor, roadmapDoor } from "@v2/lib/workshop-doors";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
+import { RecentIcon, RecentPanel, inSlot, recentNeeds, useRecent } from "./recent-panel";
+import type { Recent } from "@v2/lib/recent";
 
 type View = { x: number; y: number; k: number };
 type Pulse = { id: string; m: Message; path: string[]; t0: number; dur: number };
@@ -86,7 +88,7 @@ const nameOf = (s: Seat | undefined) => {
 // What the map hands itself across an update's reload (gh#189).
 type Kept = { view: View; range: string; sel: string | null; chat: Chat | null; slot: "terminal" | "chat"; planKey: string | null; side: Side; ganttDept: string; docOpen: boolean };
 type Chat = { title: string; kind: Seat["kind"]; task: string; chat: { ticketId: string; segmentId: string }; dept?: string | null };
-type Side = "inbox" | "feed" | "gantt" | "windows";
+type Side = "inbox" | "feed" | "gantt" | "windows" | "recent";
 
 export function FlowMap() {
   const [kept] = useState(() => (typeof window === "undefined" ? null : take<Kept>("flow", "/flow")));
@@ -454,6 +456,10 @@ export function FlowMap() {
   };
   // The map's seat whose conversation the slot shows: its live window and state, for the terminal.
   const seatOf = (c: NonNullable<typeof chat>) => flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId) ?? null;
+  // What the slot shows, recorded for the Recent tab (gh#382) each time it changes.
+  const recent = useRecent();
+  const inSlotNow = flow ? inSlot({ roadmapKey, directorWs, planKey, chat, terminal: slot === "terminal" && termFor, seats: flow.seats }) : null;
+  useEffect(() => { if (inSlotNow) recent.open(inSlotNow); }, [inSlotNow?.id, inSlotNow?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
   const counts = headerCounts(flow.seats);
   const lighting = lit && counts[lit] ? lit : null;
@@ -466,6 +472,13 @@ export function FlowMap() {
   const picked = sel ? byId.get(sel) ?? null : null;
   // The project a seat sits under (itself, or up through its task lead), for its project's doc.
   const epicOf = (s: Seat): string | null => { for (let x: Seat | undefined = s, i = 0; x && i < 6; x = x.parent ? byId.get(x.parent) : undefined, i++) if (x.kind === "project") return x.project?.epic ?? null; return null; };
+  // A Recent row back in the slot, its card selected, the map left where it is; centre pans to the card on ask.
+  const reopen = (r: Recent) => {
+    if (r.seat && flow.seats.some((x) => x.id === r.seat)) pick(r.seat); else { setSel(null); setChat(r.chat ?? null); }
+    setPlanKey(r.plan ?? null); setRoadmapKey(r.roadmap ?? null); setDirectorWs(!!r.director);
+    if (r.chat) { setChat(r.chat); setSlot(r.kind === "terminal" ? "terminal" : "chat"); }
+  };
+  const centre = (id: string) => { const el = wrap.current; if (!el || !byId.has(id)) return; const p = pos(id), k = Math.max(view.k, 0.9); setView({ k, x: el.clientWidth / 2 - p.x * k, y: el.clientHeight / 2 - p.y * k }); };
   const edges = seats.filter((s) => s.parent && byId.has(s.parent));
   // Builder → Reviewer: one light stub per task lead, between its two leaves.
   const stubs = seats.filter((s) => s.kind === "builder").map((b) => ({ b, r: byId.get(`seat:${b.parent!.slice(4)}:reviewer`) })).filter((x): x is { b: Seat; r: Seat } => !!x.r);
@@ -589,7 +602,7 @@ export function FlowMap() {
       <Drawer id="flow" name="fm" room={360} tab={side} onTab={(t) => setSide(t as typeof side)}
         toggle={{ label: docOpen ? "Close the running doc" : "Open the running doc beside the map", icon: "doc", on: docOpen, onClick: () => setDocOpen((v) => !v) }}
         doc={docOpen && <DocPanel dept={picked?.dept ?? null} epic={picked ? epicOf(picked) : null} draft={docDraft} onDraftDone={draftDone} onClose={closeDoc} />}
-        tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
+        tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }, { id: "recent", label: "Recent", icon: "recent", n: recentNeeds(recent.list, flow.seats) }]}
         chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept && !picked.epic ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
           : directorWs ? <DirectorWorkshop size="panel" seats={byId} color={deptColor("mc")} onChat={chat ? () => setDirectorWs(false) : undefined} onClose={() => setDirectorWs(false)} onTicket={(k) => { setDirectorWs(false); setPlanKey(k); }} onPm={(id) => { setSide("feed"); pick(id); }} />
           : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} title={flow.seats.find((x) => x.issue && `gh#${x.issue.number}` === planKey)?.issue?.title} onToast={setToast} onChat={chat ? () => { setPlanKey(null); setSlot("chat"); } : undefined} onTerminal={chat && termFor ? () => { setPlanKey(null); setSlot("terminal"); } : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
@@ -601,10 +614,13 @@ export function FlowMap() {
             <button type="button" className={side === "feed" ? "on" : ""} onClick={() => setSide("feed")}>Messages</button>
             <button type="button" className={side === "gantt" ? "on" : ""} onClick={() => { setSide("gantt"); if (picked?.dept) setGanttDept(picked.dept); }}>Gantt</button>
             <button type="button" className={side === "windows" ? "on" : ""} onClick={() => { setSide("windows"); pick(null); }}>Windows</button>
+            <button type="button" className={side === "recent" ? "on" : ""} onClick={() => setSide("recent")} aria-label="Recent" title="Recent: the chats, terminals and Workshops you opened"><RecentIcon />{recentNeeds(recent.list, flow.seats) > 0 && <b>{recentNeeds(recent.list, flow.seats)}</b>}</button>
             <button type="button" className={docOpen ? "on" : ""} onClick={() => setDocOpen((v) => !v)} aria-pressed={docOpen} title="The running doc, beside the map">Doc</button>
           </nav>
           {showWindows ? (
             <WindowsPanel seats={byId} onClose={() => setSide("inbox")} onPick={(id) => { setSide("feed"); pick(id); }} />
+          ) : side === "recent" ? (
+            <RecentPanel recent={recent} seats={flow.seats} current={inSlotNow?.id ?? null} onOpen={reopen} onMap={centre} canMap={(id) => byId.has(id)} onClose={() => setSide("inbox")} />
           ) : side === "gantt" ? (
             <GanttTab gantts={flow.gantts} seats={byId} dept={ganttDept} focusKey={picked?.kind === "manager" ? picked.title : picked?.kind === "project" ? picked.id : picked?.parent?.startsWith("mgr:") ? picked.parent.slice(4) : null} onDept={setGanttDept} onPick={(seat) => { pick(seat); }} />
           ) : picked?.epic ? (
@@ -622,7 +638,7 @@ export function FlowMap() {
           ) : (
             <div className="fm-side-h"><h2>Every message</h2><p className="quiet">Newest first. Click one to light up the path it took.</p></div>
           )}
-          {(side === "feed" || (picked && side !== "gantt")) && !showWindows && <ol className="fm-feed">
+          {(side === "feed" || (picked && side !== "gantt" && side !== "recent")) && !showWindows && <ol className="fm-feed">
             {feed.map((m) => {
               const f = byId.get(m.from), t = byId.get(m.to);
               return (
