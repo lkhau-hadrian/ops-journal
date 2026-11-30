@@ -2,7 +2,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { OPS_HOME, createTicket, listProjects, listTickets, newId, now, runningSegments } from "../lib/store.ts";
+import { OPS_HOME, createTicket, listProjects, listTickets, liveSeatSurface, newId, now, runningSegments } from "../lib/store.ts";
 import { findTranscript } from "../lib/harvest.ts";
 import { closeSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
 import { hasSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
@@ -243,6 +243,7 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     // words (ops agent tell, no Msg) are typed.
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
     alive: (surface) => !!surface && openSurfaces().has(surface),
+    liveSeat: (id) => liveSeatSurface(id, openSurfaces()),
     close: (surface) => closeAgentWindow(surface),
     brief: (role, item, note) => {
       if (role === "builder") return /-s\d+$/.test(l.branch) ? stepBrief(t, key, l, item, note) : builderBrief(t, key, l, item, note);
@@ -449,7 +450,8 @@ function isJiraSubtask(key: string): boolean {
 function makeSubtask(key: string, title: string, body: string): string | null {
   try {
     const p = jiraGet<{ fields?: { project?: { key: string } } }>(`/issue/${key}`, { fields: "project" });
-    const project = p.fields?.project?.key ?? key.split("-")[0]; // a Jira key's prefix is its project
+    const project = p.fields?.project?.key;
+    if (!project) return null; // Jira didn't say which project the ticket is in: no guess from its key
     const types = jiraGet<{ id: string; name: string; subtask: boolean }[]>("/issuetype");
     const type = types.find((x) => x.subtask && /sub-?task/i.test(x.name)) ?? types.find((x) => x.subtask);
     if (!type) return null;

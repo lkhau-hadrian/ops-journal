@@ -15,7 +15,7 @@
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
 //   triage → the task lead's call on a stuck, blocked or twice-sent-back item (triage.ts): rewrite,
 //            rerun, split, false-alarm or escalate, each with a cause; Lannon hears only on escalate
-import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type Seat, type SeatRole } from "./build-loop.ts";
 import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
@@ -71,8 +71,23 @@ export type Io = {
   ops?: string;
   /** A wake went into this window: the heartbeat checks the seat answers (life.ts, gh#114). */
   woke?: (surface: string, role: SeatRole) => void;
+  /** The open window a running session on this seat holds (its segment's seat_id), or null. */
+  liveSeat?: (seatId: string) => string | null;
   now?: () => string;
 };
+
+/**
+ * A seat whose record lost its window while the window lives on (ENTAPPS-746, gh#408: a beat saw the
+ * new tmux session a second before it was up and cleared it) takes it back from its running session.
+ * True when the seat has an open window now.
+ */
+export function reclaim(seat: Seat, io: Pick<Io, "alive" | "liveSeat">): boolean {
+  if (io.alive(seat.surface)) return true;
+  const live = io.liveSeat?.(seat.id) ?? null;
+  if (!live || !io.alive(live)) return false;
+  seat.surface = live;
+  return true;
+}
 
 /**
  * What a Builder or Reviewer window can never run (Trailboss TE-19: executors never push, review,
@@ -108,7 +123,7 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
 export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string, msg?: Msg): string {
   const seat = c.loop.seats[role];
   const at = io.now?.() ?? new Date().toISOString();
-  if (io.alive(seat.surface)) {
+  if (reclaim(seat, io)) {
     if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
     if (note) io.woke?.(seat.surface!, role);
     return seat.surface!;
@@ -301,7 +316,9 @@ export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io:
   const open = role === "builder" ? cur?.ask : undefined;
   const choice = open ? choiceOf(text, open.options) : null;
   const typed = open && choice !== null ? answerText(open, choice) : text;
-  if (!io.alive(seat.surface) || !io.tell(seat.surface!, typed)) refuse(`the ${role}'s window is closed; wake it first`);
+  if (!reclaim(seat, io)) refuse(`the ${role}'s window is closed; wake it first`);
+  // Open but not typed: words already sitting in its input box block a paste (surface.ts typeAndSubmit).
+  if (!io.tell(seat.surface!, typed)) refuse(`the ${role}'s window (${seat.surface}) is open but couldn't be typed into: its input box may hold unsent words. Ask Lannon to send or clear them there; your words wait in ops unsent until then`);
   if (open) io.decide?.(settled(cur!.key, open, choice, text, "Lannon"));
   if (role === "builder" && cur?.question) { cur.question = undefined; cur.ask = undefined; }
   log(c, `Lannon told the ${role}: "${typed.slice(0, 200)}"`, null, cur?.key);

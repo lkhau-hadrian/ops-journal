@@ -8,7 +8,8 @@ import type { Segment, Ticket } from "../lib/types.ts";
 import { addChange, harvestRepo } from "../lib/repo.ts";
 import { jiraConfig, jiraGet } from "../lib/jira.ts";
 import { finalizeSegment } from "../lib/segment.ts";
-import { DEPARTMENTS, deptIdOf, deptOf as departmentOf, deptOfProject } from "../lib/departments.ts";
+import { DEPARTMENTS, deptOfProject } from "../lib/departments.ts";
+import { homeIo, homeOf } from "../lib/key-home.ts";
 import { optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { epicOfPlan } from "../lib/northstar-store.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
@@ -48,10 +49,8 @@ export function resolveJira(ref: string): { t: Ticket; jira_key: string; jira_su
   let t = listTickets().filter((x) => x.status === "open" && has(x)).sort((a, b) => b.id.localeCompare(a.id))[0];
   let created = false;
   if (!t) {
-    // Its department's project, from its title tag or a department label ([Finance] → finance);
-    // a ticket that names no department is EntApps' own work.
-    const did = deptIdOf(parent?.fields?.summary ?? is.fields.summary, (is.fields as { labels?: string[] }).labels ?? []);
-    const project = did ? departmentOf(did).project : "entapps";
+    // Its department's project (key-home.ts): the board row that holds it, up through Jira's parent, never its prefix.
+    const { project } = homeOf(jiraKey, homeIo({ rows: allRows, known: parent ? {} : { [is.key.toUpperCase()]: { summary: is.fields.summary, labels: is.fields.labels ?? [], parent: null } } }));
     t = createTicket({ title, situation: `Work on Jira ${jiraKey}: ${title}`, project, aliases: [jiraKey] });
     created = true;
   }

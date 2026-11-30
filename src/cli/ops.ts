@@ -42,7 +42,7 @@ const cmds: Record<string, (a: Args) => void> = {
   architecture: plan.architecture, decisions: lead.decisions, decide: lead.decide, report: lead.report, chain: lead.chain, lead: lead.lead,
   tell: lead.tell, ping: lead.ping, rule: lead.rule, doc: doc.doc, agent: agent.agent, open: session.open, resume: session.resume, bind: session.bind,
   inbox: session.inbox, labels: pr.labels, unsent: session.unsent, whoami: ticket.whoami, sweep: ticket.sweep, stop: ticket.stop, close: ticket.close,
-  reopen: ticket.reopen, move: ticket.move, project: ticket.project, summarize: ticket.summarize, pull: ticket.pull, artifact: ticket.artifact,
+  reopen: ticket.reopen, move: ticket.move, tickets: ticket.tickets, project: ticket.project, summarize: ticket.summarize, pull: ticket.pull, artifact: ticket.artifact,
   note: ticket.note, journal: ticket.journal, where: ticket.where, marks: ticket.marks, star: ticket.star, show: ticket.show, sync: ticket.sync,
   flags: ticket.flags, list: ticket.list, running: ticket.running, home: ticket.home, jira: jira.jira, imports: pr.imports,
   blueprint: blueprint.blueprint, pr: pr.pr, perf: perf.perf, coderabbit: coderabbit.coderabbit, digest: digest.digest, app: app.app, claim: claim.claim, doctor: ticket.doctor,

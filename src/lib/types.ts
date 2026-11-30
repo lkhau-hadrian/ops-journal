@@ -132,7 +132,7 @@ export type PR = {
 export type ChangeEvent = {
   id: string;
   ts: string;
-  kind: "start" | "stop" | "close" | "reopen" | "commit" | "pr.open" | "pr.merged" | "pr.closed" | "ci.pass" | "ci.fail" | "entry" | "docs" | "seat";
+  kind: "start" | "stop" | "close" | "reopen" | "commit" | "pr.open" | "pr.merged" | "pr.closed" | "ci.pass" | "ci.fail" | "entry" | "docs" | "seat" | "move";
   text: string;
   ref?: string; // sha, PR number, entry id, file path
   url?: string;

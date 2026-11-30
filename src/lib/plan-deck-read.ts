@@ -13,25 +13,46 @@ import { readPool, repoName } from "./pool-read.ts";
 import { readRoadmapFile, readRoadmapRevision, roadmapKeys } from "./roadmap-store.ts";
 import { firstDone } from "./scoreboard.ts";
 
-type JiraRead = { dept: string; epic: string; planStart: string; planEnd: string; subs: DeckSub[] };
+/** `frame`: the key whose row frames the plan, when it isn't the ticket's own (a sub-task's parent). */
+type JiraRead = { dept: string; epic: string; planStart: string; planEnd: string; subs: DeckSub[]; frame?: string };
 /** Jira's answer per ticket, a minute old at most: the Workshop asks every 4 s, Jira is asked once a minute. */
 const TTL = 60_000;
 const g = globalThis as unknown as { __deckJira?: Map<string, { at: number; v: JiraRead | null }> };
 
-/** The ticket's sub-tasks and its own Target dates, from whichever department's board has it; null when Jira can't say. */
+/** What the deck needs of one department's tracker (service.ts). */
+export type DeckSvc = {
+  onBoard: (key: string) => Promise<boolean>;
+  subtasks: (key: string) => Promise<{ task: { epic: string; planStart: string; planEnd: string }; subs: DeckSub[] }>;
+  parentOf: (key: string) => Promise<string | null>;
+};
+
+/**
+ * The ticket's sub-tasks and Target dates from whichever department's board has it. A ticket that is
+ * itself a sub-task (ENTAPPS-831, gh#408) is on no board: its one sub is itself, and its frame is its
+ * parent's row. Null when neither it nor its parent is on a board.
+ */
+export async function deckJiraOf(key: string, depts: string[], svcOf: (dept: string) => DeckSvc | null): Promise<JiraRead | null> {
+  const k = key.toUpperCase();
+  const holder = async (x: string) => { for (const d of depts) { const s = svcOf(d); if (s && (await s.onBoard(x))) return { d, s }; } return null; };
+  const own = await holder(k);
+  if (own) { const r = await own.s.subtasks(k); return { dept: own.d, epic: r.task.epic, planStart: r.task.planStart, planEnd: r.task.planEnd, subs: r.subs }; }
+  const any = depts.map(svcOf).find((s): s is DeckSvc => !!s);
+  const parent = any ? (await any.parentOf(k))?.toUpperCase() : null;
+  const up = parent ? await holder(parent) : null;
+  if (!up) return null;
+  const r = await up.s.subtasks(parent!);
+  const self = r.subs.filter((x) => x.key.toUpperCase() === k);
+  return self.length ? { dept: up.d, epic: r.task.epic, planStart: r.task.planStart, planEnd: r.task.planEnd, subs: self, frame: parent! } : null;
+}
+
+/** deckJiraOf on the real boards, cached for a minute; the last answer when Jira fails. */
 export async function readDeckJira(key: string, fresh = false): Promise<JiraRead | null> {
   const cache = (g.__deckJira ??= new Map()), hit = cache.get(key);
   if (!fresh && hit && Date.now() - hit.at < TTL) return hit.v;
   let v: JiraRead | null = null;
   try {
     const { service, departmentsOnBoard } = await import("./pm/service.ts");
-    for (const d of await departmentsOnBoard()) {
-      const svc = service(d.id);
-      if (!svc || !(await svc.onBoard(key))) continue;
-      const r = await svc.subtasks(key);
-      v = { dept: d.id, epic: r.task.epic, planStart: r.task.planStart, planEnd: r.task.planEnd, subs: r.subs };
-      break;
-    }
+    v = await deckJiraOf(key, (await departmentsOnBoard()).map((d) => d.id), (d) => service(d));
   } catch { v = hit?.v ?? null; }
   cache.set(key, { at: Date.now(), v });
   return v;
@@ -72,7 +93,7 @@ export async function readDeck(key: string, plan: Plan, states: Record<StepId, B
   const j = await readDeckJira(key), k = j ? null : kickoffSubs(key);
   return {
     today: dayPT(Date.parse(now)), subs: j?.subs ?? k?.subs ?? [], from: j ? "jira" : k ? "kickoff" : null,
-    frame: frameOf(key, j?.epic || k?.epic || null, j), dates: deckDates(plan, f, states), ready: f.ready === null ? null : dayPT(f.ready),
+    frame: frameOf(j?.frame ?? key, j?.epic || k?.epic || null, j), dates: deckDates(plan, f, states), ready: f.ready === null ? null : dayPT(f.ready),
   };
 }
 
@@ -80,7 +101,7 @@ export async function readDeck(key: string, plan: Plan, states: Record<StepId, B
 export async function deckForWrite(key: string, plan: Plan, now: string): Promise<{ deck: Deck; states: Record<StepId, Box>; dept: string } | null> {
   const c = readCrew(key), { states, f } = planTimes(plan, c, now), j = await readDeckJira(key, true);
   if (!j) return null;
-  return { states, dept: j.dept, deck: { today: dayPT(Date.parse(now)), subs: j.subs, from: "jira", frame: frameOf(key, j.epic || null, j), dates: deckDates(plan, f, states), ready: f.ready === null ? null : dayPT(f.ready) } };
+  return { states, dept: j.dept, deck: { today: dayPT(Date.parse(now)), subs: j.subs, from: "jira", frame: frameOf(j.frame ?? key, j.epic || null, j), dates: deckDates(plan, f, states), ready: f.ready === null ? null : dayPT(f.ready) } };
 }
 
 /** The one write (§3.6): Target start and end on one sub-task, through the tracker's service; never Due date. */

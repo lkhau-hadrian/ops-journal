@@ -79,20 +79,23 @@ export type DeckSkip = { sub: string; why: "done" | "written" | "unchanged" | "u
 /**
  * What an approved revision still owes Jira (§3.6): for each change set not done, each of its open
  * sub-tasks, at the change set's dates (a started one keeps its real start). Skipped: written already
- * for this revision at these dates, or Jira already has them. Due date is never one of them.
+ * for this revision at these dates, or Jira already has them. Due date is never one of them. A key on
+ * several change sets (a ticket that is itself a sub-task, gh#408) is written once: the first one's
+ * start to the last one's end, once every one not done is placed.
  */
 export function owed(plan: Pick<Plan, "steps" | "revision" | "jira">, states: Record<StepId, Box>, d: Pick<Deck, "subs" | "dates">): { write: DeckWrite[]; skip: DeckSkip[] } {
-  const write: DeckWrite[] = [], skip: DeckSkip[] = [];
-  for (const s of plan.steps) {
-    const dt = d.dates[s.id], done = states[s.id]?.state === "done";
-    for (const k of subsOf(s)) {
-      const sub = up(k), j = d.subs.find((x) => up(x.key) === sub), rec = plan.jira?.[sub];
-      if (done || (j && !j.open)) { skip.push({ sub, why: "done" }); continue; }
-      if (!dt) { skip.push({ sub, why: "unplaced" }); continue; }
-      if (rec && rec.revision === plan.revision && rec.start === dt.start && rec.end === dt.end) { skip.push({ sub, why: "written" }); continue; }
-      if (j?.target?.start === dt.start && j.target.end === dt.end) { skip.push({ sub, why: "unchanged" }); continue; }
-      write.push({ sub, step: s.id, start: dt.start, end: dt.end });
-    }
+  const write: DeckWrite[] = [], skip: DeckSkip[] = [], on = new Map<string, PlanStep[]>();
+  for (const s of plan.steps) for (const k of subsOf(s)) on.set(up(k), [...(on.get(up(k)) ?? []), s]);
+  for (const [sub, steps] of on) {
+    const j = d.subs.find((x) => up(x.key) === sub), rec = plan.jira?.[sub];
+    const left = steps.filter((s) => states[s.id]?.state !== "done");
+    if (!left.length || (j && !j.open)) { skip.push({ sub, why: "done" }); continue; }
+    if (left.some((s) => !d.dates[s.id])) { skip.push({ sub, why: "unplaced" }); continue; }
+    const dts = steps.map((s) => d.dates[s.id]).filter(Boolean);
+    const start = dts.map((x) => x.start).sort()[0], end = dts.map((x) => x.end).sort().at(-1)!;
+    if (rec && rec.revision === plan.revision && rec.start === start && rec.end === end) { skip.push({ sub, why: "written" }); continue; }
+    if (j?.target?.start === start && j.target.end === end) { skip.push({ sub, why: "unchanged" }); continue; }
+    write.push({ sub, step: steps[0].id, start, end });
   }
   return { write, skip };
 }
