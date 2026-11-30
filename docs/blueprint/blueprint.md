@@ -1,12 +1,12 @@
 # Mission Control blueprint
 
-The whole app's system design, read from the code on `main` at `8bc5ccb` (2026-11-29). Version 7. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
+The whole app's system design, read from the code on `main` at `6fa4805` (2026-11-30). Version 8. Written for gh#258 (257-1): the Director hands each epic's PM its part of this, and it is how the app is learned as it grows.
 
 - **blueprint.md** (this): the reading version.
 - **blueprint.json**: the data. `design` is #174's design-picture shape (`parts`, `links`, `machines`) and passes `checkPlan`'s shape rules, so `plan-view.tsx`'s `DesignPicture` draws it like any plan. Beside it: every part's files, tests, rules and owned `~/.ops` files; each link's reason and the files that carry it; the epics; the hot files; `history`.
 - **blueprint.html**: the picture, clickable. Open it in a browser.
 
-**17 parts · 315 source files (46,968 lines) · 162 tests and fixtures · 65 links · 9 `ops` commands · 6 open epics · 4 of 35 sub-issues open.**
+**17 parts · 319 source files (47,672 lines) · 165 tests and fixtures · 65 links · 9 `ops` commands · 6 open epics · 3 of 37 sub-issues open.**
 
 ## In one paragraph
 
@@ -161,7 +161,7 @@ The parts above are C4's level 3 and their files level 4. Over them:
 - Heartbeat **rings** Terminal server: The doorbell in a seat's window when its inbox has a message.
 - Terminal server **writes** JSON store: What was sent and what didn't land, each seat's life.
 
-Every link between two parts is backed by imports between their files (`ops blueprint check`, at `8bc5ccb`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
+Every link between two parts is backed by imports between their files (`ops blueprint check`, at `6fa4805`): its strength is the count, 85 pairs of parts that import each other with no link are listed under *Keeping it true*.
 
 ## The parts
 
@@ -170,22 +170,22 @@ The issue named eleven parts. Four more came out of the code: the reporting chai
 | Part | Kind | Files | Lines | Tests | What it is | Owns in `~/.ops` |
 |---|---|---:|---:|---:|---|---|
 | [Store and data model](#store) | store | 10 | 848 | 7 | Every fact Mission Control keeps is a plain JSON file under ~/.ops. | `tickets/` `projects.json` `events.jsonl` `artifacts/` `summaries/` `branches.json` `playbook.json` |
-| [The ops CLI](#cli) | command | 18 | 3,948 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
+| [The ops CLI](#cli) | command | 18 | 3,964 | 1 | `ops`, the one command every skill, seat and app button goes through: tickets (create, start, stop, close), sessions (launch, resume, bind), the crew and loop (`ops agent`), plans (`ops plan`), the chain (`ops report`, `ops lead`, `ops tell`), docs (`ops doc`), pings, rules, digests and `ops app`. | `briefs/` `reports/ (delivery reports, via report.ts)` |
 | [Heartbeat and field journal](#heartbeat) | module | 11 | 1,566 | 4 | The outside reader. | `tickets/<id>.json journal and changelog (through the store)` `summaries/` |
 | [V1 desk helpers](#desk) | module | 11 | 778 | 0 | Server and client helpers that the V1 desk on :3002 (src/app, src/components) uses: Today, the standup, the notes pages, the reMarkable Library and the Stream Deck bus. | `days/` `standups/` |
-| [Build loop and crew](#loop) | module | 16 | 3,053 | 15 | How a ticket gets built. | `crew/<KEY>.json` `review-labels.json` |
+| [Build loop and crew](#loop) | module | 16 | 3,067 | 15 | How a ticket gets built. | `crew/<KEY>.json` `review-labels.json` |
 | [Plans](#plans) | module | 39 | 5,954 | 37 | A big ticket or issue starts with a Planner, not a Builder. | `plans/<KEY>.json (and <KEY>.r<N>.json history)` `drafts/` |
 | [PRs and scoreboard](#prs) | module | 10 | 1,095 | 5 | Every pull request the work opened, across every repo a project works in, from gh only, tied to its ticket by the key in its title or branch. | – |
 | [Docs and ink](#docs) | module | 38 | 6,042 | 24 | One running HTML doc per department or project that agents add sections to, instead of a new file per request. | `docs/<dept>/<doc>/ (doc.json, sections, ink.json)` `backups/` |
 | [Reporting chain and reports](#chain) | seats | 17 | 2,409 | 10 | Who reports to whom: task leads to their project's PM (or their director), PMs and directors up to the VP, and Lannon can ask any of them. | `reports-chain/` `requests/` `reports/` `reports-on/` `digests/` |
 | [Inbox, pings and questions](#inbox) | module | 11 | 1,028 | 3 | Everything that has to reach someone. | `inbox/` `pings.json` `decisions/<KEY>.jsonl` |
 | [Terminal, sessions and windows](#terminal) | module | 30 | 3,537 | 25 | Where seats actually run. | `unsent.json` `undelivered.json` `revive.json` `resuming.json` |
-| [Flow map](#flowmap) | screen | 30 | 4,427 | 7 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
+| [Flow map](#flowmap) | screen | 33 | 4,791 | 9 | The whole org on one plane: Lannon, the VP, a director per department, each project (Jira epic), each ticket's task lead, and the seats under them, wired as they report, with every message a pulse on its wire. | `sketch.json` `sketch-archive/` |
 | [Jira tracker](#tracker) | module | 17 | 2,117 | 5 | The departments' Gantt and board: a 1:1 TypeScript port of LITT's /pm (Hadrian-MTV/litt @ 19d4b1c) that talks to Jira Data Center directly with ~/.ops/jira.token. | `pm-reads.json` `pm-sessions.json` `jira.token / jira.url (read)` |
 | [Ticket page and stage map](#ticket) | screen | 13 | 2,260 | 3 | /t/<dept>/<KEY>: one ticket's life cycle. | `manager/<KEY>.json` |
-| [App server and shell](#app) | server | 13 | 3,274 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
+| [App server and shell](#app) | server | 13 | 3,291 | 6 | How V2 is served and framed. | `app/ (release state, update state)` |
 | [Workshops](#workshop) | screen | 19 | 2,164 | 3 | One page per planned ticket and per epic (#193, #195): the plan's step graph and design, the agent graph (who is on each step, live, a click to its terminal), the timeline against the due date, the kick-off, Approve and Change, and the ticket's living write-up. | – |
-| [Blueprint](#blueprint) | module | 12 | 2,468 | 7 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
+| [Blueprint](#blueprint) | module | 13 | 2,761 | 8 | This blueprint as code (#261): it reads the code at a commit (files, lines, imports) and gh (epics and their sub-issues), checks the blueprint still matches, and folds a change in as the next version with a history line. | `docs/blueprint/ (in the repo, not ~/.ops)` |
 
 ### <a id="store"></a>Store and data model
 
@@ -247,7 +247,7 @@ Tests and fixtures:
 - **builds** App server and shell: `ops app update` builds the next release beside the live one and asks app-serve to swap. (`lib/app-release.ts`)
 - **runs** Blueprint: `ops blueprint check|show|render|fold`. (`lib/blueprint-cli.ts`)
 
-**Open work on it:** GATE-3 (#374).
+**Open work on it:** none.
 
 <details><summary>18 files, 1 test</summary>
 
@@ -260,14 +260,14 @@ Tests and fixtures:
 - `src/cli/commands/jira.ts` (66)
 - `src/cli/commands/kickoff.ts` (117)
 - `src/cli/commands/lead.ts` (184)
-- `src/cli/commands/northstar.ts` (64)
+- `src/cli/commands/northstar.ts` (79)
 - `src/cli/commands/plan.ts` (238)
 - `src/cli/commands/pr.ts` (62)
 - `src/cli/commands/roadmap.ts` (50)
 - `src/cli/commands/session.ts` (344)
 - `src/cli/commands/ticket.ts` (251)
 - `src/cli/ops.ts` (50)
-- `src/cli/seats.ts` (516)
+- `src/cli/seats.ts` (517)
 - `src/cli/shared.ts` (250)
 
 Tests and fixtures:
@@ -376,13 +376,13 @@ How a ticket gets built. A Builder and a Reviewer seat stay for the life of the 
 
 <details><summary>16 files, 15 tests</summary>
 
-- `src/lib/build-loop.ts` (380)
+- `src/lib/build-loop.ts` (382)
 - `src/lib/crew-beat.ts` (468)
 - `src/lib/crew.ts` (230)
 - `src/lib/criteria.ts` (109)
 - `src/lib/loop-beat.ts` (274)
-- `src/lib/loop-cli.ts` (445)
-- `src/lib/loop-git.ts` (140)
+- `src/lib/loop-cli.ts` (447)
+- `src/lib/loop-git.ts` (150)
 - `src/lib/loop-io.ts` (17)
 - `src/lib/loop-read.ts` (131)
 - `src/lib/quiet.ts` (82)
@@ -849,7 +849,7 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 
 **Open work on it:** 195-5 (#245).
 
-<details><summary>30 files, 7 tests</summary>
+<details><summary>33 files, 9 tests</summary>
 
 - `src/lib/gh-issues.ts` (70)
 - `v2/src/app/api/branches/route.ts` (16)
@@ -860,17 +860,19 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - `v2/src/app/api/sketch/route.ts` (31)
 - `v2/src/app/flow/page.tsx` (8)
 - `v2/src/components/branch-filter.tsx` (57)
-- `v2/src/components/drawer.tsx` (105)
-- `v2/src/components/flow-map.tsx` (1144)
+- `v2/src/components/drawer.tsx` (106)
+- `v2/src/components/flow-map.tsx` (1163)
 - `v2/src/components/gantt-tab.tsx` (108)
 - `v2/src/components/mc-epic.tsx` (89)
 - `v2/src/components/meeting-end.tsx` (151)
+- `v2/src/components/recent-panel.tsx` (99)
 - `v2/src/components/seat-peek.tsx` (143)
 - `v2/src/components/sketch-layer.tsx` (639)
 - `v2/src/components/verify-mark.tsx` (12)
-- `v2/src/lib/flow-layout.ts` (151)
+- `v2/src/lib/flow-layout.ts` (119)
 - `v2/src/lib/flow-parse.ts` (129)
 - `v2/src/lib/flow-projects.ts` (74)
+- `v2/src/lib/flow-wires.ts` (233)
 - `v2/src/lib/flow.ts` (628)
 - `v2/src/lib/mc-epics.ts` (57)
 - `v2/src/lib/meeting.ts` (79)
@@ -878,6 +880,7 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 - `v2/src/lib/peek-read.ts` (157)
 - `v2/src/lib/peek.ts` (39)
 - `v2/src/lib/people.ts` (47)
+- `v2/src/lib/recent.ts` (44)
 - `v2/src/lib/sketch-archive.ts` (60)
 - `v2/src/lib/sketch.ts` (223)
 - `v2/src/lib/subtasks.ts` (34)
@@ -885,10 +888,12 @@ The whole org on one plane: Lannon, the VP, a director per department, each proj
 Tests and fixtures:
 
 - `src/lib/__tests__/gh-issues.test.ts`
+- `v2/src/lib/__tests__/flow-wires.test.ts`
 - `v2/src/lib/__tests__/flow.test.ts`
 - `v2/src/lib/__tests__/mc-epics.test.ts`
 - `v2/src/lib/__tests__/meeting.test.ts`
 - `v2/src/lib/__tests__/peek-read.test.ts`
+- `v2/src/lib/__tests__/recent.test.ts`
 - `v2/src/lib/__tests__/sketch-archive.test.ts`
 - `v2/src/lib/__tests__/sketch.test.ts`
 
@@ -1000,14 +1005,14 @@ How V2 is served and framed. app-serve.ts holds :3010 and hands requests to one 
 
 **Acted on by:** The ops CLI (builds).
 
-**Open work on it:** GATE-3 (#374).
+**Open work on it:** none.
 
 <details><summary>13 files, 6 tests</summary>
 
 - `src/cli/app-serve.ts` (203)
 - `src/lib/app-release.ts` (188)
 - `v2/src/app/api/app/route.ts` (35)
-- `v2/src/app/globals.css` (2283)
+- `v2/src/app/globals.css` (2300)
 - `v2/src/app/layout.tsx` (22)
 - `v2/src/components/blueprint.tsx` (18)
 - `v2/src/components/nav.tsx` (153)
@@ -1099,7 +1104,7 @@ This blueprint as code (#261): it reads the code at a commit (files, lines, impo
 
 **Open work on it:** none.
 
-<details><summary>12 files, 7 tests</summary>
+<details><summary>13 files, 8 tests</summary>
 
 - `src/lib/architecture-read.ts` (219)
 - `src/lib/architecture.ts` (226)
@@ -1109,7 +1114,8 @@ This blueprint as code (#261): it reads the code at a commit (files, lines, impo
 - `src/lib/blueprint-render.ts` (671)
 - `src/lib/blueprint.ts` (370)
 - `src/lib/imports.ts` (190)
-- `src/lib/northstar-cli.ts` (134)
+- `src/lib/northstar-cli.ts` (135)
+- `src/lib/northstar-draft.ts` (292)
 - `src/lib/northstar-store.ts` (44)
 - `src/lib/northstar.ts` (229)
 - `v2/src/app/blueprint/route.ts` (18)
@@ -1121,6 +1127,7 @@ Tests and fixtures:
 - `src/lib/__tests__/blueprint-c4.test.ts`
 - `src/lib/__tests__/blueprint.test.ts`
 - `src/lib/__tests__/imports.test.ts`
+- `src/lib/__tests__/northstar-draft.test.ts`
 - `src/lib/__tests__/northstar.test.ts`
 - `src/lib/__tests__/plan-north.test.ts`
 
@@ -1248,22 +1255,24 @@ Kick-off, manual or automatic: begin → plan → Approve (or Auto) → change s
 
 ### #361 See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first)
 
-See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first) **On main already:** Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit; C4-2 Mission Control's blueprint at C4 levels, checked against the real imports.
+See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first) **On main already:** Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit; C4-2 Mission Control's blueprint at C4 levels, checked against the real imports; C4-5 ops northstar draft: a first north star for any epic, drawn from its repo's import graph.
 
 | Sub-issue | Parts | Files it names |
 |---|---|---|
 | ~~#363 C4-1 The import graph reader: TypeScript and Go, read only, at a commit~~ (closed) | Blueprint, The ops CLI | `src/cli/ops.ts`, `lib/imports.ts` |
 | ~~#373 C4-2 Mission Control's blueprint at C4 levels, checked against the real imports~~ (closed) | Blueprint, Plans | `lib/blueprint-c4.ts`, `lib/blueprint.ts`, `lib/blueprint-cli.ts`, `lib/blueprint-read.ts`, `lib/blueprint-render.ts`, `v2/lib/plan-layout.ts` |
+| ~~#381 C4-5 ops northstar draft: a first north star for any epic, drawn from its repo's import graph~~ (closed) | docs only | – |
 
 ### #362 The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass
 
-The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass **On main already:** Closed: GATE-1 ops pr gate <n>: the net-value line on an MC PR; #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365).
+The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass **On main already:** Closed: GATE-1 ops pr gate <n>: the net-value line on an MC PR; #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365); GATE-3 Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged; #386 Tidy: unexport what nothing imports from tonight's merges (#381, #382, #380), found by ops pr gate.
 
 | Sub-issue | Parts | Files it names |
 |---|---|---|
 | ~~#364 GATE-1 ops pr gate <n>: the net-value line on an MC PR~~ (closed) | PRs and scoreboard, The ops CLI | `src/cli/ops.ts`, `lib/pr-gate-cli.ts`, `lib/pr-gate.ts` |
 | ~~#368 #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365)~~ (closed) | Blueprint, Docs and ink | `lib/architecture-read.ts`, `lib/architecture.ts`, `lib/framework-facts.ts`, `lib/imports.ts` |
-| #374 GATE-3 Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged | The ops CLI, App server and shell | `src/cli/ops.ts`, new `src/cli/briefs.ts`, new `src/cli/shared.ts` |
+| ~~#374 GATE-3 Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged~~ (closed) | The ops CLI, App server and shell | `src/cli/ops.ts`, new `src/cli/briefs.ts`, new `src/cli/shared.ts` |
+| ~~#386 #386 Tidy: unexport what nothing imports from tonight's merges (#381, #382, #380), found by ops pr gate~~ (closed) | Flow map, Blueprint | `v2/lib/flow-wires.ts`, `lib/northstar-draft.ts`, `v2/components/recent-panel.tsx`, `v2/lib/recent.ts`, `lib/__tests__/northstar-draft.test.ts`, `v2/lib/__tests__/flow-wires.test.ts`, `v2/lib/__tests__/recent.test.ts` |
 
 **Open issues outside an epic:** .
 
@@ -1273,14 +1282,14 @@ Files that many epics share: named by three or more sub-issues of the open epics
 
 | File | Part | Open | All | Sub-issues | Epics | Commits, 30 days | Lines |
 |---|---|---:|---:|---|---|---:|---:|
-| `src/cli/ops.ts` | The ops CLI | 1 | 14 | #242 #291 #326 #327 #328 #331 #344 #345 #347 #357 #358 #363 #364 **#374** | #195 #288 #324 #343 #361 #362 | 61 | 50 |
-| `v2/src/app/globals.css` | App server and shell | 0 | 7 | #243 #326 #328 #331 #345 #346 #356 | #195 #324 #343 | 65 | 2,283 |
+| `src/cli/ops.ts` | The ops CLI | 0 | 14 | #242 #291 #326 #327 #328 #331 #344 #345 #347 #357 #358 #363 #364 #374 | #195 #288 #324 #343 #361 #362 | 62 | 50 |
+| `v2/src/app/globals.css` | App server and shell | 0 | 7 | #243 #326 #328 #331 #345 #346 #356 | #195 #324 #343 | 67 | 2,300 |
 | `src/lib/plan.ts` | Plans | 0 | 7 | #291 #327 #328 #331 #344 #345 #358 | #288 #324 #343 | 24 | 556 |
 | `v2/src/lib/plan-layout.ts` | Plans | 0 | 5 | #326 #344 #346 #356 #373 | #324 #343 #361 | 9 | 306 |
 | `src/lib/plan-run.ts` | Plans | 0 | 4 | #291 #327 #331 #344 | #288 #324 #343 | 9 | 205 |
 | `src/lib/framework-facts.ts` | Docs and ink | 0 | 4 | #327 #344 #358 #368 | #324 #343 #362 | 7 | 294 |
 | `v2/src/components/plan-view.tsx` | Plans | 0 | 3 | #244 #328 #344 | #195 #324 #343 | 11 | 261 |
-| `v2/src/components/flow-map.tsx` | Flow map | 1 | 4 | #243 **#245** #346 #353 | #195 #343 | 33 | 1,144 |
+| `v2/src/components/flow-map.tsx` | Flow map | 1 | 4 | #243 **#245** #346 #353 | #195 #343 | 35 | 1,163 |
 | `v2/src/lib/flow.ts` | Flow map | 1 | 2 | **#245** #326 | #195 #324 | 17 | 628 |
 | `v2/src/components/workshop.tsx` | Workshops | 0 | 8 | #327 #328 #331 #344 #345 #346 #353 #356 | #324 #343 | 18 | 378 |
 | `src/lib/plan-cli.ts` | Plans | 0 | 5 | #327 #328 #331 #344 #345 | #324 #343 | 13 | 590 |
@@ -1295,10 +1304,10 @@ Files that many epics share: named by three or more sub-issues of the open epics
 | `src/lib/plan-issue.ts` | Plans | 0 | 2 | #291 #327 | #288 #324 | 4 | 173 |
 | `v2/src/app/api/roadmap/[epic]/route.ts` | Plans | 0 | 2 | #243 #326 | #195 #324 | 4 | 80 |
 | `v2/src/lib/workshop-doors.ts` | Workshops | 0 | 2 | #331 #353 | #324 #343 | 4 | 25 |
+| `src/lib/imports.ts` | Blueprint | 0 | 2 | #363 #368 | #361 #362 | 3 | 190 |
 | `src/lib/roadmap-store.ts` | Plans | 0 | 2 | #242 #326 | #195 #324 | 3 | 62 |
 | `src/lib/architecture-read.ts` | Blueprint | 0 | 2 | #358 #368 | #343 #362 | 2 | 219 |
 | `src/lib/architecture.ts` | Blueprint | 0 | 2 | #358 #368 | #343 #362 | 2 | 226 |
-| `src/lib/imports.ts` | Blueprint | 0 | 2 | #363 #368 | #361 #362 | 2 | 190 |
 
 ## Keeping it true
 
@@ -1312,6 +1321,7 @@ How it grows (257-4): an epic's plan proposes its blueprint change (parts added,
 
 Newest first. Each version is the blueprint read again from the code after PRs merged (`ops blueprint fold`).
 
+- **v8** · 2026-11-30 · gh#377, gh#380, gh#381, gh#382, gh#386 · `6fa4805` · PRs #378 #379 #383 #384 #385 #387: The map reads at a glance: leaves in blocks, elbow wires around cards, Recent chats; and a first north star from any repo's import graph
 - **v7** · 2026-11-30 · gh#374 · `8bc5ccb` · PRs #375: ops.ts split into one module per command family (gh#374): every new file in cli; the hot-file board names the three still hot (seats.ts, briefs.ts, commands/agent.ts) in ops.ts's place
 - **v6** · 2026-11-30 · gh#373 · `aabedef` · PRs #372: C4 levels (gh#373): the context (Lannon, the seats, Mission Control's four outside systems and LITT's Box, Okta and Bedrock, which the seats work in) and five containers over the parts, each part in the container it runs in. Every link between parts is checked against the import graph; the three that are process calls with no import behind them (loop, inbox and flow map → ops CLI) are dropped here and drawn between the containers. The epics without a label (#324, #343, #361, #362) are on the list.
 - **v5** · 2026-11-30 · gh#326, gh#327, gh#328, gh#331, gh#344, gh#345, gh#347, gh#356, gh#358, gh#363, gh#364, gh#368 · `932dd6c` · PRs #348 #371 #355 #369 #349 #351 #350 #360 #365 #366 #367 #370: The kick-off loop, the north star and the code picture: north star per epic, plans aligned to it, change sets, the lower deck, leaving the loop, the architecture report, the import graph and the PR gate
