@@ -24,6 +24,7 @@ import { addPing, markSeenWhere } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
 import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { addDecision, type Decision } from "./decisions.ts";
+import { architectureDue } from "./architecture-read.ts";
 import { beatPlan } from "./plan-beat.ts";
 import { beatChecks, dueChecks } from "./plan-check.ts";
 import { gatePing } from "./auto-held.ts";
@@ -408,6 +409,9 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
     // An issue's next step: only once the one at work has merged (plan-beat.ts said so).
     if (p && (isIssueKey(c.key) ? r.next : restackDueNow || dueSteps(c, p).length || dueChecks(p, c.plan).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
+    // The last change set merged (gh#358): the Architecture section, once, to the completion report and the epic's PM.
+    // gh down or offline: asked again next beat. The repo gone, or none named: recorded as failed once, then never asked.
+    if (p && architectureDue(c, p)) execOps(["architecture", c.key, "--send"]);
     return { key: r.key, lines: r.lines, told: r.told, closed: r.closed, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.

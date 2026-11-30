@@ -121,6 +121,8 @@ export type PlanCrew = {
   kickoff?: { at: string; by: KickoffBy; hash: string; brief: string };
   /** An issue's steps (gh#221): one at a time, each once the step before it has merged; never in `steps`, which the Jira loops beat. */
   issue?: Record<StepId, IssueStep>;
+  /** The Architecture section (gh#358, architecture-read.ts): made once the last change set merged, the PM it went to, the north star draft when a part changed shape, or why it failed. */
+  architecture?: { at: string; revision: number; pm: string | null; draft?: string; failed?: string }; // failed: why it can't be made (no repo); the beat stops asking
 };
 
 /** An issue's step at work (gh#221, plan-issue.ts): its own branch from origin/main in the issue's worktree, the Builder's window, its word that it's built, and its PR. */

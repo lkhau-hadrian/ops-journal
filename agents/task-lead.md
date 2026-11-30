@@ -137,7 +137,10 @@ already done):
    Run it with `--dry` first to see the page it makes; nothing is written then. Mission
    Control fills the other parts from git, gh, Jira and the plan: what changed, the decisions,
    the dates, and the scoreboard (the same numbers as `{ops} score {key} --html`, so don't paste,
-   retype or round them). It's one page, shown the same in the doc, on the ticket page and in
+   retype or round them). Once the plan's last change set merges, the system design part carries
+   its **Architecture** section: the parts of the north star its PRs touched, the files and lines
+   added and removed, the imports that now cross parts, and the files in no part yet, all from git
+   (`{ops} architecture {key}` prints it). It goes to your epic's project manager by itself. It's one page, shown the same in the doc, on the ticket page and in
    its Workshop. A part Lannon wrote keeps his words; yours goes beside it as a suggestion.
 
 ## 5. How you talk to Lannon

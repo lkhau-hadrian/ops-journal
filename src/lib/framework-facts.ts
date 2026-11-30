@@ -22,6 +22,7 @@ import type { DocMeta, Outlook, Waiting } from "./docs-types.ts";
 import type { History } from "./prs.ts";
 import type { Ping } from "./pings.ts";
 import type { ChangeEvent } from "./types.ts";
+import { archHtml, archLine, type ArchReport } from "./architecture.ts";
 
 import type { PartId, Subject, Writeup } from "./framework.ts";
 import type { WriteupInput } from "./docs.ts";
@@ -34,7 +35,8 @@ export type StandsFact = { outlook?: Outlook; why?: string; by: string; at: stri
 /** One thing waiting on Lannon: from the doc's open waiting (less what he marked Done, #163), or an unseen ping. */
 export type NeedFact = Waiting & { from: "doc" | "ping"; at?: string; key?: string };
 export type PlanFact = { key: string; revision: number; status: Plan["status"]; summary: string; steps: number; done: number; building: number; stuck: number };
-export type DesignFact = { key: string; revision: number; parts: number; links: number };
+/** A ticket's plan design, and once its last change set merged, its Architecture report (gh#358); a project's: one line per finished ticket. */
+export type DesignFact = { key: string; revision: number; parts: number; links: number; arch?: ArchReport; lines?: { key: string; line: string }[] };
 export type CommitFact = { sha: string; text: string; at: string; url?: string };
 export type DatesFact = { key: string; status: string; done: boolean; due: string; late: number };
 export type ScoreFact = { line: string; rows: Row[] };
@@ -66,6 +68,9 @@ export type FactReaders = Pick<Readers, "depts" | "board" | "prs"> & {
   decisions: (key: string) => Decision[];
   changelog: (key: string) => ChangeEvent[];
   history: (url: string) => History | null;
+  /** A ticket's Architecture report, and every one under an epic (architecture-read.ts); absent, the design part has none. */
+  architecture?: (key: string) => ArchReport | null;
+  architectures?: (epic: string) => ArchReport[];
 };
 
 /** The subject's key in its one form: a Jira key upper-cased, gh#N for an issue, a department lower-cased. */
@@ -119,9 +124,13 @@ export async function factsFor(subject: FactSubject, r: FactReaders, today = ptD
       const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
       const sum = summarizePlan(plan, run, !!c.plan?.ask, STARTS_ON), count = (...st: string[]) => sum.steps.filter((x) => st.includes(x.box.state)).length;
       f.plan = { key: s.id, revision: plan.revision, status: plan.status, summary: plan.summary, steps: sum.steps.length, done: count("approved", "done"), building: count("building", "in review"), stuck: count("stuck") };
-      if (plan.design.parts.length) f.design = { key: s.id, revision: plan.revision, parts: plan.design.parts.length, links: plan.design.links.length };
+      const arch = r.architecture?.(s.id) ?? undefined;
+      if (plan.design.parts.length || arch) f.design = { key: s.id, revision: plan.revision, parts: plan.design.parts.length, links: plan.design.links.length, ...(arch ? { arch } : {}) };
     }
   }
+  // A project's design (a Jira epic, or a gh#N epic): one line for each of its tickets whose last change set merged (gh#358).
+  const done = s.kind === "project" || (s.kind === "ticket" && isIssueKey(s.id)) ? r.architectures?.(s.id) ?? [] : [];
+  if (done.length) f.design = { ...(f.design ?? { key: s.id, revision: 0, parts: 0, links: 0 }), lines: done.map((a) => ({ key: a.key, line: archLine(a) })) };
 
   // changes: PRs for its keys and their plans' step sub-tasks, whose PRs name the sub-task (a ticket: all of them; a project or
   // department: since the last triage), and a ticket's commits.
@@ -159,7 +168,7 @@ export function factParts(f: Facts): Writeup["parts"] {
   if (f.stands) p.stands = { ...(f.stands.outlook ? { status: f.stands.outlook } : {}), ...(f.stands.why ? { line: f.stands.why } : {}) };
   if (f.needs?.length) p.needs = { html: needsHtml(f.needs) };
   if (f.plan) p.plan = { line: planLine(f.plan), html: `${livePlaceholder("plan", f.plan.key, f.plan.revision)}${f.plan.summary ? `<p>${esc(f.plan.summary)}</p>` : ""}` };
-  if (f.design) p.design = { line: `${f.design.parts} parts, ${f.design.links} links`, html: livePlaceholder("design", f.design.key, f.design.revision) };
+  if (f.design) p.design = { line: designLine(f.design), html: designHtml(f.design) };
   if (f.changes) { const { prs, commits } = f.changes, merged = prs.filter((x) => x.state === "merged").length; p.changes = { line: [prs.length && `${prs.length} PR${prs.length === 1 ? "" : "s"}, ${merged} merged`, commits.length && `${commits.length} commit${commits.length === 1 ? "" : "s"}`].filter(Boolean).join(" · "), html: changesHtml(f.changes) }; }
   if (f.decisions?.length) p.decisions = { html: decisionsHtml(f.decisions) };
   if (f.dates) p.risks = { line: datesLine(f.dates) };
@@ -210,6 +219,20 @@ export const livePlaceholder = (what: "plan" | "design", key: string, rev: numbe
 
 export const needsHtml = (xs: NeedFact[]) => `<ul class="open">${xs.map((w) => `<li${w.key ? ` data-ink="ping:${esc(w.key)}"` : ""}><strong>${esc(w.what)}</strong>${chip(`Waits on ${w.on}`)}</li>`).join("")}</ul>`;
 
+/** The design part's line: the plan's parts and links, its Architecture once done, a project's finished tickets. */
+export const designLine = (d: DesignFact) => [
+  d.parts ? `${d.parts} parts, ${d.links} links` : "",
+  d.arch ? `Architecture: ${archLine(d.arch)}` : "",
+  d.lines?.length ? `${d.lines.length} ticket${d.lines.length === 1 ? "" : "s"} done, what each did to the architecture` : "",
+].filter(Boolean).join(" · ");
+
+/** The design part's blocks: the live picture, the Architecture section, one line per finished ticket. */
+export const designHtml = (d: DesignFact) => [
+  d.parts ? livePlaceholder("design", d.key, d.revision) : "",
+  d.arch ? archHtml(d.arch) : "",
+  d.lines?.length ? `<ul>${d.lines.map((l) => `<li data-ink="arch:${esc(l.key)}"><strong>${esc(l.key)}</strong>: ${esc(l.line)}</li>`).join("")}</ul>` : "",
+].join("");
+
 export const planLine = (p: PlanFact) => `${p.done} of ${p.steps} steps done${p.building ? `, ${p.building} building` : ""}${p.stuck ? `, ${p.stuck} stuck` : ""} · revision ${p.revision}, ${p.status}`;
 
 export const changesHtml = (c: NonNullable<Facts["changes"]>) => `<ul class="changes">${[
@@ -242,8 +265,8 @@ async function issuePrs(keys: string[], repo: string): Promise<PrLine[]> {
 
 /** The readers that only read ~/.ops: the doc, the pings, the plan files, the crew, the decision log and the ticket's changelog. */
 export async function localFactReaders(): Promise<Omit<FactReaders, "depts" | "board" | "prs" | "history">> {
-  const [{ readPings }, { readPlanFile }, { readCrew }, { readDecisions }, { getTicket }] = await Promise.all([
-    import("./pings.ts"), import("./plan-store.ts"), import("./crew.ts"), import("./decisions.ts"), import("./store.ts"),
+  const [{ readPings }, { readPlanFile }, { readCrew }, { readDecisions }, { getTicket }, { readArchitecture, architecturesOf }] = await Promise.all([
+    import("./pings.ts"), import("./plan-store.ts"), import("./crew.ts"), import("./decisions.ts"), import("./store.ts"), import("./architecture-read.ts"),
   ]);
   return {
     doc: (dept, project) => (project ? projectDoc(dept, project) : null) ?? deptDoc(dept),
@@ -252,6 +275,8 @@ export async function localFactReaders(): Promise<Omit<FactReaders, "depts" | "b
     crew: readCrew,
     decisions: readDecisions,
     changelog: (key) => getTicket(key)?.changelog ?? [],
+    architecture: readArchitecture,
+    architectures: architecturesOf,
   };
 }
 
