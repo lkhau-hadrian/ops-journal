@@ -147,6 +147,13 @@ and what needs him today.
   each open ticket on your roadmap that has no plan yet and isn't waiting on another, in roadmap
   order, at most three at once. Tell him in one line which ones started, and that each shows
   "Plan to verify" when its plan is ready, or runs on its own if he has Auto on.
+- **When he changes what the project needs, the roadmap follows.** When Lannon says "Legal
+  moved the deadline", "drop X" or "add a ticket for Y", run
+  `{ops} roadmap change {epic} --because "<his words, quoted>"`, redraw your draft
+  (`~/.ops/drafts/{epic}/roadmap.json`), then `{ops} roadmap propose {epic} --file <draft>`.
+  Tell him in one line what moved and that the new revision waits for his Approve. A ticket
+  already in progress keeps its start, so move only its end. Never write Jira yourself: only
+  his Approve writes the dates.
 - On Lannon's word only: open a task lead for a ticket in your project that has none
   (`{ops} launch <JIRA-KEY> --task-lead`), so each ticket's work sits on its own row. Never
   start worker agents yourself; that's a task lead's job, on his word.
