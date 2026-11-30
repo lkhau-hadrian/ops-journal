@@ -79,6 +79,7 @@ export type Item = {
   triaged?: Triaged[]; // every triage settled on it, with its cause, for the scoreboard
   rewrite?: { at: string; wording?: string }; // the task lead's rewrite of the sub-task, from a triage
   split?: string[]; // the smaller sub-tasks a triage split it into
+  reviewerDown?: { msg: string; at: string; failed?: string }; // a resubmission sat unread with no live Reviewer (gh#413): the inbox file, when the beat found it, and when its wake failed
 };
 
 export type Seat = {
@@ -348,7 +349,7 @@ export function stageOf(state: ItemState): Stage | null {
 }
 
 /** A seat as the map shows it: its window and session read together (agents-live), not the card. */
-export type SeatState = "live" | "idle" | "waiting" | "dead-auth" | "off";
+export type SeatState = "live" | "idle" | "waiting" | "dead-auth" | "ended" | "off";
 export type SeatView = {
   role: SeatRole; state: SeatState; item: string | null; lastSaid: string; since: string | null; session: string | null;
   /** On the old path, the seat is the newest agent record: its name ("Agent 14") and the chat to open. */

@@ -4,8 +4,9 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { OPS_HOME, createTicket, getTicket, listProjects, listTickets, logEvent, now, runningSegment, runningSegments, runningTickets, saveTicket } from "../../lib/store.ts";
 import { currentSessionId, gitInfo } from "../../lib/harvest.ts";
-import { currentSurface, focusPane, isPaneSurface, isTmuxSurface, openSurfaces, openWindow, supersededSegments, tmuxNameOf } from "../../lib/surface.ts";
-import { labelSession } from "../../lib/tmux.ts";
+import { currentSurface, endedSurfaces, focusPane, isPaneSurface, isTmuxSurface, openSurfaces, openWindow, supersededSegments, tmuxNameOf } from "../../lib/surface.ts";
+import { labelSession, respawn } from "../../lib/tmux.ts";
+import { SeatTaken } from "../../lib/seat-panes.ts";
 import type { Segment, Ticket } from "../../lib/types.ts";
 import { loopStep, openFlags } from "../../lib/repo.ts";
 import { finalizeSegment } from "../../lib/segment.ts";
@@ -22,7 +23,7 @@ import * as plan from "../../lib/plan-cli.ts";
 import { bigIssue, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { subtaskOf, sessionBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
-import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
+import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
 import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh } from "../shared.ts";
 
 /**
@@ -208,7 +209,9 @@ export const cmds = {
     const open = openSurfaces();
     const run = runningSegments(t).find((x) => x.session_id === g.session_id && isPaneSurface(x.surface_id) && open.has(x.surface_id))
       ?? t.segments.filter((x) => x.session_id === g.session_id && isTmuxSurface(x.surface_id) && open.has(x.surface_id!)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0];
-    if (run) {
+    // A window whose Claude exited to its shell (ENTAPPS-214 S1, 30 Nov) isn't open for this: the conversation resumes in it, below (gh#413).
+    const ended = run && endedSurfaces().has(run.surface_id!) ? run.surface_id! : null;
+    if (run && !ended) {
       focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       return out({ ok: true, ticket_id: t.id, segment: run.id, focused: run.surface_id, already_open: true });
     }
@@ -223,7 +226,7 @@ export const cmds = {
     // A project manager, a director or the VP comes back in its role too, with the chain as it stands now.
     const asLead = (g.role === "director" || g.role === "vp" || g.role === "pm") && !!g.chain_scope;
     const label = asManager ? `${jkey} task lead` : asLead ? leadTitle(g.role as Lead, g.chain_scope!) : gsub ?? jkey ?? t.id;
-    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: asLead ? "" : jkey ?? "", OPS_LAUNCH_SUB: asManager || asLead ? "" : gsub ?? "", OPS_ROLE: asManager ? "manager" : asLead ? g.role! : "", OPS_CHAIN_SCOPE: asLead ? g.chain_scope! : "", OPS_RESUMED_FROM: g.id }));
+    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: asLead ? "" : jkey ?? "", OPS_LAUNCH_SUB: asManager || asLead ? "" : gsub ?? "", OPS_ROLE: asManager ? "manager" : asLead ? g.role! : "", OPS_CHAIN_SCOPE: asLead ? g.chain_scope! : "", OPS_SEAT: g.seat_id ?? "", OPS_RESUMED_FROM: g.id }));
     // The folder may have moved to another branch since: say so on the first line, switch nothing.
     const was = g.git_branch && g.git_branch !== "HEAD" ? g.git_branch : null;
     const nowOn = was ? gitInfo(home).branch : null;
@@ -247,17 +250,20 @@ export const cmds = {
     // A builder's or reviewer's conversation comes back behind the same denies it started with.
     const seat = !!(g.seat_id || g.worker_id);
     const script = `printf '\\033]0;${t.id} · ${label} · resuming…\\007'; echo ${sh(hello)}; cd ${JSON.stringify(home)} && ${env} claude --resume ${g.session_id}${first}${seat ? seatDeny() : ""}; exec $SHELL -l`;
-    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, branch: moved, command: script });
+    if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, session: g.id, cwd: home, branch: moved, command: script, ...(ended ? { revive_in: ended } : {}) });
     // A second click while the first window is still starting (not bound yet, so not found above): open nothing.
     const at = Date.now();
     const sid = g.session_id!; // checked at the top: a session with no saved conversation is refused
     if (!claimResume(sid, at)) return out({ ok: true, ticket_id: t.id, session: g.id, already_open: true, opening: true });
     const front = asManager || asLead ? frontApp() : null;
     let term: ReturnType<typeof openTerminal>;
-    try { term = openTerminal(t.id, home, script, `${t.id} · ${label}`); }
-    catch (e) { releaseResume(sid, at); throw e; }
+    try {
+      if (ended && respawn(tmuxNameOf(ended)!, home, ["zsh", "-lic", script])) term = { surface: ended, pane: null };
+      else term = openTerminal(t.id, home, script, `${t.id} · ${label}`, { seat: g.seat_id ? seatOfLaunch({ OPS_SEAT: g.seat_id }, home) : undefined });
+    }
+    catch (e) { releaseResume(sid, at); if (e instanceof SeatTaken) die(e.message); throw e; }
     if (front && term.pane) refocus(front); // only a WezTerm window comes forward
-    out({ ok: true, ticket_id: t.id, session: g.id, segment: term.segment ?? null, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved });
+    out({ ok: true, ticket_id: t.id, session: g.id, segment: term.segment ?? null, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved, ...(ended ? { revived: true } : {}) });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.
   // Called by the SessionStart hook, so it must never fail loudly and never guess

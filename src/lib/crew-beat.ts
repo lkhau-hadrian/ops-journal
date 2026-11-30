@@ -10,8 +10,10 @@ import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
 import { listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
-import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
-import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
+import { crewSeats, liveSeatPane, reconcileLive } from "./seat-panes.ts";
+import { listSessions } from "./tmux.ts";
+import { closeSurface, endedSurfaces, liveSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
+import { keyOf, post, seatOf, tellSeat, unread, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -121,7 +123,7 @@ function sessionName(key: string, ticketId: string, segmentId: string): string {
 
 /** The ticket's live manager window, if one is open. */
 function managerWindow(key: string): string | null {
-  const open = openSurfaces();
+  const open = liveSurfaces();
   for (const t of listTickets()) {
     const s = t.segments.find((x) => x.role === "manager" && x.ended_at === null && x.jira_key === key && x.surface_id && open.has(x.surface_id));
     if (s) return s.surface_id;
@@ -256,6 +258,10 @@ function deptOfKey(key: string): string | null {
   return deptOfProject(name)?.id ?? null;
 }
 
+/** The tmux sessions at a shell now, read once per beat process when a loop seat's window is found shut. */
+let endedAt: { at: number; set: Set<string> } | null = null;
+const ended = () => { if (!endedAt || Date.now() - endedAt.at > 30_000) endedAt = { at: Date.now(), set: endedSurfaces() }; return endedAt.set; };
+
 /** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. `step` names a planned ticket's step (gh#174). */
 function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string, waitingReview?: boolean): LoopBeat {
   const l = c.loop;
@@ -269,7 +275,10 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
     tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key}${step ? ` ${step}` : ""} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
-    liveSeat: (id) => liveSeatSurface(id, open),
+    liveSeat: (id, worktree) => (worktree ? liveSeatPane({ id, worktree }) : null) ?? liveSeatSurface(id, open),
+    ended: (s) => ended().has(s),
+    // A step in line for the one Reviewer waits on the desk, not on a Reviewer that isn't running.
+    unread: (role) => { const s = seatOf({ seat: l.seats[role].id }); return !s || (role === "reviewer" && waitingReview) ? [] : unread(s); },
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
     openPr: () => { throw new Error("the beat never opens a PR"); },
@@ -345,12 +354,18 @@ export function reportFailure(c: Crew | null, file: string, e: unknown, io = { e
 export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat | null; report?: typeof reportFailure; open?: Set<string> } = {}): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
   if (!fs.existsSync(dir)) return [];
-  const open = io.open ?? openSurfaces();
+  // Live means Claude is in it: a pane at the shell its Claude exited to counts as closed (gh#413).
+  const open = io.open ?? liveSurfaces();
+  const sessions = io.open ? null : listSessions(); // tmux asked once for every crew's seats; a test's own `open` skips it
   const out: Beat[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
     let c: Crew | null = null;
     try {
       c = readCrew(f.slice(0, -5));
+      // Each seat's record against tmux first (gh#413): one that lost its live window is re-bound to it, so the beat below tells it.
+      const seen = sessions ? reconcileLive(crewSeats(c), sessions) : null;
+      for (const l of seen ?? []) { console.log(`[seats ${c.key}] ${l.text}`); if (l.kind === "rebound") log(c, `${l.text}.`); }
+      if (seen?.some((l) => l.kind === "rebound")) saveCrew(c, { fileWins: true }); // kept even when the beat below has nothing to save
       const r = (io.beat ?? beatOne)(c, open);
       if (r) out.push(r);
       // A merge releases the claims its sub-task or PR held on the epic (gh#400).
