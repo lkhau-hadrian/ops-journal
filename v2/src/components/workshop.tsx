@@ -11,7 +11,7 @@
 // boxes over a Gantt framed by the PM's row, linked to the rest through the same hover. Client component.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { agentGraph, agentStates, checkNode, checkWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
+import { agentGraph, agentStates, checkNode, checkStep, checkWord, whereWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
 import { stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
 import { headLine, nodeLook, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
@@ -162,7 +162,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
   const graph = <Sec h="Agents" note={p.status === "approved" ? "click a node to open its terminal" : "click a node to inspect it"}><AgentGraph nodes={d.graph.nodes} edges={d.graph.edges} looks={looks} ticket={d.key} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} tip={tip} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
   const planH = `Planner · r${p.revision}`;
   const planDetail = <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
-  const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} /> : planDetail;
+  const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} onPick={pickNode} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} onNode={pickNode} onStep={pickStep} /> : planDetail;
   const held = d.auto?.held.length ? <Sec h="Auto mode held back" note="nothing here rang your bell"><HeldList d={d} /></Sec> : null;
   const head0 = (
     <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line={headLine(p, d.states)} due={due0} href={href} bad={d.findings.some((f) => f.level === "error")}
@@ -271,7 +271,7 @@ function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticket
 
 const VERDICT: Record<string, string> = { approved: "approved", changes: "sent back" };
 /** A step or an agent picked: what it is, what it's held to, and where it stands. */
-function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable<Pick>; onSeat: () => void }) {
+function Inspector({ d, picked, onSeat, onNode, onStep }: { d: WorkshopData; picked: NonNullable<Pick>; onSeat: () => void; onNode: (id: string) => void; onStep: (id: string) => void }) {
   if (picked.kind === "step") {
     const s = d.plan.steps.find((x) => x.id === picked.id) as Plan["steps"][number] | undefined, f = d.steps[picked.id], b = d.states[picked.id];
     if (!s) return null;
@@ -284,6 +284,7 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
         {s.why && <p className="wk-why">{s.why}</p>}
         {d.deck && <DeckFacts d={d} id={s.id} />}
         <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
+        <ChecksList d={d} onPick={onNode} step={s.id} />
         {(s.do_not_touch ?? []).length > 0 && <><h5>Do not touch</h5><ul className="wk-list">{s.do_not_touch!.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
         {s.changes.length > 0 && <><h5>Changes</h5><ul className="wk-list mono">{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
         {f ? <>
@@ -298,14 +299,38 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
   const n = d.graph.nodes.find((x) => x.id === picked.id), a = d.agents[picked.id], seat = d.seats[picked.id];
   if (!n) return null;
   const check = n.kind === "check" ? d.plan.agents?.checks.find((c) => `check:${c.id}` === n.id) : undefined;
+  const title = (s: string) => d.plan.steps.find((x) => x.id === s)?.title ?? "";
   return (
     <div className="wk-detail">
       <p><b>{n.label}</b> <span className="quiet">{a?.word}</span></p>
-      {check && <><p className="wk-small">{check.brief}</p><h5>It passes on</h5><ol className="wk-list">{check.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol></>}
-      {n.steps.length > 0 && n.kind !== "reviewer" && <p className="wk-small">Steps: {n.steps.join(" → ")}</p>}
+      {check && <><p className="wk-small">{check.brief}</p><h5>It passes on</h5><ol className="wk-list">{check.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
+        <p className="wk-small quiet">{failsTo(check)}</p></>}
+      {/* A lane's steps, in the order it builds them: each opens its own details. */}
+      {n.kind === "lane" && n.steps.length > 0 && <><h5>Its steps</h5><ol className="wk-list wk-picks">{n.steps.map((s) => <li key={s}><button type="button" className="wk-pick" onClick={() => onStep(s)}><b className="mono">{s}</b> {title(s)} <span className="quiet">· {d.states[s]?.word ?? ""}</span></button></li>)}</ol></>}
+      {n.kind === "reviewer" && <p className="wk-small quiet">One step at a time, as each Builder hands it its diff. Fails go back to the step&apos;s Builder.</p>}
+      {n.kind === "reviewer" && (d.plan.agents?.checks.length ?? 0) > 0 && <ChecksList d={d} onPick={onNode} />}
+      {n.steps.length > 0 && n.kind !== "reviewer" && n.kind !== "lane" && <p className="wk-small">Steps: {n.steps.join(" → ")}</p>}
       {seat ? <button type="button" className="pri" onClick={onSeat}>Open its {seat.live ? "terminal" : "session"}</button>
         : <p className="quiet wk-small">{n.kind === "you" ? "Every PR opens and merges on your word." : "Not running: it opens from the plan when its step is ready, never by hand."}</p>}
     </div>
+  );
+}
+
+/** Where a check's fail goes, in words: the inspector's, never a wire on the canvas (gh#356). */
+const failsTo = (c: { before?: string; after?: string }) => c.after === "end" ? "Fails go to the task lead, to triage." : c.before ? `Fails hold ${c.before} back: its Builder doesn't start.` : `Fails go back to ${c.after}'s Builder.`;
+
+/** The plan's checks (gh#356), in the Reviewer's inspector and a step's: each one's kind, its step, what waits on it and where it stands; one click opens it. */
+function ChecksList({ d, onPick, edit, step }: { d: { plan: Plan; agents: WorkshopData["agents"] }; onPick: (id: string) => void; edit?: boolean; step?: string }) {
+  const cs = (d.plan.agents?.checks ?? []).filter((c) => !step || checkStep(c) === step || c.after === "end");
+  if (!cs.length) return null;
+  const waits = (c: (typeof cs)[number]) => (c.after === "end" ? (c.blocks ? "the PR waits on it" : "nothing waits on it") : c.before ? `${c.before} starts on it` : !c.blocks ? "nothing waits on it" : ((w) => (w.length ? `${w.join(", ")} wait${w.length === 1 ? "s" : ""} on it` : "nothing waits on it"))(d.plan.steps.filter((s) => s.depends_on.includes(c.after!)).map((s) => s.id)));
+  return (
+    <>
+      <h5>{step ? "Its checks" : `The plan's ${cs.length === 1 ? "check" : `${cs.length} checks`}`}</h5>
+      <p className="wk-small quiet">{edit ? "Click one to change or remove it." : "Click one for its brief and criteria."}</p>
+      <ol className="wk-list wk-picks">{cs.map((c) => <li key={c.id}><button type="button" className="wk-pick" onClick={() => onPick(checkNode(c.id))}><b className="mono">{c.id}</b> {checkWord(c.kind)} · {whereWord(c)} · {waits(c)} <span className="quiet">· {d.agents[checkNode(c.id)]?.word ?? ""}</span></button></li>)}</ol>
+      <p className="wk-small quiet">Fails go back to the step&apos;s Builder; one at the end goes to the task lead, to triage.</p>
+    </>
   );
 }
 
@@ -338,14 +363,14 @@ async function saveEdits(key: string, revision: number, edits: Edits["edits"], n
 }
 
 /** The inspector while he edits: a picked step's waits, a picked check's form, or a new check. */
-function EditInspector({ ed, plan, picked }: { ed: Edits; plan: Plan; picked: Pick }) {
+function EditInspector({ ed, plan, picked, onPick }: { ed: Edits; plan: Plan; picked: Pick; onPick: (id: string) => void }) {
   const check = picked?.kind === "node" && picked.id.startsWith("check:") ? plan.agents?.checks.find((c) => checkNode(c.id) === picked.id) : undefined;
   const step = picked?.kind === "step" ? plan.steps.find((s) => s.id === picked.id) : undefined;
   return (
     <div className="wk-detail">
       {step ? <WaitsOn key={step.id} step={step} steps={plan.steps} onSet={(deps) => ed.tryEdit({ op: "depends", step: step.id, depends_on: deps })} />
         : check ? <><h5>{check.id} · {checkWord(check.kind)}</h5><CheckForm key={check.id} steps={plan.steps} check={check} onChange={(patch) => ed.tryEdit({ op: "check", id: check.id, ...patch })} onRemove={() => ed.tryEdit({ op: "remove-check", id: check.id })} /></>
-        : <><h5>Add a check</h5><CheckForm steps={plan.steps} onAdd={(c) => ed.tryEdit({ op: "add-check", check: c })} /><p className="quiet wk-small">Click a check on the graph to change or remove it; click a step for what it waits on.</p></>}
+        : <><ChecksList d={{ plan, agents: {} }} onPick={onPick} edit /><h5>Add a check</h5><CheckForm steps={plan.steps} onAdd={(c) => ed.tryEdit({ op: "add-check", check: c })} /><p className="quiet wk-small">Click a step for what it waits on.</p></>}
     </div>
   );
 }

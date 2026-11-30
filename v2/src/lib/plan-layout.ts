@@ -197,17 +197,39 @@ export function layoutMachine(m: { start: string; states: string[]; moves: { fro
 /** The template's boxes (docs/ticket-workshop-wireframes.html): a page's, the middle panel's, and the kick-off's two. */
 export const AGENT_BOX = { lr: { w: 156, h: 58 }, tb: { w: 160, h: 58 }, kick: { w: 196, h: 58 } } as const;
 
-/** One wire, as the template bends it: across when the boxes sit side by side, else down; a return runs 12px off its pair. */
-function agentWire(a: LBox, b: LBox, back: boolean, tb: boolean): Pick<LEdge, "d" | "at" | "anchor"> {
+/** One wire, as the template bends it: across when the boxes sit side by side, else down; a return runs 12px off its pair. `q`: its four points, for placing its label. */
+function agentWire(a: LBox, b: LBox, back: boolean, tb: boolean): Pick<LEdge, "d" | "at" | "anchor"> & { q: LPt[]; across: boolean } {
   const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 }, off = back ? 12 : 0;
   if (tb ? Math.abs(bc.y - ac.y) < 20 : Math.abs(bc.x - ac.x) > Math.abs(bc.y - ac.y)) {
     const s = Math.sign(bc.x - ac.x) || 1, p1 = { x: ac.x + (s * a.w) / 2, y: ac.y + off }, p2 = { x: bc.x - (s * b.w) / 2, y: bc.y + off }, m = (p2.x - p1.x) / 2;
-    return { d: `M${p1.x},${p1.y} C${p1.x + m},${p1.y} ${p2.x - m},${p2.y} ${p2.x},${p2.y}`, at: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 + (back ? 16 : 0) - 4 } };
+    return { d: `M${p1.x},${p1.y} C${p1.x + m},${p1.y} ${p2.x - m},${p2.y} ${p2.x},${p2.y}`, at: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 + (back ? 16 : 0) - 4 }, q: [p1, { x: p1.x + m, y: p1.y }, { x: p2.x - m, y: p2.y }, p2], across: true };
   }
   const s = Math.sign(bc.y - ac.y) || 1, p1 = { x: ac.x + off, y: ac.y + (s * a.h) / 2 }, p2 = { x: bc.x + off, y: bc.y - (s * b.h) / 2 }, m = (p2.y - p1.y) / 2;
   // A wire past a row (a check back to its lane) is labelled near its end, in the gap between rows, clear of the box it passes.
   const t = Math.abs(p2.y - p1.y) > 150 ? 0.75 : 0.5;
-  return { d: `M${p1.x},${p1.y} C${p1.x},${p1.y + m} ${p2.x},${p2.y - m} ${p2.x},${p2.y}`, at: { x: p1.x + (p2.x - p1.x) * t + (back ? 6 : -6), y: p1.y + (p2.y - p1.y) * t }, anchor: back ? "start" : "end" };
+  return { d: `M${p1.x},${p1.y} C${p1.x},${p1.y + m} ${p2.x},${p2.y - m} ${p2.x},${p2.y}`, at: { x: p1.x + (p2.x - p1.x) * t + (back ? 6 : -6), y: p1.y + (p2.y - p1.y) * t }, anchor: back ? "start" : "end", q: [p1, { x: p1.x, y: p1.y + m }, { x: p2.x, y: p2.y - m }, p2], across: false };
+}
+
+const bez = (q: LPt[], t: number): LPt => { const u = 1 - t, k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return { x: k.reduce((a, c, i) => a + c * q[i].x, 0), y: k.reduce((a, c, i) => a + c * q[i].y, 0) }; };
+const hits = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * Each label on its own wire, clear of every box and every label placed before it (gh#356): the
+ * template's place when it's clear, else the first clear one along the wire, beside it on either side.
+ */
+function placeLabels(edges: (LEdge & { q: LPt[]; across: boolean })[], boxes: LBox[], W: number, H: number): LEdge[] {
+  const taken: { x: number; y: number; w: number; h: number }[] = [];
+  const clear = (e: Pick<LEdge, "label" | "at" | "anchor">) => { const r = labelBox(e)!; return r.x >= 0 && r.x + r.w <= W && r.y >= 0 && r.y + r.h <= H && !boxes.some((b) => hits(r, b)) && !taken.some((t) => hits(r, t)) ? r : null; };
+  return edges.map(({ q, across, ...e }) => {
+    if (!e.label || !e.at) return e;
+    const tries: Pick<LEdge, "at" | "anchor">[] = [{ at: e.at, anchor: e.anchor }];
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.15, 0.85]) {
+      const p = bez(q, t);
+      tries.push(...(across ? [{ at: { x: p.x, y: p.y - 4 } }, { at: { x: p.x, y: p.y + 12 } }] : [{ at: { x: p.x - 6, y: p.y + 4 }, anchor: "end" as const }, { at: { x: p.x + 6, y: p.y + 4 }, anchor: "start" as const }]));
+    }
+    for (const c of tries) { const r = clear({ label: e.label, ...c }); if (r) { taken.push(r); return { ...e, at: c.at, anchor: c.anchor }; } }
+    return e; // nowhere clear: the template's place (the layout test says so)
+  });
 }
 
 /**
@@ -224,7 +246,9 @@ export function layoutAgents(nodes: { id: string; kind: string; at?: "before" | 
   const pos = new Map<string, LPt>();
   if (dir === "kick") { pos.set("lead", { x: 8, y: 26 }); pos.set("planner", { x: 316, y: 26 }); }
   else if (dir === "lr") {
-    const X = [8, 240, 440, 626], mid = 176, gap = lanes.length > 2 ? 110 : 134;
+    // The template's four columns, spread to 860 (gh#356): "diff of the step" fits between the lanes and the Reviewer, and
+    // "kick-off payload" left of its wire, each clear of every box.
+    const X = [28, 258, 516, 696], mid = 176, gap = lanes.length > 2 ? 110 : 134;
     pos.set("planner", { x: X[0], y: 14 }); pos.set("lead", { x: X[0], y: 150 });
     lanes.forEach((n, i) => pos.set(n.id, { x: X[1], y: mid - h / 2 + (i - (lanes.length - 1) / 2) * gap }));
     pos.set("reviewer", { x: X[2], y: mid - h / 2 });
@@ -244,13 +268,20 @@ export function layoutAgents(nodes: { id: string; kind: string; at?: "before" | 
   }
   const boxes: LBox[] = nodes.filter((n) => pos.has(n.id)).map((n, i) => ({ id: n.id, ...pos.get(n.id)!, w, h, col: 0, row: i }));
   const at = new Map(boxes.map((b) => [b.id, b]));
-  const said = new Set<string>(), out: LEdge[] = [];
+  const said = new Set<string>(), out: (LEdge & { q: LPt[]; across: boolean })[] = [];
   for (const e of edges) {
     const a = at.get(e.from), b = at.get(e.to);
     if (!a || !b || a === b) continue;
     const label = e.label && !said.has(`${e.label}>${e.to}`) ? (said.add(`${e.label}>${e.to}`), e.label) : undefined;
     out.push({ from: e.from, to: e.to, ...agentWire(a, b, !!e.back, dir === "tb"), ...(e.back ? { back: true } : {}), ...(label ? { label } : {}) });
   }
-  const W = dir === "kick" ? 520 : dir === "lr" ? 790 : 528;
-  return { boxes, edges: out, w: W, h: Math.max(0, ...boxes.map((b) => b.y + b.h)) + (dir === "tb" ? 16 : 10) };
+  const W = dir === "kick" ? 520 : dir === "lr" ? 860 : 528, H = Math.max(0, ...boxes.map((b) => b.y + b.h)) + (dir === "tb" ? 16 : 10);
+  return { boxes, edges: placeLabels(out, boxes, W, H), w: W, h: H };
+}
+
+/** The box a wire's label takes on the canvas (.bp-wl, 10px italic): 5.8 a character (the browser measures 5.2 to 5.65), its halo round it. The layout test holds every label clear of the others and of every box. */
+export function labelBox(e: Pick<LEdge, "label" | "at" | "anchor">): { x: number; y: number; w: number; h: number } | null {
+  if (!e.label || !e.at) return null;
+  const w = e.label.length * 5.8 + 4, x = e.anchor === "end" ? e.at.x - w + 2 : e.anchor === "start" ? e.at.x - 2 : e.at.x - w / 2;
+  return { x, y: e.at.y - 10, w, h: 13 };
 }

@@ -1,14 +1,16 @@
 "use client";
 // The Workshop's agent graph (gh#193 §3.2), drawn as the template draws it (docs/ticket-workshop-wireframes.html,
-// gh#346): the task lead and the Planner, a lane per Builder slot, the shared Reviewer, each check, and
-// You at the merge. Each box has its name and two plain lines (workshop.ts nodeLook), dashed until it
+// gh#346), the template's however big the plan (gh#356, plan-agents.ts agentView): the task lead and the
+// Planner, a lane per Builder slot, the shared Reviewer and You at the merge, with the template's wires only;
+// a plan's checks are the Reviewer's words, never boxes. Each box has its name and two plain lines (workshop.ts nodeLook), dashed until it
 // starts and tinted by its state in the blueprint's classes (gh#272); the task lead carries Plan to
-// verify and the needs-you dot while a plan waits. Each wire is labelled with what it carries. Left to
-// right on a page, top to bottom in the middle panel, two boxes at the kick-off. Client component: pure helpers only.
+// verify and the needs-you dot while a plan waits. Each wire is labelled with what it carries, clear of
+// every box and label. Left to right on a page, top to bottom in the middle panel, two boxes at the kick-off.
+// Client component: pure helpers only.
 import { useId } from "react";
 import { layoutAgents } from "@v2/lib/plan-layout";
 import type { NodeLook } from "@v2/lib/workshop";
-import type { AgentEdge, AgentNode } from "@/lib/plan-agents";
+import { agentView, type AgentEdge, type AgentNode } from "@/lib/plan-agents";
 import { BpDefs, bpId, bpRefs } from "./blueprint";
 
 /** A line cut to what its box can hold, at about `px` per character. */
@@ -18,9 +20,9 @@ export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked 
   nodes: AgentNode[]; edges: AgentEdge[]; looks: Record<string, NodeLook>; dir: "lr" | "tb" | "kick"; ticket: string; lit?: string[]; picked?: string | null;
   tip?: (n: AgentNode) => string; onHover?: (node: string | null) => void; onPick?: (node: string) => void;
 }) {
-  // The Reviewer's "changes" back to each lane isn't drawn: the template carries a verdict on the diff's own wire.
-  const shown = edges.filter((e) => !(e.from === "reviewer" && e.back)).map((e) => (dir === "kick" && e.back ? { ...e, label: "" } : e));
-  const l = layoutAgents(nodes, shown, dir);
+  // The template's boxes and wires only (agentView): no check, no fail, pass or change asked back; the kick-off's return unlabelled.
+  const v = agentView({ nodes, edges }), shown = v.edges.map((e) => (dir === "kick" && e.back ? { ...e, label: "" } : e));
+  const l = layoutAgents(v.nodes, shown, dir);
   const at = new Map(l.boxes.map((b) => [b.id, b]));
   const id = bpId(useId()), ref = bpRefs(id), on = new Set(lit);
   const H = dir === "kick" ? l.h + 22 : l.h;
@@ -29,7 +31,7 @@ export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked 
       <svg className="bp-svg" viewBox={`0 0 ${l.w} ${H}`} style={{ minWidth: Math.round(l.w * 0.7), maxWidth: l.w }} role="group" aria-label={`The agents on ${ticket} and what they hand each other`}>
         <BpDefs id={id} />
         {l.edges.map((e) => <path key={`${e.from}>${e.to}`} d={e.d} className={`bp-wire${e.back ? " back" : ""}${looks[e.from]?.st === "new" || looks[e.to]?.st === "new" ? " new" : ""}${on.has(e.from) && on.has(e.to) ? " lit" : ""}`} markerEnd={ref.arrow} />)}
-        {nodes.map((n) => {
+        {v.nodes.map((n) => {
           const b = at.get(n.id), k = looks[n.id];
           if (!b || !k) return null;
           const pick = onPick ? () => onPick(n.id) : undefined;
@@ -48,7 +50,7 @@ export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked 
             </g>
           );
         })}
-        {/* The labels over the boxes, haloed, so one that runs past its wire's end is still read whole. */}
+        {/* The labels last, haloed over the wires they cross; the layout keeps each clear of every box and label (plan-layout.test.ts). */}
         {l.edges.map((e) => e.label && e.at && <text key={`${e.from}>${e.to}`} x={e.at.x} y={e.at.y} textAnchor={e.anchor ?? "middle"} className="bp-wl">{e.label}</text>)}
         {dir === "kick" && <text x={8} y={H - 8} className="bp-wl">The Builders, the Reviewer and any checks are the Planner&apos;s to propose.</text>}
       </svg>
