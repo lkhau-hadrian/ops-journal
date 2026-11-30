@@ -9,7 +9,7 @@ import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "../ask-options";
 import { PlanGraph } from "../plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission", rebase: "Behind main" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -41,6 +41,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "resend") { await post("/api/undelivered", { id: a.id, action: "resend" }); onToast(`Sent to ${it.who}`); }
       else if (a.do === "dismiss") { await post("/api/undelivered", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "choose") { const r = await post("/api/choice", { id: a.id, n: a.n }) as { cleared?: boolean }; onToast(r.cleared ? `Chose ${a.label} in ${it.who}'s window` : `Pressed ${a.label} in ${it.who}'s window; the line clears once it takes it`); }
+      else if (a.do === "rebase") { const r = await post("/api/rebase", { key: it.key, subtask: it.subtask, to: a.to, action: a.push ? "push" : "leave" }) as { text?: string }; onToast(r.text ?? (a.push ? "Pushed" : "Left as it is")); void load(); }
       else if (a.do === "send-unsent") { await post("/api/unsent", { id: a.id, action: "send" }); onToast(`Sent in ${it.who}`); }
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
       else if (a.do === "permit") { const r = await post("/api/permission", { id: a.id, answer: a.answer }) as { cleared?: boolean }; onToast(`${a.label}: ${r.cleared ? `answered in ${it.who}'s window` : `sent to ${it.who}'s window, waiting for it to take it`}`); }
@@ -121,7 +122,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               )}
               {it.actions.some((a) => a.do !== "choose") && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.filter((a) => a.do !== "choose").map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "") + (a.do === "permit" || a.do === "allow-list" ? a.label : "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" || (a.do === "permit" && a.answer === "once") || (a.do === "allow-list" && a.choice === 0) ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.filter((a) => a.do !== "choose").map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : a.do === "pr-open" ? <a key={a.do} className="ib-link" href={a.url} target="_blank" rel="noreferrer">{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || ("push" in a && String(a.push)) || "") + (a.do === "permit" || a.do === "allow-list" ? a.label : "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" || (a.do === "permit" && a.answer === "once") || (a.do === "allow-list" && a.choice === 0) || (a.do === "rebase" && a.push) ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (

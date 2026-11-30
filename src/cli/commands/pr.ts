@@ -4,6 +4,9 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { findProject } from "../../lib/store.ts";
 import { autoMergeOn, createArgs, setAutoMerge, settings as labelSettings } from "../../lib/review-labels.ts";
+import { clashLine, nameClashes } from "../../lib/name-clash.ts";
+import { readRebases, readSwitch, setPush } from "../../lib/rebase-board.ts";
+import { answerRebase } from "../../lib/follow-git.ts";
 import { type Args, str, out, die, sh } from "../shared.ts";
 
 export const cmds = {
@@ -52,14 +55,54 @@ export const cmds = {
     });
   },
   pr(a) {
+    // ops pr names [--repo .] [--head HEAD] [--main origin/main] [--json] (gh#415): run before gh pr create. The branch's new
+    // top-level Go and TypeScript names against main's; exits 1 when main already has one (same Go package, or a TS export main added meanwhile).
     // ops pr gate <n> [--repo .] [--post] [--json] [--no-speed] (gh#364): the PR's net-value block; only --post writes it to the PR body.
     // Its Speed line (gh#390) builds the app at head and base and measures the latency budget; --no-speed leaves it out.
-    if (a._.shift() !== "gate") die("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json] [--no-speed]");
+    const what = a._.shift();
+    if (what === "names") {
+      const repo = path.resolve(str(a.repo) ?? "."), main = str(a.main) ?? "origin/main";
+      if (main === "origin/main") { try { execFileSync("git", ["-C", repo, "fetch", "--quiet", "origin", "main"], { stdio: "ignore", timeout: 60_000 }); } catch { /* offline: origin/main as it was last fetched */ } }
+      let clash: ReturnType<typeof nameClashes>;
+      try { clash = nameClashes(repo, str(a.head) ?? "HEAD", main); } catch (e) { return die(`can't read ${repo}: ${((e as { stderr?: string }).stderr || (e as Error).message).trim()}`); }
+      const breaks = clash.filter((c) => c.breaks), said = clash.filter((c) => !c.breaks);
+      if (a.json === true) { out({ ok: !breaks.length, clashes: clash }); if (breaks.length) process.exitCode = 1; return; }
+      if (!clash.length) return console.log(`No name collisions: the branch's new top-level names aren't on ${main}.`);
+      if (breaks.length) console.log(`The branch declares ${breaks.length === 1 ? "a name" : `${breaks.length} names`} ${main} already has in the same Go package: it won't compile. Rename, or reuse main's, before gh pr create:\n${breaks.map((c) => `- ${clashLine(c)}`).join("\n")}`);
+      if (said.length) console.log(`${breaks.length ? "\n" : ""}TypeScript names ${main} also exports, added while the branch was open (it compiles; worth a look):\n${said.map((c) => `- ${clashLine(c)}`).join("\n")}`);
+      if (breaks.length) process.exitCode = 1;
+      return;
+    }
+    if (what !== "gate") die("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json] [--no-speed] | ops pr names [--repo <checkout>] [--head <ref>] [--main <ref>] [--json]");
     return import("../../lib/pr-gate-cli.ts").then(async (g) => {
       try {
         const r = await g.gate(Number(a._[0]), { repo: path.resolve(str(a.repo) ?? "."), post: a.post === true, json: a.json === true, speed: a["no-speed"] !== true, log: a.json === true ? undefined : (s) => console.error(`ops pr gate: speed: ${s}`) });
         if (a.json === true) out(r.json); else console.log(r.text);
       } catch (e) { if (e instanceof g.Refused) die(e.message); throw e; }
     });
+  },
+  // ops follow — when main moves, open PRs follow (gh#415, FLOOR-12)
+  //   ops follow                                     the D2 switch per repo and the rebase board's holds
+  //   ops follow push <owner/repo> on|off [--because "<Lannon's words>"]   D2: a clean rebase goes to its PR with no Reviewer pass.
+  //                                                  Off unless Lannon turns it on; from an agent's session only with his words.
+  //   ops follow answer <KEY> <SUB-TASK> push|leave --to <sha>   his click on the Needs you row, carried from a chat
+  follow(a) {
+    const what = a._[0];
+    if (!what) return out({ ok: true, push: readSwitch().push, held: readRebases(), note: "A repo not listed has D2 off: a clean rebase waits on Lannon's Push on Needs you." });
+    if (what === "push") {
+      const slug = a._[1], on = a._[2] === "on" ? true : a._[2] === "off" ? false : null;
+      if (!slug || !/^[\w.-]+\/[\w.-]+$/.test(slug) || on === null) die("usage: ops follow push <owner/repo> on|off [--because \"<Lannon's words>\"]");
+      const seat = !!(process.env.OPS_SEAT || process.env.OPS_WORKER || process.env.OPS_ROLE), because = str(a.because)?.trim() ?? "";
+      if (on && seat && !because) die("D2 is Lannon's call: from an agent's session, pass --because \"<his words>\"");
+      const s = setPush(slug, on === true, { by: seat ? "an agent, on Lannon's word" : "Lannon", because: because || "his own terminal" });
+      return out({ ok: true, repo: slug, on, push: s.push, note: on ? "A clean rebase (no conflict edits, no name declared twice) is pushed to its PR at once; its checks run again. Conflicts still go through the Reviewer." : "Off: a clean rebase waits on Lannon's Push on Needs you." });
+    }
+    if (what === "answer") {
+      const [key, sub, act] = a._.slice(1), to = str(a.to) ?? "";
+      if (!key || !sub || (act !== "push" && act !== "leave") || !to) die("usage: ops follow answer <KEY> <SUB-TASK> push|leave --to <sha>");
+      const r = answerRebase(key, sub, to, act === "push" ? "push" : "leave", "Lannon's word, carried from his chat");
+      return r.ok ? out(r) : die(r.error);
+    }
+    die("usage: ops follow [push <owner/repo> on|off | answer <KEY> <SUB-TASK> push|leave --to <sha>]");
   },
 } satisfies Record<string, (a: Args) => void>;

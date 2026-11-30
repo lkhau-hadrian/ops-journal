@@ -12,6 +12,7 @@ import { OPS_HOME, getTicket, listProjects, now } from "./store.ts";
 import { readCrew } from "./crew.ts";
 import { planKeys, readPlanFile } from "./plan-store.ts";
 import { isIssueKey, type Plan, type PlanCrew, type PlanStep, type StepId } from "./plan.ts";
+import { readRebases, type RebaseHold } from "./rebase-board.ts";
 
 /** The board's files when the blueprint can't be read: the three #259 named. */
 export const HOT_FILES = ["v2/src/components/flow-map.tsx", "src/cli/ops.ts", "v2/src/components/docs-reader.tsx"] as const;
@@ -60,6 +61,12 @@ export function holdsOf(plans: Planned[]): Hold[] {
   return out.sort((a, b) => a.since.localeCompare(b.since));
 }
 
+/** A rebase out with its Builder (rebase-board.ts, gh#415) holds the hot files that conflicted until it's pushed. `inRepo`: the board's repo is this one. */
+export function rebaseHolds(held: RebaseHold[], inRepo: (repo: string) => boolean): Hold[] {
+  const board = boardFiles();
+  return held.filter((h) => inRepo(h.repo)).flatMap((h) => h.files.filter((f) => board.includes(f)).map((file) => ({ file, key: h.key, step: `${h.step ?? h.sub}'s rebase (PR #${h.pr})`, since: h.since })));
+}
+
 /** Why a step may not start now: a hot file it changes is held by another ticket, with no grant from the Director. Null: it may start. */
 export function heldFor(key: string, s: Pick<PlanStep, "id" | "changes">, holds: Hold[], grants: Grant[]): { file: string; heldBy: Hold } | null {
   for (const file of hotOf(s.changes)) {
@@ -102,9 +109,9 @@ export function grant(g: Omit<Grant, "at">, at = now()): Grant {
  * The runners' check (plan-run.ts and plan-issue.ts `io.hot`): null when the step may start; else
  * why it waits, noted on the board and told to the Director once (`tell`), never as stuck.
  */
-export function hotGate(key: string, plans: () => Planned[], tell: (w: Wait, why: string) => void): (s: PlanStep) => { why: string; fresh: boolean } | null {
+export function hotGate(key: string, plans: () => Planned[], tell: (w: Wait, why: string) => void, rebasing: () => Hold[] = () => []): (s: PlanStep) => { why: string; fresh: boolean } | null {
   return (s) => {
-    const h = heldFor(key, s, holdsOf(plans()), readBoard().grants);
+    const h = heldFor(key, s, [...holdsOf(plans()), ...rebasing()], readBoard().grants);
     if (!h) { if (readBoard().waits.some((w) => w.key === key && w.step === s.id)) clearWaits(key, s.id); return null; }
     const why = waitLine(h.file, h.heldBy), w = { file: h.file, key, step: s.id, heldBy: { key: h.heldBy.key, step: h.heldBy.step } };
     const fresh = noteWait(w);
@@ -122,6 +129,8 @@ export function inMc(key: string, home: string): boolean {
   const t = getTicket(key), repo = t?.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
   return !!repo && fs.existsSync(repo) && top(repo) !== null && top(repo) === top(home);
 }
+/** The rebases out with their Builders in Mission Control's repo `home`, as hot-file holds. */
+export const mcRebaseHolds = (home: string): Hold[] => { const t = top(home); return t ? rebaseHolds(readRebases(), (r) => fs.existsSync(r) && top(r) === t) : []; };
 /** Every plan in Mission Control's repo, with its crew. */
 export const mcPlans = (home: string): Planned[] =>
   planKeys().map((k) => k.replace(/^GH_(\d+)$/, "gh#$1")).filter((k) => inMc(k, home)).flatMap((k) => { const p = readPlanFile(k); return p ? [{ key: k, plan: p, crew: readCrew(k).plan }] : []; });

@@ -14,6 +14,27 @@ import { seatOf, type InboxMsg } from "./inbox.ts";
 import { prFor, type Pr } from "./prs.ts";
 import { reviewStep, sendBackText, type Facts, type Label } from "./review-labels.ts";
 import { pushStep, unpushedText, type PushRead } from "./unpushed.ts";
+import { afterWords, conflictText, followStep, type Follow, type FollowRead, type Tried } from "./follow-main.ts";
+import { markPushed } from "./follow-git.ts";
+import type { Clash } from "./name-clash.ts";
+
+/** When main moves (follow-main.ts, gh#415): git's read and moves for the item's open PR, and Lannon's D2 switch for its repo. */
+export type FollowIo = {
+  read: () => FollowRead | null;
+  /** A rebase of `from` onto `main` in a scratch worktree. */
+  rebase: (from: string, main: string) => Tried;
+  /** The names `from` declares new that main already has (name-clash.ts). */
+  clash: (from: string, main: string) => Clash[];
+  /** The PRs main gained since `from` left it, those touching `files` when given. */
+  mergedSince: (from: string, main: string, files?: string[]) => number[];
+  /** Pushes the rebased head over `from`; false when the worktree or origin moved. */
+  push: (from: string, to: string) => boolean;
+  /** D2: a clean rebase goes to the PR with no Reviewer pass. Off unless Lannon turned it on. */
+  on: boolean;
+  /** Holds a conflict rebase's files on the rebase board: null when held, else what it waits on. */
+  hold: (i: Item, files: string[]) => string | null;
+  release: (i: Item) => void;
+};
 
 export type LoopIo = Io & {
   /** GitHub's word on a PR, or null when it can't be reached. */
@@ -49,6 +70,10 @@ export type LoopIo = Io & {
   pushRead?: () => PushRead | null;
   /** The planned ticket's step this loop is (S1), for the task lead's message. */
   step?: string;
+  /** Main moved under an open PR (gh#415): without it, the beat doesn't follow main. */
+  follow?: FollowIo;
+  /** A stacked step still on another (plan-restack.ts moves it, not this). */
+  stacked?: boolean;
   /** Lannon answered: his open question pings about the sub-task are marked seen. */
   answered?: (subtask: string) => void;
   /** A seat's unread inbox files; [] for a Reviewer whose step waits in line for the desk (plan-desk.ts). */
@@ -88,8 +113,10 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   for (const i of l.items.filter((x) => x.pr && !x.pr.merged && (x.state === "pr-open" || (x.github?.length && ["changes", "in review"].includes(x.state))))) {
     let s = found.get(i) ?? io.prState(i.pr!.number);
     if (!s) continue; // GitHub unreachable: ask again next beat
+    // Main moved under it (gh#415): rebased and pushed, asked of Lannon, or back to the Builder, before GitHub's own word on it.
+    if (s.state === "open" && !i.legacy && io.follow) followMain(c, i, io, at);
     if (s.state === "open" && i.state === "pr-open" && !i.legacy && io.facts && fromGithub(c, i, io, at) === "merged") s = { state: "merged", mergedAt: at };
-    if (s.state !== "open") i.state = "pr-open"; // the PR's fate is the fact, whatever round the item was in
+    if (s.state !== "open") { i.state = "pr-open"; if (i.follow) io.follow?.release(i); } // the PR's fate is the fact, whatever round the item was in
     // Both ways out share one tail (freeBranch): reset while free → next item → wake Builder → close Reviewer.
     // A legacy item's commits are on its own old branch: settling it never resets the loop's worktree.
     const reset = (sub: string, wasMerged: boolean) => (i.legacy ? { tag: null, leftovers: false } : io.reset(sub, wasMerged, current(l)?.key ?? null));
@@ -288,6 +315,9 @@ function fromGithub(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string): 
   const n = i.pr!.number, f = io.facts!(n);
   if (!f) return null;
   const step = reviewStep(f, { ...i, pr: i.pr! }, !!io.autoMerge);
+  // Behind or conflicting at a head the follow already settled (pushed, asked of Lannon, left by him, or waiting on the board): not the Builder's.
+  const fo = i.follow, settled = !!fo && [fo.from, fo.to].includes(f.head) && (["pushed", "asked", "left"].includes(fo.state) || (fo.state === "waits" && !!fo.files));
+  if (step.act === "send-back" && (step.kind === "conflict" || step.kind === "behind") && settled) return null;
   const once = (e: Omit<GithubEvent, "at">, line: string) => {
     if (i.github?.some((g) => g.key === e.key)) return;
     (i.github ??= []).push({ ...e, at }); log(c, line, null, i.key);
@@ -318,6 +348,57 @@ function fromGithub(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string): 
     once({ key: `merge-failed:${n}:${step.sha}`, kind: "merge-failed", text: `GitHub refused the squash-merge at ${step.sha.slice(0, 7)}`, sha: step.sha }, `PR #${n} for ${i.key} is approved at its head and green, but GitHub refused the squash-merge. Trying again each beat; Lannon can merge it himself.`);
   }
   return null;
+}
+
+/**
+ * Main moved under an open PR (follow-main.ts, gh#415). Read once per (head, main): up to date clears;
+ * behind and at rest, it's rebased in a scratch worktree. Clean, it's pushed where D2 is on, else it
+ * waits on Lannon's Push on Needs you; a conflict or a name main already has goes back to the Builder
+ * (its files held on the rebase board first, or it waits for the PR holding them).
+ */
+function followMain(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string) {
+  const fio = io.follow!, n = i.pr!.number, r = fio.read();
+  const step = followStep(i.follow, r, { state: i.state, stacked: io.stacked });
+  if (step.act === "none") return;
+  if (step.act === "clear") {
+    if (i.follow!.state === "asked") log(c, `PR #${n} for ${i.key} has main in it now, pushed from elsewhere: its rebase no longer waits on Lannon.`, null, i.key);
+    fio.release(i);
+    i.follow = undefined;
+    return;
+  }
+  const base = { main: r!.main, from: r!.remote!, at }, main7 = base.main.slice(0, 7);
+  const waits = (f: Follow) => {
+    if (i.follow?.state !== "waits" || i.follow.why !== f.why || i.follow.main !== f.main) log(c, `PR #${n} for ${i.key} is behind main (${main7}), and ${f.why}.`, null, i.key);
+    i.follow = f;
+  };
+  if (step.act === "hold") return waits({ ...base, state: "waits", why: step.why });
+  const after = fio.mergedSince(base.from, base.main);
+  const t = fio.rebase(base.from, base.main);
+  if (!t.clean) {
+    const f: Follow = { ...base, state: "builder", after, files: t.files, with: fio.mergedSince(base.from, base.main, t.files) };
+    const held = fio.hold(i, t.files);
+    if (held) return waits({ ...f, state: "waits", why: held });
+    i.follow = f;
+    return backToBuilder(c, i, io, f, `PR #${n} conflicts with main ${afterWords(after)} in ${t.files.join(", ")}${f.with?.length ? `, changed there by ${f.with.map((x) => `#${x}`).join(", ")}` : ""}`, at);
+  }
+  const clash = fio.clash(base.from, base.main).filter((x) => x.breaks); // a TypeScript one compiles: it was said when the PR opened
+  if (clash.length) {
+    i.follow = { ...base, state: "clash", after, to: t.to, clash };
+    return backToBuilder(c, i, io, i.follow, `PR #${n} rebases cleanly ${afterWords(after)}, but then declares ${clash.map((x) => x.name).join(", ")}, which main already has${clash.some((x) => x.also.pr) ? ` (from ${[...new Set(clash.flatMap((x) => (x.also.pr ? [`#${x.also.pr}`] : [])))].join(", ")})` : ""}`, at);
+  }
+  i.follow = { ...base, state: "asked", after, to: t.to };
+  if (fio.on && fio.push(base.from, t.to)) { markPushed(c, c.loop, i, t.to, at, "Lannon's D2: a clean rebase goes straight to its PR"); fio.release(i); return; }
+  log(c, `PR #${n} for ${i.key} fell behind main ${afterWords(after)}: it rebases cleanly onto ${main7} (now ${t.to.slice(0, 7)}, no conflict edits, no name declared twice). ${fio.on ? "The push didn't go (its branch moved), so" : "D2 is off for this repo, so"} it waits on Lannon's Push on Needs you.`, null, i.key);
+}
+
+/** A rebase that needs the Builder: sent back as GitHub's send-backs are, its inbox told, its seat woken. */
+function backToBuilder(c: Crew & { loop: Loop }, i: Item, io: LoopIo, f: Follow, why: string, at: string) {
+  const n = i.pr!.number, key = `follow:${n}:${f.from.slice(0, 7)}:${f.main.slice(0, 7)}`;
+  sentBack(c.loop, i.key, { key, kind: f.state === "clash" ? "behind" : "conflict", text: why, sha: f.from }, at);
+  log(c, `Main moved under ${i.key}: ${why}. It goes back to the Builder to rebase; the Reviewer checks the edits, then it's pushed to PR #${n}.`, null, i.key);
+  const seat = c.loop.seats.builder.surface;
+  io.tell(seat ?? "", conflictText({ sub: i.key, pr: n, main: f.main, f, ops: io.ops }), { kind: "github", key: `github:${key}`, seat: c.loop.seats.builder.id });
+  if (!io.alive(seat)) { try { wake(c, "builder", i, io); } catch { /* the inbox holds it; the next command wakes the seat */ } }
 }
 
 /** Whether the branch is free: nothing building, in review, changes or pr-open. */

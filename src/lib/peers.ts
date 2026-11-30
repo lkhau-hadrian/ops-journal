@@ -4,7 +4,7 @@
 // ones beside it. The rules take their reads; livePeers reads the store. Nothing here writes. Server only.
 import path from "node:path";
 import type { Kept, Roadmap } from "./roadmap.ts";
-import { holdsOf, mcPlans, readBoard, type Hold, type Wait } from "./hot-files.ts";
+import { holdsOf, mcPlans, mcRebaseHolds, readBoard, type Hold, type Wait } from "./hot-files.ts";
 import { readKept, readRoadmapFile, roadmapKeys } from "./roadmap-store.ts";
 
 export type PeerRow = { key: string; start: string; end: string; after: string[]; now: "done" | "now" | "next" | "later" };
@@ -46,5 +46,5 @@ export function peersText(plans: PeerPlan[], holds: Hold[], waits: Wait[], excep
 const ptToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 /** The live picture: every roadmap on disk, Mission Control's hot files (`home`, its repo), today in Pacific time. */
 export function livePeers(home: string, today = ptToday()): { plans: PeerPlan[]; holds: Hold[]; waits: Wait[] } {
-  return { plans: peerPlans({ keys: roadmapKeys, read: readRoadmapFile, kept: readKept }, today), holds: holdsOf(mcPlans(home)), waits: readBoard().waits };
+  return { plans: peerPlans({ keys: roadmapKeys, read: readRoadmapFile, kept: readKept }, today), holds: [...holdsOf(mcPlans(home)), ...mcRebaseHolds(home)], waits: readBoard().waits };
 }

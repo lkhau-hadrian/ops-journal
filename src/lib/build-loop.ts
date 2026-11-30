@@ -24,6 +24,7 @@ import type { Crew, Worker } from "./crew.ts";
 import type { Contract, Criterion, Score } from "./criteria.ts";
 import type { Triage, Triaged } from "./triage.ts";
 import type { Unpushed } from "./unpushed.ts";
+import type { Follow } from "./follow-main.ts";
 // Client-safe: no node imports here. The map widget and the workspace grid import this module.
 const now = () => new Date().toISOString();
 
@@ -71,6 +72,7 @@ export type Item = {
   pushed?: { at: string; sha?: string }; // when Mission Control last pushed the branch to its PR
   github?: GithubEvent[]; // what GitHub said about its PR and what was done about it (review-labels.ts), each fact once
   unpushed?: Unpushed; // commits or files in its worktree that its open PR doesn't have yet, and when the task lead was told (unpushed.ts, gh#414)
+  follow?: Follow; // main moved under its open PR: the rebase tried, and pushed, asked of Lannon, or back with its Builder (follow-main.ts, gh#415)
   because?: string; // Lannon's words it was queued on, when the task lead queued it
   contract?: Contract; // its acceptance criteria and do-not-touch, read from the sub-task (criteria.ts)
   checklist?: { repo: string; version: string; criteria: Criterion[] }; // the CodeRabbit checklist its Reviewer's brief carried (coderabbit.ts Stamp): approve marks each line

@@ -1038,7 +1038,7 @@ main { min-height: calc(100vh - 56px); }
 .ib-list { list-style: none; margin: 0; padding: 0 0 24px; overflow: auto; flex: 1; min-height: 0; }
 .ib-item { padding: 12px 18px 12px 20px; border-bottom: 1px solid var(--rule-soft); position: relative; }
 .ib-item::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; background: var(--c); border-radius: 0 2px 2px 0; }
-.ib-item.k-stuck::before, .ib-item.k-question::before, .ib-item.k-choice::before, .ib-item.k-permission::before { width: 4px; }
+.ib-item.k-stuck::before, .ib-item.k-question::before, .ib-item.k-choice::before, .ib-item.k-permission::before, .ib-item.k-rebase::before { width: 4px; }
 .ib-item.k-decision { background: var(--sheet-2); }
 .ib-item.k-decision::before { opacity: .45; }
 .ib-sep { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: -4px 0 10px; }

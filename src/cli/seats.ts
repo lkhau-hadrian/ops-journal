@@ -34,7 +34,7 @@ import { readNorthStar, readNorthStarFile, readNorthStarVersion, saveNorthStar }
 import type { NorthStar } from "../lib/northstar.ts";
 import { propose as proposeNorthStar, type NorthStarIo } from "../lib/northstar-cli.ts";
 import { contextBlock, contextRefusal } from "../lib/ticket-context.ts";
-import { hotGate, inMc, mcPlans } from "../lib/hot-files.ts";
+import { hotGate, inMc, mcPlans, mcRebaseHolds } from "../lib/hot-files.ts";
 import { startSteps, stepView } from "../lib/plan-run.ts";
 import { noteMerges, startStep as startIssueStep, stepBrief as issueStepBrief, type BranchPr, type IssueIo } from "../lib/plan-issue.ts";
 import { deskIo, drain } from "../lib/plan-desk.ts";
@@ -45,6 +45,7 @@ import { readChecklist, stampOf } from "../lib/coderabbit.ts";
 import { ticketHome } from "../lib/bind.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
 import { startTaskLead, type LeadBy, type LeadStarted } from "../lib/lead-start.ts";
+import { nameClashes } from "../lib/name-clash.ts";
 import { out, die, JIRA_KEY, deptOf, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadTitle, leadHome, readIssue, issueWorktreePath, findRow, boardUp, epicRow, epicTickets, epicDept, sh, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /** The app in front right now (the browser showing Mission Control), to put back after a spawn. */
@@ -311,6 +312,8 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
       return git(l.worktree, "rev-parse", "HEAD");
     },
     baseOnMain: () => baseOnMain(l.worktree, l.base),
+    // After baseOnMain's fetch: the branch's new names against origin/main's (gh#415).
+    nameClash: () => { try { return nameClashes(l.worktree, "HEAD", "origin/main"); } catch { return null; } },
     // Through auto mode's gate (gh#193 193-7): with it on, what §8.1 holds goes to the Workshop's list.
     ping: (p) => { gatePing(key, p, (q) => addPing({ kind: q.kind, key, dept: deptOf(t.id), subtask: q.subtask, title: q.title, body: q.body }), { mustAsk: !!l.items.find((i) => i.key === p.subtask)?.ask?.mustAsk }); },
     nudge: (what, subtask) => nudgeManager(key, what, subtask, "the build loop"),
@@ -514,7 +517,7 @@ function makeSubtask(key: string, title: string, body: string): string | null {
 // another of its plans holds waits, and the Director is told why.
 const hotFor = (key: string) => (inMc(key, leadHome()) ? hotGate(key, () => mcPlans(leadHome()), (w, why) => {
   postInbox(seatOf({ role: "director", scope: MC_SCOPE })!, { kind: "hot-file", key: `hot:${w.key}:${w.step}:${w.file}`, from: "the hot-file board", text: `[Mission Control · the hot-file board · not Lannon] ${w.key} ${w.step} is due to start, but it ${why}. Let it through only if both can safely build on it at once; else it starts by itself when ${w.heldBy.key} ${w.heldBy.step} merges. \`${opsBinPath()} hot\` shows the board.` });
-}) : undefined);
+}, () => mcRebaseHolds(leadHome())) : undefined);
 
 // The floor (gh#397): a Jira ticket's first change set waits while its project's next-in-line is another ticket.
 const floorFor = (key: string) => (): string | null => {

@@ -404,7 +404,7 @@ export const cmds = {
             // A stacked step's PR opens against main once what it's built on has merged (§4.4; prBaseRefusal still checks the branch itself).
             if (planStep) { const ps = planStepOf(readPlanFile(x.key), subtask); const hold = ps ? prHold(ps, (x.crew as plan.Planned).plan.steps ?? {}) : null; if (hold) die(hold); }
             commitPrAssets(l, i);
-            const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), io));
+            const r = run(() => loop.merge(c, subtask, { ...byLead, ...(str(a["names-ok"]) ? { namesOk: str(a["names-ok"]) } : {}) }, loopPrText(l, i), io));
             save();
             return out({ ok: true, already: r.already ?? false, pr: r.pr, branch: l.branch, note: "The branch and worktree stay until GitHub reports the merge; fixes land on the same PR." });
           }

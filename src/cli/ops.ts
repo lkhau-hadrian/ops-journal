@@ -47,7 +47,7 @@ const cmds: Record<string, (a: Args) => void> = {
   reopen: ticket.reopen, move: ticket.move, tickets: ticket.tickets, project: ticket.project, summarize: ticket.summarize, pull: ticket.pull, artifact: ticket.artifact,
   note: ticket.note, journal: ticket.journal, where: ticket.where, marks: ticket.marks, star: ticket.star, show: ticket.show, sync: ticket.sync,
   flags: ticket.flags, list: ticket.list, running: ticket.running, home: ticket.home, jira: jira.jira, imports: pr.imports,
-  blueprint: blueprint.blueprint, pr: pr.pr, perf: perf.perf, audit: audit.audit, usage: audit.usage, coderabbit: coderabbit.coderabbit, digest: digest.digest, app: app.app, claim: claim.claim, floor: floor.floor, doctor: ticket.doctor,
+  blueprint: blueprint.blueprint, pr: pr.pr, follow: pr.follow, perf: perf.perf, audit: audit.audit, usage: audit.usage, coderabbit: coderabbit.coderabbit, digest: digest.digest, app: app.app, claim: claim.claim, floor: floor.floor, doctor: ticket.doctor,
 };
 
 const a = parse(process.argv.slice(2));

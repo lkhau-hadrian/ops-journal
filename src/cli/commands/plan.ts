@@ -12,7 +12,7 @@ import * as plan from "../../lib/plan-cli.ts";
 import { BIG_AT, isIssueKey, issueOf, planKeyOf } from "../../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../../lib/plan-store.ts";
 import { contextRefusal } from "../../lib/ticket-context.ts";
-import { boardFiles, grant as grantHot, holdsOf, mcPlans, readBoard } from "../../lib/hot-files.ts";
+import { boardFiles, grant as grantHot, holdsOf, mcPlans, mcRebaseHolds, readBoard } from "../../lib/hot-files.ts";
 import { Refused as IssueRefused, stepDone } from "../../lib/plan-issue.ts";
 import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
 import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
@@ -269,7 +269,7 @@ export const cmds = {
         return out({ ok: true, ...g, note: `${key} ${g.step} may start on ${path.basename(g.file)} now: it does on the next beat, or ops plan next ${key}` });
       } catch (e) { return die((e as Error).message); }
     }
-    const holds = holdsOf(mcPlans(leadHome())), b = readBoard();
+    const holds = [...holdsOf(mcPlans(leadHome())), ...mcRebaseHolds(leadHome())], b = readBoard();
     return out({ files: boardFiles().map((f) => ({ file: f, heldBy: holds.filter((h) => h.file === f).map((h) => ({ key: h.key, step: h.step, since: h.since })) })), waits: b.waits, grants: b.grants });
   },
   // ops architecture <KEY|gh#N> [--send] [--epic <EPIC>] [--json] (gh#358): what a finished plan's code did to
