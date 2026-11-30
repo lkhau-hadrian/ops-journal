@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chip, esc, openWaiting } from "./doc-kit.ts";
 import { lateDays, parseDay } from "../components/pm/timeline.ts";
-import { issueOf, isIssueKey, planKeyOf, subsOf, summarizePlan, type Plan } from "./plan.ts";
+import { issueOf, isIssueKey, northHeld, planKeyOf, subsOf, summarizePlan, type Plan } from "./plan.ts";
 import { STARTS_ON } from "./plan-run.ts";
 import { planScore, planScoreLine } from "./plan-score.ts";
 import { line as scoreLine, scoreOf, hrs, n, type Row } from "./scoreboard.ts";
@@ -121,7 +121,7 @@ export async function factsFor(subject: FactSubject, r: FactReaders, today = ptD
     const plan = r.plan(s.id);
     if (plan && plan.steps.length) {
       const c = r.crew(s.id), desk = c.plan?.desk;
-      const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
+      const run = { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, north: northHeld(c.plan), ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
       const sum = summarizePlan(plan, run, !!c.plan?.ask, STARTS_ON), count = (...st: string[]) => sum.steps.filter((x) => st.includes(x.box.state)).length;
       f.plan = { key: s.id, revision: plan.revision, status: plan.status, summary: plan.summary, steps: sum.steps.length, done: count("approved", "done"), building: count("building", "in review"), stuck: count("stuck") };
       const arch = r.architecture?.(s.id) ?? undefined;

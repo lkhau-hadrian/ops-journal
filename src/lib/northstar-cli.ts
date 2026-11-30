@@ -66,7 +66,11 @@ export function approve(epic: string, version: number, words: string, io: NorthS
   const why = errorsOf(checkNorthStar(cur));
   if (why) refuse(`v${version} no longer passes the check:\n${why}`);
   const said = words.trim().slice(0, 400) || `Lannon approved v${version}`;
-  const next: NorthStar = { ...cur, status: "approved", history: [...cur.history, { version, at, by: "Lannon", words: said, what: "approved" }] };
+  // The tickets whose plans asked for its new parts land on them (gh#327): "ENTAPPS-536 r1, S10" → ENTAPPS-536.
+  const base = approvedOf(cur, io.version), added = new Set(base ? diffNorthStar(base, cur).added.map((p) => p.id) : []);
+  const keys = [...new Set((cur.from ?? []).map((f) => f.split(/[\s,]/)[0]).filter(Boolean))];
+  const parts = cur.design.parts.map((p) => (added.has(p.id) && keys.length ? { ...p, lands: [...new Set([...p.lands, ...keys])] } : p));
+  const next: NorthStar = { ...cur, status: "approved", design: { ...cur.design, parts }, history: [...cur.history, { version, at, by: "Lannon", words: said, what: "approved" }] };
   io.save(next);
   io.decide({ key: epic, id: `northstar-approve:${epic}:v${version}`, question: `Approve ${epic}'s north star v${version}`, options: [], recommend: null, choice: null, answer: said, by: "Lannon", from: "the project manager" });
   io.tellPm?.(`[From Mission Control · not Lannon] Lannon approved ${epic}'s north star v${version}. It's the design plans under ${epic} are drawn against now.`, `northstar-approved:${epic}:v${version}`);

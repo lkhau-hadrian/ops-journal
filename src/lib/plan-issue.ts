@@ -17,7 +17,7 @@ import { newLoop, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { listCriteria } from "./criteria.ts";
 import { contextReady, contractOf } from "./plan-run.ts";
-import { isIssueKey, issueOf, nextSteps, stepState, summarizePlan, type Box, type IssueStep, type Plan, type PlanCrew, type PlanRun, type PlanStep, type PlanSummary, type StepId } from "./plan.ts";
+import { isIssueKey, issueOf, nextSteps, northHeld, stepState, summarizePlan, type Box, type IssueStep, type Plan, type PlanCrew, type PlanRun, type PlanStep, type PlanSummary, type StepId } from "./plan.ts";
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
@@ -53,7 +53,7 @@ export function issueRun(p: Pick<Plan, "key" | "steps">, c: PlanCrew | undefined
     l.items.push({ key: s.subtask ?? id, state, queued: r.at, updated: r.done?.at ?? r.at, started: r.at, rounds: [], ...(pr ? { pr: { number: pr.number, url: pr.url, ...(pr.merged !== undefined ? { merged: pr.merged } : {}) } } : {}) });
     steps[id] = l;
   }
-  return { steps, stuck: c?.stuck };
+  return { steps, stuck: c?.stuck, north: northHeld(c) };
 }
 
 /** Every step's box on an issue's plan: stepState's, one Builder at a time, each step waiting for what it's on to merge. */

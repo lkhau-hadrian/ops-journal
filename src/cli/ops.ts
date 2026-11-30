@@ -57,6 +57,9 @@ import { defaultStart, shoot, shotEvidence } from "../lib/check-shot.ts";
 import { gatePing } from "../lib/auto-held.ts";
 import { BIG_AT, LOC_BUDGET, PART_KINDS, bigIssue, isIssueKey, issueOf, planKeyOf, subsOf, type Plan } from "../lib/plan.ts";
 import { draftFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { epicOfPlan, readNorthStar, readNorthStarFile, readNorthStarVersion, saveNorthStar } from "../lib/northstar-store.ts";
+import { northSection, type NorthStar } from "../lib/northstar.ts";
+import { propose as proposeNorthStar, type NorthStarIo } from "../lib/northstar-cli.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
 import { contextAsk, contextBlock, contextRefusal } from "../lib/ticket-context.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
@@ -1305,7 +1308,7 @@ function planShape(draft: string, issue: boolean): string[] {
     `    "steps": [ { "id": "S1", "title": "<what it delivers, in words Lannon uses>", ${issue ? '"subtask": null, "why": "<one line: why this is one PR>",' : '"subtasks": ["<each Jira sub-task its one PR carries, in order; [] for one made on approve>"], "why": "<one line: why these belong together>",'}`,
     '                 "changes": ["<file or area it changes>"], "depends_on": ["<step ids it waits on>"],',
     '                 "criteria": ["<a command or check, and the result expected>"], "do_not_touch": ["<path>"], "size": { "est": "S" | "M" | "L", "loc": <lines> } } ],',
-    `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"] } ],`,
+    `    "design": { "parts": [ { "id": "api", "label": "GET /api/requests", "kind": "${PART_KINDS.join(" | ")}", "steps": ["S1"], "builds_on": ["<the north-star part ids it builds on>"]${issue ? "" : ', "propose": <only for a part the north star has none for: { "id", "label", "kind", "what", "links": [ { "from", "to", "label" } ], "why" }>'} } ],`,
     '                "links": [ { "from": "list", "to": "api", "label": "reads" } ],',
     `                "machines": [ { "of": "a request", "start": "new", "states": ["new", "open", "done"], "moves": [ { "from": "new", "to": "open", "on": "submit" } ] } ] },`,
     ...(issue ? [
@@ -1333,8 +1336,8 @@ function planShape(draft: string, issue: boolean): string[] {
     `- A risky step (it touches CUI, needs privileged access, or writes outside the app: Jira, GitHub, a cloud service, production) says so at the end of its why, as "${RISK_MARK} <the risk, in a few words>". ${issue ? "Its review then looks hard at exactly that risk." : "The shared Reviewer's brief for that step then asks for a strict review of exactly that risk."} A step with no such risk says nothing of risk.`,
     ...(issue ? [] : ["- The agents (who runs it): cap is how many Builders build at once, 1 to 3: no more than the steps that can really run side by side; leave agents out and it runs at cap 3. Never propose agents.checks: the plan adds no checks, and every step goes through the shared Reviewer. Lannon adds a check in Edit when he wants one."]),
     "",
-    issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, or the design names a part or state it doesn't draw. Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
-      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, the design names a part or state it doesn't draw, or the cap isn't 1 to 3. Overlapping files, steps over budget, a change set with no why, sub-tasks in no step and a cap that can never fill are warnings: you see them, Lannon sees them, nothing is refused.",
+    issue ? "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria or names a sub-task, two steps share an id, the design names a part or state it doesn't draw, or a part builds on no part of the blueprint (P-NORTH). Overlapping files and steps over budget are warnings: you see them, Lannon sees them, nothing is refused."
+      : "It's refused, with every reason, if the steps go round in a circle, a depends_on isn't a step, a step has no criteria, two steps share an id or a sub-task, a sub-task isn't this ticket's, the design names a part or state it doesn't draw, a part builds on no part of the north star and proposes none (P-NORTH), or the cap isn't 1 to 3. Overlapping files, steps over budget, a change set with no why, sub-tasks in no step, a part that proposes a north-star part and a cap that can never fill are warnings: you see them, Lannon sees them, nothing is refused.",
     "",
   ];
 }
@@ -1369,6 +1372,8 @@ function plannerBrief(t: Ticket, key: string, note?: string): string {
   L.push(...decidedLines(key));
   if (p?.changes.length) L.push("", "Lannon's changes to earlier revisions, oldest first: the plan you propose has to answer every one:", ...p.changes.map((x) => `- r${x.revision}: "${x.note}"`));
   if (p?.refused) L.push("", "Your last draft was refused:", ...p.refused.findings.map((f) => `- ${f.text}`));
+  const epic = planEpic(key);
+  L.push("", ...(epic ? northSection(epic, readNorthStar(epic, leadHome())) : [`The north star: ${key} is in no epic, so the plan isn't checked against one. Leave builds_on out.`]));
   L.push(
     "",
     ...planShape(`~/.ops/drafts/${key}/plan.json`, false),
@@ -1424,6 +1429,7 @@ function issuePlannerBrief(t: Ticket | undefined, is: GhIssue, wt: string, note?
   L.push(...decidedLines(key));
   if (p?.changes.length) L.push("", "Lannon's changes to earlier revisions, oldest first: the plan you propose has to answer every one:", ...p.changes.map((x) => `- r${x.revision}: "${x.note}"`));
   if (p?.refused) L.push("", "Your last draft was refused:", ...p.refused.findings.map((f) => `- ${f.text}`));
+  L.push("", ...northSection(key, readNorthStar(key, leadHome()), true));
   L.push(
     "",
     ...planShape(draft, true),
@@ -1509,6 +1515,18 @@ function scheduleIssue(t: Ticket, n: number, o: { rewake?: boolean } = {}): { st
   return { started, ...(started ? { branch: c.plan.issue![started].branch } : {}), ...(woke ? { woke } : {}), ...(why ? { why } : {}) };
 }
 
+/** A Jira plan's epic (gh#327): the board's, else its kick-off's or the roadmap that places it. */
+const planEpic = (key: string): string | null => epicOf(key) ?? epicOfPlan(key);
+
+/** The north-star world for a plan's asks (northstar-cli.ts), read and written in this process: liveNorthStarIo's, without its lazy imports. */
+function northIo(epic: string): NorthStarIo {
+  return {
+    now, read: () => readNorthStarFile(epic), version: (n) => readNorthStarVersion(epic, n), save: (ns: NorthStar) => saveNorthStar(ns),
+    decide: (d) => { addDecision(d); },
+    tellPm: (text, k) => { const seat = seatOf({ role: "pm", scope: epic }); if (seat) postInbox(seat, { kind: "roadmap", key: k, from: "Mission Control", text }); },
+  };
+}
+
 /** The real world for plan-cli on one ticket: the Planner's window, Jira, the plan file, Lannon's bell and the task lead. An issue (gh#N) has no Jira and no task lead. */
 function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
   const issue = isIssueKey(key), n = issueOf(key)!;
@@ -1521,6 +1539,13 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
     read: () => readPlanFile(key),
     save: (p) => savePlan(p),
     blueprint: () => knownBlueprint(),
+    north: () => { const e = issue ? key : planEpic(key); if (!e) return null; const cur = issue ? null : readNorthStarFile(e); return { epic: e, star: readNorthStar(e, leadHome()), proposed: cur?.status === "proposed" ? cur : null }; },
+    proposeNorth: (e, draft, from) => {
+      const ns = proposeNorthStar(e, draft, northIo(e), from).northStar, added = ns.design.parts.filter((x) => x.planned && !x.files.length).map((x) => x.label);
+      const pm = seatOf({ role: "pm", scope: e });
+      if (pm) postInbox(pm, { kind: "roadmap", key: `northstar-asked:${e}:v${ns.version}:${from}`, from: `${key}'s Planner`, text: `[From ${key}'s Planner · via Mission Control, not Lannon] ${from} needs a north-star part ${e} hasn't got: v${ns.version} is proposed with it (${added.join(", ")}) and waits on Lannon's word (${opsBinPath()} northstar show ${e}). The steps on it wait; the rest of the plan runs. Tell him in one line.` });
+      return ns;
+    },
     subtasks: () => (issue ? null : subtasksOfKey(key)?.map((x) => ({ key: x.key, open: x.open })) ?? null),
     worktree,
     spawn: (brief) => spawnClaude(t, cwd(), brief, title, env()),
@@ -1662,11 +1687,25 @@ const hotFor = (key: string) => (inMc(key, leadHome()) ? hotGate(key, () => mcPl
   postInbox(seatOf({ role: "director", scope: MC_SCOPE })!, { kind: "hot-file", key: `hot:${w.key}:${w.step}:${w.file}`, from: "the hot-file board", text: `[Mission Control · the hot-file board · not Lannon] ${w.key} ${w.step} is due to start, but it ${why}. Let it through only if both can safely build on it at once; else it starts by itself when ${w.heldBy.key} ${w.heldBy.step} merges. \`${opsBinPath()} hot\` shows the board.` });
 }) : undefined);
 
+/** Lannon refused a north-star version (gh#327): each plan that asked for it (its `from`, "<KEY> r<n>, S<n>") has its asks marked refused and its Planner told. */
+function northRefusedPlans(epic: string, version: number, words: string, from: string[]): string[] {
+  const told: string[] = [];
+  for (const k of new Set(from.map((f) => planKeyOf(f.split(/[\s,]/)[0])))) {
+    const t = listTickets().find((x) => x.status === "open" && x.aliases.some((y) => planKeyOf(y) === k)), c = readCrew(k);
+    if (!t || !plan.onPlan(c)) continue;
+    try { if (plan.northRefused(c, epic, version, words, planIo(t, k, c)).length) told.push(k); }
+    catch (e) { log(c, `${k}'s Planner couldn't be told the north star was refused: ${(e as Error).message.slice(0, 200)}`); }
+    saveCrew(c);
+  }
+  return told;
+}
+
 /** Runs the scheduler for a planned ticket and saves what it started (ops plan next, after approve and after a step frees). */
 function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: string[] } {
   const c = readCrew(key);
   const p = readPlanFile(key);
   if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: [], ready: [] };
+  if (c.plan.north) plan.liftHeld(c, readNorthStar(c.plan.north.epic, leadHome())); // an approved north-star part frees its steps (gh#327)
   const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
   const r = startSteps(c, p, {
     worktree: (id, from, o) => {
@@ -2217,8 +2256,11 @@ const cmds: Record<string, (a: Args) => void> = {
           return out({ ok: true, epic, approved: x.northStar.version, ...(x.already ? { note: `v${v} was already approved` } : { note: "One line is in the decision log; the version before stays on disk." }) });
         }
         case "refuse": {
-          const x = n.refuseVersion(epic, version(), str(a.because), io, a.by === "lannon" ? "lannon" : "pm");
-          return out({ ok: true, epic, version: x.version, status: x.status, note: `The proposal is dropped and its line kept in the history; ${x.status === "approved" ? `v${x.version} stays the north star` : "there is no approved north star yet"}.` });
+          const v = version(), asked = io.read()?.from ?? [];
+          const x = n.refuseVersion(epic, v, str(a.because), io, a.by === "lannon" ? "lannon" : "pm");
+          // The plans that asked for it (gh#327): their asks are marked refused and each Planner is told to redraw.
+          const told = northRefusedPlans(epic, v, str(a.because)!.trim(), asked);
+          return out({ ok: true, epic, version: x.version, status: x.status, ...(told.length ? { planners: told } : {}), note: `The proposal is dropped and its line kept in the history; ${x.status === "approved" ? `v${x.version} stays the north star` : "there is no approved north star yet"}.${told.length ? ` ${told.join(", ")}'s Planner${told.length === 1 ? " was" : "s were"} told to redraw.` : ""}` });
         }
         case "show": {
           const x = n.show(epic, io);

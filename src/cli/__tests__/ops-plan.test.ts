@@ -62,7 +62,7 @@ const sessions = () => (tmux.listSessions() ?? []).map((x) => x.name);
 const pings = () => { try { return JSON.parse(fs.readFileSync(path.join(OPS_HOME, "pings.json"), "utf8")) as { kind: string; title: string; seen?: string }[]; } catch { return []; } };
 const draft = (o: object) => { const f = path.join(OPS_HOME, "drafts", "BIG-1", "plan.json"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(o)); return f; };
 const step = (id: string, depends_on: string[], subtask: string | null, o: object = {}) => ({ id, title: `Step ${id}`, subtask, changes: [`src/${id}.ts`], depends_on, criteria: [`npm test: ${id}`], size: { est: "S", loc: 80 }, ...o });
-const GOOD = { summary: "Adds the filter: the API first, then the list and saved views.", steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-12"), step("S3", ["S1"], "BIG-13")], design: { parts: [{ id: "api", label: "GET /api/requests", kind: "route", steps: ["S1"] }, { id: "list", label: "Requests list", kind: "ui", steps: ["S2"] }], links: [{ from: "list", to: "api", label: "reads" }] } };
+const GOOD = { summary: "Adds the filter: the API first, then the list and saved views.", steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-12"), step("S3", ["S1"], "BIG-13")], design: { parts: [{ id: "api", label: "GET /api/requests", kind: "route", steps: ["S1"], builds_on: ["app"] }, { id: "list", label: "Requests list", kind: "ui", steps: ["S2"], builds_on: ["app"] }], links: [{ from: "list", to: "api", label: "reads" }] } };
 
 execFileSync("git", ["init", "-q", "-b", "main", REPO]);
 execFileSync("git", ["-C", REPO, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "one"]);
