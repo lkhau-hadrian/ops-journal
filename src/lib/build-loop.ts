@@ -174,8 +174,10 @@ export function review(l: Loop, key: string, verdict: Round["verdict"], notes: s
 
 /** Whether the item is approved and waiting for its PR. */
 export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved";
-/** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2). */
-export const staleReview = (i: Item, head: string | null | undefined) => { const h = i.rounds.at(-1)?.head; return !!(h && head && h !== head); };
+/** The folder an item's PR screenshots are committed to on the branch (agent.ts commitPrAssets). */
+export const prAssetsDir = (key: string) => `docs/pr-assets/${key.toLowerCase()}/`;
+/** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2), unless every file touched since (`since`) is in the item's own prAssetsDir. */
+export const staleReview = (i: Item, head: string | null | undefined, since?: string[] | null) => { const h = i.rounds.at(-1)?.head; return !!(h && head && h !== head) && !(since?.length && since.every((f) => f.startsWith(prAssetsDir(i.key)))); };
 
 /** The task lead opened the PR: the item is pr-open, the branch and worktree stay. */
 export function openPr(l: Loop, key: string, pr: { number: number; url: string }, verdict?: Item["verdict"], at = now()): Item {

@@ -53,6 +53,16 @@ export function mergeBase(worktree: string): string {
   try { return git(worktree, "merge-base", "origin/main", "HEAD"); } catch { return git(worktree, "rev-parse", "HEAD"); }
 }
 
+/** Every file the commits after `from` touch, up to HEAD; null when `from` isn't under HEAD or a merge commit is in between. */
+export function touchedSince(worktree: string, from: string): string[] | null {
+  try {
+    git(worktree, "merge-base", "--is-ancestor", from, "HEAD");
+    if (git(worktree, "rev-list", "--merges", `${from}..HEAD`)) return null;
+    // --no-renames: a file moved into the folder shows its old path too.
+    return git(worktree, "log", "--format=", "--name-only", "--no-renames", `${from}..HEAD`).split("\n").filter(Boolean);
+  } catch { return null; }
+}
+
 /**
  * Whether the branch's base is on main, so a PR against main carries only this branch's
  * work. If not, the branch sits on an unmerged PR (a stacked PR): the name of what it's
