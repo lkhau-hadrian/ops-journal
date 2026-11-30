@@ -9,7 +9,7 @@ import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "../ask-options";
 import { PlanGraph } from "../plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {
@@ -43,6 +43,8 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
       else if (a.do === "choose") { const r = await post("/api/choice", { id: a.id, n: a.n }) as { cleared?: boolean }; onToast(r.cleared ? `Chose ${a.label} in ${it.who}'s window` : `Pressed ${a.label} in ${it.who}'s window; the line clears once it takes it`); }
       else if (a.do === "send-unsent") { await post("/api/unsent", { id: a.id, action: "send" }); onToast(`Sent in ${it.who}`); }
       else if (a.do === "dismiss-unsent") { await post("/api/unsent", { id: a.id, action: "dismiss" }); onToast("Dismissed"); }
+      else if (a.do === "permit") { const r = await post("/api/permission", { id: a.id, answer: a.answer }) as { cleared?: boolean }; onToast(`${a.label}: ${r.cleared ? `answered in ${it.who}'s window` : `sent to ${it.who}'s window, waiting for it to take it`}`); }
+      else if (a.do === "allow-list") { await post("/api/permission", { d1: a.choice }); onToast(`D1 recorded: ${a.label}. Seats still ask until the list is applied to them`); }
       else if (a.do === "answer-prompt") { await post(`/api/session/${a.ticketId}/${a.segmentId}`, { answerPrompt: true }); onToast(`Answered the prompt for ${it.who}`); }
       else if (a.do === "merge" || a.do === "merge-local") { const r = await post(`/api/crew/${it.key}`, { action: a.do, agent: a.agent }) as { pr?: { url: string } }; onToast(a.do === "merge" ? `Pull request opened${r.pr ? `: ${r.pr.url}` : ""}` : "Merged locally"); }
       else if (a.do === "plan-approve") { await post(`/api/plan/${encodeURIComponent(it.key!)}`, { action: "approve", revision: a.revision }); onToast(`Approved plan r${a.revision}. Nothing is built yet: steps start once the scheduler runs them`); }
@@ -119,7 +121,7 @@ export function InboxPanel({ onSeat, onTalk, onToast }: { onSeat: (seatId: strin
               )}
               {it.actions.some((a) => a.do !== "choose") && lastOfGroup && (
                 <div className="ib-acts">
-                  {it.actions.filter((a) => a.do !== "choose").map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
+                  {it.actions.filter((a) => a.do !== "choose").map((a) => a.do === "plan-open" ? <a key={a.do} className="ib-link" href={a.url}>{a.label}</a> : <button key={a.do + (("agent" in a && a.agent) || ("url" in a && a.url) || "") + (a.do === "permit" || a.do === "allow-list" ? a.label : "")} type="button" className={a.do === "merge" || a.do === "tell" || a.do === "answer-prompt" || a.do === "resend" || a.do === "send-unsent" || a.do === "plan-approve" || (a.do === "permit" && a.answer === "once") || (a.do === "allow-list" && a.choice === 0) ? "pri" : ""} disabled={busy === it.id + a.do} onClick={() => void run(it, a)}>{a.label}</button>)}
                 </div>
               )}
               {open === it.id && (

@@ -45,6 +45,7 @@ export const JOBS: { id: string; what: string; mods: string[]; every?: string; c
   { id: "expire", what: "Quiet, vanished or idle-closed segments are retired or reopened", mods: ["segment.ts", "bind.ts"] },
   { id: "unsent", what: "Text left unsent in an agent window becomes an inbox line; past two minutes in a seat's box, its task lead is told once", mods: ["unsent.ts", "windows.ts", "inbox.ts"] },
   { id: "choice", what: "A choice menu a seat is stopped at in its own window becomes a Needs you row with its options", mods: ["choice.ts", "windows.ts"] },
+  { id: "permissions", what: "A seat stopped on a permission prompt becomes one Needs you row naming the command", mods: ["permission.ts", "windows.ts"] },
   { id: "undelivered", what: "Receipts for messages that arrived after all", mods: ["undelivered.ts"] },
   { id: "windows", what: "Each agent window wears its seat's name", mods: ["windows.ts"] },
   { id: "crew", what: "Each working agent reports a line, and its manager hears it", mods: ["crew-beat.ts"] },

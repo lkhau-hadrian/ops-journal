@@ -24,6 +24,7 @@ import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../li
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { flagUnsent, openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { refreshChoices } from "../lib/choice.ts";
+import { refreshPermissions } from "../lib/permission.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { post as postInbox, ringAll, seatOf as inboxSeat } from "../lib/inbox.ts";
 import { blueprintNews } from "../lib/blueprint-read.ts";
@@ -201,9 +202,10 @@ async function tick() {
   } catch (e) { console.error("idle expiry failed:", e); }
   // Every agent window wears its seat's name (VP, Legal director, ENTAPPS-99 manager,
   // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
-  // Every seat's pane, read once for both scans (gh#412): text sitting unsent in its input box (an
+  // Every seat's pane, read once for every scan (gh#412): text sitting unsent in its input box (an
   // inbox line each, and its task lead told once after two minutes, never sent), and a choice menu
-  // it's stopped at (a Needs you row with its options: choice.ts).
+  // it's stopped at (a Needs you row with its options: choice.ts), and a permission prompt it's
+  // stopped at (a Needs you row naming the command: permission.ts, gh#417).
   let screens: ReturnType<typeof windowScreens> = [];
   try { screens = windowScreens(); } catch (e) { console.error("window read failed:", e); }
   try {
@@ -212,6 +214,7 @@ async function tick() {
     for (const f of flagUnsent((key, text, msgKey) => { const lead = inboxSeat({ role: "manager", key }); if (!lead) return false; postInbox(lead, { kind: "unsent", key: msgKey, text }); return true; })) console.log(`[unsent] ${f.key} task lead told: ${f.title}`);
   } catch (e) { console.error("unsent scan failed:", e); }
   try { const c = refreshChoices(screens); if (c.length) console.log(`[choice] ${c.length} waiting on Lannon: ${c.map((x) => x.title).join(", ")}`); } catch (e) { console.error("choice scan failed:", e); }
+  try { const p = refreshPermissions(screens); if (p.length) console.log(`[permission] ${p.length} waiting on Lannon: ${p.map((x) => x.title).join(", ")}`); } catch (e) { console.error("permission scan failed:", e); }
   // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
   try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
