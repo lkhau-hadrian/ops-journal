@@ -18,6 +18,7 @@ import { cmds as blueprint } from "./commands/blueprint.ts";
 import { cmds as digest } from "./commands/digest.ts";
 import { cmds as app } from "./commands/app.ts";
 import { cmds as perf } from "./commands/perf.ts";
+import { cmds as coderabbit } from "./commands/coderabbit.ts";
 
 function parse(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -43,7 +44,7 @@ const cmds: Record<string, (a: Args) => void> = {
   reopen: ticket.reopen, move: ticket.move, project: ticket.project, summarize: ticket.summarize, pull: ticket.pull, artifact: ticket.artifact,
   note: ticket.note, journal: ticket.journal, where: ticket.where, marks: ticket.marks, star: ticket.star, show: ticket.show, sync: ticket.sync,
   flags: ticket.flags, list: ticket.list, running: ticket.running, home: ticket.home, jira: jira.jira, imports: pr.imports,
-  blueprint: blueprint.blueprint, pr: pr.pr, perf: perf.perf, digest: digest.digest, app: app.app, doctor: ticket.doctor,
+  blueprint: blueprint.blueprint, pr: pr.pr, perf: perf.perf, coderabbit: coderabbit.coderabbit, digest: digest.digest, app: app.app, doctor: ticket.doctor,
 };
 
 const a = parse(process.argv.slice(2));

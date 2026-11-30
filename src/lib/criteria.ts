@@ -10,7 +10,7 @@
 // A criterion only Lannon can check is n/a for the Reviewer and listed for him.
 // Client-safe: no node imports. The workspace draws the sheet from these types.
 
-export type Criterion = { id: string; kind: "ac" | "dnt"; text: string; paths?: string[] };
+export type Criterion = { id: string; kind: "ac" | "dnt" | "cr"; text: string; paths?: string[] };
 /** What was read from the sub-task, and when. `criteria` empty means read, and no headings found. */
 export type Contract = { from: string; at: string; criteria: Criterion[]; noCriteria?: boolean };
 export type Score = { id: string; verdict: "pass" | "fail" | "n/a"; note: string };

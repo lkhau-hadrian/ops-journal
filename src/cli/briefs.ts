@@ -18,6 +18,7 @@ import type { Item, Loop, SeatRole } from "../lib/build-loop.ts";
 import * as loop from "../lib/loop-cli.ts";
 import { listCriteria, parseContract, type Contract } from "../lib/criteria.ts";
 import { repoSlug } from "../lib/loop-git.ts";
+import { checklistLines, DIR as CR_DIR, readChecklist, slugFile, type Stamp } from "../lib/coderabbit.ts";
 import { lineOf, listDocs } from "../lib/docs.ts";
 import { decidedLines } from "../lib/decisions.ts";
 import { LOC_BUDGET, PART_KINDS, subsOf } from "../lib/plan.ts";
@@ -484,6 +485,7 @@ export function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?:
     "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
     "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
     ...contractLines(item.contract, "builder"),
+    ...checklistBlock(l, "builder"),
     ...(loop.gitHubSentBack(item) ? ["", `GitHub sent PR #${item.pr!.number} back (${loop.gitHubSentBack(item)!.text}). What it says is in your inbox: fix exactly that, on this branch, then report again. Once the Reviewer approves, Mission Control pushes it to the same PR; you never push.`]
       : round ? ["", `This is round ${round + 1}: the reviewer sent it back. Its notes: ${item.rounds.at(-1)?.notes ?? "(none)"}. Fix exactly those, on this branch, then report again.`] : []),
     ...reportLines(t, me, item.key, key),
@@ -512,10 +514,29 @@ function contractLines(c: Contract | undefined, role: SeatRole): string[] {
   return L;
 }
 
+/** The GitHub repo a loop's branch pushes to. */
+export const loopRepo = (l: Loop) => repoSlug(l.worktree) || repoSlug(l.repo);
+
+/** The repo's CodeRabbit checklist in a seat's brief (gh#398): the Builder works to it, the Reviewer marks every line. */
+export function checklistBlock(l: Loop | string, role: SeatRole, stamp?: Stamp): string[] {
+  const c = readChecklist(typeof l === "string" ? l : loopRepo(l));
+  // A Reviewer's lines are the ones stamped on its item: relearned since, the stamp's own lines, without counts.
+  const lines = stamp && c?.at !== stamp.version ? stamp.criteria.map((k) => `- ${k.id}: ${k.text}`) : c?.rules.length ? checklistLines(c) : [];
+  if (!lines.length) return [];
+  const repo = stamp?.repo ?? c!.repo;
+  return [
+    "", `CodeRabbit's checklist for ${repo}${stamp && c?.at !== stamp.version ? "" : `, what it raised most on its last ${c!.merged} merged PRs`} (${path.join(CR_DIR, `${slugFile(repo)}.md`)}, learned ${stamp?.version ?? c!.at}):`,
+    ...lines,
+    role === "builder" ? "Build so none of these comes back from CodeRabbit: each is checked in review before approval."
+      : "Mark each one before approving: one --criterion line each, pass, or n/a when the diff has nothing it covers, with the file or hunk that decides it. Approve is refused while one is unmarked or fails.",
+  ];
+}
+
 export function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: string): string {
   const me = `${opsBinPath()} agent`;
   // A plan step whose why names a risk (gh#357): this review is strict on exactly that.
   const s = /-s\d+$/.test(l.branch) ? readPlanFile(key)?.steps.find((x) => subsOf(x).includes(item.key)) : null, risk = riskOf(s?.why);
+  const sheet = !!item.contract?.criteria.length || !!item.checklist?.criteria.length;
   return [
     `You are the Reviewer for ${key}: the one seat that checks the Builder's work on this ticket, and never writes code. The Builder says it finished sub-task ${item.key}${item.rounds.length ? ` (round ${item.rounds.length + 1}: you sent it back before)` : ""} and asks for a review.`,
     "",
@@ -529,13 +550,14 @@ export function reviewerBriefLoop(key: string, l: Loop, item: Item, note?: strin
     "Read only. Don't edit, commit, push or post anything.",
     ...(risk ? ["", `This step is risky: ${risk}. Review that risk strictly: read every line of the diff that touches it, and send the work back unless it's plainly safe.`] : []),
     ...contractLines(item.contract, "reviewer"),
+    ...(item.checklist ? checklistBlock(item.checklist.repo, "reviewer", item.checklist) : []),
     ...decidedLines(key).map((l, n) => (n === 1 ? l.replace("Don't ask any of these again:", "Judge the work by these, and don't send it back for one of them:") : l)),
     INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",
     "Give your verdict with one of:",
-    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"${item.contract?.criteria.length ? ` --criterion "AC-1 pass: <evidence>" …` : ""}`,
-    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"${item.contract?.criteria.length ? ` --criterion "AC-2 fail: <evidence>" …` : ""}`,
+    `- ${me} review ${item.key} approve --notes "<what you checked, and the evidence: tests you ran with counts>"${sheet ? ` --criterion "AC-1 pass: <evidence>" …` : ""}`,
+    `- ${me} review ${item.key} changes --notes "<each problem, specific: file, what's wrong, what to do>"${sheet ? ` --criterion "AC-2 fail: <evidence>" …` : ""}`,
     "",
     "Start now.",
   ].join("\n");
