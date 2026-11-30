@@ -209,7 +209,7 @@ const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; m
 export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc, onTerminal, plan, onPlan, seat }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void; onTerminal?: () => void;
   /** A big ticket's plan (gh#174): drawn under the latest reply, where "Shall I begin?" sits, with Approve and Change; an approved one folds to its line. */
   plan?: { key: string; approved: boolean; onToast?: (t: string) => void };
-  /** Back to the plan in the drawer (gh#174), on a planned ticket's seat. */
+  /** The Workshop tab: back to the ticket's plan or kick-off in the drawer (gh#174, gh#353). */
   onPlan?: () => void;
   /** The seat as the map reads it (gh#200): its LED and word in the header, in place of "live". */
   seat?: { state: SeatState; stuck: string | null; pr?: PrLike | null } | null }) {
@@ -370,7 +370,7 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
           {info && s && <div className="cvs-m">{time(s.started)}{s.ended ? ` – ${time(s.ended)}` : ""} · {s.cwd?.split("/").pop() ?? "?"}{s.branch ? ` · ${s.branch}` : ""} · {s.count} message{s.count === 1 ? "" : "s"}</div>}
         </div>
         <div className="cvs-h-r">
-          {(onTerminal || onPlan) && <div className="cvs-seg" role="group" aria-label="View">{onPlan && <button type="button" onClick={onPlan}>Plan</button>}<button type="button" className="on" aria-pressed="true">Chat</button>{onTerminal && <button type="button" onClick={onTerminal}>Terminal</button>}</div>}
+          {(onTerminal || onPlan) && <div className="cvs-seg" role="group" aria-label="View">{onPlan && <button type="button" onClick={onPlan}>Workshop</button>}<button type="button" className="on" aria-pressed="true">Chat</button>{onTerminal && <button type="button" onClick={onTerminal}>Terminal</button>}</div>}
           {talk && !onTerminal && <button type="button" className="cvs-term" onClick={focus} title="Bring its terminal window to the front">↗ Go to its terminal</button>}
           <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
         </div>

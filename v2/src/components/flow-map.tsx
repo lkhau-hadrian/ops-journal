@@ -45,7 +45,7 @@ import { usePeek } from "./seat-peek";
 import { VerifyMark } from "./verify-mark";
 import { dotWord, headerCounts, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
 import { EpicCard, EpicPanel } from "./mc-epic";
-import { issueDoor, roadmapDoor } from "@v2/lib/workshop-doors";
+import { issueDoor, leadDoor, roadmapDoor } from "@v2/lib/workshop-doors";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type View = { x: number; y: number; k: number };
@@ -446,6 +446,12 @@ export function FlowMap() {
     const p = s?.plan ?? (s?.kind === "builder" ? flow?.seats.find((x) => x.id === s.parent && x.issue)?.plan : undefined);
     return p ? { key: p.key, approved: p.status === "approved", onToast: setToast } : undefined;
   };
+  // The slot's Workshop tab (gh#353): a task lead's plan, else its kick-off, on the loop too; an issue's chat is its Builder's.
+  const workshopOfChat = (c: NonNullable<typeof chat>) => {
+    const s = flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId && (x.kind === "planner" || x.kind === "manager" || x.kind === "issue" || x.kind === "builder"));
+    const lead = s?.kind === "builder" && !s.plan ? flow?.seats.find((x) => x.id === s.parent && x.issue) : s;
+    return lead ? leadDoor(lead) : null;
+  };
   // The map's seat whose conversation the slot shows: its live window and state, for the terminal.
   const seatOf = (c: NonNullable<typeof chat>) => flow?.seats.find((x) => x.chat?.segmentId === c.chat.segmentId && x.chat.ticketId === c.chat.ticketId) ?? null;
   if (!flow) return <div className="fm"><p className="fm-loading">{err || "Reading every seat in the org…"}</p></div>;
@@ -586,9 +592,9 @@ export function FlowMap() {
         tabs={[{ id: "inbox", label: "Needs you", icon: "inbox", n: flow.inbox }, { id: "feed", label: "Messages", icon: "feed" }, { id: "gantt", label: "Gantt", icon: "gantt" }, { id: "windows", label: "Windows", icon: "windows" }]}
         chat={roadmapKey ? <PmWorkshop key={roadmapKey} size="panel" epicKey={roadmapKey} title={picked?.kind === "project" && picked.project?.epic === roadmapKey ? picked.title : undefined} href={picked?.dept && !picked.epic ? `/t/${picked.dept}/${roadmapKey}` : undefined} color={deptColor(picked?.dept ?? null)} onChat={chat ? () => setRoadmapKey(null) : undefined} onClose={() => setRoadmapKey(null)} onTicket={(k) => { setRoadmapKey(null); setPlanKey(k); }} />
           : directorWs ? <DirectorWorkshop size="panel" seats={byId} color={deptColor("mc")} onChat={chat ? () => setDirectorWs(false) : undefined} onClose={() => setDirectorWs(false)} onTicket={(k) => { setDirectorWs(false); setPlanKey(k); }} onPm={(id) => { setSide("feed"); pick(id); }} />
-          : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} title={flow.seats.find((x) => x.issue && `gh#${x.issue.number}` === planKey)?.issue?.title} onToast={setToast} onChat={chat ? () => setPlanKey(null) : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
-          ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} />
-          : <Conversation key={chat.chat.segmentId} onPlan={planOfChat(chat) ? () => setPlanKey(planOfChat(chat)!.key) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
+          : planKey ? <WorkshopSlot ticketKey={planKey} lead={flow.seats.find((x) => x.id === `mgr:${planKey}`)} title={flow.seats.find((x) => x.issue && `gh#${x.issue.number}` === planKey)?.issue?.title} onToast={setToast} onChat={chat ? () => { setPlanKey(null); setSlot("chat"); } : undefined} onTerminal={chat && termFor ? () => { setPlanKey(null); setSlot("terminal"); } : undefined} onClose={() => setPlanKey(null)} /> : chat && (slot === "terminal" && termFor
+          ? <TerminalPane key={`t-${chat.chat.segmentId}`} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} color={deptColor(chat.dept)} seat={seatOf(chat)} onChat={() => setSlot("chat")} onClose={() => setChat(null)} onPlan={workshopOfChat(chat) ? () => setPlanKey(workshopOfChat(chat)) : undefined} />
+          : <Conversation key={chat.chat.segmentId} onPlan={workshopOfChat(chat) ? () => setPlanKey(workshopOfChat(chat)) : undefined} onTerminal={termFor ? () => setSlot("terminal") : undefined} label={chat.title} ticketId={chat.chat.ticketId} segmentId={chat.chat.segmentId} station={chat.task ? `${LEVEL[chat.kind]} · ${chat.task}` : chat.title} onClose={() => setChat(null)} color={deptColor(chat.dept)} toDoc={docOpen ? toDoc : undefined} plan={planOfChat(chat)} seat={seatOf(chat)} />)}
         side={<>
           <nav className="fm-tabs" aria-label="Side panel">
             <button type="button" className={side === "inbox" ? "on" : ""} onClick={() => { setSide("inbox"); pick(null); }}>Needs you{flow.inbox > 0 && <b>{flow.inbox}</b>}</button>
@@ -904,8 +910,8 @@ function SeatCard({ s }: { s: Seat }) {
   );
 }
 // A planned ticket's Workshop in the drawer's slot (gh#193; it replaced gh#174's plan card): the agents, steps and design, Approve and Change, and the way to the seat's chat.
-function WorkshopSlot({ ticketKey, lead, title, onToast, onChat, onClose }: { ticketKey: string; lead?: Seat; title?: string; onToast: (t: string) => void; onChat?: () => void; onClose: () => void }) {
-  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title ?? title} due={lead?.ticket?.planEnd ?? null} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onClose={onClose} />;
+function WorkshopSlot({ ticketKey, lead, title, onToast, onChat, onTerminal, onClose }: { ticketKey: string; lead?: Seat; title?: string; onToast: (t: string) => void; onChat?: () => void; onTerminal?: () => void; onClose: () => void }) {
+  return <Workshop key={ticketKey} size="panel" ticketKey={ticketKey} title={lead?.ticket?.title ?? title} due={lead?.ticket?.planEnd ?? null} href={lead?.dept ? `/t/${lead.dept}/${ticketKey}` : undefined} color={deptColor(lead?.dept ?? null)} onToast={onToast} onChat={onChat} onTerminal={onTerminal} onClose={onClose} />;
 }
 
 // A big ticket's Planner (gh#174): it draws the plan; Lannon approves it before any Builder exists.

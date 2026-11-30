@@ -7,6 +7,11 @@ export function issueDoor(s: { issue?: { number: number }; plan?: { key: string 
   return s.plan ? { label: "Open the plan", key: s.plan.key } : { label: "Kick off…", key: `gh#${s.issue.number}` };
 }
 
+/** A task lead's Workshop tab in the slot (gh#353): its plan, else its kick-off (gh#N for an issue, the Jira key for a task lead); null for any other seat. */
+export function leadDoor(s: { kind: string; title: string; issue?: { number: number }; plan?: { key: string } }): string | null {
+  return s.plan?.key ?? issueDoor(s)?.key ?? (s.kind === "manager" ? s.title : null);
+}
+
 /** A project's PM's Workshop door: a Jira project's epic, or gh#N for a Mission Control epic (gh#317); null for "Issues with no epic" and any other seat. */
 export function roadmapDoor(s: { kind: string; project?: { epic: string | null }; epic?: { number: number } }): string | null {
   return s.kind !== "project" ? null : s.project?.epic ?? (s.epic ? `gh#${s.epic.number}` : null);

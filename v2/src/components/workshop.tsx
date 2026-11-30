@@ -110,7 +110,7 @@ function WkHead({ size, ticketKey, title, head, line, due, href, mark, bad, acts
  * ticket page's header, or is the page's header itself when `head` is given. `title` and `href` come from
  * whoever opens it (the map's seat, the page); `auto` is the slot auto mode's switch takes (gh#193 §8).
  */
-export function Workshop({ ticketKey, title, href, due, size, color, auto, head, onClose, onChat, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; head?: PageHead; onClose?: () => void; onChat?: () => void; onToast?: (t: string) => void }) {
+export function Workshop({ ticketKey, title, href, due, size, color, auto, head, onClose, onChat, onTerminal, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; head?: PageHead; onClose?: () => void; onChat?: () => void; onTerminal?: () => void; onToast?: (t: string) => void }) {
   const { d: saved, err, none, reload } = useWorkshop(ticketKey);
   const ed = useEdits(saved?.plan ?? null);
   // While he edits, every pane draws the draft: its agents, steps and boxes from the pure rules (193-5).
@@ -126,7 +126,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
   const [seatOpen, setSeatOpen] = useState(false);
   const toast = onToast ?? (() => {});
   const due0 = dueWord(due);
-  const frame = (body: React.ReactNode) => <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat}>{body}</Frame>;
+  const frame = (body: React.ReactNode) => <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat} onTerminal={onTerminal}>{body}</Frame>;
   if (!d && none) {
     const sw = none.auto?.allowed ? <AutoSwitch ticketKey={ticketKey} mode={none.auto.mode} approved={false} onToast={toast} onDone={reload} /> : null;
     return frame(<KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload}
@@ -203,15 +203,15 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
   );
 }
 
-/** The middle panel's slot (its header, Open full, ×) or the page's plain frame; `kicker` names whose Workshop it is. */
-export function Frame({ size, title, ticketKey, href, color, onClose, onChat, kicker = "The Workshop", children }: { size: "panel" | "page"; title?: string; ticketKey: string; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; kicker?: string; children: React.ReactNode }) {
+/** The middle panel's slot (its header, Workshop | Chat | Terminal, Open full, ×) or the page's plain frame; `kicker` names whose Workshop it is. */
+export function Frame({ size, title, ticketKey, href, color, onClose, onChat, onTerminal, kicker = "The Workshop", children }: { size: "panel" | "page"; title?: string; ticketKey: string; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; onTerminal?: () => void; kicker?: string; children: React.ReactNode }) {
   if (size === "page") return <div className="wk-page" data-keep-scroll="wk-page">{children}</div>;
   return (
     <aside className="cvs wk-slot" style={color ? ({ "--cvs": color } as React.CSSProperties) : undefined} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <header className="cvs-h">
         <div className="cvs-h-l"><div className="cvs-k">{kicker} · <span className="mono">{ticketKey}</span></div>{title && <h3>{title}</h3>}</div>
         <div className="cvs-h-r">
-          {onChat && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Workshop</button><button type="button" onClick={onChat}>Chat</button></div>}
+          {onChat && <div className="cvs-seg" role="group" aria-label="View"><button type="button" className="on" aria-pressed="true">Workshop</button><button type="button" onClick={onChat}>Chat</button>{onTerminal && <button type="button" onClick={onTerminal}>Terminal</button>}</div>}
           {href && <Link href={href} className="wk-link">Open full ↗</Link>}
           {onClose && <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>}
         </div>
