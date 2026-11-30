@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loopBranch, stepBranch } from "./build-loop.ts";
+import type { PushRead } from "./unpushed.ts";
 
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
@@ -118,6 +119,17 @@ export function resetToMain(worktree: string, key: string, sub: string, merged: 
  */
 export function pushBranch(worktree: string, branch: string) {
   execFileSync("git", ["-C", worktree, "push", "--force-with-lease", "-u", "origin", branch], { stdio: "ignore", timeout: 120_000 });
+}
+
+/** Where a worktree stands against its branch on origin (gh#414): read only, no fetch, no index lock. Null when origin has no such branch here. */
+export function pushRead(worktree: string, branch: string): PushRead | null {
+  const remote = `refs/remotes/origin/${branch}`;
+  try { git(worktree, "rev-parse", "--verify", "--quiet", remote); } catch { return null; }
+  const times = git(worktree, "log", "--reverse", "--format=%cI", `${remote}..HEAD`).split("\n").filter(Boolean);
+  const dirty = git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all").split("\n").filter(Boolean).length;
+  // The reflog's newest entry is when origin's branch last moved here: our push, or a fetch that saw one.
+  const moved = (() => { try { return /@\{(.+)\}$/.exec(git(worktree, "log", "-g", "-n1", "--date=iso-strict", "--format=%gd", remote))?.[1] ?? null; } catch { return null; } })();
+  return { head: git(worktree, "rev-parse", "HEAD"), ahead: times.length, oldest: times[0] ? new Date(times[0]).toISOString() : null, dirty, lastPush: moved ? new Date(moved).toISOString() : null };
 }
 
 export const repoSlug = (worktree: string) => { try { return git(worktree, "remote", "get-url", "origin").replace(/^.*github\.com[:/]/, "").replace(/\.git$/, ""); } catch { return ""; } };

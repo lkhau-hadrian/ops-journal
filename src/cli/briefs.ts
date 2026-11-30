@@ -31,6 +31,7 @@ import { stepOf as planStepOf } from "../lib/plan-run.ts";
 import { leadsOn, LEAD_WHO, type LeadStart } from "../lib/lead-start.ts";
 import { claimLine, held, readClaims } from "../lib/claims.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
+import { unpushedLine } from "../lib/unpushed.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
 import { projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, allRows, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
@@ -270,6 +271,7 @@ export function chainPicture(level: Lead, scope: string): string {
       const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
       L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
     }
+    L.push("", "## Not pushed (as of the last beat)", "", ...notPushed(rows.map((r) => r.key)));
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
     // The plans on either side of this one (gh#259): the other PMs' current steps, and who holds the hot files.
     const peers = livePeers(leadHome());
@@ -283,6 +285,18 @@ export function chainPicture(level: Lead, scope: string): string {
     L.push(renderReport(readReport("vp", "all"), "Your last report"));
   }
   return L.join("\n");
+}
+
+/** The morning list (gh#414): every open PR whose worktree holds commits or files it doesn't have, or that GitHub sent back with no push since. */
+export function notPushed(keys: string[], at = new Date().toISOString()): string[] {
+  const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const L = keys.flatMap((key) => {
+    const c = readCrew(key);
+    const loops: [string | null, Loop][] = [...(c.loop ? [[null, c.loop] as [null, Loop]] : []), ...Object.entries(c.plan?.steps ?? {})];
+    return loops.flatMap(([step, l]) => l.items.filter((i) => i.unpushed && i.pr && !i.pr.merged).map((i) =>
+      `- ${key}${step ? ` ${step}` : ""} · ${i.key} · PR #${i.pr!.number} (${i.state}): ${unpushedLine(i.unpushed, at)}${i.unpushed!.flagged ? ` · task lead told at ${hm(i.unpushed!.flagged.at)}` : ""}`));
+  });
+  return L.length ? L : ["(None: every open PR has its commits pushed.)"];
 }
 
 /**

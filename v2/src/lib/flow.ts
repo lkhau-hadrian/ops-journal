@@ -14,6 +14,7 @@ import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
 import { autoAllowed } from "@/lib/auto";
 import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
+import { unpushedLine } from "@/lib/unpushed";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
 import { summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
@@ -445,7 +446,9 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       const onIt = cur?.key ?? v.item ?? null;
       const stageWord = cur?.stage ? { build: "Build", review: "Review", fix: "Fix", pr: "PR" }[cur.stage] : null;
       const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
-      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
+      // Work its PR doesn't have yet (gh#414): "fix committed, not pushed (40 min)", on the Builder's card.
+      const pushWord = role === "builder" && ringItem && ringItem.key === onIt ? unpushedLine(ringItem.unpushed, at) : null;
+      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}${pushWord ? ` · ${pushWord}` : ""}` : summary.onLoop ? "free" : "nothing in flight";
       const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
       add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
         stuck: v.state === "dead-auth" ? "Logged out" : null, ask: role === "builder" ? ringItem?.question ?? null : null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
@@ -478,7 +481,8 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       if (!it || !["building", "changes", "in review"].includes(it.state)) continue;
       const bid = sl.seats.builder.id;
       const a = liveOf(bid);
-      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
+      const pushWord = unpushedLine(it.unpushed, at);
+      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}${pushWord ? ` · ${pushWord}` : ""}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
     }
     // Each check he added while it runs (gh#193 193-6): a leaf under the task lead, beside the step Builders.
     for (const [cid, run] of Object.entries(c.plan?.checks ?? {})) {
