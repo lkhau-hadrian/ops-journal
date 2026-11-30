@@ -3534,6 +3534,14 @@ const cmds: Record<string, (a: Args) => void> = {
       catch (e) { if (e instanceof b.Refused) die(e.message); throw e; }
     });
   },
+  pr(a) {
+    // ops pr gate <n> [--repo .] [--post] [--json] (gh#364): the PR's net-value block; only --post writes it to the PR body.
+    if (a._.shift() !== "gate") die("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json]");
+    return import("../lib/pr-gate-cli.ts").then((g) => {
+      try { const r = g.gate(Number(a._[0]), { repo: path.resolve(str(a.repo) ?? "."), post: a.post === true, json: a.json === true }); if (a.json === true) out(r.json); else console.log(r.text); }
+      catch (e) { if (e instanceof g.Refused) die(e.message); throw e; }
+    });
+  },
   digest(a) {
     const sub = a._.shift();
     if (sub === "week") {
