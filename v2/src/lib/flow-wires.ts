@@ -98,7 +98,7 @@ function planParent(P: Box, ks: Kid[], nudge: number, all: Box[], taken?: Lines)
 }
 
 /** True when any straight run of the wire passes through a card. */
-export function crosses(pts: Pt[], boxes: Box[]): boolean {
+function crosses(pts: Pt[], boxes: Box[]): boolean {
   for (let i = 1; i < pts.length; i++) if (boxes.some((b) => cuts(pts[i - 1], pts[i], b))) return true;
   return false;
 }
@@ -131,7 +131,7 @@ const runs = (pts: Pt[]): Run[] => pts.slice(1).flatMap((b, i): Run[] => {
 /** Around the cards in the way, for a child that isn't simply below (or a dragged card on the bus): the
  *  fewest-corner orthogonal route on the grid of card edges near the two ends. It tries the natural
  *  sides first (bottom into top), then the others, then a tighter clearance. */
-export function detour(A: Box, B: Box, all: Box[], taken?: Lines): Pt[] {
+function detour(A: Box, B: Box, all: Box[], taken?: Lines): Pt[] {
   const below = B.t > A.b + 8, above = B.b < A.t - 8, right = cx(B) > cx(A);
   type Port = [Pt, Pt]; // a point on the edge, and the way out of the card
   const ports = (X: Box): Record<"b" | "t" | "l" | "r", Port> => ({ b: [{ x: cx(X), y: X.b }, { x: 0, y: 1 }], t: [{ x: cx(X), y: X.t }, { x: 0, y: -1 }], l: [{ x: X.l, y: cy(X) }, { x: -1, y: 0 }], r: [{ x: X.r, y: cy(X) }, { x: 1, y: 0 }] });
@@ -210,7 +210,7 @@ const uniq = (v: number[]) => [...new Set(v.map((x) => Math.round(x * 100) / 100
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Drop repeated points and the middle of three in a line, so every point left is a corner. */
-export function simplify(pts: Pt[]): Pt[] {
+function simplify(pts: Pt[]): Pt[] {
   const p = pts.filter((q, i) => !i || Math.abs(q.x - pts[i - 1].x) > 1e-6 || Math.abs(q.y - pts[i - 1].y) > 1e-6);
   return p.filter((q, i) => i === 0 || i === p.length - 1 || !((Math.abs(p[i - 1].x - q.x) < 1e-6 && Math.abs(q.x - p[i + 1].x) < 1e-6) || (Math.abs(p[i - 1].y - q.y) < 1e-6 && Math.abs(q.y - p[i + 1].y) < 1e-6)));
 }

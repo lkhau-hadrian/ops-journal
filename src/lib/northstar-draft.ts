@@ -19,10 +19,10 @@ import type { C4Link, Container, Context } from "./blueprint.ts";
 import { commitOf, goImports, importGraph, readBlobs, type Edge } from "./imports.ts";
 import type { Part } from "./plan.ts";
 
-export type DraftPart = { id: string; label: string; kind: Part["kind"]; what: string; files: string[]; container: string };
-export type DraftLink = { from: string; to: string; imports: number };
-export type DraftOutside = { id: string; label: string; what: string; files: string[] };
-export type NorthStarDraft = {
+type DraftPart = { id: string; label: string; kind: Part["kind"]; what: string; files: string[]; container: string };
+type DraftLink = { from: string; to: string; imports: number };
+type DraftOutside = { id: string; label: string; what: string; files: string[] };
+type NorthStarDraft = {
   epic: string;
   dept?: string;
   repo: string;
@@ -35,15 +35,15 @@ export type NorthStarDraft = {
   drafted: { by: string; at: string; ref: string; areas: number; merged: { part: string; from: string[] }[]; tests_left_out: number; todo: string[] };
 };
 /** What drawDraft reads: the sha's tree, the blobs it needs, and the import graph's edges. */
-export type Tree = { sha: string; date: string; paths: string[]; files: string[]; edges: Edge[]; blobs: Map<string, string> };
+type Tree = { sha: string; date: string; paths: string[]; files: string[]; edges: Edge[]; blobs: Map<string, string> };
 
-export const MAX_PARTS = 12;
+const MAX_PARTS = 12;
 export const TODO = "TODO: say what it does";
 const posix = path.posix;
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const SKIP = /(^|\/)(node_modules|vendor|testdata|\.next|dist)\//;
 /** A test, never a part of the design: Go _test files, .test/.spec files, __tests__, e2e and test folders. */
-export const isTest = (f: string) => /(_test\.go|\.(test|spec)\.[cm]?[jt]sx?)$/.test(f) || /(^|\/)(__tests__|e2e|tests?)\//.test(f);
+const isTest = (f: string) => /(_test\.go|\.(test|spec)\.[cm]?[jt]sx?)$/.test(f) || /(^|\/)(__tests__|e2e|tests?)\//.test(f);
 /** The folders whose children are the modules: Go's internal/ and pkg/, a package's src/, lib/, app/. */
 const HOLDERS = new Set(["internal", "pkg", "src", "lib", "app", "apps", "packages"]);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^(?=[^a-z])/, "x") || "x";
@@ -69,7 +69,7 @@ const OUTSIDE: { id: string; label: string; what: string; imp?: RegExp; text?: R
 // ---- reading the words ---------------------------------------------------------------------------
 
 /** The first sentence of a text, markdown taken out, at most 200 characters. */
-export function firstSentence(text: string): string | null {
+function firstSentence(text: string): string | null {
   const t = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]+/g, "").replace(/\s+/g, " ").trim();
   if (!t) return null;
   const m = t.match(/^(.+?[.!?])(\s|$)/), s = (m ? m[1] : t).trim();
@@ -96,7 +96,7 @@ export function goPackageSentence(text: string): string | null {
 }
 
 /** A TS file's opening comment as a sentence. */
-export function tsHeadSentence(text: string): string | null {
+function tsHeadSentence(text: string): string | null {
   const m = text.match(/^\s*(\/\*\*?([\s\S]*?)\*\/|((?:\s*\/\/[^\n]*\n)+))/);
   if (!m) return null;
   const s = firstSentence((m[2] ?? m[3]).split("\n").map((l) => l.replace(/^\s*(\/\/|\*)\s?/, "")).join(" "));
@@ -117,7 +117,7 @@ function packagesOf(f: string, text: string, modules: string[]): string[] {
 type Group = { key: string; root: string; areas: string[]; files: string[] };
 
 /** The first north star drawn from a repo's tree: parts, links, outside things and its C4 levels. */
-export function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: string; name?: string; ref: string; at: string; max?: number }): NorthStarDraft {
+function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: string; name?: string; ref: string; at: string; max?: number }): NorthStarDraft {
   const max = o.max ?? MAX_PARTS, name = o.name || posix.basename(o.repo.replace(/\/+$/, "")) || "repo";
   const manifests = t.paths.filter((f) => /(^|\/)(go\.mod|package\.json)$/.test(f) && !SKIP.test(f));
   const roots = [...new Set([".", ...manifests.map((f) => posix.dirname(f))])].sort((a, b) => b.length - a.length || cmp(a, b));
@@ -272,7 +272,7 @@ export function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: strin
 }
 
 /** The ref a draft reads when none is given: the default branch as last fetched, else main, else HEAD. Never fetches. */
-export function defaultRef(repo: string): string {
+function defaultRef(repo: string): string {
   for (const r of ["origin/HEAD", "origin/main", "main", "origin/master", "master"]) {
     try { commitOf(repo, r); return r; } catch { /* not this one */ }
   }

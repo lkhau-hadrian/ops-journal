@@ -15,10 +15,10 @@ const KIND: Record<Recent["kind"], string> = { chat: "Chat", terminal: "Terminal
 const LEAF: Partial<Record<Seat["kind"], string>> = { builder: "Builder", reviewer: "Reviewer", planner: "Planner" };
 
 /** Its LED reads needs you (blinking blue): its window asks, or its plan waits on him, and it isn't stuck. */
-export const needsYou = (s: Seat | undefined) => !!s && !s.stuck && (s.state === "waiting" || !!s.verify);
+const needsYou = (s: Seat | undefined) => !!s && !s.stuck && (s.state === "waiting" || !!s.verify);
 
 /** A seat as a row names it: "ENTAPPS-320 task lead", "ENTAPPS-100 project manager", "#382 Builder". */
-export function labelOf(s: Seat): string {
+function labelOf(s: Seat): string {
   if (s.kind === "manager") return `${s.title} task lead`;
   if (s.epic) return `${s.task} project manager`;
   if (s.kind === "project") return s.project?.epic ? `${s.project.epic} project manager` : s.title;
@@ -52,7 +52,7 @@ export function useRecent() {
   const remove = useCallback((id: string) => setList((l) => dropped(l, id)), []);
   return { list, seen, open, remove };
 }
-export type RecentList = ReturnType<typeof useRecent>;
+type RecentList = ReturnType<typeof useRecent>;
 
 const ago = (at: number, now: number) => { const s = Math.max(0, (now - at) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
 
