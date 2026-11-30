@@ -29,6 +29,7 @@ export type RoadmapRow = {
   est?: RowEstimate;
   set?: "pm"; // the PM set these dates by hand; `why` says why
   locked?: Day; // in progress: its real start in Jira, which can't move
+  jumped?: { id: string; at: string; words: string }; // started out of order on his word (gh#422, jump.ts)
 };
 
 export type Roadmap = {
@@ -48,6 +49,10 @@ export type Roadmap = {
   blueprint?: Change; // a Mission Control epic's: what it changes in the master blueprint (gh#261)
   warnings?: Finding[];
   refused?: { at: string; findings: Finding[] };
+  /** An absorbed revision (gh#422): a jump's new order, written by Mission Control with no date moved and nothing to approve. */
+  absorbed?: { jump: string; key: string; ahead: string[]; words: string; at: string; from: number };
+  /** A proposed revision a jump made because it moves dates (gh#422): his Approve, as any other. */
+  jump?: string;
 };
 
 /** A ticket under the epic as the board has it (a Task fits): actual dates are "" until they happen. */

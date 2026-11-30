@@ -27,6 +27,8 @@ import * as floor from "../../lib/floor-act.ts";
 import { choose, keysFor, menuOn, readChoices } from "../../lib/choice.ts";
 import { readJson, sleepSync } from "../../lib/atomic.ts";
 import { planIo } from "../seats.ts";
+import { jumpById, pickJump, Refused as JumpRefused } from "../../lib/jump.ts";
+import { pickIo } from "../jumps.ts";
 import { approvePlan } from "./plan.ts";
 import { moveSubtask } from "./jira.ts";
 import { appendFrom } from "./doc.ts";
@@ -146,6 +148,11 @@ function liveWorld(a: Args): floor.World {
       has: (doc, section, version) => { const [d, id] = doc.split("/"); return !!readDoc(d, id)?.sections.some((s) => s.id === section && !s.deleted && s.versions.some((v) => v.n === version)); },
     },
     rules: { read: () => readPlaybook(), add: (r) => addRule(r), remove: (id) => { removeRule(id); } },
+    jump: {
+      read: (id) => { const j = jumpById(id); return j ? { key: j.key, epic: j.epic, state: j.state, why: j.conflict?.why ?? [] } : null; },
+      pick: (id, choice, words) => { try { pickJump(id, choice, words, `${currentChain()?.role ?? "pm"} ${currentChain()?.scope ?? ""}`.trim(), pickIo()); } catch (e) { if (e instanceof JumpRefused) floor.refuse(e.message); throw e; } },
+      start: (key, words) => { const r = opsChild(["kickoff", key, "--jump", "--because", words]); return String((r.jump as { said?: string } | undefined)?.said ?? r.note ?? "kicked off"); },
+    },
   };
 }
 
@@ -167,6 +174,7 @@ const USAGE = [
   "  append <dept> --chapter … --title … --html|--body <file>   a page into a running doc",
   '  rule ["<rule>"] [--why …] [--scope all|<project>]   a playbook rule (his words when none is given)',
   '  fold <id> <id>… --into "<rule>" [--scope …]',
+  "  jump <jump id> side|pause|cancel        a held jump (FLOOR-17): his pick, no default",
 ].join("\n");
 
 export const cmds = {
@@ -209,11 +217,12 @@ export const cmds = {
         }
         case "append": return floor.appendStep(w, a._[0] ?? die("which department? e.g. legal"), sender() ?? floor.allowed(null, seat, { what: "" }));
         case "rule": return floor.ruleStep(w, a._.join(" ").trim() || undefined, str(a.why), (str(a.scope) ?? "all").toLowerCase(), sender() ?? floor.allowed(null, seat, { what: "" }));
+        case "jump": return floor.jumpStep(w, a._[0] ?? die(USAGE), a._[1]);
         case "fold": return floor.foldStep(w, a._, str(a.into), str(a.scope)?.toLowerCase(), sender() ?? floor.allowed(null, seat, { what: "" }));
         default: return die(USAGE);
       }
     };
-    if (!["approve", "answer", "permit", "merge", "done", "append", "rule", "fold"].includes(act ?? "")) die(USAGE);
+    if (!["approve", "answer", "permit", "merge", "done", "append", "rule", "fold", "jump"].includes(act ?? "")) die(USAGE);
     try {
       floor.wordsOf(a.because); // refused before anything is read or built
       const step = await build();

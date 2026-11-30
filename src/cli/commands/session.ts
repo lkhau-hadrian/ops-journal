@@ -18,13 +18,15 @@ import { listCriteria, parseContract } from "../../lib/criteria.ts";
 import { repoSlug } from "../../lib/loop-git.ts";
 import { guessTickets, inferTicket, lastActivityAt } from "../../lib/bind.ts";
 import { claimResume, releaseResume } from "../../lib/resume-guard.ts";
-import { LEAD_BY, type LeadBy } from "../../lib/lead-start.ts";
+import { LEAD_BY, LEAD_WORDS, type LeadBy } from "../../lib/lead-start.ts";
+import { Refused as JumpRefused } from "../../lib/jump.ts";
+import { jumpGate, jumpOut, startedJump } from "../jumps.ts";
 import * as plan from "../../lib/plan-cli.ts";
 import { bigIssue, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { subtaskOf, sessionBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
 import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
-import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh } from "../shared.ts";
+import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh, planEpic } from "../shared.ts";
 
 /**
  * gh#152: a seat running in one of Mission Control's tmux sessions has its record and its
@@ -154,7 +156,13 @@ export const cmds = {
     if (asManager) {
       const by = str(a.by) ?? (currentSessionRole() === "pm" ? "pm" : "terminal");
       if (!(LEAD_BY as readonly string[]).includes(by)) die(`--by is one of ${LEAD_BY.join(", ")}`);
-      return startLead(t, key!, by as LeadBy, str(a.because), { dry: a.dry === true }).then((r) => out(r.dry ? { ...r, jira: key, subtask: null, cwd: r.seat.cwd } : { ...r, brief: undefined, jira: key, subtask: null, task_lead: true, manager: true, cwd: r.seat.cwd }));
+      // A task lead started by hand out of the roadmap's order is a jump (gh#422): the same gate as ops kickoff, so a held one opens nothing.
+      const gate = (() => { try { return jumpGate(key!, planEpic(key!), by, str(a.because)?.trim() || LEAD_WORDS[by as LeadBy], { explicit: a.jump === true || by === "floor" || by === "terminal", dry: a.dry === true }); } catch (e) { if (e instanceof JumpRefused) die(e.message); throw e; } })();
+      if (gate.at === "held" && a.dry !== true) return out({ ok: true, key, held: true, jump: jumpOut(gate.jump), note: `No task lead opened: ${gate.jump.conflict?.why.join("; ")}. It's one row on his Needs you, and its PM has it.` });
+      return startLead(t, key!, by as LeadBy, str(a.because), { dry: a.dry === true }).then(async (r) => {
+        const j = !r.dry && !r.already_open && gate.at === "go" ? await startedJump(gate).catch((e: unknown) => ({ error: `the jump started but wasn't absorbed: ${(e as Error).message.slice(0, 300)}` })) : null;
+        out(r.dry ? { ...r, jira: key, subtask: null, cwd: r.seat.cwd } : { ...r, brief: undefined, jira: key, subtask: null, task_lead: true, manager: true, cwd: r.seat.cwd, ...(j ? { jump: "error" in j ? j : jumpOut(j) } : {}) });
+      });
     }
     const sub = a.general === true ? null : viaJira?.jira_subtask ?? null;
     const brief = sessionBrief(t, key, sub, a.general === true);

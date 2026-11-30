@@ -9,7 +9,7 @@ import type { Decision } from "./decisions.ts";
 import { menuOn, type Menu } from "./choice.ts";
 import { alwaysPattern, dialogOn, type Answer, type Permitted } from "./permission.ts";
 
-export type FloorKind = "approve" | "answer" | "merge" | "done" | "append" | "rule" | "fold" | "permit";
+export type FloorKind = "approve" | "answer" | "merge" | "done" | "append" | "rule" | "fold" | "permit" | "jump";
 /** Who carries his words: a project manager, a director or the VP, and where its role was read from. */
 export type Sender = { role: "pm" | "director" | "vp"; scope: string; from: "env" | "seat" };
 
@@ -109,6 +109,8 @@ export type World = {
   jira: { parent: (sub: string) => string | null; status: (sub: string) => { name: string; done: boolean } | null; done: (sub: string, words: string) => string };
   doc: { append: (dept: string, words: string) => { doc: string; section: string; version: number; title: string }; has: (doc: string, section: string, version: number) => boolean };
   rules: { read: () => { id: string; rule: string; scope: string }[]; add: (r: { rule: string; why: string; scope: string; from: string }) => { id: string }; remove: (id: string) => void };
+  /** A held jump (gh#422, jump.ts): his pick recorded, and for side or pause the kick-off it was held from. */
+  jump: { read: (id: string) => { key: string; epic: string; state: string; why: string[] } | null; pick: (id: string, choice: string, words: string) => void; start: (key: string, words: string) => string };
 };
 
 
@@ -275,5 +277,22 @@ export function foldStep(w: World, ids: string[], into: string | undefined, scop
       return { seat: "the playbook (every brief from now on)", did: `${ids.join(" + ")} → ${id}` };
     },
     confirm: () => { const now = w.rules.read(); return id && now.some((r) => r.id === id) && !ids.some((x) => now.some((r) => r.id === x)) ? `the playbook holds ${id} and none of ${ids.join(", ")}` : null; },
+  };
+}
+
+const JUMP_PICKS = ["side", "pause", "cancel"];
+/** ops floor jump <id> side|pause|cancel (FLOOR-17's held jumps): his pick exactly, as his button on the Needs you row; no default. */
+export function jumpStep(w: World, id: string, choice: string | undefined): Step {
+  const j = w.jump.read(id) ?? refuse(`no jump ${id}: ops kickoff named it when it was held, and it's the id on his Needs you row`);
+  if (j!.state !== "held") refuse(`the jump of ${j!.key} (${id}) is ${j!.state}: nothing to pick`);
+  if (!JUMP_PICKS.includes(choice ?? "")) refuse(`say his pick exactly: side, pause or cancel; there is no default. ${j!.key} was held because ${j!.why.join("; ")}`);
+  const label = choice === "side" ? "Run side by side" : choice === "pause" ? "Pause what it steps on until it merges" : "Cancel the jump";
+  return {
+    kind: "jump", key: j!.key, what: `${label}, for the jump of ${j!.key}`, project: j!.epic,
+    carry: (words) => {
+      w.jump.pick(id, choice!, words);
+      return choice === "cancel" ? { seat: `${j!.epic}'s roadmap`, did: "cancelled: nothing started" } : { seat: `${j!.key}'s kick-off`, did: w.jump.start(j!.key, words) };
+    },
+    confirm: () => { const n = w.jump.read(id); return n && (choice === "cancel" ? n.state === "cancelled" : n.state === "started" || n.state === "merged") ? `the jump of ${j!.key} reads ${n.state}` : null; },
   };
 }

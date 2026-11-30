@@ -27,6 +27,7 @@ import { uiStep } from "../lib/check-evidence.ts";
 import { gatePing } from "../lib/auto-held.ts";
 import { isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { lineUp } from "../lib/kickoff-epic.ts";
+import { pausedBy, readJumps } from "../lib/jump.ts";
 import * as parts from "../lib/hot-parts.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
 import { readKickoffFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
@@ -526,7 +527,7 @@ const floorFor = (key: string) => (): string | null => {
   const rows = epicTickets(epic);
   if (!rows.length) return null; // the board isn't answering: it doesn't hold work back
   const own = new Set(rows.map((r) => planKeyOf(r.key))), repo = parts.repoOf(key);
-  const l = lineUp({ rows: () => rows, roadmap: () => readRoadmapFile(epic), crew: readCrew, plan: readPlanFile, hasLead: () => true, holds: () => parts.repoHolds(repo, own) });
+  const l = lineUp({ rows: () => rows, roadmap: () => readRoadmapFile(epic), crew: readCrew, plan: readPlanFile, hasLead: () => true, holds: () => parts.repoHolds(repo, own), jumps: () => readJumps(epic) });
   return l.next.find((x) => x.key === key)?.why ?? null;
 };
 
@@ -552,6 +553,7 @@ export function scheduleSteps(t: Ticket, key: string): { started: string[]; read
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
     hot: hotFor(key),
     floor: floorFor(key),
+    pause: () => pausedBy(key), // paused for a jump until it merges (gh#422)
     context: () => contextRefusal(key), // no Builder without the ticket's context file (gh#291)
   });
   saveCrew(c);

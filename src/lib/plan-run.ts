@@ -121,6 +121,8 @@ export type RunIo = {
   context?: () => string | null;
   /** Why the ticket waits at the floor (gh#397, kickoff-epic.ts lineUp): "next: KEY, after KEY merges"; null when it may start. Asked before its first step only. */
   floor?: () => string | null;
+  /** Why none of its steps may start now: Lannon paused it until a jumped ticket merges (gh#422, jump.ts pausedBy); null when it isn't. */
+  pause?: () => string | null;
   now?: () => string;
 };
 
@@ -172,6 +174,10 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
   if (c.plan.parked) return { started, ready: [...start, ...ready] }; // parked (gh#436): nothing starts until it's un-parked
   // No brief without the ticket's context (gh#291): its due steps wait, said once, and the first beat after it's written starts them.
   if (start.length && !contextReady(c, io.context, at)) return { started, ready: [...start, ...ready] };
+  // Paused for a jump (gh#422): no new step starts until the jumped ticket merges, said once; what's open carries on.
+  const pause = start.length ? io.pause?.() ?? null : null;
+  if (pause) { if (c.plan.paused !== pause) { c.plan.paused = pause; log(c, `${c.key}'s next change sets wait: ${pause}. They start on the first beat after.`); } return { started, ready: [...start, ...ready] }; }
+  if (start.length) delete c.plan.paused;
   // One ticket at a time in its project (gh#397): its first step waits its turn, said once; once one has started, the rest follow.
   if (start.length && !Object.keys(c.plan.started).length) {
     const why = io.floor?.() ?? null;

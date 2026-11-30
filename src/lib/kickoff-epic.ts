@@ -27,9 +27,14 @@ export type EpicKickoffIo = {
   hasLead: (key: string) => boolean;
   /** Other projects' tickets in flight in the same repo (hot-parts.ts repoHolds): the parts they hold. */
   holds?: () => Holder[];
+  /** The epic's jumps (gh#422, jump.ts): a started one goes first in line, beside what he let it run with; a merged one frees what waited on it. */
+  jumps?: () => JumpMark[];
   /** Exactly `ops kickoff <KEY>`: its result, or a throw with the reason it refused. */
   kick: (key: string) => Promise<Record<string, unknown>>;
 };
+
+/** A jump as the line reads it (jump.ts Jump). */
+export type JumpMark = { key: string; state: string; pick?: { choice: string }; conflict?: { with: string[] } };
 
 export type Why = { key: string; why: string };
 /** `ready`'s `plan`: its plan is approved, so starting is its change sets starting on the beat, not a kick-off. */
@@ -52,7 +57,12 @@ export function lineUp(io: Omit<EpicKickoffIo, "kick">): LineUp {
   const map = io.roadmap(), placed = map?.rows.map((r) => planKeyOf(r.key)).filter((k) => open.has(k)) ?? [];
   const dropped = new Map((map?.dropped ?? []).map((d) => [planKeyOf(d.key), d.because]));
   // The roadmap's order; a ticket it hasn't placed yet comes after, in the board's, and is skipped until it's placed.
-  const keys = [...placed, ...[...open.keys()].filter((k) => !placed.includes(k))];
+  // A jump he started goes first (gh#422): his word put it there, whatever revision the map is on.
+  const jumps = io.jumps?.() ?? [], live = jumps.filter((j) => j.state === "started");
+  const jumped = [...new Set(live.map((j) => planKeyOf(j.key)))].filter((k) => placed.includes(k));
+  const freed = new Set(jumps.filter((j) => j.state === "merged").map((j) => planKeyOf(j.key)));
+  const beside = (k: string) => new Set(live.filter((j) => planKeyOf(j.key) === k && (j.pick?.choice === "side" || j.pick?.choice === "pause")).flatMap((j) => (j.conflict?.with ?? []).map(planKeyOf)));
+  const keys = [...jumped, ...placed.filter((k) => !jumped.includes(k)), ...[...open.keys()].filter((k) => !placed.includes(k))];
   const after = new Map((map?.rows ?? []).map((r) => [planKeyOf(r.key), r.after.map(planKeyOf)]));
   const out: LineUp = { order: map ? `roadmap r${map.revision} (${map.status})` : "the board", running: [], ready: [], next: [], skipped: [] };
   // First, what's in flight anywhere in the line: it holds its parts whatever its place.
@@ -74,10 +84,11 @@ export function lineUp(io: Omit<EpicKickoffIo, "kick">): LineUp {
     if (map && !placed.includes(key)) { skip(`isn't on roadmap r${map.revision} yet: place it first (ops roadmap propose)`); continue; }
     if (c.loop) { skip(ON_THE_LOOP); continue; }
     if (has) { skip(has); continue; }
-    const waits = [...new Set([...(after.get(key) ?? []), ...(open.get(key)!.blockedBy ?? []).map(planKeyOf)])].filter((k) => k !== key && open.has(k));
+    // A jump waits on nothing he jumped it over; what waited on a jump is free once its change sets merged (gh#422).
+    const waits = jumped.includes(key) ? [] : [...new Set([...(after.get(key) ?? []), ...(open.get(key)!.blockedBy ?? []).map(planKeyOf)])].filter((k) => k !== key && open.has(k) && !freed.has(k));
     // In line from here: what it waits on comes first in it, so it holds its place; one waiting on a later ticket steps out until that merges.
     const parts = p?.status === "approved" ? partsOf(p) : null, inLine = waits.every((k) => keys.indexOf(k) < keys.indexOf(key));
-    const on = afterOf(parts, held), lead = io.hasLead(key);
+    const by = beside(key), on = afterOf(parts, by.size ? held.filter((h) => !by.has(h.key)) : held), lead = io.hasLead(key);
     if (inLine) held.push({ key, parts, flight: false });
     if (on.length) out.next.push({ key, why: `${nextLine(key, on)}${lead ? "" : `; it has no task lead yet (ops launch ${key} --task-lead)`}` });
     else if (waits.length) skip(`waits on ${waits.join(", ")}, still open`);
