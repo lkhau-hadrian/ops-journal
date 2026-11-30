@@ -32,6 +32,8 @@ export type GRow = {
   dot: Verify | null; plan: boolean; // its own plan waits on him; it has a plan at all
   ghost?: { start: Day; end: Day }; // where the last approved revision had it (195-4): drawn dashed behind the new bar
   tag?: "new" | "moved";
+  keys?: string[]; // the lower deck (gh#328): a change set's sub-task keys, listed at the right of its label in place of the row's own key
+  ask?: Day; // the lower deck: the earliest Due date Legal set among its sub-tasks, a ◇ on the row
 };
 export type GLine = { group: string } | GRow;
 const isRow = (x: GLine): x is GRow => "key" in x;
@@ -127,17 +129,20 @@ export type GLaid = {
   w: number; h: number; range: Range;
   days: { x: number; w: number }[]; // the weekends, shaded
   ticks: { x: number; label: string }[]; // each Monday
-  lines: { y: number; h: number; row: GRow | null; bars: GBar[]; labelX: number }[];
+  lines: { y: number; h: number; row: GRow | null; bars: GBar[]; labelX: number; ask: number | null }[];
   arrows: { from: string; to: string; d: string }[];
   today: { x: number; label: string };
   due: { x: number; label: string } | null;
   was: { x: number; label: string } | null; // the due date the last approved revision had, when it moved
+  frame: { x1: number; x2: number; label: string } | null; // the lower deck (gh#328): the PM's row for the ticket, its first day's left edge to its last day's right
+  finish: { x: number; label: string } | null; // the lower deck: all PRs ready
 };
 
 /** Where everything sits on a track `width` px wide: a Monday-to-Sunday window round the work, today and the due date. */
 /** `pending` (the Director's Workshop, gh#260): a row with no bar yet still shows what it waits on, at today on its row. */
-export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; wasDue?: Day | null; rowH: number; groupH: number; top?: number; pending?: boolean }): GLaid {
-  const top = o.top ?? 26, rows = lines.filter(isRow), dates = rows.flatMap((x) => [x.start, x.end, x.planned?.start, x.planned?.end, x.ghost?.start, x.ghost?.end]).filter((x): x is Day => !!x);
+/** `frame` and `finish` (the task lead's lower deck, gh#328): the PM's row for the ticket, and the day every PR is ready, both on the axis. */
+export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due: Day | null; wasDue?: Day | null; rowH: number; groupH: number; top?: number; pending?: boolean; frame?: { start: Day; end: Day } | null; finish?: Day | null }): GLaid {
+  const top = o.top ?? 26, rows = lines.filter(isRow), dates = [...rows.flatMap((x) => [x.start, x.end, x.planned?.start, x.planned?.end, x.ghost?.start, x.ghost?.end, x.ask]), o.frame?.start, o.frame?.end, o.finish].filter((x): x is Day => !!x);
   const first = [o.today, ...dates].reduce((a, x) => (x < a ? x : a)), last = [o.today, ...dates].reduce((a, x) => (x > a ? x : a));
   // The due date joins the axis unless it would squash the work into a sliver (within twice the work's own span).
   const dueIn = !!o.due && parseDay(o.due) - parseDay(first) <= 2 * Math.max(parseDay(last) - parseDay(first), 21 * 86_400_000);
@@ -148,7 +153,7 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
   const span = (s: Day, e: Day, cls: GBar["cls"]): GBar => { const b = barSpan({ start: s, end: e }, range); return { x: b.left * W, w: Math.max(2, b.width * W), cls }; };
   let y = top;
   const laid = lines.map((x) => {
-    if (!isRow(x)) { const l = { y, h: o.groupH, row: null, bars: [], labelX: 0 }; y += o.groupH; return l; }
+    if (!isRow(x)) { const l = { y, h: o.groupH, row: null, bars: [], labelX: 0, ask: null }; y += o.groupH; return l; }
     const bars: GBar[] = x.ghost ? [span(x.ghost.start, x.ghost.end, "ghost")] : [];
     if (x.state === "done" && x.start && x.end) { if (x.planned) bars.push(span(x.planned.start, x.planned.end, "plan")); bars.push(span(x.start, x.end, "done")); }
     else if ((x.state === "planned" || x.state === "blocked") && x.start && x.end) { bars.push(span(x.start, x.end, "est")); if (x.state === "blocked") bars.push(span(x.start, x.end, "blocked")); }
@@ -158,7 +163,8 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
       bars.push(span(x.start, o.today < end ? o.today : end, "work"));
       if (x.end && x.end < o.today) bars.push(span(addDaysIso(x.end, 1), o.today, "over"));
     } else if (x.state === "unplanned" && x.start && x.end) bars.push(span(x.start, x.end, "jira"));
-    const l = { y, h: o.rowH, row: x, bars, labelX: bars.length ? Math.max(...bars.map((b) => b.x + b.w)) + 5 : 4 };
+    const ask = x.ask ? at(addDaysIso(x.ask, 1)) : null;
+    const l = { y, h: o.rowH, row: x, bars, labelX: Math.max(bars.length ? Math.max(...bars.map((b) => b.x + b.w)) + 5 : 4, ask === null ? 0 : ask + 9), ask };
     y += o.rowH;
     return l;
   });
@@ -181,6 +187,8 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
     w: W, h: y + 22, range, days, ticks, lines: laid, arrows,
     today: { x: at(o.today) + dx / 2, label: `today ${fmt(o.today)}` },
     due: o.due && dueIn ? { x: at(addDaysIso(o.due, 1)), label: `due ${fmt(o.due, true)}` } : null,
+    frame: o.frame ? { x1: at(o.frame.start), x2: at(addDaysIso(o.frame.end, 1)), label: `${fmt(o.frame.start)} → ${fmt(o.frame.end)}` } : null,
+    finish: o.finish ? { x: at(addDaysIso(o.finish, 1)), label: `all PRs ready ${fmt(o.finish, true)}` } : null,
     was: o.wasDue && o.wasDue !== o.due && o.wasDue >= new Date(from).toISOString().slice(0, 10) && o.wasDue < new Date(to).toISOString().slice(0, 10) ? { x: at(addDaysIso(o.wasDue, 1)), label: `was due ${fmt(o.wasDue)}` } : null,
   };
 }

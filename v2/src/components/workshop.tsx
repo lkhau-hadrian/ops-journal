@@ -7,7 +7,8 @@
 // step shows its criteria, branch, PR and rounds (the Workspace tab's facts). It lays itself out by
 // its own width: one column in the map's middle panel, two at 1512 (the right one tabbed), three at
 // 1920 (the inspector its own column, the panel's width). Read only, except Approve and Change,
-// which are /api/plan's as before. Client component.
+// which are /api/plan's as before. gh#328: a Jira ticket's lower deck under them, its change sets as
+// boxes over a Gantt framed by the PM's row, linked to the rest through the same hover. Client component.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentGraph, agentStates, checkNode, checkWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
@@ -28,6 +29,8 @@ import { AutoSwitch, HeldList } from "./workshop-auto";
 import { Inked, planInk } from "./ink-layer";
 import { CheckForm, EditBar, linkEdit, useEdits, WaitsOn, type Edits } from "./workshop-edit";
 import { WriteupPane } from "./writeup-pane";
+import { LowerDeck } from "./workshop-deck";
+import { fmtDay, frameFinding, writesOf } from "@/lib/plan-deck";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
 
@@ -170,6 +173,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
       </>}
       auto={auto ?? (!ed.on && d.auto?.allowed && <AutoSwitch ticketKey={ticketKey} mode={d.auto.mode} approved={p.status === "approved"} onToast={toast} onDone={reload} />)} />
   );
+  const deck = d.deck && p.steps.length > 0 && <LowerDeck d={d} cols={cols} lit={focus?.kind === "step" ? focus.id : null} picked={picked?.kind === "step" ? picked.id : null} onLight={lightStep} onPick={pickStep} />;
   const time = <Sec h="Timeline" note={`${p.status === "approved" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians"}${due ? "" : " · no due date in Jira"}`}><Timeline d={d} due={due} lit={lit.rows} onHover={(id) => setFocus(id ? { kind: "row", id } : null)} /></Sec>;
   const score = size === "page" && p.status === "approved" && <div className="wk-score"><PlanScoreboard ticketKey={ticketKey} /></div>;
   // The inspector's column at 1920: the pick (or its session), else the plan as the Planner proposed it.
@@ -183,16 +187,16 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
       <div ref={ref} className={`wk c${cols}`}>
         {ed.on && <EditBar ed={ed} plan={saved!.plan} onSave={async (note) => { const e = await saveEdits(ticketKey, saved!.plan.revision, ed.edits, note); if (!e) { toast(`Saved as r${saved!.plan.revision + 1}: approve it when you're ready`); ed.stop(); reload(); } return e; }} />}
         {cols === 1 ? (
-          <div className="wk-one">{graph}{(picked || ed.on) && <Sec h={picked ? label : "Add a check"} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec>}{stepsAndDesign}{time}{held}{!picked && !ed.on && <Sec h={planH}>{planDetail}</Sec>}</div>
+          <div className="wk-one">{graph}{(picked || ed.on) && <Sec h={picked ? label : "Add a check"} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec>}{stepsAndDesign}{deck}{time}{held}{!picked && !ed.on && <Sec h={planH}>{planDetail}</Sec>}</div>
         ) : cols === 2 ? (
           <><div className="wk-two"><div className="wk-col">{graph}{held}{ed.on && <Sec h={picked ? label : "Add a check"} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec>}</div>
             <div className="wk-col"><div className="wk-tabs" role="tablist">
               <button type="button" role="tab" aria-selected={tab === "steps" || (tab === "pick" && !picked)} onClick={() => setTab("steps")}>Steps and design</button>
               {!ed.on && <button type="button" role="tab" aria-selected={tab === "plan"} onClick={() => setTab("plan")}>{planH}</button>}
               {picked && <button type="button" role="tab" aria-selected={tab === "pick"} onClick={() => setTab("pick")}>{label}{seat?.live ? " ●" : ""}</button>}
-            </div>{right}</div></div><div className="wk-full">{time}</div></>
+            </div>{right}</div></div><div className="wk-full">{deck}{time}</div></>
         ) : (
-          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp wk-tall">{side}{held}</div><div className="wk-col wk-span">{time}</div></div>
+          <div className="wk-three"><div className="wk-col">{graph}</div><div className="wk-col">{stepsAndDesign}</div><div className="wk-col wk-insp wk-tall">{side}{held}</div><div className="wk-col wk-span">{deck}{time}</div></div>
         )}
         {score}
       </div>
@@ -276,8 +280,9 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
       <div className="wk-detail">
         <p><b>{s.id} · {s.title}</b> <span className="quiet">{subs.length > 1 ? `${subs.length} sub-tasks, one PR` : s.subtask ?? "sub-task made on approve"}</span></p>
         <p className="wk-small">{b?.word}{b?.why ? `: ${b.why}` : ""} · {s.size.est}{s.size.loc ? ` ~${s.size.loc} lines` : ""}{s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""}</p>
-        {subs.length > 1 && <><h5>Its sub-tasks</h5><ul className="wk-list mono">{subs.map((k) => <li key={k}>{k}</li>)}</ul></>}
+        {subs.length > 1 && !d.deck && <><h5>Its sub-tasks</h5><ul className="wk-list mono">{subs.map((k) => <li key={k}>{k}</li>)}</ul></>}
         {s.why && <p className="wk-why">{s.why}</p>}
+        {d.deck && <DeckFacts d={d} id={s.id} />}
         <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
         {(s.do_not_touch ?? []).length > 0 && <><h5>Do not touch</h5><ul className="wk-list">{s.do_not_touch!.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
         {s.changes.length > 0 && <><h5>Changes</h5><ul className="wk-list mono">{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul></>}
@@ -301,6 +306,26 @@ function Inspector({ d, picked, onSeat }: { d: WorkshopData; picked: NonNullable
       {seat ? <button type="button" className="pri" onClick={onSeat}>Open its {seat.live ? "terminal" : "session"}</button>
         : <p className="quiet wk-small">{n.kind === "you" ? "Every PR opens and merges on your word." : "Not running: it opens from the plan when its step is ready, never by hand."}</p>}
     </div>
+  );
+}
+
+/** A change set's deck facts (gh#328 §3.2): its days, what Approve writes, the PM's row, and each sub-task's Jira status. */
+function DeckFacts({ d, id }: { d: WorkshopData; id: string }) {
+  const deck = d.deck!, s = d.plan.steps.find((x) => x.id === id)!, dt = deck.dates[id], frame = frameFinding(deck);
+  const subs = subsOf(s).map((k) => ({ k, j: deck.subs.find((x) => x.key.toUpperCase() === k.toUpperCase()) }));
+  const asks = subs.map((x) => x.j?.open && x.j.due).filter((x): x is string => !!x).sort();
+  return (
+    <>
+      <h5>Dates</h5>
+      <p className="wk-small">{dt ? `${dt.started ? "started" : "planned"} ${fmtDay(dt.start, true)} → ${fmtDay(dt.end, true)}, merged at your pace` : "no dates yet: it waits on an answer from you"}{asks.length ? ` · asked for ${fmtDay(asks[0])}` : ""}</p>
+      <h5>Approve writes to Jira</h5>
+      <p className="wk-small">{writesOf(d.plan, d.states, deck, id)}</p>
+      {deck.frame && <p className="wk-small quiet">The PM&apos;s row for this ticket: {fmtDay(deck.frame.start)} → {fmtDay(deck.frame.end)}{deck.frame.from === "roadmap" ? ` (${deck.frame.epic}'s roadmap r${deck.frame.revision})` : " (Jira's Target dates)"}. The deck never writes the ticket&apos;s own dates.</p>}
+      {frame && <ul className="pc-warn"><li><b>Warning</b> {frame.text}</li></ul>}
+      <h5>Its sub-tasks</h5>
+      <ul className="wk-list">{subs.map(({ k, j }) => <li key={k}><span className="mono">{k}</span> {j?.title ?? ""}{j && <span className="quiet"> · {j.status}{j.due ? `, asked for ${fmtDay(j.due)}` : ""}{d.plan.jira?.[k.toUpperCase()] ? ` · Jira has ${fmtDay(d.plan.jira[k.toUpperCase()].start)} → ${fmtDay(d.plan.jira[k.toUpperCase()].end)}` : ""}</span>}{j?.url && <> · <a href={j.url} target="_blank" rel="noreferrer">Open in Jira ↗</a></>}</li>)}</ul>
+      <p className="quiet wk-small mono">{s.id} · subtasks [{subsOf(s).join(", ")}]</p>
+    </>
   );
 }
 

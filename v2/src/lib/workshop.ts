@@ -15,6 +15,7 @@ import type { AutoMode, HeldPing } from "@/lib/auto";
 import type { Loop } from "@/lib/build-loop";
 import type { AgentEdge, AgentNode, AgentState } from "@/lib/plan-agents";
 import type { Box, Finding, Plan, StepId } from "@/lib/plan";
+import type { Deck } from "@/lib/plan-deck";
 import type { Forecast } from "@/lib/plan-time";
 
 /** What the step inspector shows of a started step's loop (the Workspace tab's facts). */
@@ -36,6 +37,8 @@ export type WorkshopData = {
   forecast: Forecast; // its Builder lanes are the graph's (piece 3 draws it as the timeline)
   /** The ticket's living write-up (gh#232), where it is and its newest version; null until one is written. */
   writeup: { dept: string; doc: string; section: string; n: number; title: string } | null;
+  /** The lower deck (gh#328): the sub-tasks, the PM's row for the ticket and each change set's days; absent on an issue's plan. */
+  deck?: Deck;
 };
 
 /** /api/workshop/<KEY>'s 404 (no plan yet, the kick-off): the auto switch, which can be set before a plan. */

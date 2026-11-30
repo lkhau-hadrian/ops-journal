@@ -88,6 +88,9 @@ const NOT_ASSIGNABLE = new Set(["basil@hadrian.co", "joseph@hadrian.co", "kris.e
 const NOT_ON_SCREEN = "Jira won't accept it: the field isn't on this ticket's edit screen";
 const MAX_COMMENT = 30_000;
 
+/** A sub-task as the lower deck reads it (gh#328): its real start and end, and the three dates Jira keeps on it. */
+export type SubDates = { key: string; url: string; title: string; status: string; open: boolean; start: string | null; end: string | null; target: { start: string | null; end: string | null }; due: string | null };
+
 /** A request the tracker refuses before calling Jira. kind picks the HTTP answer. */
 export class Refused extends Error {
   kind: "plan" | "move" | "update" | "create" | "comment" | "child" | "transition";
@@ -291,6 +294,46 @@ export class Service {
     if (editable[this.ids.targetEnd] || (due && editable.duedate) || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
     if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
     this.invalidate();
+    if (!Object.keys(res.skipped!).length) delete res.skipped;
+    return res;
+  }
+
+  /** A board ticket's sub-tasks in Jira's rank, each with its Target start, Target end and Due date as Jira has them (gh#328's lower deck). */
+  async subtasks(key: string): Promise<{ task: Task; subs: SubDates[] }> {
+    if (!(await this.onBoard(key))) throw new Refused("child");
+    const is = await this.jira.get(key, [...this.fields(), "subtasks"]);
+    const keys = is.fields.subtasks.map((s) => s.key);
+    const kids = keys.length ? await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "created", "updated", "resolutiondate", "duedate", "issuetype", "labels", this.ids.targetStart, this.ids.targetEnd]) : [];
+    const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : null);
+    return { task: this.task(is), subs: kids.map((k) => {
+      const t = this.task({ ...k, fields: { ...k.fields, subtasks: k.fields.subtasks ?? [] } });
+      return { key: k.key, url: this.jira.browseURL(k.key), title: k.fields.summary, status: k.fields.status.name, open: t.statusCategory !== "done", start: t.actualStart || null, end: t.actualEnd || null,
+        target: { start: day(customString(k.fields, this.ids.targetStart)), end: day(customString(k.fields, this.ids.targetEnd)) }, due: day(k.fields.duedate) };
+    }) };
+  }
+
+  /**
+   * A plan's dates on one sub-task (gh#328, its Approve): Target start and Target end, or the Planned
+   * line when its screen has no target fields. Never Due date: that's Legal's ask. Only a sub-task
+   * whose parent is on the board, and not done.
+   */
+  async setSubtaskPlan(key: string, p: { start: string; end: string }): Promise<PlanResult> {
+    if (!isDate(p.start) || !isDate(p.end) || p.end < p.start) throw new Refused("plan");
+    if (!(await this.onBoardOrChild(key))) throw new Refused("plan");
+    const is = await this.jira.get(key, ["status", "description"]);
+    if (categoryOf(is.fields.status.statusCategory.key) === "done") throw new Refused("plan");
+    const editable = await this.jira.editableFields(key);
+    const res: PlanResult = { saved: [], skipped: {} };
+    const fields: Record<string, unknown> = {};
+    if (editable[this.ids.targetStart]) fields[this.ids.targetStart] = p.start;
+    if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = p.end;
+    if ((!editable[this.ids.targetStart] || !editable[this.ids.targetEnd]) && editable.description) {
+      fields.description = withPlanLine(is.fields.description ?? "", p.start, p.end);
+      res.line = true;
+    }
+    if (editable[this.ids.targetStart] || editable.description) res.saved.push("start"); else res.skipped!.start = NOT_ON_SCREEN;
+    if (editable[this.ids.targetEnd] || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
+    if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
     if (!Object.keys(res.skipped!).length) delete res.skipped;
     return res;
   }
