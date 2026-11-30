@@ -39,6 +39,9 @@ import { dueSteps, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
 import { restackDue } from "./plan-stack.ts";
 import { releaseMerged } from "./claims.ts";
+import { followRead, mergedSince, pushRebased, tryRebase } from "./follow-git.ts";
+import { holdLine, holdRebase, pushOn, releaseRebase } from "./rebase-board.ts";
+import { nameClashes } from "./name-clash.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -300,6 +303,18 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     progress: (item, since) => loopProgress(c, item, since),
     pushRead: () => { try { return pushRead(l.worktree, l.branch); } catch { return null; } },
     ...(step ? { step } : {}),
+    // When main moves (gh#415): a stacked step still on another is its plan's to restack.
+    stacked: !!step && !!c.plan?.stacks?.[step]?.on.length,
+    follow: {
+      read: () => { try { return followRead(l.worktree, l.branch); } catch { return null; } },
+      rebase: (from, main) => tryRebase(l.worktree, l.branch, from, main),
+      clash: (from, main) => { try { return nameClashes(l.worktree, from, main); } catch { return []; } },
+      mergedSince: (from, main, files) => mergedSince(l.worktree, from, main, files),
+      push: (from, to) => { try { return pushRebased(l.worktree, l.branch, from, to); } catch { return false; } },
+      on: pushOn(slug),
+      hold: (i, files) => { const by = holdRebase({ repo: l.repo, key: c.key, ...(step ? { step } : {}), sub: i.key, pr: i.pr!.number, files }); return by ? holdLine(files, by) : null; },
+      release: (i) => { if (i.pr) releaseRebase(l.repo, i.pr.number); },
+    },
     // A step waiting in line for the one Reviewer (plan-desk.ts) is waiting on the desk, not quiet: its Reviewer's clock reads now.
     lastActive: (role) => (role === "reviewer" && waitingReview ? new Date().toISOString() : seatLastActive(c, role)),
     showing: (s) => {

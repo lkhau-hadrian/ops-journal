@@ -21,6 +21,7 @@ import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import type { Decision } from "./decisions.ts";
+import { clashLine, clashNote, clashRefusal, type Clash } from "./name-clash.ts";
 import { criterionOf, intoOf, RAISED_WORD, reworkQuestion, triageLate, triageRefusal, triageText, TRIAGE_MIN, type Cause, type Outcome, type Raised, type Triage, type TriageInput } from "./triage.ts";
 
 /** The outside world, as the commands need it. */
@@ -43,6 +44,8 @@ export type Io = {
   pushFix?: () => string;
   /** Whether the branch's base is on main, and what it sits on when not. */
   baseOnMain: () => { ok: boolean; basedOn: { branch: string; pr?: number } | null };
+  /** The names the branch declares new that main already has (name-clash.ts, gh#415); null when it can't be read. */
+  nameClash?: () => Clash[] | null;
   /** A line for Lannon's inbox. */
   ping: (p: { kind: "question" | "complete" | "stuck"; subtask: string; title: string; body?: string }) => void;
   /** Tells the task lead something happened. */
@@ -270,7 +273,7 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
  * last item's pre-squash commits) and open the PR against main. The item is pr-open and the
  * worktree STAYS: review fixes land on the same PR. Only the watcher marks it merged.
  */
-export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
+export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string; namesOk?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
   requireWord(by, "opens a pull request");
   const l = c.loop;
   const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
@@ -282,6 +285,12 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   const base = io.baseOnMain();
   const why = prBaseRefusal(base.ok, base.basedOn);
   if (why) refuse(why);
+  // A name main already has (gh#415, #210's RowDocument): caught here, before the push and gh pr create.
+  // Go's won't compile, so the PR waits for a rename; TypeScript's compile, so they're said and it opens.
+  const clash = io.nameClash?.() ?? [], breaks = clash.filter((x) => x.breaks), said = clash.filter((x) => !x.breaks);
+  if (breaks.length && !by.namesOk?.trim()) refuse(`PR not opened: ${clashRefusal(breaks)} If it's meant (a build tag, a generated file), pass --names-ok "<why>".`);
+  if (breaks.length) log(c, `${who(by)} opened ${subtask}'s PR past the name check: ${breaks.map(clashLine).join("; ")}. Because: ${by.namesOk}`, null, subtask);
+  if (said.length) log(c, `${subtask}'s branch exports ${said.length === 1 ? "a TypeScript name" : "TypeScript names"} that main also started exporting while it was open: ${clashNote(said)}. It compiles; the Reviewer or Lannon may want only one.`, null, subtask);
   const opened = io.openPr(pr.title, pr.body);
   openPr(l, subtask, opened);
   log(c, `${who(by)} opened PR #${opened.number} for ${subtask} (${opened.url}). The branch and worktree stay until it merges.`, null, subtask);

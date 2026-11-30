@@ -6,6 +6,7 @@
 //   - a seat stopped at a choice menu in its own window (the heartbeat's read of its pane, gh#412)
 //   - a seat stopped on a permission prompt, and the D1 allow-list proposal (the heartbeat's read of its pane, gh#417)
 //   - a seat that can't go on by itself (agents-live's stuck)
+//   - an open PR main moved under, rebased cleanly, waiting on his Push (follow-main.ts, gh#415)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
 // Idle agents don't appear: the inbox is decisions, not a list of who's running.
 // Server only.
@@ -25,6 +26,7 @@ import { choiceLine, ordered, settleChoices, type ChoiceOption } from "@/lib/cho
 import { alwaysPattern, permissionLine, settlePermissions, type Answer } from "@/lib/permission";
 import { D1, readAllowList, rolePlural } from "@/lib/allow-list";
 import { letter } from "@/lib/ask";
+import { askedRow } from "@/lib/follow-main";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -46,12 +48,14 @@ export type Action =
   | { do: "plan-open"; label: string; url: string }           // the plan's row on /approve (gh#404)
   | { do: "choose"; label: string; id: string; n: number }    // press this option in the seat's choice menu (gh#412)
   | { do: "permit"; label: string; id: string; answer: Answer } // answer a seat's permission prompt in its window (gh#417)
-  | { do: "allow-list"; label: string; choice: number };      // Lannon's D1 answer: the allow-list for agents' own jobs
+  | { do: "allow-list"; label: string; choice: number }       // Lannon's D1 answer: the allow-list for agents' own jobs
+  | { do: "rebase"; label: string; push: boolean; to: string } // push the clean rebase to its PR, or leave it (gh#415)
+  | { do: "pr-open"; label: string; url: string };            // the PR on GitHub, in a new tab
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -118,6 +122,14 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       const dept = deptOf(c.key), lead = cur.ask?.from === "the task lead";
       items.push({ id: `lq:${c.key}:${cur.key}`, rank: 10, kind: "question", who: lead ? "Task lead" : "Builder", seat: lead ? `mgr:${c.key}` : `seat:${c.key}:builder`, key: c.key, ticket: titleOf(c.key), subtask: cur.key, dept,
         title: `The ${lead ? "task lead" : "Builder"} has a question on ${sub(cur.key)}`, detail: cur.question, since: cur.asked ?? cur.updated, actions: [], ...(cur.ask ? { ask: cur.ask } : {}) });
+    }
+    // Main moved under an open PR and it rebases cleanly (gh#415): with D2 off for its repo, it waits on his Push. The ticket's loop and each step's.
+    for (const [step, l] of [...(c.loop ? [[null, c.loop] as const] : []), ...Object.entries(c.plan?.steps ?? {})]) for (const i of l.items) {
+      const f = i.follow;
+      if (f?.state !== "asked" || !f.to || !i.pr || i.pr.merged || i.state !== "pr-open") continue;
+      const { title, detail } = askedRow({ pr: i.pr.number, sub: sub(i.key), f });
+      items.push({ id: `rb:${c.key}:${i.key}:${f.to.slice(0, 7)}`, rank: 9, kind: "rebase", who: "Mission Control", seat: step ? `seat:${c.key}:${step}:builder` : `seat:${c.key}:builder`, key: c.key, ticket: titleOf(c.key), subtask: i.key, dept: deptOf(c.key),
+        title, detail, since: f.at, actions: [{ do: "rebase", label: "Push the rebase", push: true, to: f.to }, { do: "rebase", label: "Leave it", push: false, to: f.to }, { do: "pr-open", label: `PR #${i.pr.number}`, url: i.pr.url }] });
     }
   }
 
