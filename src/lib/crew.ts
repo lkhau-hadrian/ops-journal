@@ -64,7 +64,9 @@ export type LogLine = { ts: string; text: string; subtask?: string; worker?: str
 // (plan.ts, gh#174); the plan itself is ~/.ops/plans/<KEY>.json. A ticket has a loop or a plan.
 export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop; plan?: PlanCrew; told?: string; pendingAsk?: string[]; following?: { segmentId: string; ticketId: string; since: string }[];
   /** Auto mode's switch (gh#193 193-7, auto.ts) and what it held back from Needs you, newest last. */
-  auto?: AutoMode; held?: HeldPing[] };
+  auto?: AutoMode; held?: HeldPing[];
+  /** The task lead's last start (gh#400): who and why, its epic, the check-in file in its PM's inbox, and when the PM answered it. */
+  leadStart?: { at: string; by: "floor" | "workshop" | "pm" | "terminal"; words: string; epic: string | null; checkin: string | null; replied?: string } };
 
 const DIR = path.join(OPS_HOME, "crew");
 // The same name plan-store.ts gives a plan: a Jira key as it is, gh#191 as GH_191 (gh#191).

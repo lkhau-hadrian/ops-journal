@@ -10,6 +10,7 @@
 // and Approve r<n> and Change… in the header (the shell's Proposal). The classes mirror the ticket
 // timeline's and #272's coming bp-*, to move onto it. gh#326: the epic's north star under the roadmap,
 // its inspector beside it (northstar-view.tsx), and "North star to verify" in the header while a version waits on him.
+// gh#400: every task lead on the epic, however it was started, with its state and its claims.
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
@@ -88,13 +89,14 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
   const partName = part && ns ? starName(ns, nsBase, part) : null;
   const starInsp = !ns ? null : part ? <Sec h={partName!} note="picked" onClear={() => setPart(null)}><StarPartDetail ns={ns} base={nsBase} id={part} /></Sec>
     : <Sec h={`North star · ${gh ? "the master blueprint" : epicKey}`} note={`v${ns.version} · ${ns.status}`}><NorthStarDetail epic={epicKey} ns={ns} base={nsBase} gh={gh} onToast={setMsg} onDone={reload} /></Sec>;
+  const leads = <Sec h="Task leads" note={`${(d.leads ?? []).filter((l) => l.state === "live").length} live · ${(d.claims ?? []).length} claim${(d.claims ?? []).length === 1 ? "" : "s"} held`}><LeadsDetail d={d} gh={gh} ticketHref={ticketHref} /></Sec>;
   const detail = row ? <Sec h={row.key} note="picked" onClear={() => setPicked(null)}><RowDetail d={d} gh={gh} row={row} lines={lines} onTicket={onTicket} ticketHref={ticketHref} /></Sec> : <Sec h="The roadmap"><RoadmapDetail d={d} gh={gh} /></Sec>;
   return frame(
     <div ref={ref} className={`wk rg c${cols}`}>
       {head}{progress}
-      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}{star}</div><div className="wk-col wk-insp">{tree}{detail}{starInsp}</div></div>
-        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col">{tree}</div><div className="wk-col wk-insp">{detail}{starInsp}</div></div><div className="wk-full">{star}</div></>
-        : <div className="wk-one">{gantt}{tree}{detail}{star}{starInsp}</div>}
+      {cols === 3 ? <div className="rg-three"><div className="wk-col">{gantt}{star}</div><div className="wk-col wk-insp">{tree}{leads}{detail}{starInsp}</div></div>
+        : cols === 2 ? <><div className="wk-full">{gantt}</div><div className="rg-two"><div className="wk-col">{tree}</div><div className="wk-col wk-insp">{leads}{detail}{starInsp}</div></div><div className="wk-full">{star}</div></>
+        : <div className="wk-one">{gantt}{leads}{tree}{detail}{star}{starInsp}</div>}
     </div>,
   );
 }
@@ -206,6 +208,34 @@ function RowDetail({ d, gh, row, lines, onTicket, ticketHref }: { d: RoadmapData
         {row.plan && onTicket ? <button type="button" className="pri" onClick={() => onTicket(row.key)}>Open its Workshop ↗</button> : <Link className="wk-link" href={ticketHref(row.key)}>Open {row.plan ? "its Workshop" : "the ticket"} ↗</Link>}
         {row.url && <a className="wk-link" href={row.url} target="_blank" rel="noreferrer">{gh ? "GitHub" : "Jira"} ↗</a>}
       </div>
+    </div>
+  );
+}
+
+const LEAD_BY_WORD: Record<string, string> = { floor: "the floor's Start", workshop: "the Workshop's Kick off", pm: "the PM's kick-off", terminal: "a terminal" };
+const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Every task lead on the epic (gh#400), however it was started: its state, who started it, what it holds; then the claims no lead here holds. */
+function LeadsDetail({ d, gh, ticketHref }: { d: RoadmapData; gh: boolean; ticketHref: (k: string) => string }) {
+  const leads = d.leads ?? [], claims = d.claims ?? [], loose = claims.filter((c) => !leads.some((l) => l.key === c.key));
+  const title = (k: string) => d.tickets.find((t) => t.key === k)?.title ?? d.kept[k]?.title ?? "";
+  const chip = (c: { kind: string; value: string; ref?: string; key: string }, i: number, whose = false) => <span key={i} className={`ld-claim k-${c.kind}`} title={`${c.key}'s${c.ref ? `, for ${c.ref}` : ""}`}>{whose ? `${c.key} · ` : ""}{c.kind} {c.value}{c.ref ? ` ${c.ref}` : ""}</span>;
+  if (!leads.length && !claims.length) return <div className="wk-detail"><p className="wk-small">No task lead on {gh ? "this epic's issues" : "this project"} yet. However one starts (the floor&apos;s Start, a Kick off, your kick-off or a terminal), it shows here, and its check-in comes to your inbox.</p></div>;
+  return (
+    <div className="wk-detail">
+      {leads.length > 0 && <div className="ld-tab"><table>
+        <thead><tr><th>Ticket</th><th>Lead</th><th>Started</th><th>Holds</th></tr></thead>
+        <tbody>{leads.map((l) => (
+          <tr key={l.key} className={`st-${l.state}`}>
+            <td><Link className="mono" href={ticketHref(l.key)} title={title(l.key)}>{l.key}</Link></td>
+            <td><span className={`ld-st st-${l.state}`}>{l.state === "live" ? "live" : l.state === "open" ? "window closed" : "ended"}</span></td>
+            <td className="wk-small"><span className="ld-when">{when(l.since)}</span><br /><span className="quiet">{l.by ? `by ${LEAD_BY_WORD[l.by] ?? l.by}` : "before one start"}</span></td>
+            <td>{l.claims.length ? <span className="ld-claims">{l.claims.map((c, i) => chip(c, i))}</span> : <span className="quiet wk-small">nothing</span>}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>}
+      {loose.length > 0 && <><h5>Held with no lead here</h5><p className="ld-claims">{loose.map((c, i) => chip(c, i, true))}</p></>}
+      <p className="quiet wk-small">A second claim of a held value is refused, naming its holder. A claim is released when the PR carrying it merges. <span className="mono">ops claim list {d.epic.key}</span></p>
     </div>
   );
 }

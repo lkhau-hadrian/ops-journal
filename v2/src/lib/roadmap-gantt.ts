@@ -6,6 +6,8 @@
 // Pure and client-safe; the day maths is the tracker's (timeline.ts).
 import { addDays, barSpan, isWeekend, parseDay, weekStart, type Range } from "../../../src/components/pm/timeline.ts";
 import type { NorthStar } from "../../../src/lib/northstar.ts";
+import type { Claim } from "../../../src/lib/claims.ts";
+import type { EpicLead } from "../../../src/lib/lead-start.ts";
 import type { Finding, Verify } from "../../../src/lib/plan.ts";
 import { diffRoadmap, shift, type Day, type Kept, type Roadmap, type RoadmapDiff, type RowEstimate } from "../../../src/lib/roadmap.ts";
 
@@ -21,6 +23,8 @@ export type RoadmapData = {
   verify: Verify | null; findings: Finding[];
   /** The epic's north star (gh#326): the current version, the approved one a proposal changes, and its mark while it waits on him. */
   northstar?: NorthStar | null; northstarBase?: NorthStar | null; northstarVerify?: Verify | null;
+  /** Every task lead on the epic however it was started, and the claims held on it (gh#400). */
+  leads?: EpicLead[]; claims?: Claim[];
 };
 
 export type GState = "done" | "doing" | "planned" | "blocked" | "unplanned" | "dropped";

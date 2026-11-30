@@ -13,6 +13,9 @@ import { readKept, readRoadmapFile, readRoadmapRevision } from "@/lib/roadmap-st
 import { approvedOf, northStarToVerify } from "@/lib/northstar";
 import { readNorthStar, readNorthStarFile, readNorthStarVersion } from "@/lib/northstar-store";
 import type { RoadmapData } from "@v2/lib/roadmap-gantt";
+import { held, readClaims } from "@/lib/claims";
+import { leadsOn } from "@/lib/lead-start";
+import { openSurfaces } from "@/lib/surface";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ epic: string }> };
@@ -26,6 +29,7 @@ const OPS = path.join(process.cwd(), "..", "src", "cli", "ops.ts"); // this chec
 // done ones included, the roadmap and its last approved revision, the done tickets kept past the
 // board's 90 days, each ticket's plan dot, the roadmap's own, and today's check. Read only: the kept
 // record is written by `ops roadmap` and the heartbeat, never here. A gh#N epic's board is GitHub's (gh#317).
+// gh#400: its task leads (each ticket's newest lead window, live or not, and who started it) and the claims they hold.
 export async function GET(_req: Request, ctx: Ctx) {
   const epic = await epicOf(ctx);
   if (!epic) return NextResponse.json({ error: "bad epic" }, { status: 400 });
@@ -47,6 +51,8 @@ export async function GET(_req: Request, ctx: Ctx) {
     kept: readKept(epic), plans, verify: roadmapToVerify(roadmap),
     findings: roadmap ? checkRoadmap(roadmap, { tickets: b.tickets, parts: (k) => planParts(readPlanFile(k)) }) : [],
     northstar: star, northstarBase: starBase, northstarVerify: northStarToVerify(star),
+    // Every task lead on the epic's tickets however it was started, and what each holds (gh#400).
+    ...((c) => ({ leads: leadsOn(b.tickets.map((t) => t.key), openSurfaces(), c), claims: held(c) }))(readClaims(epic)),
   };
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
 }
