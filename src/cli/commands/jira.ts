@@ -1,10 +1,10 @@
 // ops jira: Jira, on Lannon's word.
 import path from "node:path";
-import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { OPS_HOME, listTickets, logEvent, now } from "../../lib/store.ts";
 import { jiraConfig, jiraGet, jiraMyself } from "../../lib/jira.ts";
 import { log, readCrew, saveCrew } from "../../lib/crew.ts";
+import { doneReportOf } from "../../lib/report.ts";
 import { type Args, str, out, die, deptOf, currentSessionRole, currentChainScope, BOARD_URL, epicOf, epicDept } from "../shared.ts";
 
 export type Move = "todo" | "inprogress" | "done";
@@ -20,10 +20,8 @@ export function moveSubtask(sub: string, to: Move, because: string, who: string)
   // A commit naming the sub-task isn't enough (ENTAPPS-125 had commits and wasn't done;
   // it was moved to Done on that alone on 2026-10-20, and moved back).
   if (to === "done") {
-    const dir = path.join(OPS_HOME, "reports", sub);
-    const reports = fs.existsSync(dir) ? fs.readdirSync(dir).filter((id) => fs.existsSync(path.join(dir, id, "report.json"))) : [];
-    const good = reports.filter((id) => { try { return ["shipped", "already-done"].includes(JSON.parse(fs.readFileSync(path.join(dir, id, "report.json"), "utf8")).input.outcome); } catch { return false; } });
-    if (!good.length) die(`${sub} has no report saying it's done${reports.length ? " (its report says partial or blocked)" : ""}. Tell Lannon what's missing instead of moving it; he can move it in Jira himself if he knows better.`);
+    const r = doneReportOf(sub, path.join(OPS_HOME, "reports"));
+    if (!r.done) die(`${sub} has no report saying it's done${r.ids.length ? " (its report says partial or blocked)" : ""}. Tell Lannon what's missing instead of moving it; he can move it in Jira himself if he knows better.`);
   }
   const dept = deptOf(listTickets().find((x) => x.aliases.includes(parent))?.id ?? "") ?? "legal";
   const res = execFileSync("curl", ["-sS", "-m", "60", "-X", "PATCH", "-H", "Content-Type: application/json", "-w", "\n%{http_code}", "--data", JSON.stringify({ status: to }), `http://localhost:3010/api/pm/${dept}/tasks/${sub}`], { encoding: "utf8" });

@@ -5,6 +5,7 @@
 //   - a seat that ended its turn on a question for him (its transcript; agents-live's ask)
 //   - a seat stopped at a choice menu in its own window (the heartbeat's read of its pane, gh#412)
 //   - a seat stopped on a permission prompt, and the D1 allow-list proposal (the heartbeat's read of its pane, gh#417)
+//   - a merge, whoever made it: a sub-task's prepared Done once its checks passed, or a failed check as a flag (gh#416)
 //   - a seat that can't go on by itself (agents-live's stuck)
 //   - an open PR main moved under, rebased cleanly, waiting on his Push (follow-main.ts, gh#415)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
@@ -27,6 +28,8 @@ import { alwaysPattern, permissionLine, settlePermissions, type Answer } from "@
 import { D1, readAllowList, rolePlural } from "@/lib/allow-list";
 import { letter } from "@/lib/ask";
 import { askedRow } from "@/lib/follow-main";
+import { mergeRows, readMerges, type Answer as MergeAnswer } from "@/lib/merge-watch";
+import { doneReportOf } from "@/lib/report";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -50,12 +53,13 @@ export type Action =
   | { do: "permit"; label: string; id: string; answer: Answer } // answer a seat's permission prompt in its window (gh#417)
   | { do: "allow-list"; label: string; choice: number }       // Lannon's D1 answer: the allow-list for agents' own jobs
   | { do: "rebase"; label: string; push: boolean; to: string } // push the clean rebase to its PR, or leave it (gh#415)
-  | { do: "pr-open"; label: string; url: string };            // the PR on GitHub, in a new tab
+  | { do: "pr-open"; label: string; url: string }             // the PR on GitHub, in a new tab
+  | { do: "after-merge"; label: string; id: string; answer: MergeAnswer; key?: string }; // a merge's row: Done, Not yet, Check again (gh#416)
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase" | "merged" | "flag";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -171,6 +175,13 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
   if (!allow.d1) items.push({ id: "d1:allow-list", rank: 28, kind: "permission", who: "Mission Control", seat: "", key: null, ticket: null, subtask: null, dept: null,
     title: `D1: ${D1.question}`, detail: `${D1.options.map((o, i) => `(${letter(i)}) ${o.label}${i === D1.recommend ? " (recommended)" : ""}`).join(" · ")}. ${D1.because} Nothing is allowed until you answer, and none of it is applied to seats yet.`, since: D1.proposed,
     actions: D1.options.map((o, i) => ({ do: "allow-list", label: `(${letter(i)}) ${o.short}`, choice: i }) as Action) });
+
+  // 0e: after a merge, whoever made it (gh#416): a sub-task's Done prepared once Build & Push and the pods
+  // checked out (D3: only his click moves it), or a failed check as a flag, which never offers a Done.
+  for (const r of mergeRows(readMerges().merges, (sub) => !!doneReportOf(sub).done)) {
+    items.push({ id: r.id, rank: r.rank, kind: r.kind, who: "Mission Control", seat: "", key: r.key, ticket: r.key ? titleOf(r.key) : null, subtask: r.subtask, dept: r.dept ?? (r.key ? deptOf(r.key) : null), title: r.title, detail: r.detail, since: r.since,
+      actions: r.buttons.map((b) => ({ do: "after-merge", label: b.label, id: r.merge, answer: b.answer, ...(b.key ? { key: b.key } : {}) }) as Action) });
+  }
 
   // 3 + 4: live seats that ended on a question, or are stuck.
   for (const a of agents) {
