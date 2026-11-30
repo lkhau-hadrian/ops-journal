@@ -3,36 +3,9 @@
 // project's roadmap (gh#195) and an epic's north star (gh#326), through one adapter, so both carry the same buttons and the same
 // rule: Approve pins the revision on screen; Change sends his note and the next revision replaces it.
 import { useState } from "react";
+import { revWord, type Proposal } from "@v2/lib/proposal";
 
-export type Proposal = { kind: "plan" | "roadmap" | "northstar"; key: string; status: string; revision: number; approve: (revision: number) => Promise<unknown>; change: (note: string) => Promise<unknown> };
-
-async function post(url: string, body: unknown) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const b = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
-  return b;
-}
-
-/** A ticket's plan as a proposal: its buttons post to /api/plan/<KEY> as they always have. */
-export const planProposal = (key: string, p: { status: string; revision: number }): Proposal => ({
-  kind: "plan", key, status: p.status, revision: p.revision,
-  approve: (revision) => post(`/api/plan/${encodeURIComponent(key)}`, { action: "approve", revision }),
-  change: (note) => post(`/api/plan/${encodeURIComponent(key)}`, { action: "change", note }),
-});
-
-/** An epic's roadmap as a proposal (gh#195 195-4): its buttons post to /api/roadmap/<EPIC>, which runs ops roadmap as Lannon. */
-export const roadmapProposal = (epic: string, r: { status: string; revision: number }): Proposal => ({
-  kind: "roadmap", key: epic, status: r.status, revision: r.revision,
-  approve: (revision) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "approve", revision }),
-  change: (note) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "change", note }),
-});
-
-/** An epic's north star as a proposal (gh#326): Approve v<n>, and Refuse… in place of Change… (his words drop the version). */
-export const northStarProposal = (epic: string, ns: { status: string; version: number }): Proposal => ({
-  kind: "northstar", key: epic, status: ns.status, revision: ns.version,
-  approve: (version) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "northstar-approve", version }),
-  change: (note) => post(`/api/roadmap/${encodeURIComponent(epic)}`, { action: "northstar-refuse", version: ns.version, note }),
-});
+export { northStarProposal, planProposal, proposalOfRow, revWord, roadmapProposal, type Proposal } from "@v2/lib/proposal";
 
 const WHO: Record<Proposal["kind"], string> = { plan: "the Planner", roadmap: "the project manager", northstar: "the project manager" };
 
@@ -41,7 +14,7 @@ export function ProposalActions({ p, hint, onToast, onDone }: { p: Proposal; hin
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (p.status !== "proposed") return null;
-  const star = p.kind === "northstar", n = `${star ? "v" : "r"}${p.revision}`;
+  const star = p.kind === "northstar", n = revWord(p);
   const act = async (done: string | ((res: unknown) => string), fn: () => Promise<unknown>) => {
     setBusy(true);
     try { const res = await fn(); onToast?.(typeof done === "string" ? done : done(res)); setNote(null); onDone?.(); } catch (e) { onToast?.(`Couldn't: ${(e as Error).message}`); }

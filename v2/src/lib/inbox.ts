@@ -14,6 +14,7 @@ import { current } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readPlanFile } from "@/lib/plan-store";
 import { issueOf } from "@/lib/plan";
+import { rowId } from "@/lib/approve-id";
 import { openIssues } from "@/lib/gh-issues";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
@@ -36,7 +37,7 @@ export type Action =
   | { do: "dismiss-unsent"; label: string; id: string }       // leave it, and stop showing it
   | { do: "plan-approve"; label: string; revision: number }   // approve this revision of the ticket's plan (gh#174)
   | { do: "plan-change"; label: string }                      // send the plan back to its Planner with a note
-  | { do: "plan-open"; label: string; url: string };          // the plan on the ticket's page
+  | { do: "plan-open"; label: string; url: string };          // the plan's row on /approve (gh#404)
 
 export type Item = {
   id: string;
@@ -98,7 +99,7 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
         const ready = p.steps.filter((x) => !x.depends_on.length).length;
         items.push({ ...base, id: `pa:${c.key}:r${p.revision}`, rank: 12, kind: "plan", title: `The plan waits on your approval: r${p.revision}, ${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, ${n === null ? `${ready} can start at once` : "one at a time"}${p.warnings?.length ? ` · ${p.warnings.length} warning${p.warnings.length === 1 ? "" : "s"}` : ""}`,
           detail: p.summary, since: p.written, steps: p.steps.map((x) => ({ id: x.id, title: x.title, subtask: x.subtask, depends_on: x.depends_on })),
-          actions: [{ do: "plan-open", label: "Open the plan", url: n === null ? `/t/${dept ?? "legal"}/${c.key}?tab=plan` : `/flow?plan=${encodeURIComponent(c.key)}` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
+          actions: [{ do: "plan-open", label: "Open the plan", url: `/approve#${rowId("plan", c.key, `r${p.revision}`)}` }, { do: "plan-approve", label: `Approve r${p.revision}`, revision: p.revision }, { do: "plan-change", label: "Change…" }] });
       }
     }
     // The Builder's question on the item on the branch (the build loop, ask.ts), or the task lead's from a triage it escalated (gh#172).

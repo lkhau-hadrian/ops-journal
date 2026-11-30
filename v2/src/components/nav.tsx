@@ -2,13 +2,15 @@
 // The one bar across V2: brand, one department switcher, the org views and the bell. The
 // departments are the board's (read by the layout): a ticket tagged for a new department
 // gives it a row in the switcher, so the bar stays the same width however many there are.
-// When main is ahead of the version serving, "New version ready · Update" sits beside the bell (gh#189).
+// When main is ahead of the version serving, "New version ready · Update" sits beside the bell (gh#189),
+// and "3 to approve" always does: what waits on his word, opening /approve (gh#404).
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dept } from "@v2/lib/depts";
 import { chipOf, isStale, setPageStale, type AppStatus } from "@v2/lib/app-version";
 import { reloadKeepingView, restoreScroll } from "@v2/lib/view-keep";
+import { useApprovals } from "./approve-list";
 import { Bell } from "./bell";
 
 const hrefOf = (id: string) => (id === "legal" ? "/" : `/d/${id}`);
@@ -26,6 +28,7 @@ export function Nav({ depts }: { depts: Dept[] }) {
       <Link href="/prs" className={`v2-org v2-org-2${path.startsWith("/prs") ? " on" : ""}`}>PRs</Link>
       <Link href="/docs" className={`v2-org v2-org-2${path.startsWith("/docs") ? " on" : ""}`}>Docs</Link>
       <UpdateChip />
+      <ApproveCount on={path.startsWith("/approve")} />
       <Bell />
     </header>
   );
@@ -93,6 +96,16 @@ function DeptSwitcher({ depts, current }: { depts: Dept[]; current: Dept | null 
         </div>
       )}
     </div>
+  );
+}
+
+// "3 to approve": always shown, quiet at none; the same rows as /approve, so the same as the floor's Plan to verify dots.
+function ApproveCount({ on }: { on: boolean }) {
+  const n = useApprovals()?.count ?? 0;
+  return (
+    <Link href="/approve" className={`v2-apv${n ? " has" : ""}${on ? " on" : ""}`} title={n ? `${n} waiting on your word: plans, north stars, roadmaps, must-asks and merges` : "Nothing waits on your approval"}>
+      {n ? <b>{n}</b> : null}{n ? " to approve" : "Nothing to approve"}
+    </Link>
   );
 }
 

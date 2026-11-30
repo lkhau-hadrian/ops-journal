@@ -9,6 +9,7 @@ import { LoopWorkspace } from "@v2/components/loop-workspace";
 import { readCrew } from "@/lib/crew";
 import { readPlanFile } from "@/lib/plan-store";
 import { Workshop } from "@v2/components/workshop";
+import { KeyWorkshop, hasKeyPage, keyOfParam } from "@v2/components/key-workshop";
 import { PmWorkshop } from "@v2/components/roadmap-gantt";
 import { service } from "@/lib/pm/service";
 import { WriteupPane } from "@v2/components/writeup-pane";
@@ -23,6 +24,7 @@ import { runningTickets } from "@/lib/store";
 // the steps and design, the inspector and the scoreboard, with Jira's stages behind ?view=stages.
 // Any other: its build loop as a workspace (the first tab, when it's on the loop), and its stage map.
 // Any ticket shows its living write-up (gh#232): in the Workshop's pane, or under ?tab=writeup.
+// A key with a plan but no row on its board (a sub-task's, gh#404) opens that plan's Workshop, never a 404.
 // The header names each open PR for it (its key or a sub-task's) and who that PR waits on, in the
 // words its row on /prs uses (#77).
 export default async function TicketPage({ params, searchParams }: { params: Promise<{ dept: string; key: string }>; searchParams: Promise<{ tab?: string; view?: string }> }) {
@@ -30,7 +32,8 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   const { tab, view: shown } = await searchParams;
   if (dept === MC.id && /^\d+$/.test(key)) return <IssueWorkshop n={Number(key)} />;
   const d = deptById(dept);
-  if (!d?.source) notFound();
+  const orPlan = () => { const k = keyOfParam(key); if (hasKeyPage(k)) return <KeyWorkshop keyRef={k} />; notFound(); };
+  if (!d?.source) return orPlan();
   expireVanished(runningTickets()); // a closed window shows as ended, not live
   const board = await service(d.source)?.board().catch(() => null);
   const epic = board?.epics.find((e) => e.key === key.toUpperCase()) ?? board?.tasks.find((t) => t.key === key.toUpperCase() && t.isEpic);
@@ -47,7 +50,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
     </div>
   );
   const lc = await lifecycle(d.source, key.toUpperCase(), { all: false }).catch(() => null);
-  if (!lc) notFound();
+  if (!lc) return orPlan();
   const { ticket, proposals, managerSession } = mapTicket(lc);
   const t = lc.task;
   const steps = lc.steps.filter((s) => s.key && !s.requirement);
