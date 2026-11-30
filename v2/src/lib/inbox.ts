@@ -4,6 +4,7 @@
 //   - approved work waiting for his merge call (crew: state approved)
 //   - a seat that ended its turn on a question for him (its transcript; agents-live's ask)
 //   - a seat stopped at a choice menu in its own window (the heartbeat's read of its pane, gh#412)
+//   - a seat stopped on a permission prompt, and the D1 allow-list proposal (the heartbeat's read of its pane, gh#417)
 //   - a seat that can't go on by itself (agents-live's stuck)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
 // Idle agents don't appear: the inbox is decisions, not a list of who's running.
@@ -21,6 +22,9 @@ import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
 import { choiceLine, ordered, settleChoices, type ChoiceOption } from "@/lib/choice";
+import { alwaysPattern, permissionLine, settlePermissions, type Answer } from "@/lib/permission";
+import { D1, readAllowList, rolePlural } from "@/lib/allow-list";
+import { letter } from "@/lib/ask";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -40,12 +44,14 @@ export type Action =
   | { do: "plan-approve"; label: string; revision: number }   // approve this revision of the ticket's plan (gh#174)
   | { do: "plan-change"; label: string }                      // send the plan back to its Planner with a note
   | { do: "plan-open"; label: string; url: string }           // the plan's row on /approve (gh#404)
-  | { do: "choose"; label: string; id: string; n: number };   // press this option in the seat's choice menu (gh#412)
+  | { do: "choose"; label: string; id: string; n: number }    // press this option in the seat's choice menu (gh#412)
+  | { do: "permit"; label: string; id: string; answer: Answer } // answer a seat's permission prompt in its window (gh#417)
+  | { do: "allow-list"; label: string; choice: number };      // Lannon's D1 answer: the allow-list for agents' own jobs
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -140,6 +146,19 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       title, detail, since: c.since, choice: { options: opts, sent: c.sent?.n ?? null },
       actions: c.multi ? [] : opts.map((o) => ({ do: "choose", label: `${o.n}. ${o.label}`, id: c.id, n: o.n }) as Action) });
   }
+  // 0d: a seat stopped on a permission prompt (gh#417). Its pane is read again here, so a prompt
+  // answered anywhere clears at once. A click presses that answer there; nothing is pressed for him.
+  const perms = settlePermissions(), allow = readAllowList();
+  for (const p of perms) {
+    const { title, detail } = permissionLine(p, allow);
+    const always = p.role && alwaysPattern(p.command) ? [{ do: "permit", label: `Always for ${rolePlural(p.role)}`, id: p.id, answer: "always" } as Action] : [];
+    items.push({ id: `p:${p.id}`, rank: 6, kind: "permission", who: p.title, seat: p.seat ?? "", key: p.key, ticket: p.key ? titleOf(p.key) : null, subtask: null, dept: p.key ? deptOf(p.key) : null, title, detail, since: p.since,
+      actions: [{ do: "permit", label: "Allow once", id: p.id, answer: "once" }, ...always, { do: "permit", label: "No", id: p.id, answer: "no" }] });
+  }
+  // D1 (gh#417): the proposed allow-list for agents' own jobs, until he answers. Nothing on it is allowed before then.
+  if (!allow.d1) items.push({ id: "d1:allow-list", rank: 28, kind: "permission", who: "Mission Control", seat: "", key: null, ticket: null, subtask: null, dept: null,
+    title: `D1: ${D1.question}`, detail: `${D1.options.map((o, i) => `(${letter(i)}) ${o.label}${i === D1.recommend ? " (recommended)" : ""}`).join(" · ")}. ${D1.because} Nothing is allowed until you answer, and none of it is applied to seats yet.`, since: D1.proposed,
+    actions: D1.options.map((o, i) => ({ do: "allow-list", label: `(${letter(i)}) ${o.short}`, choice: i }) as Action) });
 
   // 3 + 4: live seats that ended on a question, or are stuck.
   for (const a of agents) {
@@ -150,6 +169,7 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     const who = a.name;
     const dept = a.kind === "director" ? a.scope : key ? deptOf(key) : a.kind === "pm" ? deptOf(a.scope) : null;
     const ticket = key ? titleOf(key) : null;
+    if (a.stuck === "Waiting for a permission answer" && perms.some((p) => p.title === a.name)) continue; // its permission row above says it, with the buttons
     if (a.stuck) items.push({ id: `s:${a.id}`, rank: 5, kind: "stuck", who, seat, key, ticket, subtask: null, dept, title: `${who}: ${a.stuck}`, detail: a.prompt ? "Its window is stopped at a startup question and hasn't started yet." : a.lastSaid, since: a.lastAt ?? a.started,
       actions: [...(a.prompt?.answer ? [{ do: "answer-prompt", label: "Answer the prompt", ticketId: a.ticketId, segmentId: a.id } as Action] : []), { do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
     else if (a.ask && !(a.kind === "vp" && /^(status|needs you|i filed)/i.test(a.ask))) items.push({ id: `a:${a.id}`, rank: 15, kind: "question", who, seat, key, ticket, subtask: null, dept, title: `${who} is asking you`, detail: a.ask, since: a.lastAt ?? a.started,
