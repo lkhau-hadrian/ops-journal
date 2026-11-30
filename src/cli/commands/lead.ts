@@ -1,7 +1,9 @@
 // ops lead|chain|report|tell|ping|rule|brief|decisions|decide: the reporting chain and what leads say.
 import path from "node:path";
 import { listProjects, listTickets, logEvent, newId, now } from "../../lib/store.ts";
-import { isPaneSurface } from "../../lib/surface.ts";
+import { isPaneSurface, openSurfaces, typeIntoPane } from "../../lib/surface.ts";
+import { keyOf, post, ring, seatOf, windowOf } from "../../lib/inbox.ts";
+import { checkinAnswered, checkinOpen } from "../../lib/lead-start.ts";
 import { addRule, readPlaybook, removeRule } from "../../lib/playbook.ts";
 import { updatePing } from "../../lib/pings.ts";
 import { validate as validateChain, writeReport, type Report } from "../../lib/chain.ts";
@@ -12,6 +14,33 @@ import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { subtaskOf, ticketPicture, chainPicture } from "../briefs.ts";
 import { openLead, typeInto, notDelivered } from "../seats.ts";
 import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, DOCS_URL, allRows, epicOf } from "../shared.ts";
+
+/**
+ * `ops tell <KEY> "<words>"` (gh#400): to a task lead's inbox, its doorbell rung when its window is
+ * open. Its project manager answers its check-in once without --because; anything else is on
+ * Lannon's word, and only from the lead's own PM, a director or the VP, as `ops tell <session>`.
+ */
+function tellLead(key: string, text: string, because: string | undefined) {
+  const sender = currentSessionRole(), epic = epicOf(key);
+  const mine = sender === "pm" && !!epic && epic === process.env.OPS_CHAIN_SCOPE;
+  if (!(sender === "vp" || sender === "director" || mine)) {
+    if (sender === "pm" && !allRows().length) die(`can't check which project ${key} is in: Mission Control's board on :3010 isn't answering`);
+    if (sender === "pm") die(`${key} is ${epic ? `in ${epic}` : "in no project"}, not in ${process.env.OPS_CHAIN_SCOPE}; a project manager only speaks to the task leads of its own project`);
+    die("a task lead hears its project manager, its director or the VP this way; Lannon talks to it in its own chat");
+  }
+  const reply = mine && checkinOpen(key);
+  if (!because && !reply) die('only on Lannon\'s word: pass --because "<what he said>" (a check-in is answered without it, once)');
+  const seat = seatOf({ role: "manager", key })!, at = now();
+  const from = sender === "pm" ? `the ${epic} project manager` : sender === "director" ? "the director" : "the VP";
+  const p = post(seat, { kind: reply ? "checkin-reply" : "tell", key: `tell:${key}:${keyOf(text)}`, from: `${from}, through Mission Control`, text: `[From ${from} · via Mission Control, not Lannon]${reply ? " The answer to your check-in:" : ""} ${text}` }, at);
+  const w = windowOf(seat, openSurfaces());
+  if (w) ring(seat, w, typeIntoPane, { seat, via: "ops tell" });
+  if (reply) checkinAnswered(key, at);
+  const c = readCrew(key);
+  log(c, `${from[0].toUpperCase()}${from.slice(1)} told ${key}'s task lead${reply ? " (its check-in's answer)" : ""}: "${text.slice(0, 160)}"${because ? `, on Lannon's word ("${because.slice(0, 80)}")` : ""}`);
+  saveCrew(c);
+  out({ ok: true, key, seat, file: p.name, fresh: p.fresh, rang: !!w, checkin_reply: reply });
+}
 
 export const cmds = {
   // ops brief <JIRA-KEY> — the whole ticket as it stands now, for the manager window (and
@@ -101,12 +130,15 @@ export const cmds = {
     die(`usage: ops lead director <${Object.keys(DEPT_NAMES).join("|")}> | ops lead pm <EPIC|gh#N> | ops lead mc | ops lead vp`);
   },
   // ops tell <session> "<message>" --because "<Lannon's words>"
+  // ops tell <KEY> "<message>" (gh#400): to that ticket's task lead's inbox (tellLead); a PM's answer to its check-in needs no --because.
   // The manager passing Lannon's answer on to one of the ticket's own sessions (his, not an
   // agent's: agents have `ops agent tell`). Only on his word in the manager's chat, which
   // is recorded, and only into a session that's live in a window.
   tell(a) {
     const id = a._.shift() ?? die('usage: ops tell <session id> "<message>" --because "<Lannon\'s words>"');
     const text = a._.join(" ").trim() || die("what should it say?");
+    // A task lead by its Jira key (gh#400): to its inbox, so it reads it even before its window binds.
+    if (JIRA_KEY.test(id.toUpperCase())) return tellLead(id.toUpperCase(), text, str(a.because)?.trim());
     const because = str(a.because)?.trim() || die('only on Lannon\'s word: pass --because "<what he said>"');
     const t = listTickets().find((x) => x.segments.some((g) => g.id === id)) ?? die(`no session ${id}`);
     const g = t.segments.find((x) => x.id === id)!;

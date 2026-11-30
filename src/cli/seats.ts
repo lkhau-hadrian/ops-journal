@@ -4,14 +4,14 @@ import fs from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { OPS_HOME, createTicket, listProjects, listTickets, newId, now, runningSegments } from "../lib/store.ts";
 import { findTranscript } from "../lib/harvest.ts";
-import { closeSurface, currentTmuxSurface, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
+import { closeSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
 import { hasSession, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
 import type { Ticket } from "../lib/types.ts";
 import { jiraGet, jiraPost } from "../lib/jira.ts";
 import { addPing, markSeenWhere } from "../lib/pings.ts";
 import { deliver, went } from "../lib/undelivered.ts";
 import { expectLife } from "../lib/life.ts";
-import { keyOf, post, post as postInbox, seatOf, tellSeat } from "../lib/inbox.ts";
+import { keyOf, post, post as postInbox, ring, seatOf, tellSeat, windowOf } from "../lib/inbox.ts";
 import { log, readCrew, saveCrew, type Crew } from "../lib/crew.ts";
 import { current as loopCurrent, type Loop, type SeatRole } from "../lib/build-loop.ts";
 import * as loop from "../lib/loop-cli.ts";
@@ -28,7 +28,7 @@ import { isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
 import { lineUp } from "../lib/kickoff-epic.ts";
 import * as parts from "../lib/hot-parts.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
-import { readPlanFile, savePlan } from "../lib/plan-store.ts";
+import { readKickoffFile, readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { readNorthStar, readNorthStarFile, readNorthStarVersion, saveNorthStar } from "../lib/northstar-store.ts";
 import type { NorthStar } from "../lib/northstar.ts";
 import { propose as proposeNorthStar, type NorthStarIo } from "../lib/northstar-cli.ts";
@@ -39,8 +39,11 @@ import { noteMerges, startStep as startIssueStep, stepBrief as issueStepBrief, t
 import { deskIo, drain } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
 import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
-import { ghEpic, chainBrief, builderBrief, reviewerBriefLoop, plannerBrief, issuePlannerBrief, stepBrief, loopRepo, checklistBlock } from "./briefs.ts";
+import { ghEpic, chainBrief, builderBrief, reviewerBriefLoop, plannerBrief, issuePlannerBrief, stepBrief, loopRepo, checklistBlock, leadBrief } from "./briefs.ts";
 import { readChecklist, stampOf } from "../lib/coderabbit.ts";
+import { ticketHome } from "../lib/bind.ts";
+import type { Kickoff } from "../lib/kickoff.ts";
+import { startTaskLead, type LeadBy, type LeadStarted } from "../lib/lead-start.ts";
 import { out, die, JIRA_KEY, deptOf, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadTitle, leadHome, readIssue, issueWorktreePath, allRows, epicRow, epicTickets, epicDept, sh, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /** The app in front right now (the browser showing Mission Control), to put back after a spawn. */
@@ -547,4 +550,63 @@ export function drainDesk(t: Ticket, key: string) {
     catch (e) { log(c, `The Reviewer couldn't be woken on ${next}: ${(e as Error).message.slice(0, 200)}. The heartbeat tries again.`, null, l.items[0].key); c.plan.desk!.on = null; c.plan.desk!.line.unshift({ step: next, at: now(), ...(note ? { note } : {}) }); }
   });
   if (woke !== null || c.plan.desk) saveCrew(c);
+}
+
+// ── one start for a task lead (gh#400 FLOOR-8) ──────────────────────────────
+
+/** Where a ticket's sessions open: its project's repo, else its last worktree, else the trusted checkout (never $HOME: Claude stops at the trust question there). */
+export function homeOf(t: Ticket): string {
+  const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
+  const projRepo = t.project_id ? repoOf(t.project_id) : null;
+  return (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? leadHome();
+}
+
+/** The ticket's task lead window, when one is open now. */
+export function liveLead(key: string): { segment: string; surface: string } | null {
+  const panes = openSurfaces();
+  const g = listTickets().flatMap((t) => runningSegments(t)).find((x) => x.role === "manager" && x.jira_key === key && isPaneSurface(x.surface_id) && panes.has(x.surface_id));
+  return g ? { segment: g.id, surface: g.surface_id! } : null;
+}
+
+/** The command a task lead's window runs: Claude with its brief, the seat's env set (OPS_BIN: this branch's ops binds it). */
+const leadScript = (env: Record<string, string>, cwd: string, title: string, file: string, key: string) =>
+  `printf '\\033]0;${title.replace(/'/g, "")}\\007'; echo "Mission Control · opening the ${key} task lead, loading context…"; cd ${JSON.stringify(cwd)} && ${envVars(launchEnv(env.OPS_LAUNCH_TICKET, env))} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+
+/**
+ * Every path's start (gh#400): lead-start.ts with the real world. The PM's context is the kick-off
+ * reader's (`parts`, when the kick-off already read it), the window opens behind the app in front,
+ * and the check-in goes to the epic PM's inbox, its doorbell rung now when its window is open.
+ */
+export async function startLead(t: Ticket, key: string, by: LeadBy, words: string | undefined, o: { dry?: boolean; parts?: Pick<Kickoff, "ticket" | "subtasks" | "pm">; epic?: string | null } = {}): Promise<LeadStarted & { command?: string }> {
+  const epic = o.epic !== undefined ? o.epic : planEpic(key);
+  const dept = allRows().find((r) => r.key === key)?.dept ?? (epic ? epicDept(epic) : null);
+  const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
+  const r = await startTaskLead(key, { by, words }, {
+    now,
+    ticket: () => ({ id: t.id, home: homeOf(t) }),
+    epic: () => epic,
+    live: () => liveLead(key),
+    focus: (surface) => { focusPane(surface); },
+    brief: async (s) => {
+      if (o.parts) return leadBrief(key, s, o.parts);
+      const { readKickoffParts } = await import("../lib/kickoff-read.ts");
+      try { return leadBrief(key, s, await readKickoffParts(key, { dept, epic })); } catch (e) { return leadBrief(key, s, null, e instanceof Error ? e.message : String(e)); }
+    },
+    firstLine: (s) => readPlanFile(key)?.summary.split("\n")[0] || readKickoffFile(key)?.words || s.words,
+    open: (seat, brief) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, brief);
+      // A task lead is talked to in the app: its window opens behind whatever is in front.
+      const front = frontApp();
+      const w = openTerminal(t.id, seat.cwd, leadScript(seat.env, seat.cwd, seat.title, file, key), seat.title);
+      if (front && w.pane) refocus(front); // only a WezTerm window comes forward
+      return { surface: w.surface, segment: w.segment ?? null, pane: w.pane, file };
+    },
+    ring: (seat) => { const w = windowOf(seat, openSurfaces()); if (w) ring(seat, w, typeIntoPane, { seat, via: "ops" }); },
+  }, { dry: o.dry, ops: opsBinPath() });
+  if (!o.dry) return r;
+  // A dry start still writes its brief, as --dry always has: the command it prints reads it.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, r.brief);
+  return { ...r, brief_file: file, command: leadScript(r.seat.env, r.seat.cwd, r.seat.title, file, key) };
 }

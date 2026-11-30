@@ -28,6 +28,10 @@ import { northSection } from "../lib/northstar.ts";
 import { contextAsk, contextBlock } from "../lib/ticket-context.ts";
 import { livePeers, peersText } from "../lib/peers.ts";
 import { stepOf as planStepOf } from "../lib/plan-run.ts";
+import { leadsOn, LEAD_WHO, type LeadStart } from "../lib/lead-start.ts";
+import { claimLine, held, readClaims } from "../lib/claims.ts";
+import { readRoadmapFile } from "../lib/roadmap-store.ts";
+import type { Kickoff } from "../lib/kickoff.ts";
 import { projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, allRows, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /**
@@ -719,4 +723,52 @@ export function stepBrief(t: Ticket, key: string, l: Loop, item: Item, note?: st
     ...contextBlock(key), // the Planner's context file, whole (gh#291); a brief without it is never sent
   ] : undefined;
   return builderBrief(t, key, l, item, note, lines);
+}
+
+// ── one start for a task lead (gh#400 FLOOR-8) ──────────────────────────────
+// Every path (the floor's Start, the Workshop's Kick off, the PM's ops kickoff, ops launch) starts the
+// lead with this brief: the standing one, then how it started, its project manager's context (the
+// reader ops kickoff uses), the roadmap's order, what the other leads on the epic hold, and the check-in.
+
+/** The task lead's brief from lead-start.ts: managerBrief with the start's block before its last line. `parts` is null when the PM's records couldn't be read (`unread` says why). */
+export function leadBrief(key: string, s: LeadStart, parts: Pick<Kickoff, "ticket" | "subtasks" | "pm"> | null, unread?: string): string {
+  const me = opsBinPath(), e = s.epic, none = (what: string) => [`  (${what})`];
+  const pm = parts?.pm;
+  const map = e ? readRoadmapFile(e) : null;
+  const claims = e ? readClaims(e) : null;
+  const others = e && claims ? leadsOn(epicTickets(e).map((r) => r.key), openSurfaces(), claims).filter((l) => l.key !== key) : [];
+  const pmLive = !!e && liveChainScopes("pm").has(e);
+  const L = [
+    "How you started, and your project manager:",
+    "",
+    `- Started ${new Date(s.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} PT by ${LEAD_WHO[s.by]}. The words: "${s.words}"`,
+    ...(e ? [
+      `- Your project manager is ${e}'s project manager${pmLive ? " (its window is open)" : " (no window open now: it reads your check-in when it opens)"}. Mission Control posted your start to its inbox. Before your first \`${me} agent hand\` or kick-off, run \`${me} inbox\` and read its reply, and work to it. No reply yet: tell Lannon in one line that you're waiting on your project manager, and go on only on his word.`,
+    ] : [`- ${key} sits in no project, so there's no project manager to check in with.`]),
+    "",
+    `Your project manager's context for ${key}${e ? ` (project ${e})` : ""}, from its own records (the same reader ops kickoff uses):`,
+    ...(!pm ? none(`couldn't be read${unread ? `: ${unread}` : ""}; ask your project manager`) : [
+      "From its running doc:", ...(pm.doc.length ? pm.doc.map((d) => `- ${d.title} (${d.chapter}, ${d.at.slice(0, 10)}): ${d.line}`) : none("its doc has nothing on this ticket")),
+      ...(pm.standing ? [`- Where things stand: ${pm.standing.headline}`] : []),
+      "Waiting:", ...(pm.waiting.length ? pm.waiting.map((w) => `- ${w.what} (on ${w.on})`) : none("nothing is waiting on this ticket")),
+      "Its pull requests:", ...(pm.prs.length ? pm.prs.map((p) => `- ${p.repo} #${p.number} ${p.title} (${p.waits}) ${p.url}`) : none("none open")),
+      "Its last report, where it names the ticket:", ...(pm.report.length ? pm.report.map((r) => `- ${r}`) : none("its last report doesn't name this ticket")),
+    ]),
+    "",
+    ...(e ? [
+      map ? `The roadmap's order (${e} r${map.revision}, ${map.status}):` : `The roadmap's order: ${e} has no roadmap yet, so ask your project manager where ${key} fits.`,
+      ...(map?.rows ?? []).map((r, i) => `${i + 1}. ${r.key}${r.after.length ? ` (after ${r.after.join(", ")})` : ""}${r.why ? `: ${r.why}` : ""}${r.key === key ? "  ← you" : ""}`),
+      "",
+      `What the other task leads on ${e} hold now:`,
+      ...(others.length ? others.map((l) => `- ${l.key}'s task lead · ${l.state}${l.by ? ` · started by ${LEAD_WHO[l.by]}` : ""} · ${l.claims.length ? l.claims.map((x) => `${x.kind} ${x.value}${x.ref ? ` (${x.ref})` : ""}`).join(", ") : "no claims"}`) : none("no other task lead on this project yet")),
+      ...((l) => (l.length ? ["Held under other keys on the epic:", ...l.map((x) => `- ${claimLine(x)}`)] : []))(held(claims!).filter((x) => x.key !== key && !others.some((o) => o.key === x.key))),
+      "",
+      `Claims: before you take a migration number, a part or a file another lead may take, claim it, and a value another lead holds is refused with its holder's name (sort it out through your project manager):`,
+      `- ${me} claim next ${e} migration --key ${key}   (the next free number, claimed for you)`,
+      `- ${me} claim ${e} part|file <value> --key ${key} [--ref #<PR>]`,
+      `A claim is released when the PR carrying it merges: claim under the sub-task's key, or add --ref #<PR> once the PR is open. Your own: ${held(claims!).filter((x) => x.key === key).map((x) => `${x.kind} ${x.value}`).join(", ") || "none yet"}.`,
+    ] : []),
+  ];
+  const b = managerBrief(key), at = b.lastIndexOf("\n\nStart with three lines");
+  return at < 0 ? `${b}\n\n${L.join("\n")}` : `${b.slice(0, at)}\n\n${L.join("\n")}${b.slice(at)}`;
 }

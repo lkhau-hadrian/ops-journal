@@ -15,14 +15,15 @@ import { windowScreens } from "../../lib/windows.ts";
 import { readCrew, saveCrew } from "../../lib/crew.ts";
 import { listCriteria, parseContract } from "../../lib/criteria.ts";
 import { repoSlug } from "../../lib/loop-git.ts";
-import { guessTickets, inferTicket, lastActivityAt, ticketHome } from "../../lib/bind.ts";
+import { guessTickets, inferTicket, lastActivityAt } from "../../lib/bind.ts";
 import { claimResume, releaseResume } from "../../lib/resume-guard.ts";
+import { LEAD_BY, type LeadBy } from "../../lib/lead-start.ts";
 import * as plan from "../../lib/plan-cli.ts";
 import { bigIssue, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
-import { subtaskOf, sessionBrief, managerBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
-import { frontApp, refocus, openLead, launchEnv, envVars, needsInstall, openTerminal, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
-import { type Args, str, out, die, must, JIRA_KEY, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh } from "../shared.ts";
+import { subtaskOf, sessionBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
+import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
+import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh } from "../shared.ts";
 
 /**
  * gh#152: a seat running in one of Mission Control's tmux sessions has its record and its
@@ -140,18 +141,22 @@ export const cmds = {
     if (/^gh#\d+$/i.test(ref)) return launchIssue(Number(ref.slice(3)), a.dry === true, a.plan === true ? { plan: true } : a["no-plan"] === true ? { plan: false } : {});
     const viaJira = JIRA_KEY.test(ref.toUpperCase()) ? resolveJira(ref) : null;
     const t = viaJira?.t ?? must(ref);
-    const repoOf = (id: string) => listProjects().find((p) => p.id === id)?.repo ?? null;
     // Home: the project's repo first (that's where the work for this ticket lives), else the
     // ticket's last worktree. A session started from the app never lands in the wrong repo
     // just because an earlier session ran somewhere else.
-    const projRepo = t.project_id ? repoOf(t.project_id) : null;
-    const home = (projRepo && fs.existsSync(projRepo) ? projRepo : null) ?? ticketHome(t, repoOf) ?? leadHome(); // never $HOME: Claude stops at the trust question there
+    const home = homeOf(t);
     const key = viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     if (a.manager === true) oldName("--manager", "--task-lead");
     const asManager = a["task-lead"] === true || a.manager === true;
     if (asManager && !key) die("the task lead works on a Jira ticket: ops launch <JIRA-KEY> --task-lead");
-    const sub = a.general === true || asManager ? null : viaJira?.jira_subtask ?? null;
-    const brief = asManager ? managerBrief(key!) : sessionBrief(t, key, sub, a.general === true);
+    // The task lead (gh#400): the one start every path takes; --by says which (the floor's Start sends floor).
+    if (asManager) {
+      const by = str(a.by) ?? (currentSessionRole() === "pm" ? "pm" : "terminal");
+      if (!(LEAD_BY as readonly string[]).includes(by)) die(`--by is one of ${LEAD_BY.join(", ")}`);
+      return startLead(t, key!, by as LeadBy, str(a.because), { dry: a.dry === true }).then((r) => out(r.dry ? { ...r, jira: key, subtask: null, cwd: r.seat.cwd } : { ...r, brief: undefined, jira: key, subtask: null, task_lead: true, manager: true, cwd: r.seat.cwd }));
+    }
+    const sub = a.general === true ? null : viaJira?.jira_subtask ?? null;
+    const brief = sessionBrief(t, key, sub, a.general === true);
     const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, brief);
@@ -161,24 +166,20 @@ export const cmds = {
     // transcript, which is what the conversation view reads. Starting the segment from the
     // shell first left it with no transcript at all.
     // OPS_BIN: the SessionStart hook runs this same ops (this branch's), not whatever is on PATH.
-    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: key ?? "", OPS_LAUNCH_SUB: sub ?? "", OPS_ROLE: asManager ? "manager" : "" }));
-    const title = `${t.id} · ${asManager ? `${key} task lead` : sub ?? key ?? ""} · starting…`.replace(/'/g, "");
-    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · ${asManager ? `opening the ${key} task lead` : `starting ${sub ?? key ?? t.id}`}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
+    const env = envVars(launchEnv(t.id, { OPS_LAUNCH_JIRA: key ?? "", OPS_LAUNCH_SUB: sub ?? "", OPS_ROLE: "" }));
+    const title = `${t.id} · ${sub ?? key ?? ""} · starting…`.replace(/'/g, "");
+    const script = `printf '\\033]0;${title}\\007'; echo "Mission Control · starting ${sub ?? key ?? t.id}, loading context…"; cd ${JSON.stringify(home)} && ${env} claude "$(cat ${JSON.stringify(file)})"; exec $SHELL -l`;
     if (a.dry === true) return out({ ok: true, dry: true, ticket_id: t.id, jira: key, subtask: sub, cwd: home, brief_file: file, brief, command: script });
     const panes = openSurfaces();
-    // One window per sub-task, and one task lead per ticket: a second click brings it forward.
-    const run = sub || asManager ? runningSegments(t).find((x) => (asManager ? x.role === "manager" && x.jira_key === key : x.jira_subtask === sub && x.role !== "manager") && isPaneSurface(x.surface_id) && panes.has(x.surface_id)) : undefined;
+    // One window per sub-task: a second click brings it forward.
+    const run = sub ? runningSegments(t).find((x) => x.jira_subtask === sub && x.role !== "manager" && isPaneSurface(x.surface_id) && panes.has(x.surface_id)) : undefined;
     if (run) {
       focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       fs.rmSync(file, { force: true });
       return out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, segment: run.id, cwd: run.cwd, focused: run.surface_id, already_open: true });
     }
-    // A task lead is talked to in the app, not its terminal: start its window behind whatever
-    // is in front (WezTerm brings new windows forward; put the app back on top right after).
-    const front = asManager ? frontApp() : null;
     const r = openTerminal(t.id, home, script, title);
-    if (front && r.pane) refocus(front); // only a WezTerm window comes forward
-    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: asManager, manager: asManager, segment: r.segment ?? null, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: !!front });
+    out({ ok: true, ticket_id: t.id, jira: key, subtask: sub, task_lead: false, manager: false, segment: r.segment ?? null, cwd: home, surface: r.surface, pane_id: r.pane, brief_file: file, background: false });
   },
   // ops open <ticket> [segment] — a WezTerm window on that ticket's live tmux session (gh#164):
   // sessions open in the app only, and this is the way to get a window when he wants one. Its

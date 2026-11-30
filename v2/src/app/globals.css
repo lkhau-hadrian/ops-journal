@@ -2236,6 +2236,18 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .rg-svg .due-l { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
 .rg-st { text-transform: capitalize; } .rg-st.st-done { color: var(--ok); } .rg-st.st-blocked { color: var(--late); }
 .rg-acts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+/* The PM's Workshop's task leads (gh#400): a row per lead, its state, who started it, its claims as chips. */
+.ld-tab { overflow-x: auto; }
+.ld-tab table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+.ld-tab th, .ld-tab td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--rule-soft); }
+.ld-tab th { font: 600 11px var(--f-mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; border-top: 0; white-space: nowrap; }
+.ld-tab td:first-child a { font: 600 12px var(--f-mono); color: var(--ink); text-decoration: none; white-space: nowrap; } .ld-tab td:first-child a:hover { color: var(--now); text-decoration: underline; }
+.ld-tab tr.st-closed td { color: var(--ink-3); }
+.ld-st { white-space: nowrap; } .ld-st.st-live { color: var(--ok); font-weight: 650; } .ld-st.st-live::before { content: "● "; } .ld-st.st-open { color: var(--ink-2); } .ld-st.st-closed { color: var(--ink-3); }
+.ld-claims { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+.ld-claim { font: 11px var(--f-mono); border: 1px solid var(--rule); padding: 1px 5px; color: var(--ink-2); background: var(--sheet); overflow-wrap: anywhere; }
+.ld-when { white-space: nowrap; }
+.ld-claim.k-migration { border-color: var(--now); color: var(--now); }
 /* The task lead's lower deck (gh#328): a change set per row with its sub-task keys at the right of the label, the PM's row as a band over them, the days past it tinted. */
 .rg-l.rg-cs { padding-left: 2px; }
 .rg-keys { flex: none; font: 10.5px var(--f-mono, ui-monospace, Menlo, monospace); color: var(--ink-3); white-space: nowrap; }

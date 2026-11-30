@@ -36,6 +36,7 @@ import { prsByBranch } from "./plan-issue.ts";
 import { dueSteps, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
 import { restackDue } from "./plan-stack.ts";
+import { releaseMerged } from "./claims.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -349,9 +350,17 @@ export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat |
       c = readCrew(f.slice(0, -5));
       const r = (io.beat ?? beatOne)(c, open);
       if (r) out.push(r);
+      // A merge releases the claims its sub-task or PR held on the epic (gh#400).
+      if (r?.loop?.merged.length) releaseMerged(mergedPrs(readCrew(c.key), r.loop.merged), now());
     } catch (e) { (io.report ?? reportFailure)(c, f.slice(0, -5), e); }
   }
   return out;
+}
+
+/** The merged sub-tasks with their PRs, from the loop's items and each plan step's (gh#400: what releases a claim). */
+export function mergedPrs(c: Crew, keys: string[]): { key: string; pr?: number }[] {
+  const items = [...(c.loop?.items ?? []), ...Object.values(c.plan?.steps ?? {}).flatMap((l) => l.items)];
+  return keys.map((k) => ({ key: k, pr: items.find((i) => i.key.toUpperCase() === k.toUpperCase())?.pr?.number }));
 }
 
 /** One crew's beat with the real world wired in, saved; null when there was nothing to do. */
