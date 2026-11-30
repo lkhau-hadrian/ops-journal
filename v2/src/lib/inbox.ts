@@ -3,6 +3,7 @@
 //   - an agent asking him something (crew: state needs-you, with its question)
 //   - approved work waiting for his merge call (crew: state approved)
 //   - a seat that ended its turn on a question for him (its transcript; agents-live's ask)
+//   - a seat stopped at a choice menu in its own window (the heartbeat's read of its pane, gh#412)
 //   - a seat that can't go on by itself (agents-live's stuck)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
 // Idle agents don't appear: the inbox is decisions, not a list of who's running.
@@ -19,6 +20,7 @@ import { openIssues } from "@/lib/gh-issues";
 import { OPS_HOME } from "@/lib/store";
 import { openUndelivered, settleUndelivered, undeliveredTitle } from "@/lib/undelivered";
 import { openUnsent, unsentTitle } from "@/lib/unsent";
+import { choiceLine, ordered, settleChoices, type ChoiceOption } from "@/lib/choice";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -37,12 +39,13 @@ export type Action =
   | { do: "dismiss-unsent"; label: string; id: string }       // leave it, and stop showing it
   | { do: "plan-approve"; label: string; revision: number }   // approve this revision of the ticket's plan (gh#174)
   | { do: "plan-change"; label: string }                      // send the plan back to its Planner with a note
-  | { do: "plan-open"; label: string; url: string };          // the plan's row on /approve (gh#404)
+  | { do: "plan-open"; label: string; url: string }           // the plan's row on /approve (gh#404)
+  | { do: "choose"; label: string; id: string; n: number };   // press this option in the seat's choice menu (gh#412)
 
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -57,6 +60,7 @@ export type Item = {
   ask?: Ask; // a question with its options: the panel shows them as buttons (POST /api/answer)
   planner?: boolean; // the question is the Planner's: its buttons answer the Planner (gh#174)
   steps?: { id: string; title: string; subtask: string | null; depends_on: string[] }[]; // a plan waiting on approval: its step graph, drawn in the line
+  choice?: { options: ChoiceOption[]; sent: number | null }; // a menu in a seat's window: its options, the recommended first, each a "choose" action
 };
 
 
@@ -125,6 +129,16 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
     items.push({ id: `n:${u.id}`, rank: 4, kind: "unsent", who: u.title || "a window", seat: "", key: null, ticket: null, subtask: null, dept: null,
       title: unsentTitle(u), detail: "Sitting in its input box, not sent. If it's your own unfinished typing, Dismiss.", since: u.since,
       actions: [{ do: "send-unsent", label: "Send", id: u.id }, { do: "dismiss-unsent", label: "Dismiss", id: u.id }] });
+  }
+
+  // 0c: a seat stopped at a choice menu in its own window (gh#412). Its pane is read again here, so
+  // a menu answered anywhere clears at once. A click presses that one option there, never a default.
+  for (const c of settleChoices()) {
+    const { title, detail } = choiceLine(c);
+    const opts = ordered(c);
+    items.push({ id: `c:${c.id}`, rank: 8, kind: "choice", who: c.title, seat: c.seat ?? "", key: c.key, ticket: c.key ? titleOf(c.key) : null, subtask: null, dept: c.key ? deptOf(c.key) : null,
+      title, detail, since: c.since, choice: { options: opts, sent: c.sent?.n ?? null },
+      actions: c.multi ? [] : opts.map((o) => ({ do: "choose", label: `${o.n}. ${o.label}`, id: c.id, n: o.n }) as Action) });
   }
 
   // 3 + 4: live seats that ended on a question, or are stuck.
