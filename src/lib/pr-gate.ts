@@ -3,6 +3,7 @@
 //   duplicates    a 50-token window over the PR's added lines, matched against every code file at head (jscpd's defaults)
 //   dead exports  an export the PR adds that no file importing it names (imports.ts, gh#363); git grep when the graph can't be read
 import { execFileSync } from "node:child_process";
+import { speedLines, type Row } from "./perf.ts";
 
 /** The import graph at a commit, in imports.ts's shape (gh#363). */
 export type Graph = { files: string[]; edges: { from: string; to: string }[] };
@@ -193,13 +194,15 @@ export function foldSplit(problems: string[]): { problems: string[]; unfolded: s
   for (const p of problems) { const m = /^(.+) is in no part$/.exec(p); if (m) unfolded.push(m[1]); else rest.push(p); }
   return { problems: rest, unfolded };
 }
+/** The latency budget at head against base (gh#390), or why it wasn't measured. */
+export type Speed = { rows: Row[]; samples: number; from?: "head" | "checkout"; load?: { avg: number; cores: number } } | { off: string };
 export const MARK = "<!-- ops pr gate -->", END = "<!-- /ops pr gate -->";
 const SHOWN = 8;
 const span = (s: Span) => `\`${s.file}:${s.from}-${s.to}\``;
 const more = <T>(xs: T[], line: (x: T) => string) => [...xs.slice(0, SHOWN).map((x) => `  - ${line(x)}`), ...(xs.length > SHOWN ? [`  - and ${xs.length - SHOWN} more`] : [])];
 
 /** The block as it prints and as it goes in the PR body: markers first and last, so a second post replaces it. */
-export function render(n: number, net: Net, bp: Blueprint): string {
+export function render(n: number, net: Net, bp: Blueprint, speed: Speed): string {
   const short = (s: string) => s.slice(0, 7), net_ = net.added - net.removed;
   const dupLines = net.dups.reduce((s, d) => s + d.to - d.from + 1, 0);
   return [
@@ -213,6 +216,7 @@ export function render(n: number, net: Net, bp: Blueprint): string {
     `- Blueprint check: ${blueprintLine(bp)}`,
     ...more(bp?.problems ?? [], (p) => p),
     ...(bp?.unfolded.length ? [`  - not folded yet: ${bp.unfolded.slice(0, SHOWN).map((f) => `\`${f}\``).join(", ")}${bp.unfolded.length > SHOWN ? ` and ${bp.unfolded.length - SHOWN} more` : ""}`] : []),
+    ...("off" in speed ? [`- Speed: ${speed.off}`] : speedLines(speed.rows, speed.samples, speed.from, speed.load)),
     END,
   ].join("\n");
 }

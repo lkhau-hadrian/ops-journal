@@ -63,12 +63,12 @@ test("the import graph seam: a name is used only by a file that imports it; with
 
 test("the blueprint line: files in no part are the fold's (not folded yet); anything else is still a problem", () => {
   const net: Net = { base: "a".repeat(40), head: "b".repeat(40), files: 1, added: 1, removed: 0, created: 0, deleted: 0, dups: [], dead: [], via: "imports" };
-  const line = (problems: string[], merged = true) => render(1, net, { version: 4, ...(merged ? foldSplit(problems) : { problems, unfolded: [] }) }).split("\n").filter((l) => /Blueprint|^  - /.test(l)).join("\n");
+  const line = (problems: string[], merged = true) => render(1, net, { version: 4, ...(merged ? foldSplit(problems) : { problems, unfolded: [] }) }, { off: "no latency budget at head" }).split("\n").filter((l) => /Blueprint|^  - /.test(l)).join("\n");
   assert.equal(line([]), "- Blueprint check: ok (v4)");
   assert.equal(line(["src/a.ts is in no part"]), "- Blueprint check: not folded yet (v4): 1 file the fold hasn't placed\n  - not folded yet: `src/a.ts`");
   assert.equal(line(["src/a.ts is in no part", "src/b.ts is in two parts: x and y"]), "- Blueprint check: 1 problem (v4), and 1 file not folded yet\n  - src/b.ts is in two parts: x and y\n  - not folded yet: `src/a.ts`");
   assert.equal(line(["src/a.ts is in no part"], false), "- Blueprint check: 1 problem (v4)\n  - src/a.ts is in no part");
-  assert.equal(render(1, net, null).split("\n").find((l) => l.includes("Blueprint")), "- Blueprint check: no blueprint at head");
+  assert.equal(render(1, net, null, { off: "no latency budget at head" }).split("\n").find((l) => l.includes("Blueprint")), "- Blueprint check: no blueprint at head");
 });
 
 test("Next.js's own exports and default exports aren't dead; a helper beside them is", () => {

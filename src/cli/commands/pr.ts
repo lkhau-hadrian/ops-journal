@@ -52,11 +52,14 @@ export const cmds = {
     });
   },
   pr(a) {
-    // ops pr gate <n> [--repo .] [--post] [--json] (gh#364): the PR's net-value block; only --post writes it to the PR body.
-    if (a._.shift() !== "gate") die("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json]");
-    return import("../../lib/pr-gate-cli.ts").then((g) => {
-      try { const r = g.gate(Number(a._[0]), { repo: path.resolve(str(a.repo) ?? "."), post: a.post === true, json: a.json === true }); if (a.json === true) out(r.json); else console.log(r.text); }
-      catch (e) { if (e instanceof g.Refused) die(e.message); throw e; }
+    // ops pr gate <n> [--repo .] [--post] [--json] [--no-speed] (gh#364): the PR's net-value block; only --post writes it to the PR body.
+    // Its Speed line (gh#390) builds the app at head and base and measures the latency budget; --no-speed leaves it out.
+    if (a._.shift() !== "gate") die("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json] [--no-speed]");
+    return import("../../lib/pr-gate-cli.ts").then(async (g) => {
+      try {
+        const r = await g.gate(Number(a._[0]), { repo: path.resolve(str(a.repo) ?? "."), post: a.post === true, json: a.json === true, speed: a["no-speed"] !== true, log: a.json === true ? undefined : (s) => console.error(`ops pr gate: speed: ${s}`) });
+        if (a.json === true) out(r.json); else console.log(r.text);
+      } catch (e) { if (e instanceof g.Refused) die(e.message); throw e; }
     });
   },
 } satisfies Record<string, (a: Args) => void>;

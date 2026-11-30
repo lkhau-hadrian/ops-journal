@@ -68,6 +68,7 @@ const BLOCK = (base: string, bp = OPEN_BP) => `<!-- ops pr gate -->
 - Dead exports added: 1 (by the import graph)
   - \`unusedThing\` in \`src/lib/c.ts:12\`
 ${bp}
+- Speed: no latency budget at head or in the checkout
 <!-- /ops pr gate -->
 `;
 
