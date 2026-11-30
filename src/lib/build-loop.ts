@@ -21,7 +21,7 @@
 // (src/lib/loop.ts is V1's ticket loop step, unrelated.)
 import type { Ask } from "./ask.ts";
 import type { Crew, Worker } from "./crew.ts";
-import type { Contract, Score } from "./criteria.ts";
+import type { Contract, Criterion, Score } from "./criteria.ts";
 import type { Triage, Triaged } from "./triage.ts";
 // Client-safe: no node imports here. The map widget and the workspace grid import this module.
 const now = () => new Date().toISOString();
@@ -71,6 +71,7 @@ export type Item = {
   github?: GithubEvent[]; // what GitHub said about its PR and what was done about it (review-labels.ts), each fact once
   because?: string; // Lannon's words it was queued on, when the task lead queued it
   contract?: Contract; // its acceptance criteria and do-not-touch, read from the sub-task (criteria.ts)
+  checklist?: { repo: string; version: string; criteria: Criterion[] }; // the CodeRabbit checklist its Reviewer's brief carried (coderabbit.ts Stamp): approve marks each line
   legacy?: boolean; // folded in from the old per-agent crew records
   triage?: Triage; // stuck, blocked or sent back twice: open with the task lead (triage.ts, gh#172)
   triaged?: Triaged[]; // every triage settled on it, with its cause, for the scoreboard

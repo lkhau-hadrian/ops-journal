@@ -146,7 +146,7 @@ export function stepDone(c: Planned, id: StepId, summary: string, at = new Date(
 }
 
 /** The step Builder's first message: what it builds and to which criteria, who waits on it, how it hands the step back. */
-export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s: PlanStep; r: IssueStep; ops: string; context: string[] }): string {
+export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s: PlanStep; r: IssueStep; ops: string; context: string[]; checklist?: string[] }): string {
   const { n, p, s, r } = o;
   const after = p.steps.filter((x) => x.depends_on.includes(s.id));
   return [
@@ -156,6 +156,7 @@ export function stepBrief(o: { n: number; title: string; url: string; p: Plan; s
     ...(s.changes.length ? [`- It changes: ${s.changes.join(", ")}.`] : []),
     ...(after.length ? [`- ${after.map((x) => `${x.id} ("${x.title}")`).join(", ")} wait${after.length === 1 ? "s" : ""} on it: keep its interfaces to what the plan says.`] : []),
     "", "Its acceptance criteria and do-not-touch (Lannon reviews its PR against each, pass, fail or n/a):", ...listCriteria(contractOf(s, r.at).criteria),
+    ...(o.checklist ?? []),
     ...o.context,
     "", `When it's built and every criterion passes, run: ${o.ops} plan step gh#${n} ${s.id} done --summary "<what you built, one line>"`,
     "Then tell Lannon in a few lines, with each criterion and what shows it met. Its box on the map then reads \"ready for your review\".",

@@ -39,7 +39,8 @@ import { noteMerges, startStep as startIssueStep, stepBrief as issueStepBrief, t
 import { deskIo, drain } from "../lib/plan-desk.ts";
 import { originMain, restack, stackBase } from "../lib/plan-git.ts";
 import { restackPlan, type Moved, type RestackGit } from "../lib/plan-restack.ts";
-import { ghEpic, chainBrief, builderBrief, reviewerBriefLoop, plannerBrief, issuePlannerBrief, stepBrief } from "./briefs.ts";
+import { ghEpic, chainBrief, builderBrief, reviewerBriefLoop, plannerBrief, issuePlannerBrief, stepBrief, loopRepo, checklistBlock } from "./briefs.ts";
+import { readChecklist, stampOf } from "../lib/coderabbit.ts";
 import { out, die, JIRA_KEY, deptOf, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadTitle, leadHome, readIssue, issueWorktreePath, allRows, epicRow, epicTickets, epicDept, sh, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /** The app in front right now (the browser showing Mission Control), to put back after a spawn. */
@@ -240,7 +241,13 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     tell: (surface, text, msg) => (msg ? tellSeat(typeIntoPane, surface, text, msg, { seat: seatName(surface), via: "ops" }, { ring: "try" }) : typeInto(surface, text)),
     alive: (surface) => !!surface && openSurfaces().has(surface),
     close: (surface) => closeAgentWindow(surface),
-    brief: (role, item, note) => (role === "builder" ? (/-s\d+$/.test(l.branch) ? stepBrief(t, key, l, item, note) : builderBrief(t, key, l, item, note)) : reviewerBriefLoop(key, l, item, note)),
+    brief: (role, item, note) => {
+      if (role === "builder") return /-s\d+$/.test(l.branch) ? stepBrief(t, key, l, item, note) : builderBrief(t, key, l, item, note);
+      // The Reviewer's brief stamps the checklist it carries on the item (gh#398); with no stamp, approve needs no CR marks.
+      const s = stampOf(readChecklist(loopRepo(l)));
+      if (s) item.checklist = s; else delete item.checklist;
+      return reviewerBriefLoop(key, l, item, note);
+    },
     openPr: (title, body) => {
       const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
       try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
@@ -342,7 +349,7 @@ function issueStepIo(t: Ticket, n: number, p: Plan): IssueIo {
       const is = (() => { try { return JSON.parse(execFileSync("gh", ["issue", "view", String(n), "--json", "title,url"], { cwd: top, encoding: "utf8", timeout: 30_000 })) as { title: string; url: string }; } catch { return { title: `#${n}`, url: `https://github.com/${repoSlug(top)}/issues/${n}` }; } })();
       const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath(), context: contextBlock(key) }));
+      fs.writeFileSync(file, issueStepBrief({ n, title: is.title, url: is.url, p, s, r, ops: opsBinPath(), context: contextBlock(key), checklist: checklistBlock(repoSlug(top), "builder") }));
       const title = `${t.id} · #${n} · ${s.id} builder`;
       const env = launchEnv(t.id, { OPS_LAUNCH_JIRA: key, OPS_LAUNCH_SUB: "", OPS_SEAT: `seat:${key}:${s.id}:builder` });
       // A new worktree gets its own packages before Claude starts (gh#87), as launchIssue's does.

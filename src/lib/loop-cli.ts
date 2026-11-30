@@ -209,7 +209,8 @@ export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary:
 export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "approve" | "changes", notes: string, io: Io, scores: Score[] = []): Item {
   if (!notes.trim()) refuse('give your reasons: --notes "…"');
   const pre = find(c.loop, subtask);
-  const cs = pre?.contract?.criteria ?? [];
+  // The CodeRabbit checklist the Reviewer's brief carried (gh#398) is scored like the criteria; an item whose brief carried none needs no CR marks.
+  const cs = [...(pre?.contract?.criteria ?? []), ...(pre?.checklist?.criteria ?? [])];
   const why = sheetRefusal(cs, scores, verdict === "approve", cs.some((x) => x.kind === "dnt") ? touched(io.changedFiles?.() ?? [], cs) : []);
   if (why) refuse(why);
   const head = io.head?.() ?? undefined;
