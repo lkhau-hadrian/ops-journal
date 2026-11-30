@@ -24,7 +24,10 @@ import * as plan from "../lib/plan-cli.ts";
 import * as checks from "../lib/plan-check.ts";
 import { uiStep } from "../lib/check-evidence.ts";
 import { gatePing } from "../lib/auto-held.ts";
-import { isIssueKey, issueOf, type Plan } from "../lib/plan.ts";
+import { isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
+import { lineUp } from "../lib/kickoff-epic.ts";
+import * as parts from "../lib/hot-parts.ts";
+import { readRoadmapFile } from "../lib/roadmap-store.ts";
 import { readPlanFile, savePlan } from "../lib/plan-store.ts";
 import { readNorthStar, readNorthStarFile, readNorthStarVersion, saveNorthStar } from "../lib/northstar-store.ts";
 import type { NorthStar } from "../lib/northstar.ts";
@@ -440,6 +443,17 @@ const hotFor = (key: string) => (inMc(key, leadHome()) ? hotGate(key, () => mcPl
   postInbox(seatOf({ role: "director", scope: MC_SCOPE })!, { kind: "hot-file", key: `hot:${w.key}:${w.step}:${w.file}`, from: "the hot-file board", text: `[Mission Control · the hot-file board · not Lannon] ${w.key} ${w.step} is due to start, but it ${why}. Let it through only if both can safely build on it at once; else it starts by itself when ${w.heldBy.key} ${w.heldBy.step} merges. \`${opsBinPath()} hot\` shows the board.` });
 }) : undefined);
 
+// The floor (gh#397): a Jira ticket's first change set waits while its project's next-in-line is another ticket.
+const floorFor = (key: string) => (): string | null => {
+  const epic = planEpic(key);
+  if (!epic || isIssueKey(epic)) return null;
+  const rows = epicTickets(epic);
+  if (!rows.length) return null; // the board isn't answering: it doesn't hold work back
+  const own = new Set(rows.map((r) => planKeyOf(r.key))), repo = parts.repoOf(key);
+  const l = lineUp({ rows: () => rows, roadmap: () => readRoadmapFile(epic), crew: readCrew, plan: readPlanFile, hasLead: () => true, holds: () => parts.repoHolds(repo, own) });
+  return l.next.find((x) => x.key === key)?.why ?? null;
+};
+
 /** Runs the scheduler for a planned ticket and saves what it started (ops plan next, after approve and after a step frees). */
 export function scheduleSteps(t: Ticket, key: string): { started: string[]; ready: string[] } {
   const c = readCrew(key);
@@ -461,6 +475,7 @@ export function scheduleSteps(t: Ticket, key: string): { started: string[]; read
     stackBase: (on) => { if (!projRepo || !fs.existsSync(projRepo)) throw new Error(`ticket ${t.id}'s project has no repo`); return stackBase(git(projRepo, "rev-parse", "--show-toplevel"), on); },
     wakeBuilder: () => { /* after the save below: the wake reads the step from the saved crew */ },
     hot: hotFor(key),
+    floor: floorFor(key),
     context: () => contextRefusal(key), // no Builder without the ticket's context file (gh#291)
   });
   saveCrew(c);

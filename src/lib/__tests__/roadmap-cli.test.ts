@@ -45,6 +45,7 @@ function world(at = "2026-11-28T23:40:00.000Z") {
     kept: () => copy(kept), keep: (k) => { kept = copy(k); },
     board: async () => b,
     estimate: () => est(5),
+    parts: (k) => [k], // each on a north-star part of its own: the floor (gh#397) holds none back, so wip decides
     setPlan: async (_dept, key, p) => { if (fail.has(key)) throw new Error("Jira said 500"); writes.push({ key, ...p }); return {}; },
     decide: (d) => decided.push(d),
     tellPm: (text) => told.push(text),

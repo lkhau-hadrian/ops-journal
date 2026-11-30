@@ -119,6 +119,8 @@ export type RunIo = {
   hot?: (s: PlanStep) => { why: string; fresh: boolean } | null;
   /** Why no step's Builder can be briefed: the ticket's context file is missing or short (ticket-context.ts contextRefusal, gh#291). Its steps wait, not stuck. */
   context?: () => string | null;
+  /** Why the ticket waits at the floor (gh#397, kickoff-epic.ts lineUp): "next: KEY, after KEY merges"; null when it may start. Asked before its first step only. */
+  floor?: () => string | null;
   now?: () => string;
 };
 
@@ -147,6 +149,12 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsO
   const started: StepId[] = [];
   // No brief without the ticket's context (gh#291): its due steps wait, said once, and the first beat after it's written starts them.
   if (start.length && !contextReady(c, io.context, at)) return { started, ready: [...start, ...ready] };
+  // One ticket at a time in its project (gh#397): its first step waits its turn, said once; once one has started, the rest follow.
+  if (start.length && !Object.keys(c.plan.started).length) {
+    const why = io.floor?.() ?? null;
+    if (why) { if (c.plan.floor !== why) { c.plan.floor = why; log(c, `${c.key}'s change sets wait at the floor: ${why}. They start on the first beat after.`); } return { started, ready: [...start, ...ready] }; }
+    delete c.plan.floor;
+  }
   const stick = (id: StepId, sub: string, why: string) => { (c.plan.stuck ??= {})[id] = why; log(c, `${id} (${sub}) couldn't start: ${why}`, null, sub); };
   for (const id of start) {
     const s = p.steps.find((x) => x.id === id)!;

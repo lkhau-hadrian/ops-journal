@@ -6,6 +6,7 @@ import { notLocal } from "@v2/lib/local-only";
 import { isIssueKey, planKeyOf, toVerify } from "@/lib/plan";
 import { readPlanFile } from "@/lib/plan-store";
 import { checkRoadmap, roadmapToVerify } from "@/lib/roadmap";
+import { planParts } from "@/lib/floor";
 import { MC_REPO } from "@/lib/gh-issues";
 import { liveRoadmapIo, Refused } from "@/lib/roadmap-cli";
 import { readKept, readRoadmapFile, readRoadmapRevision } from "@/lib/roadmap-store";
@@ -44,7 +45,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     roadmap, base: roadmap?.approved ? readRoadmapRevision(epic, roadmap.approved.revision) : null,
     tickets: b.tickets.map((t) => ({ key: t.key, title: t.title, url: t.url ?? "", statusCategory: t.statusCategory, actualStart: t.actualStart, actualEnd: t.actualEnd, planStart: t.planStart, planEnd: t.planEnd, blockedBy: t.blockedBy ?? [] })),
     kept: readKept(epic), plans, verify: roadmapToVerify(roadmap),
-    findings: roadmap ? checkRoadmap(roadmap, { tickets: b.tickets }) : [],
+    findings: roadmap ? checkRoadmap(roadmap, { tickets: b.tickets, parts: (k) => planParts(readPlanFile(k)) }) : [],
     northstar: star, northstarBase: starBase, northstarVerify: northStarToVerify(star),
   };
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });

@@ -144,9 +144,13 @@ and what needs him today.
   Planner already drawing; a running plan takes a Change instead.
 - **"Let's start on our tickets" kicks off the ready ones.** When Lannon says to start on the
   epic's tickets, run `{ops} kickoff --epic {epic} --because "<his words, quoted>"`. It kicks off
-  each open ticket on your roadmap that has no plan yet and isn't waiting on another, in roadmap
-  order, at most three at once. Tell him in one line which ones started, and that each shows
-  "Plan to verify" when its plan is ready, or runs on its own if he has Auto on.
+  the next open ticket on your roadmap that has no plan yet and isn't waiting on another, one at a
+  time in roadmap order: two run together only when their plans build on different north-star
+  parts, and a ticket with no plan touches every part. His word is kept, so the beat starts the
+  next one by itself once every PR of the one before it has merged (`next: <KEY>, after <KEY>
+  merges` says which). Tell him in one line which one started and which is next, and that it shows
+  "Plan to verify" when its plan is ready, or runs on its own if he has Auto on. When he says to
+  stop starting them, `{ops} kickoff --epic {epic} --stop --because "<his words, quoted>"`.
 - **When he changes what the project needs, the roadmap follows.** When Lannon says "Legal
   moved the deadline", "drop X" or "add a ticket for Y", run
   `{ops} roadmap change {epic} --because "<his words, quoted>"`, redraw your draft

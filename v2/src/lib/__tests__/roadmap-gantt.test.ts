@@ -142,3 +142,15 @@ test("treeSteps: done tickets are green leaves with their date; edges only betwe
   const c = treeSteps(ganttRows(CHANGED()));
   assert.deepEqual([c.find((x) => x.id === K(987))!.box.word, c.find((x) => x.id === K(1010))!.box.word], ["Δ after 985", "new · after 988"]);
 });
+
+test("the floor (gh#397): a roadmap the forecast lays draws the project's tickets end to end, each bar after the one before", async () => {
+  const { layoutRoadmap } = await import("../../../../src/lib/roadmap.ts");
+  const ks = [1101, 1102, 1103, 1104], est = { days: 3, p25: 2, p75: 4, text: "3 d", history: true };
+  const tickets = ks.map((n) => tk(n, "todo"));
+  const rows = layoutRoadmap(ks.map((n) => ({ key: K(n), after: [], why: `why ${n}`, est })), { today: "2026-11-30", wip: 3, window: { start: null }, tickets: tickets.map((t) => ({ ...t, statusCategory: "new" })) });
+  const d = DATA({ roadmap: { ...R2, rows, dropped: [] }, base: null, tickets, kept: {}, plans: {}, today: "2026-11-30" });
+  const r = rowsOf(ganttRows(d)).filter((x) => ks.map(K).includes(x.key));
+  assert.deepEqual(r.map((x) => [x.key.slice(8), x.start, x.end]), [["1101", "2026-11-30", "2026-12-02"], ["1102", "2026-12-03", "2026-12-07"], ["1103", "2026-12-08", "2026-12-10"], ["1104", "2026-12-11", "2026-12-15"]]);
+  const bars = layoutGantt(ganttRows(d), { width: 900, today: "2026-11-30", due: null, rowH: 26, groupH: 20 }).lines.filter((l) => l.row && ks.map(K).includes(l.row.key)).map((l) => l.bars.find((b) => b.cls !== "ghost")!);
+  for (let i = 1; i < bars.length; i++) assert.ok(bars[i].x >= bars[i - 1].x + bars[i - 1].w, `bar ${i + 1} starts after bar ${i} ends`);
+});

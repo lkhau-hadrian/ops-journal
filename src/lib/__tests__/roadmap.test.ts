@@ -102,7 +102,8 @@ test("layoutRoadmap: the wireframes' r1, from estimates, the PM's order and wip 
     { key: K(988), after: [K(985), K(986)], why: "w", est: est(6) }, { key: K(989), after: [K(987)], why: "w", est: est(5) },
     { key: K(990), after: [K(983)], why: "w", est: est(3) }, { key: K(981), after: [], why: "done: left out", est: est(2) },
   ];
-  const laid = layoutRoadmap(draft, { today: "2026-11-28", wip: 2, window: { start: null }, tickets: TICKETS });
+  // Each on a north-star part of its own, so the floor (gh#397) holds none back and wip 2 decides.
+  const laid = layoutRoadmap(draft, { today: "2026-11-28", wip: 2, window: { start: null }, tickets: TICKETS, parts: (k) => [k] });
   assert.deepEqual(laid.map((r) => [r.key.slice(8), r.start, r.end]), [
     ["985", "2026-11-24", "2026-12-01"], ["999", "2026-11-27", "2026-12-01"], ["986", "2026-12-02", "2026-12-04"], ["987", "2026-12-02", "2026-12-07"],
     ["988", "2026-12-07", "2026-12-14"], ["989", "2026-12-08", "2026-12-14"], ["990", "2026-12-15", "2026-12-17"],

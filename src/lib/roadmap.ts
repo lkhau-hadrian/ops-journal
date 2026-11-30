@@ -5,11 +5,13 @@
 //   checkRoadmap   refuses a roadmap with a cycle, a ticket placed twice or not at all, a start
 //                  before what it waits on ends, or an in-progress start that moved (§2.3)
 //   layoutRoadmap  fills in the dates the PM didn't set: the PM's order, working days, at most
-//                  `wip` tickets in flight (§3.3)
+//                  `wip` tickets in flight (§3.3), end to end but where plans build on disjoint
+//                  north-star parts (the floor, gh#397)
 //   diffRoadmap    what moved against the last approved revision, for the ghost bars (§5.2)
 //
 // Dates are Jira's YYYY-MM-DD days; spans are working days (Monday to Friday), the end inclusive.
 import { findCycle, toVerify, type Finding, type Plan } from "./plan.ts";
+import { overlap, type Parts } from "./floor.ts";
 import type { Change } from "./blueprint.ts";
 
 export type Day = string;
@@ -51,7 +53,7 @@ export type Roadmap = {
 /** A ticket under the epic as the board has it (a Task fits): actual dates are "" until they happen. */
 export type BoardTicket = { key: string; statusCategory: string; actualStart: string; actualEnd: string };
 /** What the check knows beyond the roadmap: the epic's tickets on the board, and the epic of any other ticket it names. */
-export type RoadmapCtx = { tickets: BoardTicket[]; elsewhere?: Record<string, string> };
+export type RoadmapCtx = { tickets: BoardTicket[]; elsewhere?: Record<string, string>; /** Each ticket's north-star parts (floor.ts partsOf): R-FLOOR is checked when given. */ parts?: (key: string) => Parts };
 
 // ── working days ─────────────────────────────────────────────────────────────
 const DAY = 86_400_000;
@@ -149,6 +151,10 @@ export function checkRoadmap(raw: unknown, ctx: RoadmapCtx): Finding[] {
     const e = x.est, n = x.end >= x.start ? workdays(x.start, x.end) : 0;
     if (e?.p25 != null && n < Math.round(e.p25)) out.push(warn("R-TIGHT", `${x.key} has ${n} day${n === 1 ? "" : "s"}; similar tickets took ${Math.round(e.p25)}${e.p75 != null ? ` to ${Math.round(e.p75)}` : " or more"}`));
   }
+  // The floor (gh#397): two tickets on the same part at once step on each other's toes.
+  if (ctx.parts) for (const [n, x] of r.rows.entries()) for (const y of r.rows.slice(n + 1)) {
+    if (x.start <= y.end && y.start <= x.end && overlap(ctx.parts(x.key), ctx.parts(y.key)) && !(x.locked && y.locked)) out.push(warn("R-FLOOR", `${x.key} and ${y.key} run at once (${fmt(y.start > x.start ? y.start : x.start)}) on the same north-star part${ctx.parts(x.key) && ctx.parts(y.key) ? "" : " (one has no plan yet: it touches every part)"}: one at a time, end to end`));
+  }
   const over = crowded(r.rows, r.wip);
   if (over.length) out.push(warn("R-WIP", `${over[0].n} tickets in flight on ${fmt(over[0].day)}, with wip ${r.wip}${over.length > 1 ? ` (and ${over.length - 1} more working day${over.length === 2 ? "" : "s"})` : ""}`));
   return out;
@@ -174,9 +180,11 @@ export type DraftRow = Omit<RoadmapRow, "start" | "end"> & { start?: Day; end?: 
  * The dates the PM didn't set (§3.3). Done tickets are left out: their dates are history. An
  * in-progress row starts at its real start. A planned row starts on the first working day after
  * what it waits on ends, at or after today and the window's start, with fewer than `wip` rows in
- * flight on each of its days; rows are placed in the PM's order, what a row waits on first.
+ * flight on each of its days; rows are placed in the PM's order, what a row waits on first. The
+ * floor (gh#397): a row also starts after every row before it in that order whose parts it meets,
+ * and a ticket with no plan meets every part, so without `parts` they lie end to end.
  */
-export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; window: { start: Day | null }; tickets: BoardTicket[] }): RoadmapRow[] {
+export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; window: { start: Day | null }; tickets: BoardTicket[]; parts?: (key: string) => Parts }): RoadmapRow[] {
   const board = new Map(o.tickets.map((t) => [t.key, t]));
   const open = rows.filter((x) => board.get(x.key)?.statusCategory !== "done");
   const keys = new Set(open.map((x) => x.key)), placed = new Map<string, RoadmapRow>();
@@ -195,11 +203,16 @@ export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; wi
   }
   const inFlight = (d: Day) => [...placed.values()].filter((p) => p.start <= d && d <= p.end).length;
   const ends = (k: string) => placed.get(k)?.end ?? (board.get(k)?.actualEnd || null);
+  // The floor: each row after the earlier ones on its parts and every one in progress on them, but never one that waits on it (that order is the PM's to fix, and R-ORDER says so).
+  const partsOf = o.parts ?? (() => null), byKey = new Map(open.map((x) => [x.key, x]));
+  const waitsOn = (k: string, on: string, seen = new Set<string>()): boolean => !seen.has(k) && (seen.add(k), (byKey.get(k)?.after ?? []).some((a) => a === on || waitsOn(a, on, seen)));
+  const floor = new Map(open.map((x, n) => [x.key, open.filter((y, m) => y !== x && (m < n || !!placed.get(y.key)?.locked) && overlap(partsOf(y.key), partsOf(x.key)) && !waitsOn(y.key, x.key)).map((y) => y.key)]));
+  const waits = (x: DraftRow) => [...new Set([...x.after, ...floor.get(x.key)!])];
   let left = open.filter((x) => !placed.has(x.key));
   while (left.length) {
     // The first in the PM's order whose waits are placed (or done); a cycle takes the first left, and the check refuses it.
-    const x = left.find((y) => y.after.every((a) => !keys.has(a) || placed.has(a))) ?? left[0];
-    let d = [now, o.window.start ? workdayFrom(o.window.start) : now, ...x.after.map(ends).filter((e): e is Day => !!e).map(workdayAfter)].reduce((a, b) => (b > a ? b : a));
+    const x = left.find((y) => waits(y).every((a) => !keys.has(a) || placed.has(a))) ?? left[0];
+    let d = [now, o.window.start ? workdayFrom(o.window.start) : now, ...waits(x).map(ends).filter((e): e is Day => !!e).map(workdayAfter)].reduce((a, b) => (b > a ? b : a));
     for (let i = 0; i < 2000; i++, d = workdayAfter(d)) {
       let ok = true;
       for (let k = 0, day = d; k < len(x); k++, day = workdayAfter(day)) if (inFlight(day) >= o.wip) { ok = false; break; }
