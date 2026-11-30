@@ -17,6 +17,7 @@ import { ticketEstimate, ticketPool, type TicketRow } from "./plan-time.ts";
 import { isIssueKey, issueOf, planKeyOf, type Finding } from "./plan.ts";
 import { blueprintFindings } from "./plan-cli.ts";
 import type { Known } from "./blueprint.ts";
+import { planParts, type Parts } from "./floor.ts";
 import { checkRoadmap, diffRoadmap, isDay, keepDone, layoutRoadmap, type BoardTicket, type Day, type DraftRow, type Kept, type Roadmap, type RowEstimate } from "./roadmap.ts";
 
 export class Refused extends Error {}
@@ -39,6 +40,8 @@ export type RoadmapIo = {
   keep: (k: Kept) => void;
   /** The epic's board; `dept` when it's known, else every department is looked in. Throws Refused when no board has the epic. */
   board: (dept?: string) => Promise<EpicBoard>;
+  /** A ticket's north-star parts (floor.ts partsOf), for the floor (gh#397); null, or none at all: every part, so tickets lie end to end. */
+  parts?: (key: string) => Parts;
   /** The date rule for one ticket (plan-time.ts ticketEstimate, with its plan when it has one). */
   estimate: (t: EpicTicket, b: EpicBoard) => RowEstimate;
   /** The one write: service(dept).setPlan(key, p, { due: false }). None for a gh#N epic: GitHub isn't written. */
@@ -102,11 +105,11 @@ export async function propose(epic: string, raw: unknown, io: RoadmapIo): Promis
   const next: Roadmap = {
     epic, dept: b.dept, revision: (cur?.revision ?? 0) + 1, status: "proposed", written: at,
     summary: typeof d.summary === "string" ? d.summary : cur?.summary ?? "", window: w, wip,
-    rows: [1, 2, 3].includes(wip) && (w.start === null || isDay(w.start)) ? layoutRoadmap(rows, { today: todayOf(at), wip, window: w, tickets: b.tickets }) : (rows as Roadmap["rows"]),
+    rows: [1, 2, 3].includes(wip) && (w.start === null || isDay(w.start)) ? layoutRoadmap(rows, { today: todayOf(at), wip, window: w, tickets: b.tickets, parts: io.parts }) : (rows as Roadmap["rows"]),
     dropped: (d.dropped ?? cur?.dropped ?? []) as Roadmap["dropped"], approved: cur?.approved ?? null, changes: cur?.changes ?? [], ...(cur?.jira ? { jira: cur.jira } : {}),
   };
   if (d.blueprint !== undefined) next.blueprint = d.blueprint as Roadmap["blueprint"];
-  const findings = [...checkRoadmap(next, { tickets: b.tickets }), ...blueprintFindings(epic, d.blueprint, io)];
+  const findings = [...checkRoadmap(next, { tickets: b.tickets, parts: io.parts ?? (() => null) }), ...blueprintFindings(epic, d.blueprint, io)];
   if (findings.some((f) => f.level === "error")) refuse(`the roadmap is refused:\n${errorsOf(findings)}`);
   const warnings = findings.filter((f) => f.level === "warn");
   io.save({ ...next, ...(warnings.length ? { warnings } : {}) });
@@ -260,6 +263,7 @@ export async function liveRoadmapIo(epic: string, o: { repo?: string } = {}): Pr
         return mcEpicBoard(raw, started);
       },
     }),
+    parts: (key) => planParts(readPlanFile(key)),
     estimate: (t, b) => {
       const plan = readPlanFile(t.key), planned = plan && plan.revision > 0 && (plan.status === "proposed" || plan.status === "approved") ? plan : undefined;
       const c = planned ? readCrew(t.key) : null, actual: Record<string, ReturnType<typeof actualOf>> = {};

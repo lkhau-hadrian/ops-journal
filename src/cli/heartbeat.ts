@@ -27,6 +27,8 @@ import { settleUndelivered } from "../lib/undelivered.ts";
 import { post as postInbox, ringAll } from "../lib/inbox.ts";
 import { blueprintNews } from "../lib/blueprint-read.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
+import { beatFloors, type EpicKickoff, type FloorWord } from "../lib/kickoff-epic.ts";
+import { readFloorWords } from "../lib/hot-parts.ts";
 import { sleptFrom } from "../lib/revive.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
@@ -276,6 +278,13 @@ async function tick() {
       for (const l of lines) if (l.did === "made" || l.did === "refreshed" || l.did === "skipped") console.log(`[writeup] ${l.dept}/${l.doc} ${l.subject}: ${l.did}${l.version ? ` v${l.version}` : ""}${l.parts?.length ? ` (${l.parts.join(", ")})` : ""}${l.why ? ` · ${l.why}` : ""}`);
     } catch (e) { console.error("write-up refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
+  // The floor (gh#397): each epic Lannon kicked off is run again on his kept word, after the boards above are cached, so a
+  // project's next ticket starts once the one before it merges. ops kickoff --epic <EPIC> --stop ends it.
+  try {
+    const ops = path.join(import.meta.dirname, "../../bin/ops");
+    const run = async (w: FloorWord) => JSON.parse(execFileSync(ops, ["kickoff", "--epic", w.epic, "--because", w.because, "--by", w.by, "--beat"], { encoding: "utf8", timeout: 300_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] })) as EpicKickoff;
+    for (const l of await beatFloors(readFloorWords(), run)) console.log(`[floor] ${l}`);
+  } catch (e) { console.error("floor beat failed:", e); }
   // The blueprint (gh#261): when main has moved past its version, the Mission Control Director hears it once per commit.
   try {
     const repo = path.join(import.meta.dirname, "..", "..");
