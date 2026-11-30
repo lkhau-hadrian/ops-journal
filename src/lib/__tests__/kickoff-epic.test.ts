@@ -278,3 +278,16 @@ test("the PM's standing line names the command exactly as ops takes it", () => {
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(keys(JSON.parse(r.out).started), ["LEGAL-401"]);
 });
+
+test("gh#436: a parked ticket in flight holds no part: the next in line starts, and the parked one is skipped with his words", async () => {
+  const E = "LEGAL-790", A = "LEGAL-791", B = "LEGAL-792";
+  saveRoadmap(map(E, [row(A), row(B)]));
+  leads(A, B);
+  approved(A, []); building(A, "in review");
+  const c = readCrew(A); c.plan!.parked = { at: AT, because: "one per project, go", by: "project manager, on Lannon's word" }; saveCrew(c);
+  const kicked: string[] = [];
+  const r = await kickoffEpic(E, {}, io(E, [open(A), open(B)], kicked));
+  assert.deepEqual(kicked, [B], JSON.stringify(r));
+  assert.match(r.skipped.find((x) => x.key === A)!.why, /^parked: "one per project, go"/);
+  assert.deepEqual(keys(r.running), []);
+});

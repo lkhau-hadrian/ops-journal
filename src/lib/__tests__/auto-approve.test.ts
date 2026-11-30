@@ -178,3 +178,17 @@ test("gh#436: a parked ticket with Auto on starts no step, the beat sees none du
   assert.deepEqual(dueSteps(c, p), ["S1"]);
   assert.deepEqual(startSteps(c, p, run.io).started, ["S1"]);
 });
+
+test("a step stuck on 'no recorded head' starts once what it waits on merged (ENTAPPS-831 S2/S3, 30 Nov)", () => {
+  const w = world(), c = planned(w, SWITCH);
+  propose(c, DRAFT, w.io);
+  const p = w.file()!, run = runIo();
+  assert.deepEqual(startSteps(c, p, run.io).started, ["S1"]);
+  const why = "S1 was approved with no recorded head to build on: its Reviewer approves again";
+  c.plan.stuck = { S2: why, S3: why };
+  assert.deepEqual(dueSteps(c, p), [], "S1 not merged yet: still stuck");
+  c.plan.steps!.S1.items[0].state = "merged"; // pushed and merged by hand, no review head on record
+  assert.deepEqual(dueSteps(c, p), ["S2", "S3"]);
+  assert.deepEqual(startSteps(c, p, run.io).started, ["S2", "S3"]);
+  assert.deepEqual(c.plan.stuck, {});
+});
