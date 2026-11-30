@@ -8,15 +8,20 @@
 // its own width: one column in the map's middle panel, two at 1512 (the right one tabbed), three at
 // 1920 (the inspector its own column, the panel's width). Read only, except Approve and Change,
 // which are /api/plan's as before. gh#328: a Jira ticket's lower deck under them, its change sets as
-// boxes over a Gantt framed by the PM's row, linked to the rest through the same hover. Client component.
+// boxes over a Gantt framed by the PM's row, linked to the rest through the same hover. gh#395: it draws only when
+// its answer changes (a 304 draws nothing), each section only when its own part does, and what's below the fold
+// only once it's near the screen. Client component.
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentGraph, agentStates, checkNode, checkStep, checkWord, whereWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
 import { stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
-import { headLine, nodeLook, northWords, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
+import { headLine, nodeLook, northWords, pollMs, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
+import { useCachedPoll } from "./cached-poll";
 import { Conversation } from "./conversation";
+import { OnScreen } from "./on-screen";
+import { useStill } from "./still";
 import { BlueprintChange, DesignPicture, PlanGraph } from "./plan-view";
 import { PlanScoreboard } from "./plan-score";
 import { planProposal, ProposalActions } from "./proposal";
@@ -33,28 +38,18 @@ import { LowerDeck } from "./workshop-deck";
 import { fmtDay, frameFinding, writesOf } from "@/lib/plan-deck";
 
 type Pick = { kind: "node" | "step"; id: string } | null;
+// The sections drawn only when what they show changes (gh#395): the step graph, the design picture, the write-up.
+const StepGraph = memo(PlanGraph), Design = memo(DesignPicture), Writeup = memo(WriteupPane);
+const INKS = ["step:", "part:", "state:", "score:"];
 
-/** /api/workshop/<KEY>, asked again 4 s after each answer, never while one is out or the tab is hidden. With no plan yet, its auto switch (the kick-off's header). */
+/** /api/workshop/<KEY> under its ETag (cached-poll.ts): asked every 4 s while something is at work and every 15 s while it
+ *  waits on him (pollMs), never while the tab is hidden, at once after his own action; nothing draws while nothing changed.
+ *  With no plan yet, its auto switch (the kick-off's header). */
 function useWorkshop(key: string) {
-  const [d, setD] = useState<WorkshopData | null>(null);
-  const [err, setErr] = useState("");
-  const [none, setNone] = useState<NoPlan | null>(null); // no plan yet: the kick-off (193-4)
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let alive = true, timer = 0;
-    const tick = async () => {
-      if (document.visibilityState === "visible") {
-        const r = await fetch(`/api/workshop/${encodeURIComponent(key)}`, { cache: "no-store" }).catch(() => null);
-        const b = r ? await r.json().catch(() => null) : null;
-        if (!alive) return;
-        if (r?.ok && b) { setD(b); setErr(""); setNone(null); } else { setErr(b?.error ?? "Couldn't reach Mission Control"); setNone(r?.status === 404 ? { auto: b?.auto ?? null } : null); }
-      }
-      if (alive) timer = window.setTimeout(tick, 4000);
-    };
-    void tick();
-    return () => { alive = false; window.clearTimeout(timer); };
-  }, [key, n]);
-  return { d, err, none, reload: () => setN((x) => x + 1) };
+  const { data: d, fail, reload } = useCachedPoll<WorkshopData>(`/api/workshop/${encodeURIComponent(key)}`, (g) => pollMs(g.data));
+  const err = fail ? fail.body?.error ?? "Couldn't reach Mission Control" : "";
+  const none = useMemo<NoPlan | null>(() => (fail?.status === 404 ? { auto: (fail.body?.auto as NoPlan["auto"]) ?? null } : null), [fail]); // no plan yet: the kick-off (193-4)
+  return { d, err, none, reload };
 }
 
 /** Its own width: 1, 2 or 3 columns (the PM's Workshop, gh#195, lays itself out the same way). */
@@ -70,10 +65,13 @@ export function useCols(): [React.RefCallback<HTMLElement>, number] {
   return [ref, cols];
 }
 
+const UNLIT = { steps: [], nodes: [], rows: [] };
 /** The three panes' one hover state: what's under the pointer or the focus, and everything that lights with it. */
 function useLinked(d: WorkshopData | null) {
   const [focus, setFocus] = useState<Focus | null>(null);
-  return { focus, setFocus, lit: d ? linked(focus, d.graph, d.states) : { steps: [], nodes: [], rows: [] } };
+  const graph = d?.graph, states = d?.states;
+  const lit = useMemo(() => (graph && states ? linked(focus, graph, states) : UNLIT), [focus, graph, states]);
+  return { focus, setFocus, lit };
 }
 
 /** The ticket's own head on the page (gh#346): the template puts it in one row with the plan's line and its buttons. */
@@ -108,12 +106,31 @@ function WkHead({ size, ticketKey, title, head, line, due, href, mark, bad, acts
   );
 }
 
+type Props = { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; head?: PageHead; onClose?: () => void; onChat?: () => void; onTerminal?: () => void; onToast?: (t: string) => void };
+
 /**
  * `size` "panel" is the map's middle slot (its own header, Open full, ×); "page" sits under the
  * ticket page's header, or is the page's header itself when `head` is given. `title` and `href` come from
  * whoever opens it (the map's seat, the page); `auto` is the slot auto mode's switch takes (gh#193 §8).
+ * gh#395: the map draws its slot again on each of its own polls, with new callbacks each time; they're held
+ * here, so the Workshop under it draws only when what it shows changes.
  */
-export function Workshop({ ticketKey, title, href, due, size, color, auto, head, onClose, onChat, onTerminal, onToast }: { ticketKey: string; title?: string; href?: string; due?: string | null; size: "panel" | "page"; color?: string | null; auto?: React.ReactNode; head?: PageHead; onClose?: () => void; onChat?: () => void; onTerminal?: () => void; onToast?: (t: string) => void }) {
+export function Workshop(props: Props) {
+  const fns = useRef(props);
+  useLayoutEffect(() => { fns.current = props; });
+  const c = !!props.onClose, ch = !!props.onChat, tm = !!props.onTerminal, ts = !!props.onToast;
+  const held = useMemo(() => ({
+    onClose: c ? () => fns.current.onClose?.() : undefined,
+    onChat: ch ? () => fns.current.onChat?.() : undefined,
+    onTerminal: tm ? () => fns.current.onTerminal?.() : undefined,
+    onToast: ts ? (t: string) => fns.current.onToast?.(t) : undefined,
+  }), [c, ch, tm, ts]);
+  return <WorkshopView {...props} {...held} />;
+}
+
+const noToast = () => {};
+
+const WorkshopView = memo(function WorkshopView({ ticketKey, title, href, due, size, color, auto, head, onClose, onChat, onTerminal, onToast }: Props) {
   const { d: saved, err, none, reload } = useWorkshop(ticketKey);
   const ed = useEdits(saved?.plan ?? null);
   // While he edits, every pane draws the draft: its agents, steps and boxes from the pure rules (193-5).
@@ -122,12 +139,29 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
     const states = stepState(ed.draft), graph = agentGraph(ed.draft, saved.forecast.lanes);
     return { ...saved, plan: ed.draft, states, graph, agents: agentStates(ed.draft, states, graph) };
   }, [saved, ed.on, ed.draft]);
-  const [ref, cols] = useCols();
+  const [colsRef, cols] = useCols();
+  const stillRef = useStill(); // its breathing boxes and dot held still off screen and while the tab is hidden
+  const ref = useCallback((el: HTMLElement | null) => { colsRef(el); stillRef(el); }, [colsRef, stillRef]);
   const { focus, setFocus, lit } = useLinked(d ?? null);
   const [picked, setPicked] = useState<Pick>(null);
   const [tab, setTab] = useState<"steps" | "plan" | "pick">("steps");
   const [seatOpen, setSeatOpen] = useState(false);
-  const toast = onToast ?? (() => {});
+  const toast = onToast ?? noToast;
+  // The memoized sections' handlers, the same from one draw to the next: they read the latest answer from here.
+  const now = useRef(d);
+  useLayoutEffect(() => { now.current = d; });
+  const pickNode = useCallback((id: string) => { setPicked({ kind: "node", id }); setTab("pick"); setSeatOpen(!!now.current?.seats[id]); }, []);
+  const pickStep = useCallback((id: string) => { setPicked({ kind: "step", id }); setTab("pick"); setSeatOpen(false); }, []);
+  const onStep = useCallback((s: { id: string }) => pickStep(s.id), [pickStep]);
+  const lightStep = useCallback((id: string | null) => setFocus(id ? { kind: "step", id } : null), [setFocus]);
+  const lightNode = useCallback((id: string | null) => setFocus(id ? { kind: "node", id } : null), [setFocus]);
+  const lightRow = useCallback((id: string | null) => setFocus(id ? { kind: "row", id } : null), [setFocus]);
+  const p = d?.plan, states = d?.states, graphOf = d?.graph, agents = d?.agents, seats = d?.seats, autoMode = d?.auto?.mode;
+  const verify = useMemo(() => (p ? toVerify(p) : null), [p]);
+  const steps = useMemo(() => (p && states ? p.steps.map((s) => ({ ...s, box: states[s.id] && { ...states[s.id], word: cap(states[s.id].word) } })) : []), [p, states]);
+  const fresh = useMemo(() => (ed.on && p ? (p.agents?.checks ?? []).filter((c) => !saved?.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : []).join(" "), [ed.on, p, saved?.plan]);
+  const looks = useMemo(() => (p && states && graphOf && agents && seats ? Object.fromEntries(graphOf.nodes.map((n) => [n.id, nodeLook(n, agents[n.id], { key: ticketKey, plan: p, boxes: states, seat: seats[n.id], auto: autoMode, verify: verify?.words ?? null, editing: ed.on, fresh: fresh.split(" ").includes(n.id) })])) : {}), [p, states, graphOf, agents, seats, autoMode, ticketKey, verify, ed.on, fresh]);
+  const tip = useCallback((n: AgentNode) => { const k = looks[n.id], s = seats?.[n.id]; return `${n.label}: ${k.s}${k.s2 ? ` · ${k.s2}` : ""}${k.dot ? " · needs you" : ""}${s ? `. Click to open its ${s.live ? "live terminal" : "session"}` : ""}`; }, [looks, seats]);
   const due0 = dueWord(due);
   const frame = (body: React.ReactNode) => <Frame size={size} title={title} ticketKey={ticketKey} href={href} color={color} onClose={onClose} onChat={onChat} onTerminal={onTerminal}>{body}</Frame>;
   if (!d && none) {
@@ -135,35 +169,28 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
     return frame(<KickoffView ticketKey={ticketKey} onToast={toast} onDone={reload}
       head={(go, busy, fromLoop) => <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line={fromLoop ? "On the build loop · no plan yet" : "No plan yet"} due={due0} href={href} acts={<button type="button" className="pri" disabled={busy} onClick={go}>{busy ? "Kicking off…" : fromLoop ? "Kick off onto a plan" : "Kick off"}</button>} auto={auto ?? sw} />} />);
   }
-  if (!d) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p>);
-  const p = d.plan, verify = toVerify(p);
-  const pickNode = (id: string) => { setPicked({ kind: "node", id }); setTab("pick"); setSeatOpen(!!d.seats[id]); };
-  const pickStep = (id: string) => { setPicked({ kind: "step", id }); setTab("pick"); setSeatOpen(false); };
+  if (!d || !p) return frame(<p className={err ? "pc-err" : "pc-wait"}>{err || "Reading the plan…"}</p>);
   const seat = picked?.kind === "node" ? d.seats[picked.id] : undefined;
   const label = picked ? (picked.kind === "node" ? d.graph.nodes.find((n) => n.id === picked.id)?.label ?? picked.id : picked.id) : "";
   const seatPane = seat && seatOpen && <SeatPane key={seat.segmentId} label={`${label} · ${ticketKey}`} seat={seat} color={color} state={d.agents[picked!.id]} onBack={() => setSeatOpen(false)} />;
   // The middle panel: an open seat takes the whole slot, with the way back.
   if (size === "panel" && seatPane) return seatPane;
 
-  const steps = p.steps.map((s) => ({ ...s, box: d.states[s.id] && { ...d.states[s.id], word: cap(d.states[s.id].word) } }));
-  const lightStep = (id: string | null) => setFocus(id ? { kind: "step", id } : null);
   const nParts = p.design.parts.length, nLinks = p.design.links.length;
-  const design = <><DesignPicture design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} />{p.blueprint && <BlueprintChange change={p.blueprint} />}</>;
+  // Drawn on sight (gh#395): the design picture, the deck, the timeline, the held-back list and the write-up wait under a placeholder of their height until they're near the screen.
+  const design = <OnScreen id={`design:${ticketKey}:${cols}`} h={480}><><Design design={p.design} also={lit.steps} onLight={lightStep} wrap={cols === 1 ? 3 : undefined} />{p.blueprint && <BlueprintChange change={p.blueprint} />}</></OnScreen>;
   const stepsAndDesign = (
     <>
-      <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><PlanGraph steps={steps} words lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={(s) => pickStep(s.id)} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
+      <Sec h="Steps" note={ed.on ? "drag a step onto the one it should wait on · click one for what it waits on" : "what waits on what · click a step for its details"}><StepGraph steps={steps} words lit={focus?.kind === "step" ? focus.id : null} also={lit.steps} onLight={lightStep} onStep={onStep} onLink={ed.on ? (from, to) => ed.tryEdit(linkEdit(p, from, to)) : undefined} wrap={cols === 1 ? 3 : undefined} /></Sec>
       {/* The middle panel folds the design to its count, as the template does; a click opens it. */}
       <Sec h="Design">{cols === 1 && nParts ? <details className="wk-fold"><summary>{nParts} part{nParts === 1 ? "" : "s"}, {nLinks} link{nLinks === 1 ? "" : "s"}</summary>{design}</details> : design}</Sec>
     </>
   );
-  const fresh = ed.on ? (p.agents?.checks ?? []).filter((c) => !saved!.plan.agents?.checks.some((x) => x.id === c.id)).map((c) => checkNode(c.id)) : [];
-  const looks = Object.fromEntries(d.graph.nodes.map((n) => [n.id, nodeLook(n, d.agents[n.id], { key: ticketKey, plan: p, boxes: d.states, seat: d.seats[n.id], auto: d.auto?.mode, verify: verify?.words ?? null, editing: ed.on, fresh: fresh.includes(n.id) })]));
-  const tip = (n: AgentNode) => { const k = looks[n.id], s = d.seats[n.id]; return `${n.label}: ${k.s}${k.s2 ? ` · ${k.s2}` : ""}${k.dot ? " · needs you" : ""}${s ? `. Click to open its ${s.live ? "live terminal" : "session"}` : ""}`; };
-  const graph = <Sec h="Agents" note={p.status === "approved" ? "click a node to open its terminal" : "click a node to inspect it"}><AgentGraph nodes={d.graph.nodes} edges={d.graph.edges} looks={looks} ticket={d.key} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} tip={tip} onHover={(id) => setFocus(id ? { kind: "node", id } : null)} onPick={pickNode} /></Sec>;
+  const graph = <Sec h="Agents" note={p.status === "approved" ? "click a node to open its terminal" : "click a node to inspect it"}><AgentGraph nodes={d.graph.nodes} edges={d.graph.edges} looks={looks} ticket={d.key} dir={cols === 1 ? "tb" : "lr"} lit={lit.nodes} picked={picked?.kind === "node" ? picked.id : null} tip={tip} onHover={lightNode} onPick={pickNode} /></Sec>;
   const planH = `Planner · r${p.revision}`;
-  const planDetail = <PlanDetail d={d} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
+  const planDetail = <PlanDetail plan={p} findings={d.findings} ask={d.ask} revisions={d.revisions} ticketKey={ticketKey} onToast={toast} onDone={reload} />;
   const detail = ed.on ? <EditInspector ed={ed} plan={p} picked={picked} onPick={pickNode} /> : picked ? <Inspector d={d} picked={picked} onSeat={() => setSeatOpen(true)} onNode={pickNode} onStep={pickStep} /> : planDetail;
-  const held = d.auto?.held.length ? <Sec h="Auto mode held back" note="nothing here rang your bell"><HeldList d={d} /></Sec> : null;
+  const held = d.auto?.held.length ? <Sec h="Auto mode held back" note="nothing here rang your bell"><OnScreen id={`held:${ticketKey}`} h={d.auto.held.length * 21}><HeldList held={d.auto.held} /></OnScreen></Sec> : null;
   const head0 = (
     <WkHead size={size} ticketKey={ticketKey} title={title} head={head} line={headLine(p, d.states)} due={due0} href={href} bad={d.findings.some((f) => f.level === "error")}
       mark={<>{verify && <VerifyMark v={verify} />}{p.status === "approved" && p.approved?.by === "auto" && <span className="wk-autoby" title={p.approved.words}>Approved by Auto</span>}</>}
@@ -173,9 +200,9 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
       </>}
       auto={auto ?? (!ed.on && d.auto?.allowed && <AutoSwitch ticketKey={ticketKey} mode={d.auto.mode} approved={p.status === "approved"} onToast={toast} onDone={reload} />)} />
   );
-  const deck = d.deck && p.steps.length > 0 && <LowerDeck d={d} cols={cols} lit={focus?.kind === "step" ? focus.id : null} picked={picked?.kind === "step" ? picked.id : null} onLight={lightStep} onPick={pickStep} />;
-  const time = <Sec h="Timeline" note={`${p.status === "approved" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians"}${due ? "" : " · no due date in Jira"}`}><Timeline d={d} due={due} lit={lit.rows} onHover={(id) => setFocus(id ? { kind: "row", id } : null)} /></Sec>;
-  const score = size === "page" && p.status === "approved" && <div className="wk-score"><PlanScoreboard ticketKey={ticketKey} /></div>;
+  const deck = d.deck && p.steps.length > 0 && <OnScreen id={`deck:${ticketKey}:${cols}`} h={640}><LowerDeck deck={d.deck} plan={p} states={d.states} ticketKey={d.key} cols={cols} lit={focus?.kind === "step" ? focus.id : null} picked={picked?.kind === "step" ? picked.id : null} onLight={lightStep} onPick={pickStep} /></OnScreen>;
+  const time = <Sec h="Timeline" note={`${p.status === "approved" ? "solid: what happened · hatched: estimated" : "estimated from the scoreboard's medians"}${due ? "" : " · no due date in Jira"}`}><OnScreen id={`time:${ticketKey}`} h={82 + d.forecast.rows.length * 24}><Timeline forecast={d.forecast} at={d.at} states={d.states} plan={p} due={due} lit={lit.rows} onHover={lightRow} /></OnScreen></Sec>;
+  const score = size === "page" && p.status === "approved" && d.score && <div className="wk-score"><PlanScoreboard score={d.score.of} boxes={d.score.boxes} /></div>;
   // The inspector's column at 1920: the pick (or its session), else the plan as the Planner proposed it.
   const side = seatPane || (picked || ed.on ? <Sec h={ed.on && !picked ? "Add a check" : label} onClear={picked ? () => setPicked(null) : undefined}>{detail}</Sec> : <Sec h={planH}>{planDetail}</Sec>);
   const right = tab === "pick" && picked ? <div className="wk-insp">{seatPane || detail}</div> : tab === "plan" && !ed.on ? <Sec h={planH}>{planDetail}</Sec> : stepsAndDesign;
@@ -183,7 +210,7 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
     <>
       {head0}
       {/* His ink on the Workshop (gh#216): on a step, a part or a scoreboard row it's shared with every view of the plan; on anything else, this size's own. */}
-      <Inked view={planInk(ticketKey)} host={`workshop-${size}`} draws={["step:", "part:", "state:", "score:"]}>
+      <Inked view={planInk(ticketKey)} host={`workshop-${size}`} draws={INKS}>
       <div ref={ref} className={`wk c${cols}`}>
         {ed.on && <EditBar ed={ed} plan={saved!.plan} onSave={async (note) => { const e = await saveEdits(ticketKey, saved!.plan.revision, ed.edits, note); if (!e) { toast(`Saved as r${saved!.plan.revision + 1}: approve it when you're ready`); ed.stop(); reload(); } return e; }} />}
         {cols === 1 ? (
@@ -202,10 +229,10 @@ export function Workshop({ ticketKey, title, href, due, size, color, auto, head,
       </div>
       </Inked>
       {/* The ticket's write-up (gh#232): the doc's own page and ink, so it sits outside the Workshop's ink. */}
-      <div className="wk-wu"><Sec h="The write-up" note={d.writeup ? "the ticket's eight parts, as in its doc" : undefined}><WriteupPane at={d.writeup ?? null} ticketKey={ticketKey} /></Sec></div>
+      <div className="wk-wu"><Sec h="The write-up" note={d.writeup ? "the ticket's eight parts, as in its doc" : undefined}><OnScreen id={`writeup:${ticketKey}`} h={d.writeup ? 600 : 40}><Writeup at={d.writeup ?? null} ticketKey={ticketKey} /></OnScreen></Sec></div>
     </>,
   );
-}
+});
 
 /** The middle panel's slot (its header, Workshop | Chat | Terminal, Open full, ×) or the page's plain frame; `kicker` names whose Workshop it is. */
 export function Frame({ size, title, ticketKey, href, color, onClose, onChat, onTerminal, kicker = "The Workshop", children }: { size: "panel" | "page"; title?: string; ticketKey: string; href?: string; color?: string | null; onClose?: () => void; onChat?: () => void; onTerminal?: () => void; kicker?: string; children: React.ReactNode }) {
@@ -251,8 +278,8 @@ function SeatPane({ label, seat, color, state, onBack }: { label: string; seat: 
 const pt = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
 const KICKED_BY: Record<string, string> = { pm: "the project manager", "task-lead": "the task lead", workshop: "you, in the Workshop" };
 /** Nothing picked: the plan itself, as the Planner proposed it, under the template's heads, and its open question. */
-function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticketKey: string; onToast: (t: string) => void; onDone: () => void }) {
-  const p = d.plan, warns = p.warnings ?? [], errs = d.findings.filter((f) => f.level === "error");
+const PlanDetail = memo(function PlanDetail({ plan: p, findings, ask, revisions, ticketKey, onToast, onDone }: { plan: Plan; findings: WorkshopData["findings"]; ask: WorkshopData["ask"]; revisions: WorkshopData["revisions"]; ticketKey: string; onToast: (t: string) => void; onDone: () => void }) {
+  const warns = p.warnings ?? [], errs = findings.filter((f) => f.level === "error");
   return (
     <div className="wk-detail">
       {p.summary && <><h5>Plan r{p.revision} · from the Planner</h5><p className="pc-sum">{p.summary}</p></>}
@@ -262,12 +289,12 @@ function PlanDetail({ d, ticketKey, onToast, onDone }: { d: WorkshopData; ticket
       {errs.length > 0 && <ul className="pc-warn">{errs.map((f, i) => <li key={i}><b>Refused now</b> {f.text}</li>)}</ul>}
       {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
       {p.kickoff && <><h5>Drawn from</h5><p className="wk-small">Kick-off {pt(p.kickoff.at)} PT by {KICKED_BY[p.kickoff.by] ?? p.kickoff.by}</p></>}
-      {d.ask && <AskOptions ask={d.ask} ticketKey={ticketKey} planner onToast={onToast} onDone={onDone} />}
+      {ask && <AskOptions ask={ask} ticketKey={ticketKey} planner onToast={onToast} onDone={onDone} />}
       {p.changes.length > 0 && <p className="pc-changes">Your changes so far: {p.changes.map((c) => `r${c.revision}: “${c.note}”`).join(" · ")}</p>}
-      {d.revisions.length > 1 && <p className="quiet wk-small">Revisions: {d.revisions.map((r) => `r${r.revision} ${r.status}`).join(" · ")}</p>}
+      {revisions.length > 1 && <p className="quiet wk-small">Revisions: {revisions.map((r) => `r${r.revision} ${r.status}`).join(" · ")}</p>}
     </div>
   );
-}
+});
 
 const VERDICT: Record<string, string> = { approved: "approved", changes: "sent back" };
 /** A step or an agent picked: what it is, what it's held to, and where it stands. */

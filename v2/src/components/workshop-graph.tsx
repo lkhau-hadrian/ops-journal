@@ -6,8 +6,9 @@
 // starts and tinted by its state in the blueprint's classes (gh#272); the task lead carries Plan to
 // verify and the needs-you dot while a plan waits. Each wire is labelled with what it carries, clear of
 // every box and label. Left to right on a page, top to bottom in the middle panel, two boxes at the kick-off.
-// Client component: pure helpers only.
-import { useId } from "react";
+// Memoized (gh#395): it draws again only when a prop changes, and routes its wires again only when its boxes,
+// wires or direction do. Client component: pure helpers only.
+import { memo, useId, useMemo } from "react";
 import { layoutAgents } from "@v2/lib/plan-layout";
 import type { NodeLook } from "@v2/lib/workshop";
 import { agentView, type AgentEdge, type AgentNode } from "@/lib/plan-agents";
@@ -16,14 +17,18 @@ import { BpDefs, bpId, bpRefs } from "./blueprint";
 /** A line cut to what its box can hold, at about `px` per character. */
 const fit = (t: string, w: number, px: number) => { const n = Math.floor(w / px); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
-export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked = null, tip, onHover, onPick }: {
+const NONE: string[] = [];
+
+export const AgentGraph = memo(function AgentGraph({ nodes, edges, looks, dir, ticket, lit = NONE, picked = null, tip, onHover, onPick }: {
   nodes: AgentNode[]; edges: AgentEdge[]; looks: Record<string, NodeLook>; dir: "lr" | "tb" | "kick"; ticket: string; lit?: string[]; picked?: string | null;
   tip?: (n: AgentNode) => string; onHover?: (node: string | null) => void; onPick?: (node: string) => void;
 }) {
   // The template's boxes and wires only (agentView): no check, no fail, pass or change asked back; the kick-off's return unlabelled.
-  const v = agentView({ nodes, edges }), shown = v.edges.map((e) => (dir === "kick" && e.back ? { ...e, label: "" } : e));
-  const l = layoutAgents(v.nodes, shown, dir);
-  const at = new Map(l.boxes.map((b) => [b.id, b]));
+  const { v, l, at } = useMemo(() => {
+    const v = agentView({ nodes, edges }), shown = v.edges.map((e) => (dir === "kick" && e.back ? { ...e, label: "" } : e));
+    const l = layoutAgents(v.nodes, shown, dir);
+    return { v, l, at: new Map(l.boxes.map((b) => [b.id, b])) };
+  }, [nodes, edges, dir]);
   const id = bpId(useId()), ref = bpRefs(id), on = new Set(lit);
   const H = dir === "kick" ? l.h + 22 : l.h;
   return (
@@ -56,4 +61,4 @@ export function AgentGraph({ nodes, edges, looks, dir, ticket, lit = [], picked 
       </svg>
     </div>
   );
-}
+});

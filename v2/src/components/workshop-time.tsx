@@ -5,10 +5,12 @@
 // "merged at your pace", and the Jira due date with the time to spare. Each row's tooltip names the
 // history its bar came from, "no history" when there is none. Hovering a row lights its step and
 // lane in the other panes, and the reverse. The classes mirror #272's .bp-tl, to move onto it when it
-// lands. Client component: layout from timeline.ts.
-import { useEffect, useId, useRef, useState } from "react";
+// lands. Memoized (gh#395): given only what it draws from, it draws again when one of those changes, and lays
+// itself out again only when the forecast, the clock, the due date or its width does. Client component: layout from timeline.ts.
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { endOfDayPT, layoutTime } from "@v2/lib/timeline";
 import { checkWord } from "@/lib/plan-agents";
+import type { Plan } from "@/lib/plan";
 import type { WorkshopData } from "@v2/lib/workshop";
 
 /** The rows as the template orders them: steps by when they start (an unplaced one last), each check right after its step. */
@@ -19,7 +21,7 @@ const byStart = (f: WorkshopData["forecast"]): WorkshopData["forecast"] => {
 };
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "America/Los_Angeles", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "") : "");
 
-export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: string | null; lit: string[]; onHover: (row: string | null) => void }) {
+export const Timeline = memo(function Timeline({ forecast, at, states, plan, due, lit, onHover }: { forecast: WorkshopData["forecast"]; at: string; states: WorkshopData["states"]; plan: Pick<Plan, "steps" | "agents">; due?: string | null; lit: string[]; onHover: (row: string | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -30,11 +32,10 @@ export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: stri
     return () => ro.disconnect();
   }, []);
   const hatch = `wk-hatch-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
-  const f = byStart(d.forecast), now = Date.parse(d.at);
-  const stuck = new Set(Object.entries(d.states).filter(([, b]) => b.state === "stuck").map(([id]) => id));
-  const l = width ? layoutTime(f, { now, due: due ? endOfDayPT(due) : null, width, stuck }) : null;
+  const stuck = useMemo(() => Object.entries(states).filter(([, b]) => b.state === "stuck").map(([id]) => id).join(" "), [states]);
+  const l = useMemo(() => (width ? layoutTime(byStart(forecast), { now: Date.parse(at), due: due ? endOfDayPT(due) : null, width, stuck: new Set(stuck ? stuck.split(" ") : []) }) : null), [forecast, at, due, width, stuck]);
   const on = new Set(lit);
-  const title = (id: string) => d.plan.steps.find((s) => s.id === id)?.title ?? (d.plan.agents?.checks.find((c) => c.id === id) ? `${id} · ${checkWord(d.plan.agents.checks.find((c) => c.id === id)!.kind)}` : id);
+  const title = (id: string) => plan.steps.find((s) => s.id === id)?.title ?? (plan.agents?.checks.find((c) => c.id === id) ? `${id} · ${checkWord(plan.agents.checks.find((c) => c.id === id)!.kind)}` : id);
   const bottom = l ? l.top + l.rows.length * l.rowH : 0;
   return (
     <div ref={box} className="wk-tlf">
@@ -45,7 +46,7 @@ export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: stri
           {l.ticks.map((t) => <g key={t.x}><line className="grid" x1={t.x} x2={t.x} y1={l.top - 6} y2={bottom} /><text className="tick" x={t.x} y={l.top - 10} textAnchor="middle">{t.label}</text></g>)}
           {l.rows.map((r) => {
             const name = r.kind === "check" ? title(r.id) : `${r.id} ${title(r.id)}`, max = Math.floor((l.left - 10) / 6.2);
-            const a = d.forecast.rows.find((x) => x.id === r.id)?.actual ?? {};
+            const a = forecast.rows.find((x) => x.id === r.id)?.actual ?? {};
             const tip = [`${name}: ${r.text}`, a.started && `started ${when(a.started)}`, a.done && `built ${when(a.done)}`, a.approved && `approved ${when(a.approved)}`, r.waits && "waits on your answer: its bar stops here"].filter(Boolean).join("\n");
             return (
               <g key={r.id} className={`${r.kind === "check" ? "chk-row" : ""}${on.has(r.id) ? " lit" : ""}`} tabIndex={0} onMouseEnter={() => onHover(r.id)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(r.id)} onBlur={() => onHover(null)}>
@@ -68,4 +69,4 @@ export function Timeline({ d, due, lit, onHover }: { d: WorkshopData; due?: stri
       )}
     </div>
   );
-}
+});

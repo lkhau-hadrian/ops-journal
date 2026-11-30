@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agentGraph } from "../../../../src/lib/plan-agents.ts";
 import type { PlanStep } from "../../../../src/lib/plan.ts";
-import { headLine, nodeLook, seatsOf } from "../workshop.ts";
+import { clockAt, headLine, nodeLook, pollMs, seatsOf } from "../workshop.ts";
 
 const step = (id: string, depends_on: string[] = []): PlanStep => ({ id, title: id, subtask: null, changes: [], depends_on, criteria: ["c"], size: { est: "S" } });
 const steps = [step("S1"), step("S2"), step("S3")];
@@ -60,4 +60,21 @@ test("gh#346: running, each box carries its step's state; a question in a seat's
   assert.equal(headLine({ ...plan, approved: { at: "2026-11-28T22:02:00Z", revision: 3, words: "" } }, boxes), "plan r3 · approved 14:02 · 1 building · 1 in review · 1 PR open");
   assert.equal(headLine({ ...plan, status: "proposed", revision: 2, approved: null }, boxes), "plan r2 · proposed");
   assert.equal(headLine(null, {}), "No plan yet");
+});
+
+test("gh#395: it asks every 4 s while something is at work, every 15 s while it waits on him or nothing moves", () => {
+  const at = (status: string, states: Record<string, { state: string }>, seats = {}) => pollMs({ plan: { status }, states, seats } as never);
+  assert.equal(pollMs(null), 4000, "no plan yet: the kick-off may be drawing one");
+  assert.equal(at("drafting", {}), 4000);
+  assert.equal(at("changes", {}), 4000, "the Planner redraws");
+  assert.equal(at("approved", { S1: { state: "building" }, S2: { state: "waiting" } }), 4000);
+  assert.equal(at("approved", { S1: { state: "in review" } }), 4000);
+  assert.equal(at("approved", { S1: { state: "approved" } }, { "lane:1": { live: true, state: "working" } }), 4000, "a seat at work");
+  assert.equal(at("proposed", { S1: { state: "ready" } }), 15000, "waits on his Approve");
+  assert.equal(at("approved", { S1: { state: "approved" }, S2: { state: "done" } }, { "lane:1": { live: true, state: "idle" } }), 15000, "PRs wait on his merge");
+});
+
+test("gh#395: the forecast's clock moves in five-minute ticks, so the answer holds between them", () => {
+  assert.equal(clockAt(Date.parse("2026-11-30T17:04:59.900Z")), "2026-11-30T17:00:00.000Z");
+  assert.equal(clockAt(Date.parse("2026-11-30T17:05:00.000Z")), "2026-11-30T17:05:00.000Z");
 });

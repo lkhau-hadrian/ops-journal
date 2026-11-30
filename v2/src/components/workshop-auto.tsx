@@ -2,7 +2,7 @@
 // Auto mode on the Workshop (gh#193 193-7, docs/ticket-workshop.md §8): the switch in the header
 // (POST /api/auto/<KEY>, ops auto, a decision-log line) and what it held back from Needs you. It approves
 // a proposed plan with no error for him (gh#345), its warnings said; merging stays his button. Client component: types only.
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { AutoMode } from "@/lib/auto";
 import type { WorkshopData } from "@v2/lib/workshop";
 
@@ -32,12 +32,11 @@ export function AutoSwitch({ ticketKey, mode: m, approved, onToast, onDone }: { 
 }
 
 /** What auto mode held back from Needs you, newest first: on the Workshop instead of his bell (its section says so). */
-export function HeldList({ d }: { d: WorkshopData }) {
-  const h = d.auto.held;
+export const HeldList = memo(function HeldList({ held: h }: { held: WorkshopData["auto"]["held"] }) {
   if (!h.length) return null;
   return (
     <div className="wk-held">
       <ul className="wk-list">{h.map((x, i) => <li key={i}><span className="mono quiet">{pt(x.at)}</span> {x.title}<span className="quiet"> · {CASE[x.case] ?? x.case}</span></li>)}</ul>
     </div>
   );
-}
+});

@@ -7,7 +7,8 @@ import path from "node:path";
 
 export const BUDGET_FILE = "docs/latency-budget.json";
 export type Kind = "get" | "page" | "cli";
-export type BudgetPath = { id: string; kind: Kind; path?: string; argv?: string[]; ms: number };
+/** revalidate (gh#395): a get whose samples send back the ETag its warm-up got, and must be answered 304. */
+export type BudgetPath = { id: string; kind: Kind; path?: string; argv?: string[]; ms: number; revalidate?: boolean };
 export type Budget = { samples: number; apart_ms: number; slower: number; slower_min_ms: number; keys: Record<string, string>; paths: BudgetPath[] };
 /** One app to measure: its port, the tree whose `ops` the cli paths run, and the env they run in. */
 export type Target = { port: number; tree: string; env: NodeJS.ProcessEnv };
@@ -36,16 +37,16 @@ export function fill(p: BudgetPath, keys: Record<string, string>): BudgetPath {
 
 export const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-type Hit = { ms: number; ok: boolean; why?: string };
+type Hit = { ms: number; ok: boolean; why?: string; code?: number; etag?: string };
 
-/** One request: to the last byte for a get, to the first (the response's head) for a page. */
-function hit(port: number, p: string, kind: Kind, timeout: number): Promise<Hit> {
+/** One request: to the last byte for a get, to the first (the response's head) for a page. `etag` goes as If-None-Match. */
+function hit(port: number, p: string, kind: Kind, timeout: number, etag?: string): Promise<Hit> {
   return new Promise((done) => {
     const t = performance.now();
-    const r = http.get({ host: "127.0.0.1", port, path: p, headers: { host: `localhost:${port}` }, agent: false, timeout }, (res) => {
-      const first = performance.now() - t, code = res.statusCode ?? 0;
+    const r = http.get({ host: "127.0.0.1", port, path: p, headers: { host: `localhost:${port}`, ...(etag ? { "if-none-match": etag } : {}) }, agent: false, timeout }, (res) => {
+      const first = performance.now() - t, code = res.statusCode ?? 0, tag = typeof res.headers.etag === "string" ? res.headers.etag : undefined;
       res.resume();
-      res.on("end", () => done({ ms: Math.round(kind === "page" ? first : performance.now() - t), ok: code >= 200 && code < 400, ...(code >= 200 && code < 400 ? {} : { why: `HTTP ${code}` }) }));
+      res.on("end", () => done({ ms: Math.round(kind === "page" ? first : performance.now() - t), ok: code >= 200 && code < 400, code, ...(tag ? { etag: tag } : {}), ...(code >= 200 && code < 400 ? {} : { why: `HTTP ${code}` }) }));
       res.on("error", (e) => done({ ms: 0, ok: false, why: e.message }));
     });
     r.on("timeout", () => r.destroy(new Error(`no answer in ${timeout / 1000}s`)));
@@ -67,21 +68,26 @@ function run(t: Target, argv: string[], timeout: number): Promise<Hit> {
 
 /** Every path at every target: one warm-up each, then the samples taken in turn across the targets, so a slow
  *  minute on the machine lands on both; the order turns each round, so neither always goes first. A get waits
- *  `apart_ms` after its last answer at that target. */
+ *  `apart_ms` after its last answer at that target. A revalidate path sends back the last ETag it got: an answer
+ *  that changed since (a 200) is taken again once under its new ETag, and a sample that still isn't a 304 fails. */
 export async function measure(targets: Target[], b: Budget, o: { onPath?: (id: string) => void } = {}): Promise<Result[][]> {
   const out: Result[][] = targets.map(() => []);
   for (const raw of b.paths) {
     const p = fill(raw, b.keys), timeout = Math.max(30_000, p.ms * 10);
     o.onPath?.(p.id);
-    const once = (t: Target) => (p.kind === "cli" ? run(t, p.argv!, timeout) : hit(t.port, p.path!, p.kind, timeout));
+    const tags: (string | undefined)[] = targets.map(() => undefined);
+    const once = (t: Target, i: number) => (p.kind === "cli" ? run(t, p.argv!, timeout) : hit(t.port, p.path!, p.kind, timeout, tags[i]));
     const last = targets.map(() => 0), got: Hit[][] = targets.map(() => []);
-    const take = async (i: number) => {
+    const take = async (i: number, warm = false) => {
       if (p.kind === "get") await wait(last[i] + b.apart_ms - Date.now());
-      const h = await once(targets[i]);
+      let h = await once(targets[i], i);
       last[i] = Date.now();
-      return h;
+      if (!p.revalidate || !h.ok) return h;
+      if (!warm && h.code !== 304) { tags[i] = h.etag; h = await once(targets[i], i); last[i] = Date.now(); }
+      tags[i] = h.etag ?? tags[i];
+      return warm ? (h.etag ? h : { ...h, ok: false, why: "no ETag to send back" }) : h.code === 304 ? h : { ...h, ok: false, why: `answered ${h.code}, not 304` };
     };
-    const warm = await Promise.all(targets.map((_, i) => take(i)));
+    const warm = await Promise.all(targets.map((_, i) => take(i, true)));
     for (let n = 0; n < b.samples; n++) for (const i of n % 2 ? [...targets.keys()].reverse() : targets.keys()) if (warm[i].ok && got[i].every((h) => h.ok)) got[i].push(await take(i));
     targets.forEach((_, i) => {
       const bad = [warm[i], ...got[i]].find((h) => !h.ok), ms = got[i].map((h) => h.ms);

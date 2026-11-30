@@ -2107,7 +2107,10 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .wk-an.click { cursor: pointer; }
 .wk-an.sel > rect { stroke: var(--ink); stroke-width: 2.5; }
 .wk-an .wk-dw { fill: var(--now); }
-.wk-dot { animation: sdot-blink 1s infinite; }
+/* The needs-you dot's blink, a frame at a time, about 4 a second (gh#395): lit, lit, fading, faint. Held still where data-still is set. */
+.wk-dot { animation: wk-dot-blink 1s step-end infinite; }
+@keyframes wk-dot-blink { 0%, 25% { opacity: 1; } 50% { opacity: .7; } 75% { opacity: .29; } 100% { opacity: 1; } }
+[data-still] .wk-dot { animation-play-state: paused; }
 .wk-fold > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); list-style: none; }
 .wk-fold > summary::-webkit-details-marker { display: none; }
 .wk-fold > summary::after { content: " ▸"; } .wk-fold[open] > summary::after { content: " ▾"; } .wk-fold[open] > summary { margin-bottom: 8px; }
