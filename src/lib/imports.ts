@@ -28,7 +28,7 @@ const git = (repo: string, args: string[], input?: string) =>
   execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", input, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
 
 /** The full sha a ref names in the repo. */
-export const commitOf = (repo: string, ref = "HEAD") => git(repo, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+const commitOf = (repo: string, ref = "HEAD") => git(repo, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
 
 /** Each path's blob at the sha, in one git process. Missing paths are left out. */
 function readBlobs(repo: string, sha: string, paths: string[]): Map<string, string> {
@@ -103,7 +103,7 @@ function resolveTs(spec: string, from: string, cfg: TsConfig, files: Set<string>
 }
 
 /** The specifiers a TS or JS file imports: import, export from and import() with a literal, never in a comment or string. */
-export const tsSpecifiers = (text: string): string[] => ts.preProcessFile(text, true, false).importedFiles.map((f) => f.fileName);
+const tsSpecifiers = (text: string): string[] => ts.preProcessFile(text, true, false).importedFiles.map((f) => f.fileName);
 
 // ---- Go ---------------------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ export function goImports(text: string): string[] {
 // ---- the graph --------------------------------------------------------------------------------
 
 /** Reads the graph at the sha, uncached. */
-export function readImportGraph(repo: string, sha: string): ImportGraph {
+function readImportGraph(repo: string, sha: string): ImportGraph {
   const all = git(repo, ["ls-tree", "-r", "--name-only", "-z", sha]).split("\0").filter(Boolean);
   const files = all.filter((f) => SOURCE.test(f) && !SKIP.test(f)).sort();
   const tsconfigs = all.filter((f) => /(^|\/)tsconfig[^/]*\.json$/.test(f) && !SKIP.test(f));

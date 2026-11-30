@@ -1,7 +1,7 @@
 // The Architecture section's facts (gh#358), read when a plan's last change set merges: each step's
 // PR and the commit it merged as (gh), each merge commit's files and lines against its first parent
 // (git diff --numstat, --name-status), and the in-repo imports of the parts' files and the touched
-// files at the commit before the first merge and at the last (git cat-file). The report is saved as
+// files at the commit before the first merge and at the last (imports.ts). The report is saved as
 // ~/.ops/plans/<KEY>.architecture.json for the write-ups, posted to the epic's PM, and where a part
 // changed shape the north star's next version is drafted as ~/.ops/drafts/<EPIC>/northstar.<KEY>.json.
 // The north star itself is never written here: the PM proposes the draft and Lannon approves it.
@@ -12,9 +12,9 @@ import path from "node:path";
 import { readJson, writeJson } from "./atomic.ts";
 import { architectureOf, archText, codeFile, ownerOfStar, starDraft, type ArchReport, type FileChange, type Imports, type MergedSet } from "./architecture.ts";
 import { FOLDERS, type Blueprint } from "./blueprint.ts";
-import { importsOf } from "./blueprint-read.ts";
 import type { Loop } from "./build-loop.ts";
 import { log } from "./crew.ts";
+import { importGraph } from "./imports.ts";
 import { starOfBlueprint, type NorthStar } from "./northstar.ts";
 import { isIssueKey, issueOf, type Plan } from "./plan.ts";
 import type { Planned } from "./plan-cli.ts";
@@ -29,7 +29,7 @@ const refuse = (why: string): never => { throw new Refused(why); };
 const safe = (key: string) => key.toUpperCase().replace(/[^A-Z0-9_-]/g, "_");
 export const architectureFile = (key: string) => path.join(OPS_HOME, "plans", `${safe(key)}.architecture.json`);
 /** The draft beside the PM's own (roadmap-store.ts northStarDraftFile), named for the ticket so it never overwrites the PM's. */
-export const archDraftFile = (epic: string, key: string) => path.join(OPS_HOME, "drafts", safe(epic), `northstar.${safe(key)}.json`);
+const archDraftFile = (epic: string, key: string) => path.join(OPS_HOME, "drafts", safe(epic), `northstar.${safe(key)}.json`);
 
 export function readArchitecture(key: string): ArchReport | null {
   try { return readJson<ArchReport>(architectureFile(key)); } catch { return null; }
@@ -44,7 +44,7 @@ export function architecturesOf(epic: string): ArchReport[] {
 
 // ---- which change sets merged ------------------------------------------------------------------
 
-export type SetState = { step: string; title: string; state: "merged" | "done" | "open"; pr?: { number: number; url: string }; repo?: string };
+type SetState = { step: string; title: string; state: "merged" | "done" | "open"; pr?: { number: number; url: string }; repo?: string };
 
 /** Each step of the plan as its change set stands: merged with its PR, closed as already done, or still open. */
 export function changeSetsOf(c: Planned, p: Plan): SetState[] {
@@ -66,7 +66,7 @@ export const architectureDue = (c: Planned, p: Plan) => !c.plan.architecture && 
 const git = (repo: string, args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "ignore"] });
 
 /** A merge commit's files against its first parent: added, removed or modified, with lines; a rename is the old path removed and the new one added. */
-export function filesOf(repo: string, sha: string): FileChange[] {
+function filesOf(repo: string, sha: string): FileChange[] {
   const num = git(repo, ["diff", "--numstat", "-M", "-z", `${sha}^1`, sha]).split("\0"), kind = git(repo, ["diff", "--name-status", "-M", "-z", `${sha}^1`, sha]).split("\0");
   const lines = new Map<string, { add: number; del: number }>();
   for (let i = 0; i < num.length; i++) {
@@ -93,53 +93,17 @@ export function filesOf(repo: string, sha: string): FileChange[] {
   return out;
 }
 
-/** Many files' contents at one commit, through one git cat-file --batch: a missing file is left out. */
-export function contentsAt(repo: string, sha: string, files: string[]): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!files.length) return out;
-  // Bytes, not a string: cat-file's sizes count bytes.
-  const buf = execFileSync("git", ["cat-file", "--batch"], { cwd: repo, input: files.map((f) => `${sha}:${f}`).join("\n") + "\n", maxBuffer: 512 << 20, stdio: ["pipe", "pipe", "ignore"] });
-  let at = 0;
-  for (const f of files) {
-    const nl = buf.indexOf(10, at), m = /^\S+ (\S+) (\d+)$/.exec(buf.subarray(at, nl).toString("utf8"));
-    at = nl + 1;
-    if (!m) continue; // "<spec> missing"
-    const size = Number(m[2]);
-    if (m[1] === "blob") out.set(f, buf.subarray(at, at + size).toString("utf8"));
-    at += size + 1;
-  }
-  return out;
-}
-
-/** A Go file's in-repo imports: a package path under one of the repo's go.mod modules, as every file of that package (each may sit in another part). */
-export function goImportsOf(src: string, files: string[], modules: { dir: string; path: string }[]): string[] {
-  const specs = [...src.matchAll(/^\s*import\s+(?:[\w.]+\s+)?"([^"]+)"/gm), ...[...src.matchAll(/^\s*import\s*\(([\s\S]*?)\)/gm)].flatMap((b) => [...b[1].matchAll(/"([^"]+)"/g)])].map((m) => m[1]);
-  const out = new Set<string>();
-  for (const s of specs) {
-    const mod = modules.filter((m) => s === m.path || s.startsWith(`${m.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
-    if (!mod) continue;
-    const dir = path.posix.join(mod.dir, s.slice(mod.path.length + 1));
-    for (const f of files) if (!f.endsWith("_test.go") && path.posix.dirname(f) === dir) out.add(f);
-  }
-  return [...out];
-}
-
-/** The imports of `which` files at a commit: TS and JS through blueprint-read.ts's importsOf, Go through its go.mod modules. */
-export function importsAt(repo: string, sha: string, which: (all: string[]) => string[]): Imports {
-  const all = git(repo, ["ls-tree", "-r", "--name-only", sha]).split("\n").filter(Boolean), set = new Set(all);
-  const mods = all.filter((f) => path.posix.basename(f) === "go.mod");
-  const modText = contentsAt(repo, sha, mods), modules = mods.flatMap((f) => { const m = /^module\s+(\S+)/m.exec(modText.get(f) ?? ""); return m ? [{ dir: path.posix.dirname(f) === "." ? "" : path.posix.dirname(f), path: m[1] }] : []; });
-  const goFiles = all.filter((f) => f.endsWith(".go"));
-  const read = which(all).filter((f) => /\.(tsx?|jsx?|mjs|go)$/.test(f));
-  const src = contentsAt(repo, sha, read), out: Imports = {};
-  for (const [f, s] of src) out[f] = f.endsWith(".go") ? goImportsOf(s, goFiles, modules) : importsOf(f, s, set);
+/** The imports of `which` files at a commit, from the one import graph (imports.ts). */
+function importsAt(repo: string, sha: string, which: (all: string[]) => string[]): Imports {
+  const g = importGraph(repo, sha), out: Imports = Object.fromEntries(which(g.files).map((f) => [f, []]));
+  for (const e of g.edges) out[e.from]?.push(e.to);
   return out;
 }
 
 // ---- the world, and the one run ---------------------------------------------------------------------
 
-export type GhMerge = { number: number; url: string; title: string; mergedAt: string; sha: string };
-export type ArchIo = {
+type GhMerge = { number: number; url: string; title: string; mergedAt: string; sha: string };
+type ArchIo = {
   now: () => string;
   plan: (key: string) => Plan | null;
   crew: (key: string) => Planned;
@@ -158,7 +122,7 @@ export type ArchIo = {
   home?: string;
 };
 
-export type ArchRun = { report: ArchReport; draft: { path: string; line: string } | null; pm: string | null; told: boolean; blueprint: boolean };
+type ArchRun = { report: ArchReport; draft: { path: string; line: string } | null; pm: string | null; told: boolean; blueprint: boolean };
 
 /** The blueprint at a commit as its north star, each part's tests with its files so a test file has its part. */
 function blueprintStar(epic: string, repo: string, head: string): NorthStar | null {
