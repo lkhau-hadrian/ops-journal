@@ -7,12 +7,15 @@
 //   approve  his word on exactly the proposed version; the one before it stays on disk
 //   refuse   his words: the version before comes back, and the line stays in the history
 //   show     the current version, what changed against the approved one, and what waits
+//   check    the current version against its repo's imports at its commit, both ways, as ops blueprint check (gh#392)
 //
 // A Mission Control epic (gh#N) is read from the master blueprint and never written here. The world is
 // passed in (NorthStarIo), so the tests run with no files; liveNorthStarIo is the real one.
 import type { Blueprint } from "./blueprint.ts";
+import { undrawnLine, unbackedLine } from "./blueprint-c4.ts";
 import type { Decision } from "./decisions.ts";
-import { approvedOf, checkNorthStar, designOfDraft, diffNorthStar, MC_POINTER, noCode, partsLine, starOfBlueprint, type NorthStar } from "./northstar.ts";
+import type { ImportGraph } from "./imports.ts";
+import { approvedOf, checkNorthStar, codeCheck, designOfDraft, diffNorthStar, MC_POINTER, noCode, partsLine, starOfBlueprint, type NorthStar } from "./northstar.ts";
 import { isIssueKey, type Finding } from "./plan.ts";
 
 export class Refused extends Error {}
@@ -31,6 +34,8 @@ export type NorthStarIo = {
   decide: (d: Omit<Decision, "ts">) => void;
   /** One message to the epic's project manager, through its inbox. */
   tellPm?: (text: string, key: string) => void;
+  /** The repo's import graph at a commit (imports.ts); throws when the repo can't be read there. */
+  imports?: (repo: string, sha: string) => ImportGraph;
 };
 
 const errorsOf = (f: Finding[]) => f.filter((x) => x.level === "error").map((x) => `- ${x.text}`).join("\n");
@@ -105,6 +110,8 @@ export function show(epic: string, io: NorthStarIo): { epic: string; northStar: 
     ...cur.design.parts.map((p) => `  ${p.id}  ${p.label} · ${p.what}${noCode(p) ? " · no code yet" : ` · ${p.files.length} file${p.files.length === 1 ? "" : "s"}`}${diff?.added.some((x) => x.id === p.id) ? " · new" : diff?.changed.includes(p.id) ? " · changed" : ""}`),
     ...(diff?.dropped.length ? [`dropped: ${diff.dropped.map((p) => p.id).join(", ")}`] : []),
     ...(cur.outside.length ? [`outside: ${cur.outside.map((o) => o.label).join(", ")}`] : []),
+    ...(cur.containers ? [`containers (${cur.containers.length}): ${cur.containers.map((c) => `${c.id} (${cur.design.parts.filter((p) => p.container === c.id).length} parts)`).join(", ")}${cur.container_links?.length ? ` · ${cur.container_links.map((l) => `${l.from} → ${l.to}`).join("; ")}` : ""}`] : []),
+    ...(cur.context ? [`context: ${[...cur.context.people, ...cur.context.systems].map((a) => a.label).join(", ") || "no people or outside systems yet"}`] : []),
     `links: ${cur.design.links.map((l) => `${l.from} → ${l.to}`).join("; ") || "none"}`,
     "history:",
     ...cur.history.slice(-8).map((h) => `  v${h.version} · ${h.what} · ${h.by}${h.words ? `: "${h.words}"` : ""} · ${h.at.slice(0, 10)}`),
@@ -112,8 +119,24 @@ export function show(epic: string, io: NorthStarIo): { epic: string; northStar: 
   return { epic, northStar: cur, text: lines.join("\n") };
 }
 
+/** `ops northstar check <EPIC> [--repo <path>]`: refused when a link between parts has no import behind it or a C4 link names a file that isn't there; the imports no link draws are listed with their counts. */
+export function check(epic: string, io: NorthStarIo, repo?: string) {
+  mcOnly(epic);
+  const cur = io.read() ?? refuse(`${epic} has no north star yet`), at = repo ?? cur.repo;
+  let g: ImportGraph;
+  try { g = (io.imports ?? refuse("the import graph can't be read here"))(at, cur.read_from.commit); }
+  catch (e) { return refuse(`can't read ${at} at ${cur.read_from.commit}${repo ? "" : ": is the north star's repo a checkout on this machine? Say where with --repo <path>"} (${(e as Error).message.split("\n")[0]})`); }
+  const ic = codeCheck(cur, g), problems = [...ic.c4, ...ic.unbacked.map(unbackedLine)];
+  const undrawn = `${ic.undrawn.length} pairs of parts import each other with no link drawn (${ic.undrawn.reduce((a, c) => a + c.imports, 0)} imports at ${g.sha.slice(0, 7)}), most first:\n${ic.undrawn.map(undrawnLine).join("\n")}`;
+  if (problems.length) refuse(`${epic}'s north star v${cur.version} doesn't match ${at} at ${g.sha.slice(0, 7)}:\n- ${problems.join("\n- ")}\n\n${undrawn}`);
+  const backed = Object.values(ic.strength);
+  return { ok: true as const, epic, version: cur.version, status: cur.status, imports_at: g.sha.slice(0, 7),
+    links: { between_parts: backed.length, backed: backed.filter(Boolean).length, imports: backed.reduce((a, n) => a + n, 0) },
+    in_code_not_drawn: ic.undrawn.map((c) => ({ from: c.from, to: c.to, imports: c.imports, first: c.via[0] })) };
+}
+
 /** A draft's shape, for show with none yet. */
-const SHAPE = { dept: "legal", repo: "<the epic's repo>", read_from: { commit: "<sha>", date: "<YYYY-MM-DD>" }, what: "<one line: what this version changes>", design: { parts: [{ id: "<lower-case>", label: "<name>", kind: "module", what: "<one plain sentence>", files: ["<path>"], planned: "true, only with no code yet" }], links: [{ from: "<id>", to: "<id>", label: "<what it carries>" }], machines: [] }, outside: [{ id: "<id>", label: "<Box>", what: "<sentence>" }] };
+const SHAPE = { dept: "legal", repo: "<the epic's repo>", read_from: { commit: "<sha>", date: "<YYYY-MM-DD>" }, what: "<one line: what this version changes>", design: { parts: [{ id: "<lower-case>", label: "<name>", kind: "module", what: "<one plain sentence>", files: ["<path>"], planned: "true, only with no code yet", container: "<a container's id, once there are containers>" }], links: [{ from: "<id>", to: "<id>", label: "<what it carries>" }], machines: [] }, outside: [{ id: "<id>", label: "<Box>", what: "<sentence>" }], containers: [{ id: "<lower-case>", label: "<name>", line: "<one plain line>", what: "<sentence>", runs: "<what runs it>" }], container_links: [{ from: "<container>", to: "<container>", label: "<what it carries>", via: ["<path>"] }], context: { system: { id: "<id>", label: "<name>", line: "<one plain line>" }, people: [{ id: "<id>", label: "<who>", line: "<what they do with it>" }], systems: [{ id: "<outside id>", label: "<Box>", line: "<what it is>" }], links: [{ from: "<id>", to: "<id>", label: "<uses>" }] } };
 
 /** The real world: the store, the epic's roadmap for its department, the decision log, the PM's inbox and, for gh#N, the blueprint in `repo`. Server only. */
 export async function liveNorthStarIo(epic: string, o: { repo?: string } = {}): Promise<NorthStarIo> {
@@ -122,6 +145,7 @@ export async function liveNorthStarIo(epic: string, o: { repo?: string } = {}): 
   const { readBlueprint } = await import("./blueprint-read.ts");
   const { addDecision } = await import("./decisions.ts");
   const inbox = await import("./inbox.ts");
+  const { importGraph } = await import("./imports.ts");
   return {
     now: () => new Date().toISOString(),
     read: () => store.readNorthStarFile(epic),
@@ -130,6 +154,7 @@ export async function liveNorthStarIo(epic: string, o: { repo?: string } = {}): 
     dept: () => readRoadmapFile(epic)?.dept ?? null,
     blueprint: () => { try { return readBlueprint(o.repo ?? new URL("../..", import.meta.url).pathname); } catch { return null; } },
     decide: (d) => { addDecision(d); },
+    imports: (repo, sha) => importGraph(repo, sha),
     tellPm: (text, key) => { const seat = inbox.seatOf({ role: "pm", scope: epic }); if (seat) inbox.post(seat, { kind: "roadmap", key, from: "the PM's Workshop", text }); },
   };
 }

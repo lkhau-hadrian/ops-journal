@@ -9,7 +9,9 @@
 //   links      the imports between parts, with their counts (file to file, as importCheck counts them)
 //   outside    the outside clients the code imports or calls: Box, Okta, Bedrock, Postgres, Jira, …
 //   C4         a container for each code root, with what it runs (cmd/*, a web app, a Dockerfile);
-//              the context, the repo and its outside things
+//              the context, the repo and its outside things; container links (gh#392): a web container's
+//              HTTP or Connect client to the container whose routes it calls, imports from one container's
+//              code into another's, and each container to the outside things its parts use
 //
 // drawDraft is pure (the tree comes in); readDraft reads it from git. Server only.
 import { execFileSync } from "node:child_process";
@@ -31,6 +33,7 @@ type NorthStarDraft = {
   design: { parts: DraftPart[]; links: DraftLink[]; machines: [] };
   outside: DraftOutside[];
   containers: (Container & { deployables: string[] })[];
+  container_links: C4Link[];
   context: Context;
   drafted: { by: string; at: string; ref: string; areas: number; merged: { part: string; from: string[] }[]; tests_left_out: number; todo: string[] };
 };
@@ -49,21 +52,22 @@ const HOLDERS = new Set(["internal", "pkg", "src", "lib", "app", "apps", "packag
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^(?=[^a-z])/, "x") || "x";
 
 /** The outside clients found in the code: an import of their client, or their host in a string. */
-const OUTSIDE: { id: string; label: string; what: string; imp?: RegExp; text?: RegExp }[] = [
-  { id: "box", label: "Box", what: "Box: the cloud file store the documents live in.", imp: /box-node-sdk|box-typescript-sdk|^github\.com\/box\//, text: /\b(api|upload|app|account)\.box\.com\b/ },
-  { id: "okta", label: "Okta", what: "Okta: who signs in.", imp: /^@okta\/|^github\.com\/okta\//, text: /\.okta(preview)?\.com\b|\bOKTA_[A-Z_]+\b/ },
-  { id: "bedrock", label: "AWS Bedrock", what: "AWS Bedrock: the hosted models it asks.", imp: /service\/bedrock|client-bedrock/, text: /bedrock-runtime\.[\w-]+\.amazonaws\.com/ },
-  { id: "postgres", label: "Postgres", what: "Postgres: the database.", imp: /^github\.com\/(jackc\/pgx|lib\/pq)|^(pg|postgres|pg-promise)$/, text: /\bpostgres(ql)?:\/\// },
-  { id: "redis", label: "Redis", what: "Redis: the queue and cache.", imp: /^github\.com\/(redis\/go-redis|go-redis\/redis|gomodule\/redigo)|^(ioredis|redis)$/, text: /\bredis:\/\// },
-  { id: "jira", label: "Jira", what: "Jira: the tickets.", imp: /go-jira|^jira\.js$|^jira-client$/, text: /\.atlassian\.net\b|\/rest\/api\/[23]\/|\/rest\/agile\// },
-  { id: "sqs", label: "AWS SQS", what: "AWS SQS: the message queue.", imp: /service\/sqs$|client-sqs/ },
-  { id: "s3", label: "AWS S3", what: "AWS S3: the object store.", imp: /service\/s3$|client-s3/ },
-  { id: "anthropic", label: "Anthropic", what: "Anthropic: the Claude models.", imp: /anthropic/, text: /\bapi\.anthropic\.com\b/ },
-  { id: "openai", label: "OpenAI", what: "OpenAI: the models it asks.", imp: /^openai$|openai-go/, text: /\bapi\.openai\.com\b/ },
-  { id: "slack", label: "Slack", what: "Slack: where it posts.", imp: /slack-go|^@slack\//, text: /\bhooks\.slack\.com\b/ },
-  { id: "snowflake", label: "Snowflake", what: "Snowflake: the warehouse it reads.", imp: /snowflake/, text: /\.snowflakecomputing\.com\b/ },
-  { id: "msgraph", label: "Microsoft Graph", what: "Microsoft Graph: mail, Teams and files.", imp: /microsoft-graph|msgraph-sdk/, text: /\bgraph\.microsoft\.com\b/ },
-  { id: "github", label: "GitHub", what: "GitHub: the code and its PRs.", imp: /^@octokit\/|google\/go-github/, text: /\bapi\.github\.com\b/ },
+/** `verb` is its container link's word: "reads/writes Postgres", "calls Box". */
+const OUTSIDE: { id: string; verb: string; label: string; what: string; imp?: RegExp; text?: RegExp }[] = [
+  { id: "box", verb: "calls", label: "Box", what: "Box: the cloud file store the documents live in.", imp: /box-node-sdk|box-typescript-sdk|^github\.com\/box\//, text: /\b(api|upload|app|account)\.box\.com\b/ },
+  { id: "okta", verb: "signs in with", label: "Okta", what: "Okta: who signs in.", imp: /^@okta\/|^github\.com\/okta\//, text: /\.okta(preview)?\.com\b|\bOKTA_[A-Z_]+\b/ },
+  { id: "bedrock", verb: "asks", label: "AWS Bedrock", what: "AWS Bedrock: the hosted models it asks.", imp: /service\/bedrock|client-bedrock/, text: /bedrock-runtime\.[\w-]+\.amazonaws\.com/ },
+  { id: "postgres", verb: "reads/writes", label: "Postgres", what: "Postgres: the database.", imp: /^github\.com\/(jackc\/pgx|lib\/pq)|^(pg|postgres|pg-promise)$/, text: /\bpostgres(ql)?:\/\// },
+  { id: "redis", verb: "queues on", label: "Redis", what: "Redis: the queue and cache.", imp: /^github\.com\/(redis\/go-redis|go-redis\/redis|gomodule\/redigo)|^(ioredis|redis)$/, text: /\bredis:\/\// },
+  { id: "jira", verb: "calls", label: "Jira", what: "Jira: the tickets.", imp: /go-jira|^jira\.js$|^jira-client$/, text: /\.atlassian\.net\b|\/rest\/api\/[23]\/|\/rest\/agile\// },
+  { id: "sqs", verb: "sends to", label: "AWS SQS", what: "AWS SQS: the message queue.", imp: /service\/sqs$|client-sqs/ },
+  { id: "s3", verb: "stores in", label: "AWS S3", what: "AWS S3: the object store.", imp: /service\/s3$|client-s3/ },
+  { id: "anthropic", verb: "asks", label: "Anthropic", what: "Anthropic: the Claude models.", imp: /anthropic/, text: /\bapi\.anthropic\.com\b/ },
+  { id: "openai", verb: "asks", label: "OpenAI", what: "OpenAI: the models it asks.", imp: /^openai$|openai-go/, text: /\bapi\.openai\.com\b/ },
+  { id: "slack", verb: "posts to", label: "Slack", what: "Slack: where it posts.", imp: /slack-go|^@slack\//, text: /\bhooks\.slack\.com\b/ },
+  { id: "snowflake", verb: "reads", label: "Snowflake", what: "Snowflake: the warehouse it reads.", imp: /snowflake/, text: /\.snowflakecomputing\.com\b/ },
+  { id: "msgraph", verb: "calls", label: "Microsoft Graph", what: "Microsoft Graph: mail, Teams and files.", imp: /microsoft-graph|msgraph-sdk/, text: /\bgraph\.microsoft\.com\b/ },
+  { id: "github", verb: "calls", label: "GitHub", what: "GitHub: the code and its PRs.", imp: /^@octokit\/|google\/go-github/, text: /\bapi\.github\.com\b/ },
 ];
 
 // ---- reading the words ---------------------------------------------------------------------------
@@ -225,7 +229,7 @@ function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: string; name
     const pk = packagesOf(f, text, modules), plain = OUTSIDE.some((x) => x.text) ? uncommented(text) : "";
     for (const x of OUTSIDE) if ((x.imp && pk.some((p) => x.imp!.test(p))) || (x.text && x.text.test(plain))) usedBy.set(x.id, [...(usedBy.get(x.id) ?? []), f]);
   }
-  const outside: DraftOutside[] = OUTSIDE.filter((x) => usedBy.has(x.id)).map((x) => ({ id: claim([x.id], "service"), label: x.label, what: x.what, files: usedBy.get(x.id)! }));
+  const outside: (DraftOutside & { verb: string })[] = OUTSIDE.filter((x) => usedBy.has(x.id)).map((x) => ({ id: claim([x.id], "service"), verb: x.verb, label: x.label, what: x.what, files: usedBy.get(x.id)! }));
 
   // C4 level 2: a container for each code root that holds a part, with what it runs.
   const dockerfiles = t.paths.filter((f) => /(^|\/)Dockerfile[^/]*$/.test(f) && !SKIP.test(f));
@@ -253,6 +257,17 @@ function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: string; name
   for (const x of outside) for (const f of x.files) { const k = `${partOf.get(area.get(f)!)}\0${x.id}`; ln.set(k, (ln.get(k) ?? 0) + 1); }
   const links = [...ln].map(([k, n]) => { const [from, to] = k.split("\0"); return { from, to, imports: n }; }).sort((a, b) => b.imports - a.imports || cmp(a.from, b.from) || cmp(a.to, b.to));
 
+  // C4 level 2's links (gh#392), one a pair, the first reason found naming it: calls, then imports, then the outside things.
+  const container_links: C4Link[] = [], homeOf = (f: string) => rootContainer.get(rootOf(f));
+  const link2 = (from: string | undefined, to: string | undefined, label: string, why: string, via: string[]) => {
+    if (from && to && from !== to && !container_links.some((l) => l.from === from && l.to === to)) container_links.push({ from, to, label, why, via: [...new Set(via)].sort(cmp).slice(0, 6) });
+  };
+  for (const c of callsOf(t, code, web, rootOf, homeOf)) link2(c.from, c.to, "calls", `its client calls ${c.to}'s routes: ${c.paths.slice(0, 3).join(", ")}${c.paths.length > 3 ? ", …" : ""}`, c.via);
+  const across = new Map<string, string[]>();
+  for (const e of t.edges) { const a = homeOf(e.from), b = homeOf(e.to); if (area.has(e.from) && area.has(e.to) && a !== b) across.set(`${a}\0${b}`, [...(across.get(`${a}\0${b}`) ?? []), e.from]); }
+  for (const [k, v] of [...across].sort((x, y) => y[1].length - x[1].length || cmp(x[0], y[0]))) { const [a, b] = k.split("\0"); link2(a, b, "imports", `${v.length} import${v.length === 1 ? "" : "s"} of its code`, v); }
+  for (const x of outside) for (const c of [...new Set(x.files.map(homeOf))].sort()) { const v = x.files.filter((f) => homeOf(f) === c); link2(c, x.id, `${x.verb} ${x.label}`, `${v.length} file${v.length === 1 ? " uses" : "s use"} it`, v); }
+
   // C4 level 1: the repo, the people (the PM's to name) and its outside things.
   const readme = t.paths.find((f) => /^readme\.md$/i.test(f)), sys = (readme && readmeSentence(blob(readme) ?? "")) || TODO;
   const systemId = claim([name], "system");
@@ -266,9 +281,45 @@ function drawDraft(t: Tree, o: { epic: string; dept?: string; repo: string; name
   return {
     epic: o.epic, ...(o.dept ? { dept: o.dept } : {}), repo: o.repo, read_from: { commit: t.sha, date: t.date },
     what: `the first north star, drawn from ${name}'s imports at ${t.sha.slice(0, 7)}: ${parts.length} parts, ${links.length} links, ${outside.length} outside things`,
-    design: { parts, links, machines: [] }, outside, containers, context,
+    design: { parts, links, machines: [] }, outside: outside.map((x) => ({ id: x.id, label: x.label, what: x.what, files: x.files })), containers, container_links, context,
     drafted: { by: "ops northstar draft", at: o.at, ref: o.ref, areas: areaCount, merged, tests_left_out: tests, todo },
   };
+}
+
+/** A route a container serves: a mux's Handle("GET /api/x"), an app.get('/x'), or a Connect procedure, as its path's segments up to a parameter. */
+const ROUTE = /\.(?:Handle|HandleFunc|handle|get|post|put|patch|delete|route)\(\s*["'`](?:(?:GET|POST|PUT|PATCH|DELETE|HEAD) )?(\/[^"'`\s]*)["'`]|["'`](?:GET|POST|PUT|PATCH|DELETE|HEAD) (\/[^"'`\s]*)["'`]|Procedure\s*=\s*"(\/[\w.]+\/\w+)"/g;
+/** A web client: a file that fetches, or makes an axios or Connect client. */
+const CLIENT = /\bfetch\(|\baxios\b|\bcreate(?:Promise)?Client\(|\bcreateConnectTransport\(|\bnew (?:XMLHttpRequest|EventSource)\(/;
+const segs = (p: string) => { const s = p.split("/").filter(Boolean), i = s.findIndex((x) => /[{:*]/.test(x)); return i < 0 ? s : s.slice(0, i); };
+
+/**
+ * Each web container's calls to another container: the paths its client files name ('/api/x', '/legal.v1.NDAService')
+ * against the routes the others serve, a path going to the container whose route shares the most of it.
+ */
+function callsOf(t: Tree, code: string[], web: Set<string>, rootOf: (f: string) => string, homeOf: (f: string) => string | undefined) {
+  const routes: { c: string; s: string[] }[] = [];
+  for (const f of code) for (const m of (t.blobs.get(f) ?? "").matchAll(ROUTE)) { const s = segs(m[1] ?? m[2] ?? m[3]); if (s.length) routes.push({ c: homeOf(f)!, s }); }
+  const out = new Map<string, { from: string; to: string; paths: string[]; via: string[] }>();
+  for (const f of code.filter((x) => web.has(rootOf(x)))) {
+    const text = uncommented(t.blobs.get(f) ?? ""), from = homeOf(f)!;
+    if (!CLIENT.test(text)) continue;
+    for (const m of text.matchAll(/["'`](\/[A-Za-z][\w.\-/]*)/g)) {
+      const p = segs(m[1]), best = new Map<string, number>();
+      for (const r of routes) {
+        if (r.c === from) continue;
+        let i = 0; while (i < p.length && i < r.s.length && p[i] === r.s[i]) i++;
+        if (i && i === Math.min(p.length, r.s.length)) best.set(r.c, Math.max(best.get(r.c) ?? 0, i));
+      }
+      const top = Math.max(0, ...best.values());
+      for (const [to, n] of best) if (n === top) {
+        const k = `${from}\0${to}`, c = out.get(k) ?? { from, to, paths: [], via: [] };
+        if (!c.paths.includes(`/${p.join("/")}`)) c.paths.push(`/${p.join("/")}`);
+        if (!c.via.includes(f)) c.via.push(f);
+        out.set(k, c);
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => b.via.length - a.via.length || cmp(a.from + a.to, b.from + b.to)).map((c) => ({ ...c, paths: c.paths.sort(cmp) }));
 }
 
 /** The ref a draft reads when none is given: the default branch as last fetched, else main, else HEAD. Never fetches. */
