@@ -147,3 +147,12 @@ test("roadmapToVerify: a proposed revision carries the dot; approve clears it", 
   assert.equal(roadmapToVerify(map({ status: "approved" })), null);
   assert.equal(roadmapToVerify(map({ status: "changes" })), null);
 });
+
+test("R-ORDER on a started ticket (ENTAPPS-292, 30 Nov): its start is history, so it's placed after what it waits on by its end", () => {
+  // 999 started 27 Nov and now waits on 985 (ends 1 Dec): its start stays, its end comes after 985's.
+  const ok = checkRoadmap(map({ rows: swap(R1(), 999, { after: [K(985)], end: "2026-12-03" }) }), CTX);
+  const of999 = (xs: string[]) => xs.filter((x) => x.startsWith("ENTAPPS-999 "));
+  assert.deepEqual([of999(text(ok, "R-ORDER")), of999(text(ok, "R-STARTED"))], [[], []]);
+  const bad = checkRoadmap(map({ rows: swap(R1(), 999, { after: [K(985)], end: "2026-12-01" }) }), CTX);
+  assert.deepEqual(of999(text(bad, "R-ORDER")), ["ENTAPPS-999 waits on ENTAPPS-985, which ends 1 Dec, but ends 1 Dec: a started ticket's rest comes after it, so it ends later"]);
+});

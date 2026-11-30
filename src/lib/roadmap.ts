@@ -141,11 +141,14 @@ export function checkRoadmap(raw: unknown, ctx: RoadmapCtx): Finding[] {
   if (cycle) out.push(err("R-ACYCLIC", `the tickets go round in a circle: ${cycle.join(" → ")}`));
   for (const x of r.rows) {
     if (x.end < x.start) out.push(err("R-DATES", `${x.key} ends ${fmt(x.end)}, before it starts (${fmt(x.start)})`));
+    const t = board.get(x.key);
+    // Started already (in progress): its start is history, so its order is on its end, after what it waits on ends (ENTAPPS-292, 30 Nov).
+    const started = t?.statusCategory === "inprogress" && !!t.actualStart;
     for (const a of x.after) {
       const end = rowOf.get(a)?.end ?? (board.get(a)?.actualEnd || null);
-      if (end && x.start <= end) out.push(err("R-ORDER", `${x.key} waits on ${a}, which ends ${fmt(end)}, but starts ${fmt(x.start)}`));
+      if (end && !started && x.start <= end) out.push(err("R-ORDER", `${x.key} waits on ${a}, which ends ${fmt(end)}, but starts ${fmt(x.start)}`));
+      if (end && started && x.end <= end) out.push(err("R-ORDER", `${x.key} waits on ${a}, which ends ${fmt(end)}, but ends ${fmt(x.end)}: a started ticket's rest comes after it, so it ends later`));
     }
-    const t = board.get(x.key);
     if (t?.statusCategory === "inprogress" && t.actualStart && x.start !== t.actualStart) out.push(err("R-STARTED", `${x.key} started ${fmt(t.actualStart)}: its start can't move, only its end`));
   }
 
