@@ -100,8 +100,11 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
 }
 
 /** The Gantt: HTML labels (the key, its plan's mark, the title) beside one SVG of bars, arrows and lines.
- *  The Director's Workshop (gh#260) draws every epic on one: `group` draws each lane's head, `cross` marks a link between lanes. */
-export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, ticketHref, group, cross, groupH = 20, pending }: { d: Pick<RoadmapData, "today" | "roadmap" | "epic"> & { base?: RoadmapData["base"] }; lines: ReturnType<typeof ganttRows>; compact: boolean; lit: string | null; picked: string | null; onLight: (k: string | null) => void; onPick: (k: string) => void; onTicket?: (k: string) => void; ticketHref: (k: string) => string; group?: (label: string) => React.ReactNode; cross?: (from: string, to: string) => boolean; groupH?: number; pending?: boolean }) {
+ *  The Director's Workshop (gh#260) draws every epic on one: `group` draws each lane's head, `cross` marks a link between lanes.
+ *  The task lead's lower deck (gh#328) draws a change set per row: a row's `keys` stand at the right of its label in place of
+ *  its own key, `frame` is the PM's row for the ticket (a band over the rows, its ends carried down, the days past it tinted),
+ *  `finish` the day every PR is ready, and a row's `ask` a ◇ at Legal's Due date. */
+export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicket, ticketHref, group, cross, groupH = 20, pending, frame, finish, label, arrows = true }: { d: Pick<RoadmapData, "today" | "roadmap" | "epic"> & { base?: RoadmapData["base"] }; lines: ReturnType<typeof ganttRows>; compact: boolean; lit: string | null; picked: string | null; onLight: (k: string | null) => void; onPick: (k: string) => void; onTicket?: (k: string) => void; ticketHref: (k: string) => string; group?: (label: string) => React.ReactNode; cross?: (from: string, to: string) => boolean; groupH?: number; pending?: boolean; frame?: { start: string; end: string } | null; finish?: string | null; label?: string; arrows?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -113,14 +116,21 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
   }, []);
   const id = useId().replace(/[^A-Za-z0-9_-]/g, ""), hatch = `rg-h-${id}`, head = `rg-a-${id}`;
   const L = compact ? 172 : 300, rowH = compact ? 24 : 26, track = Math.max(compact ? 300 : 420, width - L);
-  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf({ roadmap: d.roadmap, base: d.base ?? null })?.window?.from ?? null, rowH, groupH, pending }) : null;
+  const l = width ? layoutGantt(lines, { width: track, today: d.today, due: d.roadmap?.window.due ?? (d.epic.planEnd || null), wasDue: diffOf({ roadmap: d.roadmap, base: d.base ?? null })?.window?.from ?? null, rowH, groupH, pending, frame, finish, ...(frame ? { top: 48 } : {}) }) : null;
   const on = (k: string) => k === lit || k === picked;
+  const keyList = (ks: string[]) => (ks.length > 3 ? `${ks.slice(0, 3).join(" ")} +${ks.length - 3}` : ks.join(" "));
   return (
     <div ref={box} className={`rg-g${compact ? " s" : ""}`}>
       {l && (
         <div className="rg-in" style={{ height: l.h, gridTemplateColumns: `${L}px ${track}px` }}>
           <div className="rg-labels">
-            {l.lines.map((x, i) => x.row ? (
+            {l.frame && <div className="rg-fl" style={{ top: 20, height: 16 }}>the PM&apos;s row for this ticket</div>}
+            {l.lines.map((x, i) => x.row?.keys ? (
+              <div key={x.row.key} className={`rg-l rg-cs st-${x.row.state}${on(x.row.key) ? " lit" : ""}`} style={{ top: x.y, height: x.h }} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)}>
+                <button type="button" className="rg-t" onClick={() => onPick(x.row!.key)} onFocus={() => onLight(x.row!.key)} onBlur={() => onLight(null)} aria-pressed={picked === x.row.key}>{x.row.title}</button>
+                <span className="rg-keys" title={x.row.keys.join(", ")}>{keyList(x.row.keys)}</span>
+              </div>
+            ) : x.row ? (
               <div key={x.row.key} className={`rg-l st-${x.row.state}${on(x.row.key) ? " lit" : ""}`} style={{ top: x.y, height: x.h }} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)}>
                 {x.row.plan && onTicket ? <button type="button" className="rg-k" onClick={() => onTicket(x.row!.key)} title={`Open ${x.row.key}'s Workshop`}>{x.row.key.replace(/^([A-Z]+-|gh)/, "")}</button>
                   : <Link className="rg-k" href={ticketHref(x.row.key)} title={`Open ${x.row.key}${x.row.plan ? "'s Workshop" : ""}`}>{x.row.key.replace(/^([A-Z]+-|gh)/, "")}</Link>}
@@ -129,24 +139,35 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
               </div>
             ) : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{group ? group((lines[i] as { group: string }).group) : (lines[i] as { group: string }).group}</div>)}
           </div>
-          <svg className="rg-svg" width={l.w} height={l.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={`The epic's tickets from ${fmt(new Date(l.range.from).toISOString().slice(0, 10))}: each bar from its start to its end, today${l.due ? ` and ${l.due.label}` : ""}`}>
+          <svg className="rg-svg" width={l.w} height={l.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={`${label ?? "The epic's tickets"} from ${fmt(new Date(l.range.from).toISOString().slice(0, 10))}: each bar from its start to its end, today${l.due ? ` and ${l.due.label}` : ""}`}>
             <defs>
               <pattern id={hatch} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" className="hatch" /></pattern>
               <marker id={head} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" className="ahead" /></marker>
             </defs>
             {l.days.map((w) => <rect key={w.x} className="wkend" x={w.x} y={18} width={w.w} height={l.h - 36} />)}
+            {l.frame && <>
+              {l.frame.x2 < l.w && <rect className="past" x={l.frame.x2} y={40} width={l.w - l.frame.x2} height={l.h - 58} />}
+              <rect className="frame" x={l.frame.x1} y={22} width={Math.max(2, l.frame.x2 - l.frame.x1)} height={14} />
+              <text className="frame-l" x={l.frame.x1 + 5} y={33}>{l.frame.label}</text>
+              {l.frame.x2 < l.w - 90 && <text className="past-l" x={l.frame.x2 + 5} y={33}>past the PM&apos;s row</text>}
+              <line className="frame-e" x1={l.frame.x1} x2={l.frame.x1} y1={36} y2={l.h - 18} /><line className="frame-e" x1={l.frame.x2} x2={l.frame.x2} y1={36} y2={l.h - 18} />
+            </>}
             {l.ticks.map((t) => <g key={t.x}><line className="grid" x1={t.x} x2={t.x} y1={18} y2={l.h - 18} /><text className="tick" x={t.x + 3} y={14}>{t.label}</text></g>)}
             {l.lines.map((x) => x.row && (
               <g key={x.row.key} className={on(x.row.key) ? "lit" : undefined} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)} onClick={() => onPick(x.row!.key)}>
-                <title>{`${x.row.key} · ${x.row.title}${x.row.start && x.row.end ? ` · ${fmt(x.row.start)} – ${fmt(x.row.end)}` : ""}${x.row.word ? ` · ${x.row.word}` : ""}${x.row.est ? ` · ${x.row.est.text}` : ""}`}</title>
+                <title>{`${x.row.keys ? x.row.keys.join(", ") : x.row.key} · ${x.row.title}${x.row.start && x.row.end ? ` · ${fmt(x.row.start)} – ${fmt(x.row.end)}` : ""}${x.row.word ? ` · ${x.row.word}` : ""}${x.row.est ? ` · ${x.row.est.text}` : ""}`}</title>
                 <rect className="row-bg" x={0} y={x.y} width={l.w} height={x.h} />
                 {x.bars.map((b, i) => <rect key={i} className={`b-${b.cls}${b.cls === "est" && x.row!.tag === "new" ? " new" : ""}`} x={b.x} y={x.y + (b.cls === "plan" ? 4 : 7)} width={b.w} height={x.h - (b.cls === "plan" ? 8 : 14)} fill={b.cls === "est" ? `url(#${hatch})` : undefined} />)}
+                {x.ask !== null && <path className="rg-ask" d={`M${x.ask},${x.y + 4} l5,${x.h / 2 - 4} l-5,${x.h / 2 - 4} l-5,${-(x.h / 2 - 4)} z`}><title>{`Legal asked for ${fmt(x.row.ask!, true)}`}</title></path>}
                 {x.row.word && <Word x={x.bars.length ? x.labelX : 8} y={x.y + x.h / 2 + 4} w={l.w} left={x.bars.length ? Math.min(...x.bars.map((b) => b.x)) - 5 : 8} cls={x.row.tag ?? x.row.state} text={x.row.word.replace(/^done · /, "")} />}
               </g>
             ))}
-            {l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}${cross?.(a.from, a.to) ? " cross" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
+            {arrows && l.arrows.map((a) => <path key={`${a.from}-${a.to}`} className={`arrow${on(a.from) || on(a.to) ? " lit" : ""}${cross?.(a.from, a.to) ? " cross" : ""}`} d={a.d} markerEnd={`url(#${head})`} />)}
             {l.was && <><line className="due was" x1={l.was.x} x2={l.was.x} y1={18} y2={l.h - 18} /><text className="due-l was" x={l.was.x + 3} y={34}>{l.was.label}</text></>}
             {l.due && <><line className="due" x1={l.due.x} x2={l.due.x} y1={18} y2={l.h - 18} /><text className="due-l" x={l.due.x - 3} y={l.h - 5} textAnchor="end">{l.due.label}</text></>}
+            {/* The finish's words sit left of its line, or right of it when today's would run into them. */}
+            {l.finish && (() => { const w = l.finish.label.length * 5.9, clear = l.finish.x - 3 - w > l.today.x + 3 + l.today.label.length * 5.9 + 8, right = !clear && l.finish.x + 3 + w <= l.w;
+              return <><line className="finish" x1={l.finish.x} x2={l.finish.x} y1={18} y2={l.h - 18} /><text className="finish-l" x={right ? l.finish.x + 3 : l.finish.x - 3} y={clear || right ? l.h - 5 : l.h - 19} textAnchor={right ? "start" : "end"}>{l.finish.label}</text></>; })()}
             <line className="today" x1={l.today.x} x2={l.today.x} y1={18} y2={l.h - 18} /><text className="today-l" x={l.today.x + 3} y={l.h - 5}>{l.today.label}</text>
           </svg>
         </div>

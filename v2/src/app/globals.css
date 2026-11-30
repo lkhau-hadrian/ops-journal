@@ -2205,6 +2205,25 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .rg-svg .due-l { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
 .rg-st { text-transform: capitalize; } .rg-st.st-done { color: var(--ok); } .rg-st.st-blocked { color: var(--late); }
 .rg-acts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+/* The task lead's lower deck (gh#328): a change set per row with its sub-task keys at the right of the label, the PM's row as a band over them, the days past it tinted. */
+.rg-l.rg-cs { padding-left: 2px; }
+.rg-keys { flex: none; font: 10.5px var(--f-mono, ui-monospace, Menlo, monospace); color: var(--ink-3); white-space: nowrap; }
+.rg-fl { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding-right: 8px; justify-content: flex-end; font-size: 10.5px; color: var(--ink-3); }
+.rg-svg .frame { fill: none; stroke: var(--ink); stroke-width: 1.2; }
+.rg-svg .frame-l { font-size: 10.5px; fill: var(--ink-2); }
+.rg-svg .frame-e { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 3; }
+.rg-svg .past { fill: var(--late-soft); opacity: .5; }
+.rg-svg .past-l { font-size: 10.5px; font-weight: 650; fill: var(--late); }
+.rg-svg .finish { stroke: var(--ink); stroke-width: 1.2; }
+.rg-svg .finish-l { font-size: 10.5px; font-weight: 650; fill: var(--ink); }
+.rg-svg .rg-ask { fill: var(--sheet); stroke: var(--ink-2); stroke-width: 1.2; }
+.rg-svg .bl.w-doing { fill: var(--bar); font-weight: 650; }
+.wk-deck-left { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+.wk-deck-left .mono { font-size: 11px; }
+.wk-deck-prog { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 8px; font-size: 13px; }
+.wk-deck-prog b { font-weight: 650; }
+.wk-deck-prog .late { color: var(--late); font-weight: 650; }
+.wk-deck-prog .quiet { color: var(--ink-3); }
 
 /* Mission Control's epics (gh#248): the strip of sub-issue states, the "+N more" chip; the state LED is #200's .sdot. */
 .fm-epic-subs { flex-wrap: wrap; }

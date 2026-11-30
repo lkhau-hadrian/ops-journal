@@ -11,6 +11,7 @@
 //   auto     with his switch on (gh#345), a proposal with no error is approved for him at once, on that
 //            revision, its warnings said; one with an error, a sub-task left out or a must-ask waits. Never merges
 //   change   also on a running plan: started steps keep going, nothing new starts until it's approved again
+//   write    after approve (gh#328): each open sub-task's Target start and end from its change set's days, never Due date
 //   skip     Lannon says this big ticket needs no plan: it goes on today's loop
 //   edit     his own reshaping before he approves (gh#193 193-5): checks, the cap, dependencies, as the
 //            next revision through the same check as any proposal; approving it is still his button
@@ -26,7 +27,8 @@ import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
 import type { Decision } from "./decisions.ts";
 import { checkChange, type Known } from "./blueprint.ts";
 import type { Msg } from "./inbox.ts";
-import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, subsOf, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep } from "./plan.ts";
+import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, subsOf, type Box, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep, type StepId } from "./plan.ts";
+import { owed, type Deck, type DeckSkip } from "./plan-deck.ts";
 import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
 /** His edits as the CLI reads them (plan-agents.ts Edit). */
 export type EditList = Edit[];
@@ -441,6 +443,43 @@ function approveRevision(c: Planned, revision: number, words: string, b: { lead:
   log(c, `${auto ? "Auto mode, on Lannon's switch," : by(b)} approved ${c.key}'s plan r${cur.revision} (${cur.steps.length} step${cur.steps.length === 1 ? "" : "s"}). ${issue ? "Its steps are the issue's own: their Builder starts from the issue, one step at a time." : "Its steps start by themselves, one at a time, each once what it waits on has merged."}`);
   io.lead(`[From Mission Control · not Lannon] ${auto ? "Auto mode approved" : "Lannon approved"} ${c.key}'s plan r${cur.revision}${auto ? " on his switch" : ""}. Its steps start by themselves, one at a time, each once what it waits on has merged; you don't hand them out. Each step's PR still opens and merges on his word.`, `plan-approved:${c.key}:r${cur.revision}`);
   return next;
+}
+
+/** What `writeDates` needs: the plan file, the deck as Jira has it now, and the one write. */
+export type DeckIo = {
+  read: () => Plan | null;
+  save: (p: Plan) => void;
+  /** The deck and the boxes, Jira read fresh; null when Jira can't be read. */
+  deck: (p: Plan) => Promise<{ deck: Pick<Deck, "subs" | "dates">; states: Record<StepId, Box> } | null>;
+  /** Target start and Target end on one sub-task (service.setSubtaskPlan); never Due date. */
+  setDates: (sub: string, p: { start: string; end: string }) => Promise<{ line?: true }>;
+  now?: () => string;
+};
+export type DatesWritten = { wrote: string[]; skipped: DeckSkip[]; failed: { sub: string; why: string }[] };
+
+/**
+ * Approve's Jira step (gh#328, docs/task-lead-workshop.md §3.6), and `ops plan write <KEY>`: each open
+ * sub-task of each change set not done gets its change set's Target start and end, recorded in
+ * `plan.jira` at once, so a retry writes only what's missing. A failure leaves that sub-task
+ * unrecorded and the rest go on. Due date is never written: it's Legal's ask.
+ */
+export async function writeDates(c: Crew, io: DeckIo): Promise<DatesWritten> {
+  const p = io.read() ?? refuse(`${c.key} has no plan`);
+  if (p.status !== "approved") refuse(`${c.key}'s plan r${p.revision} isn't approved: nothing is written to Jira until Lannon approves it`);
+  const got = await io.deck(p);
+  if (!got) refuse(`Jira can't be read for ${c.key}'s sub-tasks: nothing was written (ops plan write ${c.key} writes what's owed once it can)`);
+  const { write, skip } = owed(p, got!.states, got!.deck);
+  const out: DatesWritten = { wrote: [], skipped: skip, failed: [] };
+  for (const w of write) {
+    try {
+      const r = await io.setDates(w.sub, { start: w.start, end: w.end });
+      p.jira = { ...p.jira, [w.sub]: { start: w.start, end: w.end, revision: p.revision, at: io.now?.() ?? new Date().toISOString(), how: r.line ? "line" : "fields" } };
+      io.save(p);
+      out.wrote.push(w.sub);
+    } catch (e) { out.failed.push({ sub: w.sub, why: (e as Error).message.slice(0, 200) || "Jira refused it" }); }
+  }
+  if (out.wrote.length || out.failed.length) log(c, `Jira Target dates for ${c.key}'s plan r${p.revision}: ${out.wrote.length} of ${write.length} sub-task${write.length === 1 ? "" : "s"} written${out.failed.length ? `; ${out.failed.map((f) => f.sub).join(", ")} not (ops plan write ${c.key} writes the rest)` : ""}. Due dates left alone.`);
+  return out;
 }
 
 /** `ops plan skip <KEY>` (Lannon): this big ticket needs no plan; `hand` works on it as today. */

@@ -1528,6 +1528,25 @@ function planIo(t: Ticket, key: string, c: Crew): plan.PlanIo {
   };
 }
 
+/** Approve's Jira step (gh#328, plan-cli writeDates): each open sub-task's Target dates from its change set, never Due date. An issue's plan has none. */
+async function writePlanDates(key: string): Promise<plan.DatesWritten | { error: string }> {
+  if (isIssueKey(key)) return { wrote: [], skipped: [], failed: [] };
+  const { deckForWrite, setSubtaskDates } = await import("../lib/plan-deck-read.ts");
+  const c = readCrew(key);
+  let dept = "";
+  try {
+    const w = await plan.writeDates(c, { read: () => readPlanFile(key), save: savePlan, now,
+      deck: async (p) => { const d = await deckForWrite(key, p, now()); if (d) dept = d.dept; return d; },
+      setDates: (sub, p) => setSubtaskDates(dept, sub, p) });
+    saveCrew(c);
+    return w;
+  } catch (e) { if (e instanceof plan.Refused) return { error: e.message }; throw e; }
+}
+/** What the Jira step did, in one line for the answer. */
+const datesWords = (key: string, w: plan.DatesWritten | { error: string }) => "error" in w ? `Jira's sub-task dates weren't written: ${w.error}`
+  : !w.wrote.length && !w.failed.length ? "Jira's sub-tasks already have these Target dates; nothing written."
+  : `Jira: ${w.wrote.length} of ${w.wrote.length + w.failed.length} sub-task${w.wrote.length + w.failed.length === 1 ? "" : "s"} given their change set's Target start and end${w.failed.length ? `; ops plan write ${key} writes the rest` : ""}. Due dates left alone.`;
+
 // ── the kick-off (gh#193 193-4; an epic's, gh#347) ───────────────────────────
 
 /** Why one kick-off refused: `ops kickoff <KEY>` dies with it, an epic's kick-off lists it and goes on. */
@@ -1951,9 +1970,10 @@ const cmds: Record<string, (a: Args) => void> = {
   //   ops plan skip <KEY> --because "…"              Lannon: no plan, today's loop
   //   ops plan wake <KEY>                            the Planner's window again (its own conversation)
   //   ops plan next <KEY>                            the scheduler: start the steps that may start now (the heartbeat runs it too)
+  //   ops plan write <KEY>                           Jira's sub-tasks: the Target dates an approved revision still owes, never Due date
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next <JIRA-KEY|gh#N> …";
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|write <JIRA-KEY|gh#N> …";
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage));
     // One of Mission Control's own GitHub issues (gh#191): its ticket is found by its gh#N alias, never in Jira.
     const issue = isIssueKey(key);
@@ -1996,7 +2016,7 @@ const cmds: Record<string, (a: Args) => void> = {
           const s = scheduleSteps(t!, key);
           const after = readCrew(key);
           if (plan.onPlan(after)) { plan.retirePlanner(after, r.plan.revision, io()); saveCrew(after); }
-          return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, approved_by: "auto", steps: r.plan.steps.length, started: s.started, warnings: noContext ? [noContext] : [], note: `Auto mode approved r${r.plan.revision} on Lannon's switch${s.started.length ? `: ${s.started.join(", ")} started` : ""}. End your turn with one line saying so; each step's PR still merges only on his word.` });
+          return void writePlanDates(key).then((w) => out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, approved_by: "auto", steps: r.plan.steps.length, started: s.started, jira: w, warnings: noContext ? [noContext] : [], note: `Auto mode approved r${r.plan.revision} on Lannon's switch${s.started.length ? `: ${s.started.join(", ")} started` : ""}. ${datesWords(key, w)} End your turn with one line saying so; each step's PR still merges only on his word.` }));
         }
         return out({ ok: true, key, revision: r.plan.revision, status: r.plan.status, steps: r.plan.steps.length, warnings: [...r.warnings.map((w) => w.text), ...(noContext ? [noContext] : [])], ...(r.auto && "waits" in r.auto ? { auto_waits: r.auto.waits } : {}), note: `r${r.plan.revision} is on the map and in Lannon's Needs you. End your turn with one line saying so; nothing is built until he approves.` });
       }
@@ -2041,7 +2061,13 @@ const cmds: Record<string, (a: Args) => void> = {
         // An issue's steps aren't started by the Jira scheduler (gh#191): the issue's own runner takes them.
         if (issue) { const s = scheduleIssue(t!, issueOf(key)!); return out({ ok: true, key, approved: r.revision, steps: r.steps.length, ...s, note: s.started ? `Approved. ${s.started}'s Builder starts on ${s.branch}, from origin/main; the steps after it start one at a time, each once the one before has merged.` : `Approved, but no step could start: ${s.why ?? "see ops plan show"}` }); }
         const s = scheduleSteps(t!, key);
-        return out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, note: s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why." });
+        // Then the deck's dates on Jira (gh#328): each open sub-task's Target start and end, never Due date.
+        return void writePlanDates(key).then((w) => out({ ok: true, key, approved: r.revision, steps: r.steps.length, started: s.started, jira: w, note: `${s.started.length ? `Approved. ${s.started.join(", ")} started; the rest start one at a time as what they wait on merges. Each step's PR opens and merges on your word.` : "Approved. Nothing could start yet: ops plan show for why."} ${datesWords(key, w)}` }));
+      }
+      // ops plan write <KEY> (gh#328): what the approved revision still owes Jira's sub-tasks, as ops roadmap write does.
+      case "write": {
+        if (issue) die(`${key} is a Mission Control issue: its steps have no Jira sub-tasks to write`);
+        return void writePlanDates(key).then((w) => { if ("error" in w) die(w.error); out({ ok: true, key, jira: w, note: datesWords(key, w) }); });
       }
       case "next": {
         if (issue) return out({ ok: true, key, ...scheduleIssue(t!, issueOf(key)!) }); // its own runner, one step at a time (gh#221)

@@ -86,6 +86,7 @@ export type Plan = {
   kickoff?: Pick<Kickoff, "at" | "by" | "hash">; // the kick-off payload it was drawn from (~/.ops/plans/<KEY>.kickoff.json)
   warnings?: Finding[]; // what the check warned about on this revision: shown, never a refusal
   refused?: { at: string; findings: Finding[] };
+  jira?: Record<string, { start: string; end: string; revision: number; at: string; how: "fields" | "line" }>; // the Target dates Approve wrote to each sub-task (gh#328), as the roadmap's `jira`
 };
 
 /** A plan before its first proposal: the Planner is reading and drawing. */

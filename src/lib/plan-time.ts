@@ -88,7 +88,7 @@ export type Row = {
   waits: boolean; // a must-ask question is open on it: its bar stops here
   text: string; // where its numbers came from
 };
-export type Forecast = { rows: Row[]; lanes: Record<StepId, number>; ready: number | null; merged: number | null; due: { at: number; spare: number | null } | null };
+export type Forecast = { rows: Row[]; lanes: Record<StepId, number>; ready: number | null; merged: number | null; due: { at: number; spare: number | null } | null; mergedAt?: Record<StepId, number> }; // mergedAt: each step's merged mark, when his pace is known
 
 /** Bookings on the one Reviewer: the first gap from `from` long enough for `len`. */
 function book(desk: [number, number][], from: number, len: number): number {
@@ -174,14 +174,15 @@ export function forecast(
   const ready = placed && all.length ? Math.max(...all.map((r) => r.end!)) : null;
   // Merged at his usual pace: each PR opens once what it's built on has merged (stacking order).
   const lannon = o.pool.flatMap((r) => (r.lannon === null ? [] : [r.lannon]));
-  let merged: number | null = null;
+  let merged: number | null = null, mergedAt: Record<StepId, number> | undefined;
   if (ready !== null && lannon.length >= MIN_ROWS) {
     const pace = quantile(lannon, 0.5) * H, m = new Map<StepId, number>();
     const mergeOf = (s: PlanStep): number => m.get(s.id) ?? (m.set(s.id, Math.max(rows.get(s.id)!.end!, ...s.depends_on.map((d) => mergeOf(p.steps.find((x) => x.id === d)!))) + pace), m.get(s.id)!);
     merged = Math.max(...p.steps.map(mergeOf));
+    mergedAt = Object.fromEntries(m);
   }
   const due = o.due ? Date.parse(o.due) : NaN;
-  return { rows: p.steps.flatMap((s) => [rows.get(s.id)!, ...orch.checks.filter((c) => c.after === s.id).flatMap((c) => (rows.has(c.id) ? [rows.get(c.id)!] : []))]), lanes, ready, merged, due: Number.isFinite(due) ? { at: due, spare: ready === null ? null : due - ready } : null };
+  return { rows: p.steps.flatMap((s) => [rows.get(s.id)!, ...orch.checks.filter((c) => c.after === s.id).flatMap((c) => (rows.has(c.id) ? [rows.get(c.id)!] : []))]), lanes, ready, merged, due: Number.isFinite(due) ? { at: due, spare: ready === null ? null : due - ready } : null, ...(mergedAt ? { mergedAt } : {}) };
 }
 
 /** A time as Lannon reads it: Pacific, "Fri 4 Dec 18:00". */

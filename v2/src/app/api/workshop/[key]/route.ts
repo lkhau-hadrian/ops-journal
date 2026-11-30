@@ -14,6 +14,7 @@ import { readPool, repoName } from "@/lib/pool-read";
 import { firstDone } from "@/lib/scoreboard";
 import { listTickets } from "@/lib/store";
 import { findWriteup } from "@/lib/docs";
+import { readDeck } from "@/lib/plan-deck-read";
 import { isPaneSurface, openSurfaces } from "@/lib/surface";
 import { seatsOf, type StepFacts, type WorkshopData } from "@v2/lib/workshop";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,8 @@ const JIRA = /^[A-Z][A-Z0-9]+-\d+$/; // a Jira ticket; a Mission Control issue's
 // each step's box, the check now, the revisions, the Planner's question) and each started step's
 // loop in brief, in one answer. An issue's plan (gh#<n>) reads its steps as plan-issue.ts runs
 // them, one at a time. And its agents (193-2): the graph drawn from the plan, each node's state from
-// the step boxes and the desk, and the session each opens in place, as agents-live reads it.
+// the step boxes and the desk, and the session each opens in place, as agents-live reads it. And
+// a Jira ticket's lower deck (gh#328): its sub-tasks, the PM's row for it, each change set's days.
 // Read only; Approve and Change stay /api/plan's.
 export async function GET(_req: Request, ctx: Ctx) {
   const key = planKeyOf(decodeURIComponent((await ctx.params).key));
@@ -58,6 +60,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     ask: c.plan?.ask ?? null,
     auto: { allowed: autoAllowed(key), mode: c.auto ?? null, held: (c.held ?? []).slice(-20).reverse() },
     writeup: (() => { try { return findWriteup(`ticket:${key}`); } catch { return null; } })(),
+    ...(issue ? {} : { deck: await readDeck(key, plan, states, f, at) }),
   };
   return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
 }
