@@ -1,11 +1,12 @@
 // The blueprint's two pages (gh#261, docs/blueprint-stays-current.md §2.1): blueprint.html, the
-// picture to click, and blueprint.md, the reading version, both from blueprint.json alone. The
+// picture to click (C4's levels one at a time, gh#373: blueprint-c4.ts c4Views), and blueprint.md, the reading version, both from blueprint.json alone. The
 // HTML is one self-contained file in the blueprint look: #272's shared bp-* styles (v2/src/lib/blueprint.ts)
 // inlined as they are, as plan-svg.ts does for a doc figure, and drawn the way plan-view.tsx draws a design
 // and its machines. Only the map's own notation (MAP_ONLY) is styled here. Pure: no fs, no network.
 import { BP_CSS } from "../../v2/src/lib/blueprint.ts";
 import { layoutDesign } from "../../v2/src/lib/plan-layout.ts";
 import { changedParts, type Blueprint, type Machine, type Part, type Version } from "./blueprint.ts";
+import { c4Views, type C4View } from "./blueprint-c4.ts";
 
 const esc = (s: unknown) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const code = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -15,11 +16,10 @@ const short = (p: string) => p.replace(/^src\/lib\//, "lib/").replace(/^v2\/src\
 const lines = (p: Part) => p.files.reduce((a, f) => a + f.loc, 0);
 const KIND: Record<string, string> = { file: "file", module: "module", route: "server", ui: "screen", store: "store", cli: "command", seat: "seats", external: "outside" };
 const LAYERS = [["runs", "Runs it"], ["screens", "Screens"], ["work", "The work"], ["keeps", "Keeps it"]] as const;
-const W = 150, H = 52;
 const two = (s: string, max: number) => { if (s.length <= max) return [s]; const w = s.split(" "); let a = ""; while (w.length && (a + " " + w[0]).trim().length <= max) a = (a + " " + w.shift()).trim(); return [a, w.join(" ")]; };
 
 /** The map's own notation, the only classes this page styles in a drawing: everything else is #272's (gh#261). */
-export const MAP_ONLY = ["map-h", "map-band", "map-out", "map-out-h", "map-ext", "map-glyph", "map-badge", "map-wl", "nb", "dim", "off"] as const;
+export const MAP_ONLY = ["map-h", "map-ext", "map-badge", "dim"] as const;
 
 /** components/blueprint.tsx's <BpDefs>, as markup: the solid arrowhead (#id-a) and the estimate hatch (#id-h). */
 const bpDefs = (id: string, size: number) => `<defs><marker id="${id}-a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="${size}" markerHeight="${size}" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="bp-head"/></marker><pattern id="${id}-h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="bp-hatch"/></pattern></defs>`;
@@ -60,20 +60,35 @@ const O = Object.fromEntries(bp.outside.map((p) => [p.id, p]));
 const nameOf = (id: string) => (P[id] ?? O[id])?.label ?? id;
 const S = bp.stats;
 const laid = layoutDesign(bp.design.parts, bp.design.links);
-// ── the map: hand-placed, by layer ──
-const POS: Record<string, [number, number, number?]> = Object.fromEntries([...bp.parts, ...bp.outside].map((p) => [p.id, p.at ?? [0, 0]]));
-const BANDS: [string, number, number][] = [["Runs it", 16, 82], ["Screens", 112, 82], ["The work", 208, 166], ["Keeps it", 396, 82]];
-const box = (id: string) => { const [x, y, w] = POS[id]; return { x, y, w: w ?? W, h: H }; };
-const mapParts = [...bp.parts, ...bp.outside].map((p) => {
-  const b = box(p.id), [t1, t2] = two(p.label, 20);
-  const ext = !P[p.id];
-  return `<g class="bp-part ${ext ? "map-ext" : "is-thing"}" data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(p.label)}" transform="translate(${b.x} ${b.y})">
-    <rect width="${b.w}" height="${b.h}"/>${p.kind === "store" ? `<line class="map-glyph" x1="0" y1="4" x2="${b.w}" y2="4"/>` : ""}${p.kind === "ui" ? `<line class="map-glyph" x1="0" y1="4" x2="${b.w}" y2="4"/><line class="map-glyph" x1="0" y1="7" x2="${b.w}" y2="7"/>` : ""}
-    <text class="bp-t" x="10" y="${t2 ? 18 : 24}">${esc(t1)}</text>${t2 ? `<text class="bp-t" x="10" y="31">${esc(t2)}</text>` : ""}
-    ${ext ? "" : `<text class="bp-id" x="10" y="${b.h - 7}">${p.id}</text>`}<text class="bp-s2" x="${b.w - 8}" y="${b.h - 7}" text-anchor="end">${ext ? "outside" : `${P[p.id].files.length} ${P[p.id].files.length === 1 ? "file" : "files"}`}</text>
-    <g class="map-badge" transform="translate(${b.w - 8} -9)"><rect x="-22" y="0" width="22" height="16"/><text x="-11" y="12" text-anchor="middle"></text></g>
-  </g>`;
-}).join("\n");
+// ── the picture: a level at a time (c4Views), each drawn as the template draws its agent graph ──
+const views = c4Views(bp);
+const LOOK = { you: " st-you", mc: " st-ready", ext: " map-ext", plain: "" } as const;
+const fit = (t: string, w: number, px: number) => { const k = Math.floor(w / px); return t.length > k ? `${t.slice(0, k - 1)}…` : t; };
+/** A box's name on one line, or on two when it's long (its second plain line then gives way). */
+const name = (t: string, w: number) => { const k = Math.floor((w - 18) / 6.3); return t.length <= k ? [t] : (([a, b]) => [a, fit(b ?? "", w - 18, 6.3)])(two(t, k)); };
+const weight = (k: number | undefined) => (k ? (1.2 + Math.min(2.3, Math.log2(k) * 0.5)).toFixed(2) : "1.2");
+const viewSvg = (v: C4View, i: number) => {
+  const at = new Map(v.laid.boxes.map((b) => [b.id, b])), id = `c4v${i}`;
+  return `<svg class="bp-svg" data-view="${esc(v.id)}"${i ? " hidden" : ""} viewBox="0 0 ${v.laid.w} ${v.laid.h}" style="max-width:${v.laid.w}px;min-width:${Math.round(v.laid.w * 0.72)}px" role="group" aria-label="Level ${v.level}: ${esc(v.title)}">
+  ${bpDefs(id, 6)}
+  ${v.laid.edges.map((e) => { const k = v.imports[`${e.from}>${e.to}`]; return `<path d="${e.d}" class="bp-wire${e.back ? " back" : ""}" marker-end="url(#${id}-a)"${v.level === 3 ? ` style="stroke-width:${weight(k)}"` : ""}><title>${esc(`${e.label ?? ""}${v.level === 3 ? `: ${pl(k ?? 0, "import")}` : ""}`)}</title></path>`; }).join("")}
+  ${v.boxes.map((x) => { const b = at.get(x.id)!; return `<g class="bp-part${LOOK[x.look]}" data-id="${x.id}"${x.down ? ` data-down="${esc(x.down)}"` : ""} data-parts="${x.parts.join(" ")}" tabindex="0" role="button" aria-label="${esc(x.label)}" transform="translate(${b.x} ${b.y})">
+    <title>${esc(`${x.label}: ${x.s}`)}</title><rect width="${b.w}" height="${b.h}"/>${name(x.label, b.w).map((t, k) => `<text class="bp-t" x="9" y="${17 + k * 14}">${esc(t)}</text>`).join("")}${name(x.label, b.w).length > 1 ? `<text class="bp-s" x="9" y="49">${esc(fit(x.s, b.w - 18, 5.4))}</text>` : `<text class="bp-s" x="9" y="33">${esc(fit(x.s, b.w - 18, 5.4))}</text><text class="bp-s2" x="9" y="49">${esc(fit(x.s2, b.w - 18, 5.2))}</text>`}
+    <g class="map-badge" transform="translate(${b.w - 8} -9)"><rect x="-22" y="0" width="22" height="16"/><text x="-11" y="12" text-anchor="middle"></text></g></g>`; }).join("\n  ")}
+  ${v.laid.edges.map((e) => (e.label && e.at ? `<text x="${e.at.x}" y="${e.at.y}" text-anchor="${e.anchor ?? "middle"}" class="bp-wl">${esc(e.label)}</text>` : "")).join("")}
+  </svg>`;
+};
+const filesView = (p: Part) => `<div class="c4-files" data-view="p:${p.id}" hidden><div class="bp-sec-h"><h4>${esc(p.label)}: its files</h4><span class="bp-note">level 4 · ${pl(p.files.length, "file")} · ${n(lines(p))} lines · ${pl(p.tests.length, "test")}</span></div>
+  <ul>${p.files.map((f) => `<li><code>${esc(f.path)}</code><span class="num">${n(f.loc)}</span></li>`).join("")}</ul></div>`;
+const picture = views.map(viewSvg).join("\n") + bp.parts.map(filesView).join("\n");
+const up3 = (p: Part) => (views.some((v) => v.id === `c:${p.container}`) ? `c:${p.container}` : "parts");
+const viewData = Object.fromEntries([
+  ...views.map((v) => [v.id, { level: v.level, title: v.title, up: v.up }]),
+  ...bp.parts.map((p) => [`p:${p.id}`, { level: 4, title: p.label, up: up3(p), part: p.id }]),
+]);
+const actors = bp.context ? Object.fromEntries([bp.context.system, ...bp.context.people, ...bp.context.systems].map((a) => [a.id, { label: a.label, what: a.what, line: a.line }])) : {};
+const nameOfC4 = (id: string) => (actors[id] ?? (bp.containers ?? []).find((c) => c.id === id) ?? { label: id }).label;
+const conts = Object.fromEntries((bp.containers ?? []).map((c) => [c.id, { label: c.label, what: c.what, runs: c.runs }]));
 
 const machineSvg = (m: Machine) => { const l = stripOf(m);
   const id = `bpm${m.of.replace(/\W+/g, "")}`;
@@ -136,9 +151,11 @@ const minorRows = bp.minor_links.map((m) => `<tr><td>${esc(nameOf(m.from))} → 
 
 const data = {
   parts: Object.fromEntries([...bp.parts.map((p) => [p.id, { label: p.label, kind: KIND[p.kind], what: p.what, rules: p.rules, owns: p.owns, files: p.files.length, lines: lines(p), tests: p.tests.length, subs: p.touched_by }]), ...bp.outside.map((p) => [p.id, { label: p.label, kind: "outside", what: p.what, ext: true }])]),
-  links: bp.links.map(({ from, to, label, why }) => ({ from, to, label, why })),
+  links: bp.links.map(({ from, to, label, why, imports }) => ({ from, to, label, why, imports })),
   epics: bp.epics.map((e) => ({ n: e.n, short: e.short, what: e.what, on_main: e.on_main, subs: e.subs.map(({ n, code, title, state, parts }) => ({ n, code, title, state, parts })) })),
-  pos: Object.fromEntries(Object.keys(POS).map((id) => [id, box(id)])),
+  views: viewData, actors, containers: conts, system: bp.context?.system.id ?? null,
+  clinks: (bp.container_links ?? []).map(({ from, to, label, why }) => ({ from, to, label, why })),
+  xlinks: (bp.context?.links ?? []).map(({ from, to, label, why }) => ({ from, to, label, why })),
   changed: changedParts(bp),
   versions: bp.history.map(({ version, at, what }) => ({ version, at, what })),
 };
@@ -233,23 +250,25 @@ ${BP_CSS}
 .seg button:hover { background: var(--sheet-2); }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
 .stage { overflow-x: auto; padding: 8px 6px 4px; }
-.stage svg { display: block; width: 100%; min-width: 760px; max-width: 1280px; margin: 0 auto; height: auto; }
+.stage svg { display: block; width: 100%; margin: 0 auto; height: auto; }
+.stage > [hidden] { display: none; } /* one level at a time: an SVG ignores hidden by itself */
+.crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; }
+.crumbs button { font: inherit; color: var(--now); background: none; border: 0; padding: 0; cursor: pointer; }
+.crumbs button:hover { text-decoration: underline; }
+.crumbs span { color: var(--ink-3); }
+.crumbs b { font-weight: 650; }
+.c4-files { padding: 10px 12px 14px; background: var(--sheet); border: 1px solid var(--rule); }
+.c4-files ul { list-style: none; margin: 0; padding: 0; columns: 2 320px; column-gap: 28px; }
+.c4-files li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--rule-soft); break-inside: avoid; font-size: 12.5px; }
 /* ${MAP_ONLY.join(", ")}: the map's own notation, which #272 has no primitive for (gh#261) */
 .map-h > .bp-sec-h { margin-bottom: 0; }
-.map-band rect { fill: none; stroke: var(--rule); }
-.map-band text, .map-out-h { fill: var(--ink-2); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-.map-out { fill: none; stroke: var(--rule); }
-.map-ext > rect { fill: var(--sheet); stroke-dasharray: 1 2.5; } /* outside the three folders */
+.map-ext > rect { fill: var(--sheet); stroke-dasharray: 1 2.5; } /* an outside system */
 .map-ext .bp-t { fill: var(--ink-2); font-weight: 500; }
-.map-glyph { stroke: var(--ink-3); stroke-width: 1; fill: none; } /* a screen's double rule, a store's single */
 .map-badge { display: none; } .map-badge rect { fill: var(--bar); } .map-badge text { fill: var(--sheet); font: 700 10.5px var(--f-mono); }
 .bp-part.st-work .map-badge { display: inline; }
 .bp-part[data-id] { cursor: pointer; }
 .bp-part[data-id]:hover > rect { stroke: var(--ink); }
-.bp-part.nb > rect { stroke: var(--ink); stroke-width: 1.5; }
-.bp-part.dim > rect { stroke: var(--rule); } .bp-part.dim text { fill: var(--ink-3); opacity: .55; } .bp-part.dim .map-glyph { stroke: var(--rule); }
-#edges .bp-wire { opacity: .45; } #edges .bp-wire.lit { opacity: 1; } #edges .bp-wire.off { opacity: .07; }
-.map-wl { fill: var(--ink); font-weight: 600; }
+.bp-part.dim > rect { stroke: var(--rule); } .bp-part.dim text { fill: var(--ink-3); opacity: .55; }
 .hist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
 .hist li { background: var(--sheet); border: 1px solid var(--rule); border-top: 0; padding: 12px 16px; display: grid; gap: 6px; }
 .hist-h { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; color: var(--ink-2); }
@@ -407,23 +426,17 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
   </div>
 
   <section id="picture">
-    <header><h2>The picture</h2><p>Each box is a part: the files that do one job. Click a part to light its links and read what it does. Click an epic to see where its open sub-issues land; the number on a box counts them.</p></header>
+    <header><h2>The picture</h2><p>C4's four levels, one at a time: who uses Mission Control and what it talks to (level 1), the pieces of it that run on their own (level 2), the parts inside each (level 3), and a part's files (level 4). Click a box to go down a level, and the path over the drawing to come back up. Between parts, a wire is as heavy as the imports behind it. Click an epic to see where its open sub-issues land; the number on a box counts them.</p></header>
     <div class="frame mapwrap">
       <div class="map">
-        <div class="bp-sec map-h"><div class="bp-sec-h"><h4>System map</h4><span class="bp-note">${S.parts} parts · ${S.links} links · 5 outside systems</span><span class="bp-key">main @ ${bp.read_from.commit}</span></div></div>
+        <div class="bp-sec map-h"><div class="bp-sec-h"><h4>System map</h4><span class="bp-note">${pl(bp.containers?.length ?? 0, "container")} · ${S.parts} parts · ${S.links} links</span><span class="bp-key">main @ ${bp.read_from.commit}</span></div></div>
+        <div class="seg-row"><span>Level</span><nav class="crumbs" id="crumbs" aria-label="Where you are"></nav></div>
         <div class="seg-row chips"><span>Light an epic</span><div class="seg" role="group" aria-label="Light an epic's parts">${bp.epics.map((e) => `<button type="button" data-epic="${e.n}" aria-pressed="false" title="${esc(e.title)}"><b>#${e.n}</b>${esc(e.short)}</button>`).join("")}<button type="button" data-clear aria-pressed="false">Clear</button></div></div>
         ${bp.history.length > 1 ? `<div class="seg-row"><span>Changed since</span><div class="seg" role="group" aria-label="Outline the parts changed since a version">${bp.history.slice(0, -1).map((v) => `<button type="button" data-since="${v.version}" aria-pressed="false" title="${esc(`v${v.version}, ${v.at}`)}"><b>v${v.version}</b>${esc(v.at)}</button>`).join("")}</div></div>` : ""}
-        <div class="stage bp-ground">
-          <svg id="mapsvg" class="bp-svg" viewBox="0 0 960 480" role="group" aria-label="Mission Control's parts in four layers, with the outside systems on the right">
-            ${bpDefs("mk", 6)}
-            ${BANDS.map(([t, y, h]) => `<g class="map-band"><rect x="0" y="${y}" width="776" height="${h}"/><text x="12" y="${y + 20}">${t}</text></g>`).join("")}
-            <rect class="map-out" x="786" y="18" width="174" height="460"/><text class="map-out-h" x="790" y="12">Outside</text>
-            <g id="edges"></g>
-            ${mapParts}
-            <g id="labels"></g>
-          </svg>
+        <div class="stage bp-ground" id="stage">
+          ${picture}
         </div>
-        <div class="legend"><span><i></i>module</span><span><i class="ui" style="box-shadow: inset 0 3px 0 var(--sheet), inset 0 4px 0 var(--ink-3), inset 0 6px 0 var(--sheet), inset 0 7px 0 var(--ink-3)"></i>screen</span><span><i class="st"></i>store</span><span><i class="lt"></i>lit by an epic</span><span><i class="ex"></i>outside the three folders</span><span>Lines run from the part that acts to the part it acts on.</span></div>
+        <div class="legend"><span><i></i>a container or a part</span><span><i class="ex"></i>an outside system</span><span><i class="lt"></i>lit by an epic</span><span>Lines run from the one that acts to the one it acts on. Between parts, a heavier wire is more imports.</span></div>
       </div>
       <div class="panel" id="panel" aria-live="polite"></div>
     </div>
@@ -472,7 +485,7 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
     <div class="two">
       <div class="prose">
         <p><b>What's in <code>blueprint.json</code>:</b> <code>design</code> is #174's design picture exactly (<code>parts</code>, <code>links</code>, <code>machines</code>), and passes <code>checkPlan</code>'s shape rules, so <code>DesignPicture</code> in <code>plan-view.tsx</code> can draw it as it draws any plan. Beside it: each part's files, tests, rules and owned files; each link's reason and the files that carry it; the epics with their sub-issues; the hot files; and <code>history</code>.</p>
-        <p><b>Check it against the code:</b> <code>ops blueprint check</code> says <code>"ok": true</code> while every file under the three folders is in exactly one part, every link's parts and files are there, and every machine's states are still in its source. Otherwise it names each mismatch.</p>
+        <p><b>Check it against the code:</b> <code>ops blueprint check</code> says <code>"ok": true</code> while every file under the three folders is in exactly one part, every link's parts and files are there, every machine's states are still in its source, and every link between two parts is backed by an import between their files at the blueprint's commit (gh#373). Otherwise it names each mismatch. It also lists every pair of parts that import each other with no link drawn, with the count.</p>
         <p><b>Fold a change in:</b> <code>ops blueprint fold --by gh#N --what "…" --change &lt;plan's blueprint change&gt; --assign &lt;file&gt;=&lt;part&gt;</code> makes the next version. It refuses while any new file has no part, and offers the likely one. <code>ops blueprint show --since &lt;n&gt;</code> says what each version since then added.</p>
         <p><b>How it grows (257-4):</b> an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a <code>history</code> line, and the weekly report says what changed in the architecture.</p>
       </div>
@@ -486,102 +499,97 @@ details.render > div { border: 1px solid var(--rule); border-top: 0; background:
 </main>
 <script>
 const D = ${JSON.stringify(data)};
-const NS = "http://www.w3.org/2000/svg";
-const svg = document.getElementById("mapsvg"), edgesG = document.getElementById("edges"), labG = document.getElementById("labels"), panel = document.getElementById("panel");
+const panel = document.getElementById("panel"), crumbs = document.getElementById("crumbs"), stage = document.getElementById("stage");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const code = (s) => esc(s).replace(/\`([^\`]+)\`/g, "<code>$1</code>");
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const pairs = new Set(D.links.map((l) => l.from + ">" + l.to));
-// wires: leave the side facing the other box, at the point nearest it
-function wire(l) {
-  const A = D.pos[l.from], B = D.pos[l.to];
-  const ac = { x: A.x + A.w / 2, y: A.y + A.h / 2 }, bc = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
-  const dx = bc.x - ac.x, dy = bc.y - ac.y;
-  const two = pairs.has(l.to + ">" + l.from) ? (l.from < l.to ? -7 : 7) : 0;
-  let a, b, ca, cb;
-  if (Math.abs(dy) > 40 && (Math.abs(dx) < Math.abs(dy) * 2.6 || A.w > 300 || B.w > 300)) {
-    const down = dy > 0;
-    const ax = clamp(bc.x, A.x + 18, A.x + A.w - 18) + two, bx = clamp(ac.x, B.x + 18, B.x + B.w - 18) + two;
-    a = { x: ax, y: down ? A.y + A.h : A.y }; b = { x: bx, y: down ? B.y : B.y + B.h };
-    const k = Math.max(26, Math.abs(b.y - a.y) / 2);
-    ca = { x: a.x, y: a.y + (down ? k : -k) }; cb = { x: b.x, y: b.y + (down ? -k : k) };
-  } else {
-    const right = dx > 0;
-    const ay = clamp(bc.y, A.y + 12, A.y + A.h - 12) + two, by = clamp(ac.y, B.y + 12, B.y + B.h - 12) + two;
-    a = { x: right ? A.x + A.w : A.x, y: ay }; b = { x: right ? B.x : B.x + B.w, y: by };
-    const k = Math.max(30, Math.abs(b.x - a.x) / 2);
-    ca = { x: a.x + (right ? k : -k), y: a.y }; cb = { x: b.x + (right ? -k : k), y: b.y };
-    if (Math.abs(dy) < 5 && Math.abs(dx) > A.w + 60) { const lift = (l.from < l.to ? -1 : 1) * 34; ca.y += lift; cb.y += lift; a.y = A.y + (lift < 0 ? 10 : A.h - 10); b.y = B.y + (lift < 0 ? 10 : B.h - 10); }
-  }
-  return "M" + a.x + "," + a.y + " C" + ca.x + "," + ca.y + " " + cb.x + "," + cb.y + " " + b.x + "," + b.y;
+const pl = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+const V = D.views, views = [...stage.querySelectorAll("[data-view]")];
+const nm = (id) => (D.parts[id] || D.actors[id] || D.containers[id] || { label: id }).label;
+let at = null, epic = null, since = null;
+// the levels: one view shown, the path to it over the drawing
+function chain(id) { const c = []; for (let v = id; v && V[v]; v = V[v].up) c.unshift(v); return c; }
+function go(id) {
+  if (!V[id]) return;
+  at = id;
+  views.forEach((v) => v.toggleAttribute("hidden", v.dataset.view !== id)); // an SVG element has no .hidden
+  crumbs.innerHTML = chain(id).map((v, i, a) => (i === a.length - 1 ? '<b aria-current="location">' : '<button type="button" data-to="' + esc(v) + '">') + "Level " + V[v].level + ": " + esc(V[v].title) + (i === a.length - 1 ? "</b>" : "</button>")).join('<span aria-hidden="true">›</span>');
+  light(); show(id);
 }
-const edgeEls = D.links.map((l) => {
-  const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", wire(l)); p.setAttribute("class", "bp-wire"); p.setAttribute("marker-end", "url(#mk-a)");
-  p.dataset.from = l.from; p.dataset.to = l.to;
-  const t = document.createElementNS(NS, "title"); t.textContent = D.parts[l.from].label + " " + l.label + " " + D.parts[l.to].label; p.appendChild(t);
-  edgesG.appendChild(p); return p;
-});
-const partEls = [...svg.querySelectorAll(".bp-part")];
-const boxes = Object.values(D.pos);
-const inBox = (x, y) => boxes.some((b) => x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 4 && y < b.y + b.h + 4);
-let placed = [];
-function label(path, text) {
-  const len = path.getTotalLength();
-  for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78]) {
-    const pt = path.getPointAtLength(len * t), w = text.length * 6.2 + 10;
-    const r = { x: pt.x - w / 2, y: pt.y - 8, w, h: 16 };
-    const hits = inBox(r.x, r.y) || inBox(r.x + r.w, r.y) || inBox(r.x, r.y + r.h) || inBox(r.x + r.w, r.y + r.h) || inBox(pt.x, pt.y);
-    const clash = placed.some((q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
-    if (!hits && !clash) { placed.push(r); const g = document.createElementNS(NS, "g"); g.innerHTML = '<text class="bp-wl map-wl" x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle">' + esc(text) + "</text>"; labG.appendChild(g); return; }
-  }
-}
-function reset() { placed = []; labG.innerHTML = ""; pressSince(null); edgeEls.forEach((e) => { e.setAttribute("class", "bp-wire"); e.setAttribute("marker-end", "url(#mk-a)"); }); partEls.forEach((p) => { p.classList.remove("lit", "nb", "dim", "st-work", "st-new"); p.querySelector(".map-badge text").textContent = ""; }); }
-const linkLine = (l, out) => '<li>' + (out ? "<b>" + esc(l.label) + '</b> <button type="button" data-go="' + l.to + '">' + esc(D.parts[l.to].label) + "</button>" : '<button type="button" data-go="' + l.from + '">' + esc(D.parts[l.from].label) + "</button> <b>" + esc(l.label) + "</b> it") + (out ? '<br><span class="quiet">' + code(l.why) + "</span>" : "") + "</li>";
-function showPart(id) {
-  reset(); pressEpic(null);
-  const P = D.parts[id], nb = new Set([id]);
-  edgeEls.forEach((e, i) => { const l = D.links[i]; const on = l.from === id || l.to === id; e.setAttribute("class", "bp-wire " + (on ? "lit" : "off")); if (on) { e.setAttribute("marker-end", "url(#mk-a)"); edgesG.appendChild(e); nb.add(l.from); nb.add(l.to); } });
-  edgeEls.forEach((e, i) => { const l = D.links[i]; if (l.from === id || l.to === id) label(e, l.label); });
-  partEls.forEach((p) => { const pid = p.dataset.id; p.classList.toggle("lit", pid === id); p.classList.toggle("nb", pid !== id && nb.has(pid)); p.classList.toggle("dim", !nb.has(pid)); });
-  const out = D.links.filter((l) => l.from === id), inn = D.links.filter((l) => l.to === id);
-  const open = (P.subs || []).filter((s) => s.state === "open");
-  panel.innerHTML = '<span class="kind">' + esc(P.kind) + (P.ext ? "" : " · " + P.files + (P.files === 1 ? " file" : " files") + " · " + P.lines.toLocaleString() + " lines · " + P.tests + (P.tests === 1 ? " test" : " tests")) + "</span><h3>" + esc(P.label) + "</h3><p>" + code(P.what) + "</p>"
-    + (P.rules ? "<h4>Rules it keeps</h4><ul>" + P.rules.map((r) => "<li>" + code(r) + "</li>").join("") + "</ul>" : "")
-    + (out.length ? "<h4>It acts on</h4><ul class=\\"lk\\">" + out.map((l) => linkLine(l, true)).join("") + "</ul>" : "")
-    + (inn.length ? "<h4>Acted on by</h4><ul class=\\"lk\\">" + inn.map((l) => linkLine(l, false)).join("") + "</ul>" : "")
-    + (P.ext ? "" : "<h4>Open sub-issues on it (" + open.length + ")</h4>" + (open.length ? open.map((s) => { const e = D.epics.find((x) => x.subs.some((y) => y.n === s.n)), sub = e.subs.find((y) => y.n === s.n); return '<div class="sub"><b>' + esc(sub.code) + "</b><span>" + esc(sub.title) + "</span></div>"; }).join("") : '<p class="hint">None.</p>') + '<p><a href="#files-' + id + '">Its files</a> · <a href="#part-' + id + '">Its entry</a></p>');
-}
+// an epic's open sub-issues, or the parts changed since a version, on the boxes in view
 function pressEpic(n) { document.querySelectorAll(".chips [data-epic]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.epic) === n))); }
-function showEpic(n) {
-  reset(); pressEpic(n);
-  const E = D.epics.find((e) => e.n === n), count = {};
-  for (const s of E.subs) if (s.state === "open") for (const p of s.parts) count[p] = (count[p] || 0) + 1;
-  partEls.forEach((p) => { const c = count[p.dataset.id] || 0; p.classList.toggle("st-work", c > 0); p.classList.toggle("lit", c >= 3); p.classList.toggle("dim", c === 0); p.querySelector(".map-badge text").textContent = c || ""; });
-  edgeEls.forEach((e, i) => { const l = D.links[i]; e.setAttribute("class", "bp-wire" + (count[l.from] && count[l.to] ? "" : " off")); });
-  panel.innerHTML = '<span class="kind">epic · ' + E.subs.filter((s) => s.state === "open").length + " open of " + E.subs.length + '</span><h3><a href="https://github.com/lkhau-hadrian/ops-journal/issues/' + n + '">#' + n + "</a> " + esc(E.short) + "</h3><p>" + esc(E.what) + "</p><h4>On main already</h4><p>" + code(E.on_main) + "</p><h4>Sub-issues and their parts</h4>"
-    + E.subs.map((s) => '<div class="sub ' + s.state + '"><b>' + esc(s.code) + "</b><span>" + esc(s.title) + '<br><span class="quiet">' + (s.parts.length ? s.parts.map((p) => esc(D.parts[p].label)).join(" · ") : "docs only") + (s.state === "closed" ? " · closed" : "") + "</span></span></div>").join("");
-}
 function pressSince(n) { document.querySelectorAll("[data-since]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.since) === n))); }
+function light() {
+  pressEpic(epic); pressSince(since);
+  const E = epic && D.epics.find((e) => e.n === epic), count = {};
+  if (E) for (const s of E.subs) if (s.state === "open") for (const p of s.parts) count[p] = (count[p] || 0) + 1;
+  const changed = since === null ? null : new Set(D.versions.filter((v) => v.version > since).flatMap((v) => D.changed[v.version] || []));
+  const v = views.find((x) => !x.hasAttribute("hidden"));
+  (v ? [...v.querySelectorAll(".bp-part[data-id]")] : []).forEach((b) => {
+    const ps = (b.dataset.parts || "").split(" ").filter(Boolean), c = ps.reduce((a, p) => a + (count[p] || 0), 0), ch = !!changed && ps.some((p) => changed.has(p));
+    b.classList.toggle("st-work", !!E && c > 0); b.classList.toggle("st-new", ch); b.classList.toggle("dim", (!!E && c === 0) || (!!changed && !ch));
+    b.querySelector(".map-badge text").textContent = E && c ? c : "";
+  });
+}
+// the panel: what the view in front of you is, or the box you picked
+const goBtn = (to, label) => '<button type="button" data-go="' + esc(to) + '">' + esc(label) + "</button>";
+const linkLine = (l, out, to) => "<li>" + (out ? "<b>" + esc(l.label) + "</b> " + goBtn(to(l.to), nm(l.to)) : goBtn(to(l.from), nm(l.from)) + " <b>" + esc(l.label) + "</b> it") + (l.imports !== undefined ? ' <span class="quiet">· ' + pl(l.imports, "import") + "</span>" : "") + (out ? '<br><span class="quiet">' + code(l.why) + "</span>" : "") + "</li>";
+const links = (ls, id, to) => { const o = ls.filter((l) => l.from === id), i = ls.filter((l) => l.to === id); return (o.length ? '<h4>It acts on</h4><ul class="lk">' + o.map((l) => linkLine(l, true, to)).join("") + "</ul>" : "") + (i.length ? '<h4>Acted on by</h4><ul class="lk">' + i.map((l) => linkLine(l, false, to)).join("") + "</ul>" : ""); };
+const asPart = (id) => (D.parts[id] && !D.parts[id].ext ? "p:" + id : "@" + id), asCont = (id) => "c:" + id, asActor = (id) => (id === D.system ? "containers" : "@" + id);
+function partPanel(id) {
+  const P = D.parts[id], open = (P.subs || []).filter((s) => s.state === "open");
+  return '<span class="kind">level 4 · ' + esc(P.kind) + " · " + pl(P.files, "file") + " · " + P.lines.toLocaleString() + " lines · " + pl(P.tests, "test") + "</span><h3>" + esc(P.label) + "</h3><p>" + code(P.what) + "</p>"
+    + (P.rules && P.rules.length ? "<h4>Rules it keeps</h4><ul>" + P.rules.map((r) => "<li>" + code(r) + "</li>").join("") + "</ul>" : "")
+    + links(D.links, id, asPart)
+    + "<h4>Open sub-issues on it (" + open.length + ")</h4>" + (open.length ? open.map((s) => { const e = D.epics.find((x) => x.subs.some((y) => y.n === s.n)), sub = e.subs.find((y) => y.n === s.n); return '<div class="sub"><b>' + esc(sub.code) + "</b><span>" + esc(sub.title) + "</span></div>"; }).join("") : '<p class="hint">None.</p>')
+    + '<p><a href="#part-' + id + '">Its section</a> · <a href="#files-' + id + '">its tests</a></p>';
+}
+function show(id) {
+  const v = V[id];
+  if (v.part) { panel.innerHTML = partPanel(v.part); return; }
+  if (id.startsWith("c:")) {
+    const c = D.containers[id.slice(2)], ps = Object.keys(D.parts).filter((p) => V["p:" + p] && V["p:" + p].up === id);
+    panel.innerHTML = '<span class="kind">level 3 · a container · ' + pl(ps.length, "part") + "</span><h3>" + esc(c.label) + "</h3><p>" + code(c.what) + "</p><h4>How it runs</h4><p>" + code(c.runs) + '</p><h4>Its parts</h4><ul class="lk">' + ps.map((p) => "<li>" + goBtn("p:" + p, D.parts[p].label) + "</li>").join("") + "</ul>" + links(D.clinks, id.slice(2), asCont);
+    return;
+  }
+  if (id === "containers") {
+    const mc = D.actors[D.system];
+    panel.innerHTML = '<span class="kind">level 2 · its containers</span><h3>' + esc(mc.label) + "</h3><p>" + code(mc.what) + '</p><h4>The pieces that run on their own</h4><ul class="lk">' + Object.keys(D.containers).map((c) => "<li>" + goBtn("c:" + c, D.containers[c].label) + '<br><span class="quiet">' + code(D.containers[c].runs) + "</span></li>").join("") + '</ul><p class="hint">Click a container to see its parts.</p>';
+    return;
+  }
+  if (id === "context") {
+    const who = Object.keys(D.actors).filter((a) => a !== D.system);
+    panel.innerHTML = '<span class="kind">level 1 · context</span><h3>Who uses it, and what it talks to</h3><p class="hint">Click Mission Control to open its containers, then a container for its parts, then a part for its files. Click a person or an outside system to read what it is.</p><ul class="lk">' + who.map((a) => "<li>" + goBtn("@" + a, D.actors[a].label) + '<br><span class="quiet">' + esc(D.actors[a].line) + "</span></li>").join("") + "</ul>";
+    return;
+  }
+  panel.innerHTML = '<h3>Pick a part</h3><p class="hint">Click a box, or tab to it and press Enter, to see its files; this panel says what it does, its links with their imports, and the open work on it.</p>';
+}
+function showActor(id) {
+  const a = D.actors[id] || D.parts[id];
+  if (!a) return;
+  panel.innerHTML = '<span class="kind">level 1 · ' + (id === D.system ? "the system" : D.actors[id] ? "who or what it talks to" : "outside") + "</span><h3>" + esc(a.label) + "</h3><p>" + code(a.what) + "</p>" + (D.actors[id] ? links(D.xlinks, id, asActor) : "");
+}
+function showEpic(n) {
+  const E = D.epics.find((e) => e.n === n);
+  panel.innerHTML = '<span class="kind">epic · ' + E.subs.filter((s) => s.state === "open").length + " open of " + E.subs.length + '</span><h3><a href="https://github.com/lkhau-hadrian/ops-journal/issues/' + n + '">#' + n + "</a> " + esc(E.short) + "</h3><p>" + esc(E.what) + "</p><h4>On main already</h4><p>" + code(E.on_main) + "</p><h4>Sub-issues and their parts</h4>"
+    + E.subs.map((s) => '<div class="sub ' + s.state + '"><b>' + esc(s.code) + "</b><span>" + esc(s.title) + '<br><span class="quiet">' + (s.parts.length ? s.parts.map((p) => esc(nm(p))).join(" · ") : "docs only") + (s.state === "closed" ? " · closed" : "") + "</span></span></div>").join("");
+}
 function showSince(n) {
-  reset(); pressEpic(null); pressSince(n);
-  const vs = D.versions.filter((v) => v.version > n), changed = new Set(vs.flatMap((v) => D.changed[v.version] || []));
-  partEls.forEach((p) => { p.classList.toggle("st-new", changed.has(p.dataset.id)); p.classList.toggle("dim", !changed.has(p.dataset.id)); });
-  panel.innerHTML = '<span class="kind">since v' + n + " · " + changed.size + " part" + (changed.size === 1 ? "" : "s") + ' changed</span><h3>What changed after v' + n + "</h3>"
-    + vs.slice().reverse().map((v) => '<div class="sub"><b>v' + v.version + "</b><span>" + code(v.what) + '<br><span class="quiet">' + esc(v.at) + " · " + ((D.changed[v.version] || []).map((p) => esc(D.parts[p].label)).join(" · ") || "no part changed") + "</span></span></div>").join("")
+  const vs = D.versions.filter((v) => v.version > n);
+  panel.innerHTML = '<span class="kind">since v' + n + "</span><h3>What changed after v" + n + "</h3>"
+    + vs.slice().reverse().map((v) => '<div class="sub"><b>v' + v.version + "</b><span>" + code(v.what) + '<br><span class="quiet">' + esc(v.at) + " · " + ((D.changed[v.version] || []).map((p) => esc(nm(p))).join(" · ") || "no part changed") + "</span></span></div>").join("")
     + '<p><a href="#history">The whole history</a></p>';
 }
-function intro() {
-  reset(); pressEpic(null);
-  panel.innerHTML = '<h3>Pick a part</h3><p class="hint">Click a box, or tab to it and press Enter. Its links light up with their verbs, and this panel says what it does, the rules it keeps and the open work on it.</p><h4>Reading the layers</h4><ul><li><b>Runs it:</b> the heartbeat and the ops CLI change the files; the app server serves the pages.</li><li><b>Screens:</b> what Lannon looks at.</li><li><b>The work:</b> the loop, plans, chain, docs, inbox and terminals.</li><li><b>Keeps it:</b> ~/.ops, and the helpers the V1 desk uses.</li></ul><h4>Two things to know</h4><ul><li>The app never writes a crew, loop or plan file itself: its buttons run this checkout\\'s <code>ops</code>.</li><li>Facts come from transcripts, git and gh; the model writes narrative only.</li></ul>';
-}
-partEls.forEach((p) => { p.addEventListener("click", () => showPart(p.dataset.id)); p.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showPart(p.dataset.id); } }); });
-panel.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) { showPart(b.dataset.go); svg.querySelector('[data-id="' + b.dataset.go + '"]').focus(); } });
-document.querySelectorAll(".chips [data-epic]").forEach((b) => b.addEventListener("click", () => b.getAttribute("aria-pressed") === "true" ? intro() : showEpic(Number(b.dataset.epic))));
-document.querySelector(".chips [data-clear]").addEventListener("click", intro);
-document.querySelectorAll("[data-since]").forEach((b) => b.addEventListener("click", () => b.getAttribute("aria-pressed") === "true" ? intro() : showSince(Number(b.dataset.since))));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") intro(); });
-intro();
+function pick(b) { if (b.dataset.down) go(b.dataset.down); else showActor(b.dataset.id); }
+stage.addEventListener("click", (e) => { const b = e.target.closest(".bp-part[data-id]"); if (b) pick(b); });
+stage.addEventListener("keydown", (e) => { const b = e.target.closest(".bp-part[data-id]"); if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(b); } });
+crumbs.addEventListener("click", (e) => { const b = e.target.closest("[data-to]"); if (b) go(b.dataset.to); });
+panel.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (!b) return; const t = b.dataset.go; if (t[0] === "@") showActor(t.slice(1)); else go(t); });
+document.querySelectorAll(".chips [data-epic]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.epic); epic = epic === n ? null : n; since = null; light(); if (epic) showEpic(epic); else show(at); }));
+document.querySelector(".chips [data-clear]").addEventListener("click", () => { epic = null; since = null; light(); show(at); });
+document.querySelectorAll("[data-since]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.since); since = since === n ? null : n; epic = null; light(); if (since !== null) showSince(since); else show(at); }));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && V[at] && V[at].up) go(V[at].up); });
+const start = new URLSearchParams(location.search).get("view");
+go(V[start] ? start : views[0].dataset.view);
 // theme
 const root = document.documentElement;
 function setTheme(t) { if (t === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", t); document.querySelectorAll(".theme button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === t))); try { localStorage.setItem("bp-theme", t); } catch {} }
@@ -616,6 +624,17 @@ const layer: Record<string, string[]> = Object.fromEntries([...LAYERS.map(([k, t
 for (const [t, ids] of Object.entries(layer)) { md.push(`  subgraph ${t.replace(/\W/g, "")}["${t}"]`); for (const id of ids) md.push(`    ${MID(id)}${P[id]?.kind === "store" ? `[("${nameOf(id)}")]` : `["${nameOf(id)}"]`}`); md.push(`  end`); }
 for (const l of bp.links) md.push(`  ${l.from} -->|${l.label}| ${l.to}`);
 md.push("```", ``);
+if (bp.context && bp.containers) {
+  // C4 (gh#373): levels 1 and 2 over the parts
+  const cx = bp.context, row = (a: { label: string; what: string }) => `| ${a.label} | ${mdc(a.what)} |`;
+  md.push(`## C4 levels`, ``, `The parts above are C4's level 3 and their files level 4. Over them:`, ``,
+    `**Level 1, the context.** ${cx.system.what}`, ``, `| Who or what | |`, `|---|---|`, ...[...cx.people, ...cx.systems].map(row), ``,
+    ...cx.links.map((l) => `- ${nameOfC4(l.from)} **${l.label}** ${nameOfC4(l.to)}: ${l.why}`), ``,
+    `**Level 2, the containers:** the pieces that run on their own, and the parts each holds.`, ``, `| Container | How it runs | Parts |`, `|---|---|---|`,
+    ...bp.containers.map((c) => `| ${c.label} | ${mdc(c.runs)} | ${bp.parts.filter((p) => p.container === c.id).map((p) => p.label).join(", ")} |`), ``,
+    ...(bp.container_links ?? []).map((l) => `- ${nameOfC4(l.from)} **${l.label}** ${nameOfC4(l.to)}: ${l.why}`), ``,
+    `Every link between two parts is backed by imports between their files (\`ops blueprint check\`, at \`${bp.read_from.commit}\`): its strength is the count, ${pl(bp.minor_links.length, "pair")} of parts that import each other with no link are listed under *Keeping it true*.`, ``);
+}
 md.push(`## The parts`, ``, `The issue named eleven parts. Four more came out of the code: the reporting chain, PRs and scoreboard, the ticket page, and the V1 desk helpers.`, ``,
   `| Part | Kind | Files | Lines | Tests | What it is | Owns in \`~/.ops\` |`, `|---|---|---:|---:|---:|---|---|`);
 for (const p of bp.parts) md.push(`| [${p.label}](#${p.id}) | ${KIND[p.kind]} | ${p.files.length} | ${n(lines(p))} | ${p.tests.length} | ${mdc(firstSentence(p.what))} | ${p.owns.map((o) => `\`${o.replace("~/.ops/", "")}\``).join(" ") || "–"} |`);
@@ -643,7 +662,7 @@ md.push(`**Open issues outside an epic:** ${bp.loose_issues.map((l) => `#${l.n} 
 md.push(`## Hot files`, ``, `Files that many epics share: named by three or more sub-issues of the open epics, or by two or more of those epics. Open sub-issues are in bold; two Builders on one of those at once means a merge fight. This is the seed for 257-2's hot-file board. *Planned* files don't exist on main yet; another sub-issue adds them.`, ``,
   `| File | Part | Open | All | Sub-issues | Epics | Commits, 30 days | Lines |`, `|---|---|---:|---:|---|---|---:|---:|`,
   ...bp.hot_files.map((h) => `| \`${h.path}\`${h.new ? " (planned)" : ""} | ${nameOf(h.part)} | ${h.open.length} | ${h.subs.length} | ${h.subs.map((x) => (h.open.includes(x) ? `**#${x}**` : `#${x}`)).join(" ")} | ${h.epics.map((x) => `#${x}`).join(" ")} | ${h.commits_30d} | ${h.loc == null ? "–" : n(h.loc)} |`), ``);
-md.push(`## Keeping it true`, ``, `\`ops blueprint check\` says \`"ok": true\` while every file under \`src/lib\`, \`src/cli\` and \`v2/src\` is in exactly one part, every link's parts and files are there, and every machine's states are still in its source; otherwise it names each mismatch. \`ops blueprint fold --by gh#N --what "…" --change <file> --assign <file>=<part>\` makes the next version, refusing while any new file has no part. \`ops blueprint show --since <n>\` says what each version since then added.`, ``,
+md.push(`## Keeping it true`, ``, `\`ops blueprint check\` says \`"ok": true\` while every file under \`src/lib\`, \`src/cli\` and \`v2/src\` is in exactly one part, every link's parts and files are there, every machine's states are still in its source, and every link between two parts is backed by an import at the blueprint's commit; otherwise it names each mismatch, and it lists the pairs of parts that import each other with no link, with counts. \`ops blueprint fold --by gh#N --what "…" --change <file> --assign <file>=<part>\` makes the next version, refusing while any new file has no part. \`ops blueprint show --since <n>\` says what each version since then added.`, ``,
   `How it grows (257-4): an epic's plan proposes its blueprint change (parts added, links changed); on merge the Director folds it in as a new version with a \`history\` line, and the weekly report says what changed in the architecture.`, ``,
   `**Left out:** V1's own pages and components (\`src/app\`, \`src/components\`), the skills, \`agents/*.md\` and \`scripts/\` sit outside the three folders; they appear only as the outside boxes links land on. ${bp.minor_links.length} smaller import pairs between parts (shared helpers and types) are in \`blueprint.json\` as \`minor_links\`, not drawn.`, ``,
   `## History`, ``, `Newest first. Each version is the blueprint read again from the code after PRs merged (\`ops blueprint fold\`).`, ``,

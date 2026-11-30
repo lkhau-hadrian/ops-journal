@@ -1,11 +1,11 @@
 {
   "name": "Mission Control blueprint",
   "about": "The whole app's system design, read from the code. design is #174's design-picture shape (parts, links, machines), so plan-view.tsx's DesignPicture and plan-layout.ts draw it; the rest is the detail behind it.",
-  "version": 5,
+  "version": 6,
   "read_from": {
     "repo": "lkhau-hadrian/ops-journal",
     "branch": "main",
-    "commit": "932dd6c",
+    "commit": "aabedef",
     "date": "2026-11-29"
   },
   "history": [
@@ -308,18 +308,63 @@
         "files": [],
         "links": []
       }
+    },
+    {
+      "version": 6,
+      "at": "2026-11-30",
+      "by": "gh#373",
+      "commit": "aabedef",
+      "what": "C4 levels (gh#373): the context (Lannon, the seats, Mission Control's four outside systems and LITT's Box, Okta and Bedrock, which the seats work in) and five containers over the parts, each part in the container it runs in. Every link between parts is checked against the import graph; the three that are process calls with no import behind them (loop, inbox and flow map → ops CLI) are dropped here and drawn between the containers. The epics without a label (#324, #343, #361, #362) are on the list.",
+      "prs": [
+        372
+      ],
+      "added": {
+        "parts": [],
+        "files": [
+          "src/lib/blueprint-c4.ts",
+          "src/lib/__tests__/blueprint-c4.test.ts"
+        ],
+        "links": [
+          "app-server → ops-cli",
+          "ops-cli → app-server",
+          "app-server → ops-home",
+          "app-server → term-server",
+          "ops-cli → ops-home",
+          "ops-cli → term-server",
+          "heartbeat-loop → ops-cli",
+          "heartbeat-loop → ops-home",
+          "heartbeat-loop → term-server",
+          "term-server → ops-home"
+        ],
+        "containers": [
+          "app-server",
+          "ops-cli",
+          "heartbeat-loop",
+          "term-server",
+          "ops-home"
+        ]
+      },
+      "removed": {
+        "parts": [],
+        "files": [],
+        "links": [
+          "loop → cli",
+          "inbox → cli",
+          "flowmap → cli"
+        ]
+      }
     }
   ],
   "stats": {
     "parts": 17,
-    "source_files": 297,
-    "test_files": 161,
-    "files": 458,
-    "lines": 46511,
-    "links": 68,
-    "epics": 2,
-    "sub_issues": 15,
-    "open_sub_issues": 3,
+    "source_files": 298,
+    "test_files": 162,
+    "files": 460,
+    "lines": 46720,
+    "links": 65,
+    "epics": 6,
+    "sub_issues": 35,
+    "open_sub_issues": 5,
     "ops_commands": 51
   },
   "design": {
@@ -528,11 +573,6 @@
       },
       {
         "from": "loop",
-        "to": "cli",
-        "label": "calls"
-      },
-      {
-        "from": "loop",
         "to": "inbox",
         "label": "asks"
       },
@@ -618,11 +658,6 @@
       },
       {
         "from": "inbox",
-        "to": "cli",
-        "label": "calls"
-      },
-      {
-        "from": "inbox",
         "to": "loop",
         "label": "reads"
       },
@@ -675,11 +710,6 @@
         "from": "flowmap",
         "to": "inbox",
         "label": "draws"
-      },
-      {
-        "from": "flowmap",
-        "to": "cli",
-        "label": "calls"
       },
       {
         "from": "ticket",
@@ -1021,7 +1051,8 @@
         410,
         490
       ],
-      "abbr": "Store"
+      "abbr": "Store",
+      "container": "ops-home"
     },
     {
       "id": "cli",
@@ -1063,6 +1094,78 @@
           "n": 291,
           "code": "288-3",
           "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 328,
+          "code": "324-3",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 331,
+          "code": "324-6",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 344,
+          "code": "KO-A",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 345,
+          "code": "KO-B",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 347,
+          "code": "KO-G",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 357,
+          "code": "#357",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 358,
+          "code": "#358",
+          "state": "closed"
+        },
+        {
+          "epic": 361,
+          "n": 363,
+          "code": "C4-1",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 364,
+          "code": "GATE-1",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 374,
+          "code": "GATE-3",
+          "state": "open"
         }
       ],
       "layer": "runs",
@@ -1070,7 +1173,8 @@
         340,
         30
       ],
-      "abbr": "CLI"
+      "abbr": "CLI",
+      "container": "ops-cli"
     },
     {
       "id": "heartbeat",
@@ -1143,7 +1247,8 @@
         110,
         30
       ],
-      "abbr": "Beat"
+      "abbr": "Beat",
+      "container": "heartbeat-loop"
     },
     {
       "id": "desk",
@@ -1210,7 +1315,8 @@
         620,
         410
       ],
-      "abbr": "V1"
+      "abbr": "V1",
+      "container": "app-server"
     },
     {
       "id": "loop",
@@ -1339,6 +1445,24 @@
           "n": 295,
           "code": "288-7",
           "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 331,
+          "code": "324-6",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 358,
+          "code": "#358",
+          "state": "closed"
         }
       ],
       "layer": "work",
@@ -1346,7 +1470,8 @@
         280,
         222
       ],
-      "abbr": "Loop"
+      "abbr": "Loop",
+      "container": "ops-cli"
     },
     {
       "id": "plans",
@@ -1513,7 +1638,7 @@
         },
         {
           "path": "v2/src/lib/plan-layout.ts",
-          "loc": 287
+          "loc": 306
         },
         {
           "path": "v2/src/lib/plan-svg.ts",
@@ -1637,6 +1762,78 @@
           "n": 296,
           "code": "288-8",
           "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 328,
+          "code": "324-3",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 331,
+          "code": "324-6",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 344,
+          "code": "KO-A",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 345,
+          "code": "KO-B",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 346,
+          "code": "KO-C",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 347,
+          "code": "KO-G",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 356,
+          "code": "#356",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 357,
+          "code": "#357",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 358,
+          "code": "#358",
+          "state": "closed"
+        },
+        {
+          "epic": 361,
+          "n": 373,
+          "code": "C4-2",
+          "state": "open"
         }
       ],
       "layer": "work",
@@ -1644,7 +1841,8 @@
         110,
         222
       ],
-      "abbr": "Plans"
+      "abbr": "Plans",
+      "container": "ops-cli"
     },
     {
       "id": "prs",
@@ -1705,13 +1903,21 @@
         "src/lib/__tests__/prs.test.ts",
         "src/lib/__tests__/scoreboard.test.ts"
       ],
-      "touched_by": [],
+      "touched_by": [
+        {
+          "epic": 362,
+          "n": 364,
+          "code": "GATE-1",
+          "state": "closed"
+        }
+      ],
       "layer": "work",
       "at": [
         450,
         222
       ],
-      "abbr": "PRs"
+      "abbr": "PRs",
+      "container": "app-server"
     },
     {
       "id": "docs",
@@ -1907,13 +2113,39 @@
         "v2/src/lib/__tests__/doc-frame.test.ts",
         "v2/src/lib/__tests__/preview-csp.test.ts"
       ],
-      "touched_by": [],
+      "touched_by": [
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 344,
+          "code": "KO-A",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 358,
+          "code": "#358",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 368,
+          "code": "#368",
+          "state": "closed"
+        }
+      ],
       "layer": "work",
       "at": [
         280,
         306
       ],
-      "abbr": "Docs"
+      "abbr": "Docs",
+      "container": "ops-cli"
     },
     {
       "id": "chain",
@@ -2019,6 +2251,12 @@
           "n": 246,
           "code": "195-6",
           "state": "open"
+        },
+        {
+          "epic": 343,
+          "n": 347,
+          "code": "KO-G",
+          "state": "closed"
         }
       ],
       "layer": "work",
@@ -2026,7 +2264,8 @@
         110,
         306
       ],
-      "abbr": "Chain"
+      "abbr": "Chain",
+      "container": "ops-cli"
     },
     {
       "id": "inbox",
@@ -2099,7 +2338,8 @@
         450,
         306
       ],
-      "abbr": "Inbox"
+      "abbr": "Inbox",
+      "container": "ops-cli"
     },
     {
       "id": "terminal",
@@ -2265,13 +2505,21 @@
         "v2/src/lib/__tests__/chat-slice.test.ts",
         "v2/src/lib/__tests__/term-pane.test.ts"
       ],
-      "touched_by": [],
+      "touched_by": [
+        {
+          "epic": 343,
+          "n": 353,
+          "code": "#353",
+          "state": "closed"
+        }
+      ],
       "layer": "work",
       "at": [
         620,
         222
       ],
-      "abbr": "Term"
+      "abbr": "Term",
+      "container": "term-server"
     },
     {
       "id": "flowmap",
@@ -2429,6 +2677,30 @@
           "n": 245,
           "code": "195-5",
           "state": "open"
+        },
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 346,
+          "code": "KO-C",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 353,
+          "code": "#353",
+          "state": "closed"
         }
       ],
       "layer": "screens",
@@ -2436,7 +2708,8 @@
         110,
         126
       ],
-      "abbr": "Map"
+      "abbr": "Map",
+      "container": "app-server"
     },
     {
       "id": "tracker",
@@ -2541,6 +2814,12 @@
           "n": 243,
           "code": "195-3",
           "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 328,
+          "code": "324-3",
+          "state": "closed"
         }
       ],
       "layer": "screens",
@@ -2548,7 +2827,8 @@
         620,
         126
       ],
-      "abbr": "Jira"
+      "abbr": "Jira",
+      "container": "app-server"
     },
     {
       "id": "ticket",
@@ -2639,6 +2919,12 @@
           "n": 244,
           "code": "195-4",
           "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 346,
+          "code": "KO-C",
+          "state": "closed"
         }
       ],
       "layer": "screens",
@@ -2646,7 +2932,8 @@
         280,
         126
       ],
-      "abbr": "Ticket"
+      "abbr": "Ticket",
+      "container": "app-server"
     },
     {
       "id": "app",
@@ -2729,6 +3016,48 @@
           "n": 243,
           "code": "195-3",
           "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 328,
+          "code": "324-3",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 331,
+          "code": "324-6",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 345,
+          "code": "KO-B",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 346,
+          "code": "KO-C",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 356,
+          "code": "#356",
+          "state": "closed"
+        },
+        {
+          "epic": 362,
+          "n": 374,
+          "code": "GATE-3",
+          "state": "open"
         }
       ],
       "layer": "runs",
@@ -2736,7 +3065,8 @@
         570,
         30
       ],
-      "abbr": "App"
+      "abbr": "App",
+      "container": "app-server"
     },
     {
       "id": "workshop",
@@ -2837,7 +3167,63 @@
         "v2/src/lib/__tests__/timeline.test.ts",
         "v2/src/lib/__tests__/workshop-doors.test.ts"
       ],
-      "touched_by": []
+      "touched_by": [
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 328,
+          "code": "324-3",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 331,
+          "code": "324-6",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 344,
+          "code": "KO-A",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 345,
+          "code": "KO-B",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 346,
+          "code": "KO-C",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 353,
+          "code": "#353",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 356,
+          "code": "#356",
+          "state": "closed"
+        }
+      ],
+      "container": "app-server"
     },
     {
       "id": "blueprint",
@@ -2867,20 +3253,24 @@
           "loc": 226
         },
         {
+          "path": "src/lib/blueprint-c4.ts",
+          "loc": 133
+        },
+        {
           "path": "src/lib/blueprint-cli.ts",
-          "loc": 74
+          "loc": 83
         },
         {
           "path": "src/lib/blueprint-read.ts",
-          "loc": 149
+          "loc": 151
         },
         {
           "path": "src/lib/blueprint-render.ts",
-          "loc": 652
+          "loc": 671
         },
         {
           "path": "src/lib/blueprint.ts",
-          "loc": 343
+          "loc": 370
         },
         {
           "path": "src/lib/imports.ts",
@@ -2906,12 +3296,51 @@
       "tests": [
         "src/cli/__tests__/ops-blueprint.test.ts",
         "src/lib/__tests__/architecture.test.ts",
+        "src/lib/__tests__/blueprint-c4.test.ts",
         "src/lib/__tests__/blueprint.test.ts",
         "src/lib/__tests__/imports.test.ts",
         "src/lib/__tests__/northstar.test.ts",
         "src/lib/__tests__/plan-north.test.ts"
       ],
-      "touched_by": []
+      "touched_by": [
+        {
+          "epic": 324,
+          "n": 326,
+          "code": "324-1",
+          "state": "closed"
+        },
+        {
+          "epic": 324,
+          "n": 327,
+          "code": "324-2",
+          "state": "closed"
+        },
+        {
+          "epic": 343,
+          "n": 358,
+          "code": "#358",
+          "state": "closed"
+        },
+        {
+          "epic": 361,
+          "n": 363,
+          "code": "C4-1",
+          "state": "closed"
+        },
+        {
+          "epic": 361,
+          "n": 373,
+          "code": "C4-2",
+          "state": "open"
+        },
+        {
+          "epic": 362,
+          "n": 368,
+          "code": "#368",
+          "state": "closed"
+        }
+      ],
+      "container": "ops-cli"
     }
   ],
   "outside": [
@@ -2995,7 +3424,8 @@
       "via": [
         "src/cli/heartbeat.ts",
         "src/lib/segment.ts"
-      ]
+      ],
+      "imports": 18
     },
     {
       "from": "heartbeat",
@@ -3004,7 +3434,8 @@
       "why": "Names every window by its seat, catches unsent and undelivered text, revives seats that lost the model.",
       "via": [
         "src/cli/heartbeat.ts"
-      ]
+      ],
+      "imports": 8
     },
     {
       "from": "heartbeat",
@@ -3013,7 +3444,8 @@
       "why": "beatAllCrews: each crew's progress line, loop merges from GitHub, quiet seats, and each plan's beat.",
       "via": [
         "src/lib/crew-beat.ts"
-      ]
+      ],
+      "imports": 1
     },
     {
       "from": "heartbeat",
@@ -3023,7 +3455,8 @@
       "via": [
         "src/lib/chain-beat.ts",
         "src/lib/requests.ts"
-      ]
+      ],
+      "imports": 3
     },
     {
       "from": "heartbeat",
@@ -3032,7 +3465,8 @@
       "why": "Keeps each doc's Jira facts current, snapshots the docs folder once a day.",
       "via": [
         "src/lib/docs.ts"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "heartbeat",
@@ -3041,7 +3475,8 @@
       "why": "Last in the beat: every seat with unread inbox files hears its doorbell.",
       "via": [
         "src/lib/inbox.ts"
-      ]
+      ],
+      "imports": 1
     },
     {
       "from": "cli",
@@ -3051,7 +3486,8 @@
       "via": [
         "src/cli/ops.ts",
         "src/lib/store.ts"
-      ]
+      ],
+      "imports": 5
     },
     {
       "from": "cli",
@@ -3060,7 +3496,8 @@
       "why": "`ops agent hand|done|review|merge|tell|wake`: loop-cli's rules with ops.ts's side effects.",
       "via": [
         "src/lib/loop-cli.ts"
-      ]
+      ],
+      "imports": 6
     },
     {
       "from": "cli",
@@ -3069,7 +3506,8 @@
       "why": "`ops plan start|propose|change|approve|next|wake`.",
       "via": [
         "src/lib/plan-cli.ts"
-      ]
+      ],
+      "imports": 24
     },
     {
       "from": "cli",
@@ -3080,7 +3518,8 @@
         "src/lib/chain.ts",
         "src/lib/report.ts",
         "src/lib/digest.ts"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "cli",
@@ -3090,7 +3529,8 @@
       "via": [
         "src/lib/docs.ts",
         "src/lib/doc-pdf.ts"
-      ]
+      ],
+      "imports": 6
     },
     {
       "from": "cli",
@@ -3102,7 +3542,8 @@
         "src/lib/inbox.ts",
         "src/lib/ask.ts",
         "src/lib/decisions.ts"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "cli",
@@ -3112,7 +3553,8 @@
       "via": [
         "src/lib/tmux.ts",
         "src/lib/surface.ts"
-      ]
+      ],
+      "imports": 7
     },
     {
       "from": "cli",
@@ -3121,7 +3563,8 @@
       "why": "`ops app update` builds the next release beside the live one and asks app-serve to swap.",
       "via": [
         "src/lib/app-release.ts"
-      ]
+      ],
+      "imports": 1
     },
     {
       "from": "loop",
@@ -3130,7 +3573,8 @@
       "why": "crew/<KEY>.json: seats, loop, audit log, under a lock.",
       "via": [
         "src/lib/crew.ts"
-      ]
+      ],
+      "imports": 9
     },
     {
       "from": "loop",
@@ -3145,15 +3589,6 @@
     },
     {
       "from": "loop",
-      "to": "cli",
-      "label": "calls",
-      "why": "The beat's hands: runs this checkout's `ops` to wake a seat with its brief or send a ping.",
-      "via": [
-        "src/lib/loop-io.ts"
-      ]
-    },
-    {
-      "from": "loop",
       "to": "inbox",
       "label": "asks",
       "why": "A seat's question, triage to the task lead, the next item's brief, all as inbox files.",
@@ -3161,7 +3596,8 @@
         "src/lib/loop-beat.ts",
         "src/lib/triage.ts",
         "src/lib/ask.ts"
-      ]
+      ],
+      "imports": 12
     },
     {
       "from": "loop",
@@ -3170,7 +3606,8 @@
       "why": "crew-beat runs each planned ticket's beat and its Reviewer desk.",
       "via": [
         "src/lib/crew-beat.ts"
-      ]
+      ],
+      "imports": 12
     },
     {
       "from": "plans",
@@ -3180,7 +3617,8 @@
       "via": [
         "src/lib/plan-run.ts",
         "src/lib/plan-desk.ts"
-      ]
+      ],
+      "imports": 37
     },
     {
       "from": "plans",
@@ -3189,7 +3627,8 @@
       "why": "plans/<KEY>.json and each replaced revision as <KEY>.r<N>.json.",
       "via": [
         "src/lib/plan-store.ts"
-      ]
+      ],
+      "imports": 11
     },
     {
       "from": "plans",
@@ -3199,7 +3638,8 @@
       "via": [
         "src/lib/plan-cli.ts",
         "src/lib/plan-beat.ts"
-      ]
+      ],
+      "imports": 14
     },
     {
       "from": "plans",
@@ -3208,7 +3648,8 @@
       "why": "The plan's scoreboard rows come from scoreboard.ts and each step's PR.",
       "via": [
         "src/lib/plan-score.ts"
-      ]
+      ],
+      "imports": 8
     },
     {
       "from": "prs",
@@ -3227,7 +3668,8 @@
       "why": "Review rounds and CI cycles per item for the scoreboard.",
       "via": [
         "src/lib/scoreboard.ts"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "chain",
@@ -3238,7 +3680,8 @@
         "src/lib/chain.ts",
         "src/lib/requests.ts",
         "src/lib/report-on.ts"
-      ]
+      ],
+      "imports": 19
     },
     {
       "from": "chain",
@@ -3248,7 +3691,8 @@
       "via": [
         "src/lib/report-on.ts",
         "src/lib/digest.ts"
-      ]
+      ],
+      "imports": 10
     },
     {
       "from": "chain",
@@ -3257,7 +3701,8 @@
       "why": "Each project's status, due date and open tickets, from Jira.",
       "via": [
         "src/lib/report-on.ts"
-      ]
+      ],
+      "imports": 10
     },
     {
       "from": "chain",
@@ -3267,7 +3712,8 @@
       "via": [
         "src/lib/agents-live.ts",
         "src/lib/chain-beat.ts"
-      ]
+      ],
+      "imports": 6
     },
     {
       "from": "chain",
@@ -3277,7 +3723,8 @@
       "via": [
         "src/lib/chain-beat.ts",
         "src/lib/requests.ts"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "docs",
@@ -3286,7 +3733,8 @@
       "why": "docs/ (doc.json, sections, ink.json) and backups/, atomic and locked.",
       "via": [
         "src/lib/docs.ts"
-      ]
+      ],
+      "imports": 15
     },
     {
       "from": "docs",
@@ -3295,7 +3743,8 @@
       "why": "When Lannon ticks an item done (or undone) in a doc, the seat whose report it came from hears it in its inbox.",
       "via": [
         "src/lib/docs.ts"
-      ]
+      ],
+      "imports": 3
     },
     {
       "from": "inbox",
@@ -3306,7 +3755,8 @@
         "src/lib/inbox.ts",
         "src/lib/pings.ts",
         "src/lib/decisions.ts"
-      ]
+      ],
+      "imports": 8
     },
     {
       "from": "inbox",
@@ -3315,16 +3765,8 @@
       "why": "A doorbell line typed into the seat's window, checked for delivery.",
       "via": [
         "src/lib/inbox.ts"
-      ]
-    },
-    {
-      "from": "inbox",
-      "to": "cli",
-      "label": "calls",
-      "why": "Pressing an option runs `ops agent tell` (api/answer).",
-      "via": [
-        "v2/src/app/api/answer/route.ts"
-      ]
+      ],
+      "imports": 5
     },
     {
       "from": "inbox",
@@ -3333,7 +3775,8 @@
       "why": "Lannon's queue: seats that need him and approved work, from the crew files.",
       "via": [
         "v2/src/lib/inbox.ts"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "terminal",
@@ -3356,7 +3799,8 @@
         "src/lib/undelivered.ts",
         "src/lib/life.ts",
         "src/lib/shots.ts"
-      ]
+      ],
+      "imports": 28
     },
     {
       "from": "flowmap",
@@ -3365,7 +3809,8 @@
       "why": "Each task lead's loop and seats.",
       "via": [
         "v2/src/lib/flow.ts"
-      ]
+      ],
+      "imports": 3
     },
     {
       "from": "flowmap",
@@ -3375,7 +3820,8 @@
       "via": [
         "v2/src/components/flow-map.tsx",
         "v2/src/components/plan-view.tsx"
-      ]
+      ],
+      "imports": 14
     },
     {
       "from": "flowmap",
@@ -3384,7 +3830,8 @@
       "why": "The org tree and every message as a pulse: agents-live and the chain's reports.",
       "via": [
         "v2/src/lib/flow.ts"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "flowmap",
@@ -3394,7 +3841,8 @@
       "via": [
         "v2/src/lib/flow.ts",
         "v2/src/lib/subtasks.ts"
-      ]
+      ],
+      "imports": 8
     },
     {
       "from": "flowmap",
@@ -3412,7 +3860,8 @@
       "why": "The drawer's chat and live terminal for the seat picked.",
       "via": [
         "v2/src/components/flow-map.tsx"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "flowmap",
@@ -3421,7 +3870,8 @@
       "why": "The seat's running doc beside its chat (doc-panel).",
       "via": [
         "v2/src/components/flow-map.tsx"
-      ]
+      ],
+      "imports": 5
     },
     {
       "from": "flowmap",
@@ -3430,16 +3880,8 @@
       "why": "The inbox panel and a seat's question as buttons.",
       "via": [
         "v2/src/components/flow-map.tsx"
-      ]
-    },
-    {
-      "from": "flowmap",
-      "to": "cli",
-      "label": "calls",
-      "why": "Sessions start only from the map: api/launch runs `ops launch`.",
-      "via": [
-        "v2/src/app/api/launch/route.ts"
-      ]
+      ],
+      "imports": 5
     },
     {
       "from": "ticket",
@@ -3448,7 +3890,8 @@
       "why": "The ticket's story, sub-task tree and status history from Jira.",
       "via": [
         "v2/src/lib/lifecycle.ts"
-      ]
+      ],
+      "imports": 11
     },
     {
       "from": "ticket",
@@ -3457,7 +3900,8 @@
       "why": "The Loop tab: loop-workspace, large.",
       "via": [
         "v2/src/app/t/[dept]/[key]/page.tsx"
-      ]
+      ],
+      "imports": 3
     },
     {
       "from": "ticket",
@@ -3466,7 +3910,8 @@
       "why": "The Plan tab: plan-view and plan-score.",
       "via": [
         "v2/src/app/t/[dept]/[key]/page.tsx"
-      ]
+      ],
+      "imports": 1
     },
     {
       "from": "tracker",
@@ -3496,7 +3941,8 @@
       "why": "Release and update state under ~/.ops/app.",
       "via": [
         "src/lib/app-release.ts"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "v1",
@@ -3513,7 +3959,8 @@
       "via": [
         "src/lib/day.ts",
         "src/lib/standup.ts"
-      ]
+      ],
+      "imports": 13
     },
     {
       "from": "workshop",
@@ -3524,7 +3971,8 @@
         "v2/src/components/workshop.tsx",
         "v2/src/lib/workshop.ts",
         "v2/src/lib/roadmap-gantt.ts"
-      ]
+      ],
+      "imports": 49
     },
     {
       "from": "workshop",
@@ -3533,7 +3981,8 @@
       "why": "Each started step's loop, in brief, for the agent graph.",
       "via": [
         "v2/src/app/api/workshop/[key]/route.ts"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "workshop",
@@ -3542,7 +3991,8 @@
       "why": "Each step's PR and the scoreboard's rows for the timeline's history.",
       "via": [
         "v2/src/app/api/workshop/[key]/route.ts"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "workshop",
@@ -3551,7 +4001,8 @@
       "why": "A click on an agent opens its live terminal and its chat.",
       "via": [
         "v2/src/components/workshop.tsx"
-      ]
+      ],
+      "imports": 4
     },
     {
       "from": "workshop",
@@ -3560,7 +4011,8 @@
       "why": "The ticket's living write-up, and ink on the plan.",
       "via": [
         "v2/src/components/workshop.tsx"
-      ]
+      ],
+      "imports": 3
     },
     {
       "from": "ticket",
@@ -3569,7 +4021,8 @@
       "why": "The ticket page's Workshop: a planned ticket's, or an epic's roadmap.",
       "via": [
         "v2/src/app/t/[dept]/[key]/page.tsx"
-      ]
+      ],
+      "imports": 2
     },
     {
       "from": "flowmap",
@@ -3578,7 +4031,8 @@
       "why": "The Workshop in the drawer, from a task lead's or a PM's card.",
       "via": [
         "v2/src/components/flow-map.tsx"
-      ]
+      ],
+      "imports": 5
     },
     {
       "from": "cli",
@@ -3587,7 +4041,8 @@
       "why": "`ops blueprint check|show|render|fold`.",
       "via": [
         "src/lib/blueprint-cli.ts"
-      ]
+      ],
+      "imports": 8
     },
     {
       "from": "blueprint",
@@ -3606,7 +4061,8 @@
       "via": [
         "src/lib/blueprint.ts",
         "src/lib/blueprint-render.ts"
-      ]
+      ],
+      "imports": 15
     },
     {
       "from": "workshop",
@@ -4850,22 +5306,434 @@
         }
       ],
       "on_main": "Closed: 288-1 Check kinds and positions: tests, security, integrate; before a step or after the end; 288-2 A strict verifier: a pass needs evidence per criterion; 288-3 One context file per ticket, in every brief; 288-4 Routing by rule, and a 3-round cap into triage; 288-5 Test writer: failing tests from the criteria, before the Builder starts; 288-7 Integration check before the merge: the whole stack, the story's criteria, steps side by side; 288-8 Requirements tracer on the plan, before Lannon sees it."
-    }
-  ],
-  "loose_issues": [
+    },
+    {
+      "n": 324,
+      "title": "The task lead's Workshop: a sub-task Gantt, plans aligned to the epic's north star, sub-tasks as balls through an editable agent graph",
+      "short": "The task lead's Workshop",
+      "what": "The task lead's Workshop: a sub-task Gantt, plans aligned to the epic's north star, sub-tasks as balls through an editable agent graph",
+      "subs": [
+        {
+          "n": 325,
+          "code": "324-0",
+          "title": "Design note and wireframes for the task lead's Workshop",
+          "state": "closed",
+          "parts": [],
+          "files": []
+        },
+        {
+          "n": 326,
+          "code": "324-1",
+          "title": "A north-star design per epic, kept by its PM",
+          "state": "closed",
+          "parts": [
+            "blueprint",
+            "plans",
+            "workshop",
+            "app",
+            "cli",
+            "flowmap"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/northstar-cli.ts",
+            "src/lib/northstar-store.ts",
+            "src/lib/northstar.ts",
+            "src/lib/roadmap-store.ts",
+            "v2/src/app/api/roadmap/[epic]/route.ts",
+            "v2/src/app/globals.css",
+            "v2/src/components/northstar-view.tsx",
+            "v2/src/components/proposal.tsx",
+            "v2/src/components/roadmap-gantt.tsx",
+            "v2/src/lib/blueprint.ts",
+            "v2/src/lib/flow.ts",
+            "v2/src/lib/plan-layout.ts",
+            "v2/src/lib/roadmap-gantt.ts"
+          ]
+        },
+        {
+          "n": 327,
+          "code": "324-2",
+          "title": "Plans aligned to the epic's north star",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "blueprint",
+            "workshop",
+            "docs",
+            "cli",
+            "flowmap",
+            "loop"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/crew-beat.ts",
+            "src/lib/framework-facts.ts",
+            "src/lib/northstar-cli.ts",
+            "src/lib/northstar-store.ts",
+            "src/lib/northstar.ts",
+            "src/lib/plan-cli.ts",
+            "src/lib/plan-deck-read.ts",
+            "src/lib/plan-deck.ts",
+            "src/lib/plan-issue.ts",
+            "src/lib/plan-live.ts",
+            "src/lib/plan-run.ts",
+            "src/lib/plan.ts",
+            "v2/src/app/api/workshop/[key]/route.ts",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/flow-parse.ts",
+            "v2/src/lib/workshop.ts"
+          ]
+        },
+        {
+          "n": 328,
+          "code": "324-3",
+          "title": "The lower deck: a Gantt of the ticket's sub-tasks",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "workshop",
+            "app",
+            "cli",
+            "tracker"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/plan-cli.ts",
+            "src/lib/plan-deck-read.ts",
+            "src/lib/plan-deck.ts",
+            "src/lib/plan-time.ts",
+            "src/lib/plan.ts",
+            "src/lib/pm/service.ts",
+            "v2/src/app/api/workshop/[key]/route.ts",
+            "v2/src/app/globals.css",
+            "v2/src/components/plan-view.tsx",
+            "v2/src/components/roadmap-gantt.tsx",
+            "v2/src/components/workshop-deck.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/roadmap-gantt.ts",
+            "v2/src/lib/workshop.ts"
+          ]
+        },
+        {
+          "n": 329,
+          "code": "324-4",
+          "title": "Sub-tasks as balls moving through the agent graph",
+          "state": "closed",
+          "parts": [],
+          "files": []
+        },
+        {
+          "n": 330,
+          "code": "324-5",
+          "title": "The agent graph as a machine he can edit",
+          "state": "closed",
+          "parts": [],
+          "files": []
+        },
+        {
+          "n": 331,
+          "code": "324-6",
+          "title": "Onto the Workshop from the loop",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "loop",
+            "workshop",
+            "app",
+            "cli"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/crew-beat.ts",
+            "src/lib/kickoff-loop.ts",
+            "src/lib/kickoff.ts",
+            "src/lib/loop-cli.ts",
+            "src/lib/plan-cli.ts",
+            "src/lib/plan-run.ts",
+            "src/lib/plan.ts",
+            "v2/src/app/api/kickoff/[key]/route.ts",
+            "v2/src/app/globals.css",
+            "v2/src/components/workshop-kickoff.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/workshop-doors.ts"
+          ]
+        }
+      ],
+      "on_main": "Closed: 324-0 Design note and wireframes for the task lead's Workshop; 324-1 A north-star design per epic, kept by its PM; 324-2 Plans aligned to the epic's north star; 324-3 The lower deck: a Gantt of the ticket's sub-tasks; 324-4 Sub-tasks as balls moving through the agent graph; 324-5 The agent graph as a machine he can edit; 324-6 Onto the Workshop from the loop."
+    },
+    {
+      "n": 343,
+      "title": "Kick-off, manual or automatic: begin → plan → Approve (or Auto) → change sets built, on a real Legal ticket",
+      "short": "Kick-off",
+      "what": "Kick-off, manual or automatic: begin → plan → Approve (or Auto) → change sets built, on a real Legal ticket",
+      "subs": [
+        {
+          "n": 344,
+          "code": "KO-A",
+          "title": "A plan step is a change set: one PR holding one or more sub-tasks, grouped by architecture",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "cli",
+            "docs",
+            "workshop"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/framework-facts.ts",
+            "src/lib/plan-cli.ts",
+            "src/lib/plan-run.ts",
+            "src/lib/plan.ts",
+            "v2/src/components/plan-view.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/plan-layout.ts",
+            "v2/src/lib/plan-svg.ts"
+          ]
+        },
+        {
+          "n": 345,
+          "code": "KO-B",
+          "title": "Auto approves the plan, on his switch",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "workshop",
+            "app",
+            "cli"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/auto.ts",
+            "src/lib/plan-cli.ts",
+            "src/lib/plan.ts",
+            "v2/src/app/globals.css",
+            "v2/src/components/workshop-auto.tsx",
+            "v2/src/components/workshop.tsx"
+          ]
+        },
+        {
+          "n": 346,
+          "code": "KO-C",
+          "title": "The live Workshop matches the template exactly",
+          "state": "closed",
+          "parts": [
+            "workshop",
+            "plans",
+            "flowmap",
+            "app",
+            "ticket"
+          ],
+          "files": [
+            "v2/src/app/api/workshop/[key]/route.ts",
+            "v2/src/app/globals.css",
+            "v2/src/app/t/[dept]/[key]/page.tsx",
+            "v2/src/components/flow-map.tsx",
+            "v2/src/components/verify-mark.tsx",
+            "v2/src/components/workshop-auto.tsx",
+            "v2/src/components/workshop-graph.tsx",
+            "v2/src/components/workshop-kickoff.tsx",
+            "v2/src/components/workshop-time.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/plan-layout.ts",
+            "v2/src/lib/workshop.ts"
+          ]
+        },
+        {
+          "n": 347,
+          "code": "KO-G",
+          "title": "ops kickoff --epic: the PM kicks off its roadmap's ready tickets on Lannon's word",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "chain",
+            "cli"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/kickoff-epic.ts"
+          ]
+        },
+        {
+          "n": 353,
+          "code": "#353",
+          "title": "A Workshop tab beside Chat and Terminal in a task lead's slot",
+          "state": "closed",
+          "parts": [
+            "workshop",
+            "terminal",
+            "flowmap"
+          ],
+          "files": [
+            "v2/src/components/conversation.tsx",
+            "v2/src/components/flow-map.tsx",
+            "v2/src/components/terminal.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/workshop-doors.ts"
+          ]
+        },
+        {
+          "n": 356,
+          "code": "#356",
+          "title": "The agent graph stays as plain as the template however big the plan (ENTAPPS-293: 10 steps, 3 Builders, 4 checks is unreadable)",
+          "state": "closed",
+          "parts": [
+            "plans",
+            "workshop",
+            "app"
+          ],
+          "files": [
+            "src/lib/plan-agents.ts",
+            "v2/src/app/globals.css",
+            "v2/src/components/workshop-graph.tsx",
+            "v2/src/components/workshop.tsx",
+            "v2/src/lib/plan-layout.ts",
+            "v2/src/lib/workshop.ts"
+          ]
+        },
+        {
+          "n": 357,
+          "code": "#357",
+          "title": "The Planner orders the change sets for reliability and adds no extra checks by default",
+          "state": "closed",
+          "parts": [
+            "cli",
+            "plans"
+          ],
+          "files": [
+            "src/cli/ops.ts"
+          ]
+        },
+        {
+          "n": 358,
+          "code": "#358",
+          "title": "When every change set is done, the report to the PM says what the new code did to the architecture",
+          "state": "closed",
+          "parts": [
+            "blueprint",
+            "cli",
+            "docs",
+            "loop",
+            "plans"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/architecture-read.ts",
+            "src/lib/architecture.ts",
+            "src/lib/crew-beat.ts",
+            "src/lib/framework-facts.ts",
+            "src/lib/plan.ts"
+          ]
+        }
+      ],
+      "on_main": "Closed: KO-A A plan step is a change set: one PR holding one or more sub-tasks, grouped by architecture; KO-B Auto approves the plan, on his switch; KO-C The live Workshop matches the template exactly; KO-G ops kickoff --epic: the PM kicks off its roadmap's ready tickets on Lannon's word; #353 A Workshop tab beside Chat and Terminal in a task lead's slot; #356 The agent graph stays as plain as the template however big the plan (ENTAPPS-293: 10 steps, 3 Builders, 4 checks is unreadable); #357 The Planner orders the change sets for reliability and adds no extra checks by default; #358 When every change set is done, the report to the PM says what the new code did to the architecture."
+    },
+    {
+      "n": 361,
+      "title": "See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first)",
+      "short": "See every codebase the same way",
+      "what": "See every codebase the same way: C4 levels, checked against the real imports (Mission Control and LITT first)",
+      "subs": [
+        {
+          "n": 363,
+          "code": "C4-1",
+          "title": "The import graph reader: TypeScript and Go, read only, at a commit",
+          "state": "closed",
+          "parts": [
+            "blueprint",
+            "cli"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/imports.ts"
+          ]
+        },
+        {
+          "n": 373,
+          "code": "C4-2",
+          "title": "Mission Control's blueprint at C4 levels, checked against the real imports",
+          "state": "open",
+          "parts": [
+            "blueprint",
+            "plans"
+          ],
+          "files": [
+            "src/lib/blueprint-c4.ts",
+            "src/lib/blueprint.ts",
+            "src/lib/blueprint-cli.ts",
+            "src/lib/blueprint-read.ts",
+            "src/lib/blueprint-render.ts",
+            "v2/src/lib/plan-layout.ts"
+          ]
+        }
+      ],
+      "on_main": "Closed: C4-1 The import graph reader: TypeScript and Go, read only, at a commit."
+    },
     {
       "n": 362,
       "title": "The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass",
-      "parts": [
-        "cli",
-        "flowmap"
+      "short": "The Director's merge gate",
+      "what": "The Director's merge gate: an architecture check and a net-value line on every PR, and a weekly tidy pass",
+      "subs": [
+        {
+          "n": 364,
+          "code": "GATE-1",
+          "title": "ops pr gate <n>: the net-value line on an MC PR",
+          "state": "closed",
+          "parts": [
+            "prs",
+            "cli"
+          ],
+          "files": [
+            "src/cli/ops.ts",
+            "src/lib/pr-gate-cli.ts",
+            "src/lib/pr-gate.ts"
+          ]
+        },
+        {
+          "n": 368,
+          "code": "#368",
+          "title": "Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365)",
+          "state": "closed",
+          "parts": [
+            "blueprint",
+            "docs"
+          ],
+          "files": [
+            "src/lib/architecture-read.ts",
+            "src/lib/architecture.ts",
+            "src/lib/framework-facts.ts",
+            "src/lib/imports.ts"
+          ]
+        },
+        {
+          "n": 374,
+          "code": "GATE-3",
+          "title": "Split src/cli/ops.ts (3,567 lines) into one module per command family, behaviour unchanged",
+          "state": "open",
+          "parts": [
+            "cli",
+            "app"
+          ],
+          "files": [
+            "src/cli/ops.ts"
+          ],
+          "new": [
+            [
+              "src/cli/briefs.ts",
+              "app"
+            ],
+            [
+              "src/cli/shared.ts",
+              "app"
+            ]
+          ]
+        }
       ],
-      "files": [
-        "src/cli/ops.ts",
-        "v2/src/components/flow-map.tsx"
-      ]
+      "on_main": "Closed: GATE-1 ops pr gate <n>: the net-value line on an MC PR; #368 Tidy: the architecture report uses the one import graph, and unexports what nothing imports (found by ops pr gate on #365)."
     }
   ],
+  "loose_issues": [],
   "hot_files": [
     {
       "path": "src/cli/ops.ts",
@@ -4873,15 +5741,480 @@
       "new": false,
       "subs": [
         242,
-        291
+        291,
+        326,
+        327,
+        328,
+        331,
+        344,
+        345,
+        347,
+        357,
+        358,
+        363,
+        364,
+        374
+      ],
+      "open": [
+        374
+      ],
+      "epics": [
+        195,
+        288,
+        324,
+        343,
+        361,
+        362
+      ],
+      "commits_30d": 61,
+      "loc": 3700
+    },
+    {
+      "path": "v2/src/lib/plan-layout.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        326,
+        344,
+        346,
+        356,
+        373
+      ],
+      "open": [
+        373
+      ],
+      "epics": [
+        324,
+        343,
+        361
+      ],
+      "commits_30d": 8,
+      "loc": 306
+    },
+    {
+      "path": "v2/src/app/globals.css",
+      "part": "app",
+      "new": false,
+      "subs": [
+        243,
+        326,
+        328,
+        331,
+        345,
+        346,
+        356
       ],
       "open": [],
       "epics": [
         195,
-        288
+        324,
+        343
       ],
-      "commits_30d": 61,
-      "loc": 3700
+      "commits_30d": 65,
+      "loc": 2283
+    },
+    {
+      "path": "src/lib/plan.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        291,
+        327,
+        328,
+        331,
+        344,
+        345,
+        358
+      ],
+      "open": [],
+      "epics": [
+        288,
+        324,
+        343
+      ],
+      "commits_30d": 24,
+      "loc": 556
+    },
+    {
+      "path": "src/lib/plan-run.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        291,
+        327,
+        331,
+        344
+      ],
+      "open": [],
+      "epics": [
+        288,
+        324,
+        343
+      ],
+      "commits_30d": 9,
+      "loc": 205
+    },
+    {
+      "path": "src/lib/framework-facts.ts",
+      "part": "docs",
+      "new": false,
+      "subs": [
+        327,
+        344,
+        358,
+        368
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343,
+        362
+      ],
+      "commits_30d": 7,
+      "loc": 294
+    },
+    {
+      "path": "v2/src/components/plan-view.tsx",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        244,
+        328,
+        344
+      ],
+      "open": [],
+      "epics": [
+        195,
+        324,
+        343
+      ],
+      "commits_30d": 11,
+      "loc": 261
+    },
+    {
+      "path": "v2/src/components/flow-map.tsx",
+      "part": "flowmap",
+      "new": false,
+      "subs": [
+        243,
+        245,
+        346,
+        353
+      ],
+      "open": [
+        245
+      ],
+      "epics": [
+        195,
+        343
+      ],
+      "commits_30d": 33,
+      "loc": 1144
+    },
+    {
+      "path": "v2/src/lib/flow.ts",
+      "part": "flowmap",
+      "new": false,
+      "subs": [
+        245,
+        326
+      ],
+      "open": [
+        245
+      ],
+      "epics": [
+        195,
+        324
+      ],
+      "commits_30d": 17,
+      "loc": 628
+    },
+    {
+      "path": "v2/src/components/workshop.tsx",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        327,
+        328,
+        331,
+        344,
+        345,
+        346,
+        353,
+        356
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 18,
+      "loc": 378
+    },
+    {
+      "path": "src/lib/plan-cli.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        327,
+        328,
+        331,
+        344,
+        345
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 13,
+      "loc": 590
+    },
+    {
+      "path": "v2/src/lib/workshop.ts",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        327,
+        328,
+        346,
+        356
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 9,
+      "loc": 188
+    },
+    {
+      "path": "v2/src/components/roadmap-gantt.tsx",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        243,
+        244,
+        326,
+        328
+      ],
+      "open": [],
+      "epics": [
+        195,
+        324
+      ],
+      "commits_30d": 6,
+      "loc": 227
+    },
+    {
+      "path": "src/lib/crew-beat.ts",
+      "part": "loop",
+      "new": false,
+      "subs": [
+        327,
+        331,
+        358
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 21,
+      "loc": 468
+    },
+    {
+      "path": "v2/src/app/api/workshop/[key]/route.ts",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        327,
+        328,
+        346
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 8,
+      "loc": 77
+    },
+    {
+      "path": "v2/src/app/t/[dept]/[key]/page.tsx",
+      "part": "ticket",
+      "new": false,
+      "subs": [
+        243,
+        346
+      ],
+      "open": [],
+      "epics": [
+        195,
+        343
+      ],
+      "commits_30d": 11,
+      "loc": 125
+    },
+    {
+      "path": "src/lib/plan-agents.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        289,
+        356
+      ],
+      "open": [],
+      "epics": [
+        288,
+        343
+      ],
+      "commits_30d": 7,
+      "loc": 362
+    },
+    {
+      "path": "src/lib/pm/service.ts",
+      "part": "tracker",
+      "new": false,
+      "subs": [
+        242,
+        328
+      ],
+      "open": [],
+      "epics": [
+        195,
+        324
+      ],
+      "commits_30d": 5,
+      "loc": 907
+    },
+    {
+      "path": "v2/src/components/workshop-kickoff.tsx",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        331,
+        346
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 5,
+      "loc": 179
+    },
+    {
+      "path": "src/lib/plan-issue.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        291,
+        327
+      ],
+      "open": [],
+      "epics": [
+        288,
+        324
+      ],
+      "commits_30d": 4,
+      "loc": 173
+    },
+    {
+      "path": "v2/src/app/api/roadmap/[epic]/route.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        243,
+        326
+      ],
+      "open": [],
+      "epics": [
+        195,
+        324
+      ],
+      "commits_30d": 4,
+      "loc": 80
+    },
+    {
+      "path": "v2/src/lib/workshop-doors.ts",
+      "part": "workshop",
+      "new": false,
+      "subs": [
+        331,
+        353
+      ],
+      "open": [],
+      "epics": [
+        324,
+        343
+      ],
+      "commits_30d": 4,
+      "loc": 25
+    },
+    {
+      "path": "src/lib/roadmap-store.ts",
+      "part": "plans",
+      "new": false,
+      "subs": [
+        242,
+        326
+      ],
+      "open": [],
+      "epics": [
+        195,
+        324
+      ],
+      "commits_30d": 3,
+      "loc": 62
+    },
+    {
+      "path": "src/lib/architecture-read.ts",
+      "part": "blueprint",
+      "new": false,
+      "subs": [
+        358,
+        368
+      ],
+      "open": [],
+      "epics": [
+        343,
+        362
+      ],
+      "commits_30d": 2,
+      "loc": 219
+    },
+    {
+      "path": "src/lib/architecture.ts",
+      "part": "blueprint",
+      "new": false,
+      "subs": [
+        358,
+        368
+      ],
+      "open": [],
+      "epics": [
+        343,
+        362
+      ],
+      "commits_30d": 2,
+      "loc": 226
+    },
+    {
+      "path": "src/lib/imports.ts",
+      "part": "blueprint",
+      "new": false,
+      "subs": [
+        363,
+        368
+      ],
+      "open": [],
+      "epics": [
+        361,
+        362
+      ],
+      "commits_30d": 2,
+      "loc": 190
     }
   ],
   "beat": [
@@ -4944,5 +6277,326 @@
     "v2/src/components/flow-map.tsx",
     "src/cli/ops.ts",
     "v2/src/components/docs-reader.tsx"
-  ]
+  ],
+  "containers": [
+    {
+      "id": "app-server",
+      "label": "Mission Control app",
+      "line": "Next.js on :3010",
+      "at": [
+        40,
+        20
+      ],
+      "what": "V2's pages and API routes: the Legal Gantt, the flow map, each ticket, the Workshops, the PRs board, the inbox. It reads `~/.ops` and runs `ops` for every button that changes something.",
+      "runs": "launchd com.opsjournal.mc-v2-app: `src/cli/app-serve.ts` holds :3010 and hands each request to a built release in `v2/.releases/`."
+    },
+    {
+      "id": "ops-cli",
+      "label": "ops CLI",
+      "line": "every seat and button",
+      "at": [
+        352,
+        20
+      ],
+      "what": "The one command every skill, seat and app button goes through: tickets, sessions, the build loop, plans, the chain, docs, the inbox and this blueprint.",
+      "runs": "`node src/cli/ops.ts`, linked into `~/.local/bin/ops`: one process per command, gone when it answers."
+    },
+    {
+      "id": "heartbeat-loop",
+      "label": "Heartbeat",
+      "line": "every 10 minutes",
+      "at": [
+        664,
+        20
+      ],
+      "what": "The outside reader: it pulls issues, reads every running ticket's transcript and repo, asks `claude -p` for the journal, then runs each part's beat in order.",
+      "runs": "launchd com.opsjournal.mc-v2-heartbeat: `src/cli/heartbeat.ts`, a loop that ticks every 10 minutes and when the machine wakes."
+    },
+    {
+      "id": "term-server",
+      "label": "Terminal server",
+      "line": "tmux -L mc and its socket",
+      "at": [
+        196,
+        196
+      ],
+      "what": "Where the seats actually run: Mission Control's own tmux server holds each seat's session, and the app's terminal socket shows one in the browser.",
+      "runs": "`tmux -L mc`, plus a WebSocket server the app starts in its own process on 127.0.0.1 (`src/lib/term-server.ts`), one view at a time."
+    },
+    {
+      "id": "ops-home",
+      "label": "JSON store",
+      "line": "~/.ops, no database",
+      "at": [
+        508,
+        196
+      ],
+      "what": "Every fact Mission Control keeps, as plain JSON files under `~/.ops`: tickets, segments, crews, plans, docs, the inbox.",
+      "runs": "Files only, each written whole under a lock (`src/lib/atomic.ts`, `src/lib/lock.ts`) by the other four."
+    }
+  ],
+  "container_links": [
+    {
+      "from": "app-server",
+      "to": "ops-cli",
+      "label": "runs ops",
+      "why": "A button that changes something runs `ops`: launch, answer, approve.",
+      "via": [
+        "v2/src/app/api/launch/route.ts",
+        "v2/src/app/api/answer/route.ts"
+      ]
+    },
+    {
+      "from": "ops-cli",
+      "to": "app-server",
+      "label": "builds, reads",
+      "why": "`ops app update` builds the next release; plans and reports read the PRs and the board.",
+      "via": [
+        "src/lib/app-release.ts",
+        "src/lib/plan-score.ts",
+        "src/lib/report-on.ts"
+      ]
+    },
+    {
+      "from": "app-server",
+      "to": "ops-home",
+      "label": "reads",
+      "why": "Every page reads `~/.ops`; the sketches and releases are the app's own writes.",
+      "via": [
+        "v2/src/app/api/sketch/route.ts",
+        "src/lib/day.ts",
+        "src/lib/app-release.ts"
+      ]
+    },
+    {
+      "from": "app-server",
+      "to": "term-server",
+      "label": "shows a seat",
+      "why": "The live terminal attaches to one seat's tmux session.",
+      "via": [
+        "v2/src/app/api/term/[ticket]/[segment]/route.ts",
+        "v2/src/components/terminal.tsx"
+      ]
+    },
+    {
+      "from": "ops-cli",
+      "to": "ops-home",
+      "label": "writes",
+      "why": "Every command that changes something writes its file in `~/.ops`.",
+      "via": [
+        "src/cli/ops.ts",
+        "src/lib/store.ts"
+      ]
+    },
+    {
+      "from": "ops-cli",
+      "to": "term-server",
+      "label": "opens, types",
+      "why": "`ops` opens seats' windows and types into them.",
+      "via": [
+        "src/lib/tmux.ts",
+        "src/lib/surface.ts"
+      ]
+    },
+    {
+      "from": "heartbeat-loop",
+      "to": "ops-cli",
+      "label": "runs the beats",
+      "why": "Each tick runs the build loop's, the chain's, the docs' and the inbox's beats; the loop runs `ops` for its moves.",
+      "via": [
+        "src/lib/crew-beat.ts",
+        "src/lib/chain-beat.ts",
+        "src/lib/loop-io.ts"
+      ]
+    },
+    {
+      "from": "heartbeat-loop",
+      "to": "ops-home",
+      "label": "writes",
+      "why": "Journal entries, segments, where-we-are.",
+      "via": [
+        "src/cli/heartbeat.ts",
+        "src/lib/segment.ts"
+      ]
+    },
+    {
+      "from": "heartbeat-loop",
+      "to": "term-server",
+      "label": "rings",
+      "why": "The doorbell in a seat's window when its inbox has a message.",
+      "via": [
+        "src/cli/heartbeat.ts",
+        "src/lib/revive-beat.ts"
+      ]
+    },
+    {
+      "from": "term-server",
+      "to": "ops-home",
+      "label": "writes",
+      "why": "What was sent and what didn't land, each seat's life.",
+      "via": [
+        "src/lib/unsent.ts",
+        "src/lib/life.ts"
+      ]
+    }
+  ],
+  "context": {
+    "system": {
+      "id": "mc",
+      "label": "Mission Control",
+      "line": "local app, no database",
+      "at": [
+        290,
+        160
+      ],
+      "what": "A local app with no database: every fact is a JSON file under `~/.ops`. Seats work through the `ops` CLI, the heartbeat reads transcripts, git and gh every 10 minutes, and the app on :3010 shows it all to Lannon."
+    },
+    "people": [
+      {
+        "id": "lannon",
+        "label": "Lannon",
+        "line": "watches, approves, decides",
+        "at": [
+          28,
+          40
+        ],
+        "what": "The one person it is built for. He watches the app, approves plans and merges, and talks to the Director seat; everything else is the seats' to do."
+      },
+      {
+        "id": "seats",
+        "label": "The agents' seats",
+        "line": "Claude Code sessions",
+        "at": [
+          28,
+          280
+        ],
+        "what": "The VP, directors, PMs, task leads, Planners, Builders and Reviewers: each a Claude Code session in Mission Control's tmux server, working through `ops`."
+      }
+    ],
+    "systems": [
+      {
+        "id": "github",
+        "label": "GitHub",
+        "line": "issues, PRs, checks",
+        "at": [
+          690,
+          14
+        ],
+        "what": "Mission Control's own issues, every project's PRs, checks, labels and merges, read and written through `gh`."
+      },
+      {
+        "id": "jira",
+        "label": "Jira Data Center",
+        "line": "boards and sub-tasks",
+        "at": [
+          690,
+          82
+        ],
+        "what": "The departments' boards, epics, sub-tasks, due dates and Blocks links, read and written with `~/.ops/jira.token`."
+      },
+      {
+        "id": "claude",
+        "label": "Claude",
+        "line": "transcripts, claude -p",
+        "at": [
+          690,
+          150
+        ],
+        "what": "Each seat's transcript (`~/.claude/projects/*.jsonl`), read; and `claude -p`, asked for the narrative (journal entries, where-we-are)."
+      },
+      {
+        "id": "teams",
+        "label": "Microsoft Teams",
+        "line": "the weekly card",
+        "at": [
+          690,
+          218
+        ],
+        "what": "The weekly cadence card, posted to a channel's webhook by `ops digest post`, only on Lannon's go."
+      },
+      {
+        "id": "litt-systems",
+        "label": "What the seats work in",
+        "line": "Box, Okta, Bedrock (LITT's systems)",
+        "at": [
+          690,
+          330,
+          216
+        ],
+        "what": "LITT's systems, which the seats work in and Mission Control's code never calls: Box for Legal's documents and folders, Okta for sign-in and the groups that give LITT's people access (the seats open the infra PRs that create a group; people are added in the Okta console), and Bedrock, the model service LITT runs on."
+      }
+    ],
+    "links": [
+      {
+        "from": "lannon",
+        "to": "mc",
+        "label": "watches, approves",
+        "why": "He reads the app and approves plans, merges and updates from it.",
+        "via": []
+      },
+      {
+        "from": "lannon",
+        "to": "seats",
+        "label": "asks, decides",
+        "why": "He talks to the Director seat; the rest reach him through the inbox.",
+        "via": []
+      },
+      {
+        "from": "seats",
+        "to": "mc",
+        "label": "run ops",
+        "why": "Every skill and seat goes through the `ops` CLI.",
+        "via": [
+          "src/cli/ops.ts"
+        ]
+      },
+      {
+        "from": "mc",
+        "to": "github",
+        "label": "reads, merges",
+        "why": "Issues become tickets; PRs, checks and merges are read and acted on with `gh`.",
+        "via": [
+          "src/lib/gh-issues.ts",
+          "src/lib/prs.ts"
+        ]
+      },
+      {
+        "from": "mc",
+        "to": "jira",
+        "label": "reads, writes",
+        "why": "The tracker loads each board and writes plans, moves and sub-tasks.",
+        "via": [
+          "src/lib/pm/jira.ts",
+          "src/lib/jira.ts"
+        ]
+      },
+      {
+        "from": "mc",
+        "to": "claude",
+        "label": "reads, asks",
+        "why": "The heartbeat reads transcripts and asks `claude -p` for the journal.",
+        "via": [
+          "src/lib/harvest.ts",
+          "src/lib/claude.ts"
+        ]
+      },
+      {
+        "from": "mc",
+        "to": "teams",
+        "label": "posts",
+        "why": "`ops digest post` sends the weekly card to the channel's webhook.",
+        "via": [
+          "src/lib/digest.ts",
+          "src/cli/ops.ts"
+        ]
+      },
+      {
+        "from": "seats",
+        "to": "litt-systems",
+        "label": "works in",
+        "why": "LITT's work files Legal's documents in Box, sets up access through Okta's groups, and builds against LITT's models on Bedrock.",
+        "via": []
+      }
+    ]
+  }
 }
