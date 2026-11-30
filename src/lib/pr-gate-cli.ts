@@ -1,6 +1,7 @@
 // `ops pr gate <n> [--repo .] [--post] [--json]` (gh#364): the PR's net-value block, head against where it left its base.
 // It prints the block; only --post writes it into the PR body, replacing an earlier one. The Director's ship script
-// runs it before merging.
+// runs it before merging. Its Speed line (gh#390) builds the app at head and at base and measures the latency
+// budget (perf-cli.ts); --no-speed leaves it out.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,10 +9,11 @@ import path from "node:path";
 import { checkBlueprint } from "./blueprint.ts";
 import { BLUEPRINT_DIR, readBlueprint, readFacts } from "./blueprint-read.ts";
 import { importGraph } from "./imports.ts";
-import { foldSplit, measure, render, withBlock, type Blueprint, type GraphOf } from "./pr-gate.ts";
+import { NoBudget, perf } from "./perf-cli.ts";
+import { foldSplit, measure, render, withBlock, type Blueprint, type GraphOf, type Speed } from "./pr-gate.ts";
 
 export class Refused extends Error {}
-export type Opts = { repo: string; post: boolean; json: boolean; graphOf?: GraphOf };
+export type Opts = { repo: string; post: boolean; json: boolean; speed?: boolean; graphOf?: GraphOf; log?: (s: string) => void };
 type Pr = { number: number; url: string; state: string; body: string; headRefOid: string; baseRefName: string; baseRefOid: string; mergeCommit: { oid: string } | null };
 
 const run = (cmd: string, args: string[], cwd: string) => execFileSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 64 << 20, timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -46,8 +48,15 @@ function blueprintAt(repo: string, head: string, merged: boolean): Blueprint {
   }
 }
 
-export function gate(n: number, o: Opts): { text: string; json: unknown } {
-  if (!Number.isInteger(n) || n < 1) throw new Refused("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json]");
+/** The latency budget at head against base; a run that can't be made says why rather than failing the gate. */
+async function speedOf(repo: string, base: string, head: string, o: Opts): Promise<Speed> {
+  if (o.speed === false) return { off: "not measured (--no-speed)" };
+  try { const r = await perf({ repo, head, base, cache: true, log: o.log }); return { rows: r.rows, samples: r.budget.samples, from: r.from, load: r.load }; }
+  catch (e) { return { off: e instanceof NoBudget ? "no latency budget at head or in the checkout" : `not measured: ${(e as Error).message}` }; }
+}
+
+export async function gate(n: number, o: Opts): Promise<{ text: string; json: unknown }> {
+  if (!Number.isInteger(n) || n < 1) throw new Refused("usage: ops pr gate <n> [--repo <checkout>] [--post] [--json] [--no-speed]");
   let repo: string;
   try { repo = run("git", ["rev-parse", "--show-toplevel"], o.repo); } catch { throw new Refused(`${o.repo} isn't a git checkout`); }
   let pr: Pr;
@@ -56,7 +65,8 @@ export function gate(n: number, o: Opts): { text: string; json: unknown } {
   if (!has(repo, pr.headRefOid)) fetch(repo, `pull/${n}/head`);
   if (!has(repo, pr.headRefOid)) throw new Refused(`can't fetch #${n}'s head ${pr.headRefOid.slice(0, 7)}`);
   const base = baseOf(repo, pr), net = measure(repo, base, pr.headRefOid, o.graphOf ?? graphAt), bp = blueprintAt(repo, pr.headRefOid, pr.state === "MERGED");
-  const text = render(n, net, bp);
+  const speed = await speedOf(repo, base, pr.headRefOid, o);
+  const text = render(n, net, bp, speed);
   let posted: string | null = null;
   if (o.post) {
     const file = path.join(os.tmpdir(), `ops-pr-gate-${process.pid}-${n}.md`);
@@ -65,5 +75,5 @@ export function gate(n: number, o: Opts): { text: string; json: unknown } {
     catch (e) { throw new Refused(`gh didn't take the body for #${n}: ${((e as { stderr?: string }).stderr ?? (e as Error).message).trim()}`); }
     finally { fs.rmSync(file, { force: true }); }
   }
-  return { text: posted ? `${text}\nposted to ${posted}` : text, json: { pr: n, url: pr.url, ...net, blueprint: bp, posted } };
+  return { text: posted ? `${text}\nposted to ${posted}` : text, json: { pr: n, url: pr.url, ...net, blueprint: bp, speed, posted } };
 }
