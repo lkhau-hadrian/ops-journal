@@ -89,7 +89,7 @@ export const cmds = {
   //   ops plan move <KEY> <S1> [--worktree <path>|--from <ref>] [--dry]   a started step to its project's repo, seats and conversation kept (gh#408)
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|write <JIRA-KEY|gh#N> …";
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|park|unpark|write <JIRA-KEY|gh#N> …";
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage));
     // One of Mission Control's own GitHub issues (gh#191): its ticket is found by its gh#N alias, never in Jira.
     const issue = isIssueKey(key);
@@ -241,6 +241,17 @@ export const cmds = {
         lannons();
         run(() => plan.skip(c, b, io())); saveCrew(c);
         return out({ ok: true, key, skipped: true, note: `${key} runs on the build loop as today: ops agent hand <SUB-TASK>.` });
+      }
+      // ops plan park|unpark <KEY> --because "<his words>" (gh#436): one ticket per project; a parked one starts no step.
+      case "park":
+      case "unpark": {
+        lannons();
+        const words = b.because || die(`only on Lannon's word: ops plan ${sub} ${key} --because "<what he said>"`);
+        const p = planned(), role = currentSessionRole(), by = role ? `${roleWord(role) ?? role}, on Lannon's word` : "Lannon";
+        if (sub === "park") { p.plan.parked = { at: now(), because: words, by }; log(p, `${key} is parked (${by}: "${words}"). No step starts until it's un-parked; the ones running finish.`); }
+        else if (p.plan.parked) { delete p.plan.parked; log(p, `${key} is un-parked (${by}: "${words}"). Its due steps start on the next beat.`); }
+        saveCrew(c);
+        return out({ ok: true, key, parked: sub === "park", running: Object.keys(p.plan.steps ?? {}), note: sub === "park" ? `${key} starts no new step until ops plan unpark ${key} or its next kick-off.` : `${key}'s due steps start on the next beat (or ops plan next ${key}).` });
       }
       case "wake": {
         const p = planned();

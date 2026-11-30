@@ -10,7 +10,7 @@ import type { Crew } from "../crew.ts";
 import type { Decision } from "../decisions.ts";
 import type { Plan } from "../plan.ts";
 import { autoHold, propose, Refused, retirePlanner, start, type Planned, type PlanIo } from "../plan-cli.ts";
-import { startSteps, type RunIo } from "../plan-run.ts";
+import { dueSteps, startSteps, type RunIo } from "../plan-run.ts";
 
 const T0 = "2026-11-29T20:00:00.000Z";
 const SWITCH: AutoMode = { on: true, at: "2026-11-29T19:30:00.000Z", by: "Lannon", words: "Lannon switched auto mode on in the Workshop" };
@@ -164,4 +164,17 @@ test("a Mission Control issue never has auto mode: the gate leaves its plan for 
   const w = world(), c = { ...planned(w, SWITCH), key: "gh#191" } as Planned;
   const p = { ...w.file()!, ...DRAFT, key: "gh#191", revision: 1, status: "proposed" } as unknown as Plan;
   assert.match(autoHold(c, p, w.io)!, /is a Mission Control issue/);
+});
+
+test("gh#436: a parked ticket with Auto on starts no step, the beat sees none due, and un-parked it starts again", () => {
+  const w = world(), c = planned(w, SWITCH);
+  propose(c, DRAFT, w.io);
+  const p = w.file()!;
+  c.plan.parked = { at: T0, because: "one per project, go", by: "project manager, on Lannon's word" };
+  const run = runIo();
+  assert.deepEqual(startSteps(c, p, run.io), { started: [], ready: ["S1"] });
+  assert.deepEqual([run.woken, dueSteps(c, p)], [[], []]);
+  delete c.plan.parked;
+  assert.deepEqual(dueSteps(c, p), ["S1"]);
+  assert.deepEqual(startSteps(c, p, run.io).started, ["S1"]);
 });
