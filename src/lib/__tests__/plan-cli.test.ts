@@ -187,6 +187,19 @@ test("approve checks the plan again: a sub-task gone from the ticket since it wa
   assert.throws(() => approve(c, 1, Lannon, w.io), /r1 no longer passes the check: \(1 problem\):\n- S3 names ENT-13, which isn't one of this ticket's sub-tasks/);
 });
 
+test("a ticket that is itself a sub-task (ENTAPPS-831, 30 Nov): approve gives its steps its own key, never asks Jira to nest, and the check accepts it", () => {
+  let asked = 0;
+  const w = world({ subtasks: () => [], isSubtask: () => true, makeSubtask: () => { asked++; return null; } }), c = planned(w);
+  const draft = { ...DRAFT, steps: [step("S1", [], null), step("S2", ["S1"], null), step("S3", ["S1"], null)] };
+  propose(c, draft, w.io);
+  approve(c, 1, Lannon, w.io);
+  assert.equal(asked, 0, "Jira isn't asked to nest a sub-task");
+  assert.deepEqual(w.file()!.steps.map((s) => s.subtask), ["ENT-10", "ENT-10", "ENT-10"]);
+  assert.equal(w.file()!.status, "approved");
+  // A later Change re-checks the same steps: the ticket's own key, on several steps, still passes.
+  change(c, "S3 first", Lannon, w.io);
+});
+
 test("skip: on his word, the big ticket goes on the loop as today", () => {
   const w = world(), c = planned(w);
   assert.throws(() => skip(c, { lead: true }, w.io), /only on Lannon's word/);
