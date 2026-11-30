@@ -9,7 +9,7 @@ import { readJson } from "./atomic.ts";
 import { readCrew } from "./crew.ts";
 import { esc, liveRefs, withLive, type LiveRef } from "./doc-kit.ts";
 import { readDoc, sectionHtml } from "./docs.ts";
-import { DEFAULT_CAP, isIssueKey, planKeyOf, stepState, type Box, type Plan } from "./plan.ts";
+import { DEFAULT_CAP, isIssueKey, northHeld, planKeyOf, stepState, type Box, type Plan } from "./plan.ts";
 import { issueBoxes, prsByBranch } from "./plan-issue.ts";
 import { MC_REPO } from "./gh-issues.ts";
 import { readPrs } from "./prs.ts";
@@ -24,7 +24,7 @@ const line = (s: string) => `<p class="lede">${esc(s)}</p>`;
 export function planBoxes(key: string, plan: Plan): Record<string, Box> {
   const c = readCrew(key), desk = c.plan?.desk;
   if (isIssueKey(key)) return issueBoxes(plan, c.plan, prsByBranch(readPrs(MC_REPO).prs));
-  return stepState(plan, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, DEFAULT_CAP, STARTS_ON);
+  return stepState(plan, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, north: northHeld(c.plan), ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, DEFAULT_CAP, STARTS_ON);
 }
 
 /** One placeholder's picture: null for a kind this doesn't draw (left as it is). */

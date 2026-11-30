@@ -6,10 +6,13 @@
 //   checkNorthStar  a draft's shape, then #174's P-DESIGN rules through a probe plan, as checkBlueprint does
 //   diffNorthStar   what one version adds, drops and changes against another
 //   partsLine       that diff in one line, for the history and the Workshop
+//   checkNorth      a plan's parts against it (gh#327, §2.3): P-NORTH, each part builds on one of its parts or proposes one
+//   northDraft      the version a plan's asks make: the current one with their parts and links added
+//   northSection    the north star in the Planner's brief, approved versions only
 import type { Blueprint } from "./blueprint.ts";
-import { checkPlan, PART_KINDS, type Finding, type Link, type Machine, type Part, type Verify } from "./plan.ts";
+import { checkPlan, PART_KINDS, type Finding, type Link, type Machine, type NorthHold, type Part, type StarAsk, type StepId, type Verify } from "./plan.ts";
 
-export type StarPart = Omit<Part, "steps"> & {
+export type StarPart = Omit<Part, "steps" | "builds_on" | "propose"> & {
   what: string; // the one plain sentence its box shows
   files: string[]; // where it lives in the epic's repo; [] for a part with no code yet
   planned?: true; // in the design, no code yet: drawn dashed until a version gives it files
@@ -142,4 +145,85 @@ export function starOfBlueprint(epic: string, bp: Pick<Blueprint, "version" | "r
     outside: bp.outside.map(({ id, label, what }) => ({ id, label, what })),
     history: bp.history.map((v) => ({ version: v.version, at: v.at, by: Array.isArray(v.by) ? v.by.join(", ") : v.by, words: "", what: v.what })),
   };
+}
+
+// ── plans drawn against it (gh#327, docs/task-lead-workshop.md §2) ─────────────
+
+/** What a plan is checked against: its epic, the approved north star (null: none yet), the one waiting, and what it can't ask for again. */
+export type NorthCtx = {
+  epic: string;
+  star: NorthStar | null;
+  proposed?: NorthStar | null;
+  refused?: { star: string; words: string }[]; // asks Lannon refused for this ticket: the next revision redraws them
+  issue?: boolean; // a Mission Control plan: its north star is the blueprint, and a new part goes in its blueprint change
+  added?: string[]; // the parts a Mission Control plan's blueprint change adds
+};
+
+const nameOf = (ctx: Pick<NorthCtx, "epic" | "issue">) => (ctx.issue ? "Mission Control's blueprint" : `${ctx.epic}'s north star`);
+const stepsWord = (p: Pick<Part, "id" | "steps">) => (p.steps?.length ? p.steps.join(", ") : `the part ${p.id}`);
+
+/** P-NORTH: every part of the plan builds on a part of the north star, or proposes one; P-NORTH-PLANNED: it builds on one with no code yet. */
+export function checkNorth(parts: Part[], ctx: NorthCtx): Finding[] {
+  if (!ctx.star) return [warn("P-NORTH", `${ctx.issue ? "Mission Control's blueprint can't be read" : `${ctx.epic} has no north star yet`}: the plan isn't checked against one`)];
+  const star = ctx.star, ids = new Set([...star.design.parts.map((p) => p.id), ...star.outside.map((o) => o.id), ...(ctx.added ?? [])]);
+  const byId = new Map(star.design.parts.map((p) => [p.id, p])), out: Finding[] = [];
+  const their = star.design.parts.map((p) => p.id), list = their.length > 8 ? `${their.slice(0, 8).join(", ")}, …` : their.join(", ");
+  for (const p of parts) {
+    const on = p.builds_on ?? [], a = p.propose;
+    if (!on.length && !a) out.push(err("P-NORTH", `the part "${p.label}" builds on no part of ${nameOf(ctx)}: name one in builds_on, or ${ctx.issue ? "add it in the plan's blueprint change" : "propose one"}`));
+    for (const x of on) {
+      if (!ids.has(x)) out.push(err("P-NORTH", `the part ${p.id} builds on "${x}", which isn't a part of ${nameOf(ctx)} (its parts: ${list})`));
+      else if (byId.get(x) && noCode(byId.get(x)!)) out.push(warn("P-NORTH-PLANNED", `${stepsWord(p)} builds on ${x}, which has no code yet: ${stepsWord(p)} is where it starts`));
+    }
+    if (!a || ids.has(a.id)) continue; // asking for a part it already has: it builds on it
+    if (ctx.issue) { out.push(err("P-NORTH", `the part ${p.id} proposes "${a.label}", but Mission Control's north star is the blueprint: add the part in the plan's blueprint change`)); continue; }
+    const no = ctx.refused?.find((r) => r.star === a.id);
+    if (no) { out.push(err("P-NORTH", `Lannon refused the north-star part "${a.label}": "${no.words.slice(0, 200)}". Draw "${p.label}" on the parts there are, or send a Change`)); continue; }
+    out.push(warn("P-NORTH", `"${p.label}" proposes a north-star part, ${a.label}: it goes to the project manager, and ${stepsWord(p)} waits on Lannon's word`));
+  }
+  // The version the asks would make has to pass the north star's own check, so propose never fails after the plan is saved.
+  const asks = askedOf(parts, ctx);
+  if (asks.length) for (const f of checkNorthStar(northDraft(star, ctx.proposed ?? null, asks)).filter((x) => x.level === "error")) out.push(err("P-NORTH", `the north-star part${asks.length === 1 ? "" : "s"} ${asks.map((x) => `"${x.label}"`).join(", ")} can't join ${nameOf(ctx)}: ${f.text}`));
+  return out;
+}
+
+/** The asks a plan sends to the PM: parts it proposes that the north star hasn't got and Lannon hasn't refused. */
+export function askedOf(parts: Part[], ctx: NorthCtx): (StarAsk & { part: string; steps: StepId[] })[] {
+  if (!ctx.star || ctx.issue) return [];
+  const have = new Set([...ctx.star.design.parts.map((p) => p.id), ...ctx.star.outside.map((o) => o.id)]), no = new Set((ctx.refused ?? []).map((r) => r.star));
+  return parts.filter((p) => p.propose && !have.has(p.propose.id) && !no.has(p.propose.id)).map((p) => ({ ...p.propose!, part: p.id, steps: p.steps ?? [] }));
+}
+
+/** The draft `ops northstar propose` gets: the version waiting (one proposal at a time) or the approved one, with each ask's part, dashed, and its links. */
+export function northDraft(base: NorthStar, waiting: NorthStar | null, asks: StarAsk[]): Record<string, unknown> {
+  const on = waiting?.status === "proposed" ? waiting : base, have = new Set(on.design.parts.map((p) => p.id)), key = (l: Link) => `${l.from} → ${l.to}`;
+  const links = new Map(on.design.links.map((l) => [key(l), l]));
+  for (const a of asks) for (const l of a.links) links.set(key(l), { from: l.from, to: l.to, ...(l.label ? { label: l.label } : {}) });
+  return {
+    dept: on.dept, repo: on.repo, read_from: on.read_from,
+    design: { parts: [...on.design.parts, ...asks.filter((a) => !have.has(a.id)).map((a) => ({ id: a.id, label: a.label, kind: a.kind, what: a.what, files: [], planned: true, lands: [] }))], links: [...links.values()], machines: on.design.machines },
+    outside: on.outside,
+  };
+}
+
+/** The Planner's brief: the approved north star, never one proposed, and how to draw against it. */
+export function northSection(epic: string, star: NorthStar | null, issue = false): string[] {
+  if (!star) return [`The north star: ${issue ? "Mission Control's blueprint can't be read" : `${epic} has no approved north star yet`}, so the plan isn't checked against one. Leave builds_on out.`];
+  const label = new Map([...star.design.parts.map((p) => [p.id, p.label] as const), ...star.outside.map((o) => [o.id, o.label] as const)]);
+  return [
+    `The north star (${issue ? `Mission Control's master blueprint v${star.version}` : `${epic} v${star.version}`}): the epic's system design, its parts and how they connect.`,
+    ...star.design.parts.map((p) => `- ${p.id} (${p.kind}) ${p.label}: ${p.what}${noCode(p) ? " No code yet." : p.files.length ? ` Files: ${p.files.slice(0, 6).join(", ")}${p.files.length > 6 ? ", …" : ""}.` : ""}`),
+    ...(star.design.links.length ? [`Links: ${star.design.links.map((l) => `${label.get(l.from) ?? l.from} → ${label.get(l.to) ?? l.to}${l.label ? `: ${l.label}` : ""}`).join("; ")}.`] : []),
+    ...(star.outside.length ? [`Outside: ${star.outside.map((o) => `${o.id} (${o.label}${o.what ? `: ${o.what}` : ""})`).join("; ")}.`] : []),
+    issue
+      ? "Every part of your design builds on one or more of these parts: write their ids in the part's builds_on. A part the work really adds goes in the plan's blueprint change, and builds_on names it there."
+      : "Every part of your design builds on one or more of these parts: write their ids in the part's builds_on. If what you draw belongs to none of them, don't stretch one to fit. Put propose on the part instead, with the north-star part you'd add ({ id, label, kind, what, links, why }). The project manager gets it as a change to the north star, and the steps on that part wait until Lannon approves it.",
+  ];
+}
+
+/** The beat's lift: an ask whose part is in the approved north star now stops holding its steps. Refused asks stay until a revision redraws them. */
+export function liftNorth(hold: NorthHold, star: NorthStar | null): { hold: NorthHold; lifted: NorthHold["waits"] } {
+  const have = new Set(star?.design.parts.map((p) => p.id) ?? []);
+  const lifted = hold.waits.filter((w) => !w.refused && have.has(w.star));
+  return { hold: { ...hold, waits: hold.waits.filter((w) => !lifted.includes(w)) }, lifted };
 }

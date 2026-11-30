@@ -8,7 +8,8 @@ import { readJson, writeJson } from "./atomic.ts";
 import { readBlueprint } from "./blueprint-read.ts";
 import { approvedOf, starOfBlueprint, type NorthStar } from "./northstar.ts";
 import { isIssueKey } from "./plan.ts";
-import { northStarFile, northStarVersionFile } from "./roadmap-store.ts";
+import { readKickoffFile } from "./plan-store.ts";
+import { northStarFile, northStarVersionFile, readRoadmapFile, roadmapKeys } from "./roadmap-store.ts";
 
 /** The epic's current version, or null when it has none. */
 export function readNorthStarFile(epic: string): NorthStar | null {
@@ -34,4 +35,10 @@ export function saveNorthStar(ns: NorthStar) {
 export function readNorthStar(epic: string, repo = path.resolve(import.meta.dirname, "../..")): NorthStar | null {
   if (isIssueKey(epic)) { try { return starOfBlueprint(epic, readBlueprint(repo)); } catch { return null; } }
   return approvedOf(readNorthStarFile(epic), (n) => readNorthStarVersion(epic, n));
+}
+
+/** A plan's epic (gh#327) when the board isn't at hand: its kick-off's, else the roadmap that places it. A gh#N plan is its own: the blueprint. */
+export function epicOfPlan(key: string): string | null {
+  if (isIssueKey(key)) return key;
+  return readKickoffFile(key)?.pm.epic ?? roadmapKeys().find((e) => readRoadmapFile(e)?.rows.some((r) => r.key === key)) ?? null;
 }

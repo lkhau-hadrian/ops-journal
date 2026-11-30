@@ -15,7 +15,7 @@ import type { Ask } from "@/lib/ask";
 import type { AutoMode, HeldPing } from "@/lib/auto";
 import type { Loop } from "@/lib/build-loop";
 import type { AgentEdge, AgentNode, AgentState } from "@/lib/plan-agents";
-import type { Box, Finding, Plan, StepId } from "@/lib/plan";
+import type { Box, Finding, NorthHold, Plan, StepId } from "@/lib/plan";
 import type { Deck } from "@/lib/plan-deck";
 import type { Forecast } from "@/lib/plan-time";
 
@@ -40,7 +40,20 @@ export type WorkshopData = {
   writeup: { dept: string; doc: string; section: string; n: number; title: string } | null;
   /** The lower deck (gh#328): the sub-tasks, the PM's row for the ticket and each change set's days; absent on an issue's plan. */
   deck?: Deck;
+  /** The north star its parts build on (gh#327): the epic, the approved version, each part's label by id, and the asks holding steps. */
+  north?: { epic: string; version: number | null; labels: Record<string, string>; waits: NorthHold["waits"] };
 };
+
+/** A step's north star in words (gh#327, §2.2): what its design parts build on, and the ask holding it, if any. */
+export function northWords(d: Pick<WorkshopData, "plan" | "north">, step: StepId): { builds: string | null; waits: string | null } {
+  if (!d.north) return { builds: null, waits: null };
+  const parts = d.plan.design.parts.filter((p) => p.steps?.includes(step)), on = [...new Set(parts.flatMap((p) => p.builds_on ?? []))];
+  const w = d.north.waits.find((x) => x.steps.includes(step));
+  return {
+    builds: on.length ? `Builds on ${on.map((x) => d.north!.labels[x] ?? x).join(", ")}` : null,
+    waits: w ? (w.refused ? `Lannon refused the north-star part ${w.label}: "${w.refused.words}". The Planner redraws it.` : `Waits on the north-star change: ${w.label}${w.version ? `, in ${d.north.epic} v${w.version}` : ""}, until Lannon approves it.`) : null,
+  };
+}
 
 /** /api/workshop/<KEY>'s 404 (no plan yet, the kick-off): the auto switch, which can be set before a plan. */
 export type NoPlan = { auto: { allowed: boolean; mode: AutoMode | null } | null };

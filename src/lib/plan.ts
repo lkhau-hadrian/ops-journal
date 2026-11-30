@@ -63,7 +63,13 @@ export type PlanStep = {
 export const subsOf = (s: Pick<PlanStep, "subtask" | "subtasks">): string[] => (s.subtasks?.length ? s.subtasks : s.subtask ? [s.subtask] : []);
 
 export const PART_KINDS = ["file", "module", "route", "ui", "store", "cli", "seat", "external"] as const;
-export type Part = { id: string; label: string; kind: (typeof PART_KINDS)[number]; steps?: StepId[] };
+export type Part = {
+  id: string; label: string; kind: (typeof PART_KINDS)[number]; steps?: StepId[];
+  builds_on?: string[]; // the epic's north-star parts it builds on (gh#327, northstar.ts checkNorth)
+  propose?: StarAsk; // a north-star part it needs that isn't there: proposed to the PM, its steps wait on Lannon's word
+};
+/** A north-star part a plan's part asks for (gh#327): its id, box and links in the north star, and why the plan needs it. */
+export type StarAsk = { id: string; label: string; kind: Part["kind"]; what: string; links: Link[]; why: string };
 export type Link = { from: string; to: string; label?: string }; // "reads", "writes", "calls", "draws"
 export type Machine = { of: string; start: string; states: string[]; moves: { from: string; to: string; on: string }[] };
 export type Design = { parts: Part[]; links: Link[]; machines: Machine[] };
@@ -126,7 +132,16 @@ export type PlanCrew = {
   /** Kicked off from the build loop (gh#331): both beat while the Planner draws; on approve the loop's running item becomes its step (plan-run.ts adoptLoop).
    *  `tags`: each closed sub-task's kept work, where its change set starts. After adopting: `done`, the sub-tasks done on the loop; `left`, its items that weren't adopted, kept as the record. */
   fromLoop?: { at: string; branch: string; tags?: Record<string, string>; adopted?: string; done?: string[]; left?: Item[] };
+  /** The north-star parts its plan asked for (gh#327): their steps wait until Lannon approves the version that has them. */
+  north?: NorthHold;
 };
+
+/** A plan's asks of its epic's north star: each waits on the version proposed, or was refused with his words (the next revision redraws it). */
+export type NorthHold = { epic: string; waits: { star: string; label: string; part: string; steps: StepId[]; version?: number; refused?: { at: string; words: string } }[] };
+/** A held step's box word, on every picture. */
+export const NORTH_WAITS = "waits on the north star";
+/** The steps a north-star ask holds: nothing starts on a part the north star hasn't got. */
+export const northHeld = (c: Pick<PlanCrew, "north"> | undefined): StepId[] => [...new Set((c?.north?.waits ?? []).flatMap((w) => w.steps))];
 
 /** An issue's step at work (gh#221, plan-issue.ts): its own branch from origin/main in the issue's worktree, the Builder's window, its word that it's built, and its PR. */
 export type IssueStep = { branch: string; worktree: string; at: string; base?: string; surface?: string | null; done?: { at: string; summary: string }; pr?: { number: number; url: string; merged?: string; closed?: boolean } };
@@ -180,6 +195,11 @@ function shape(raw: unknown): Finding[] {
   else {
     if (!Array.isArray(d.parts) || !d.parts.every((p) => isObj(p) && isText(p.id) && isText(p.label) && PART_KINDS.includes(p.kind as Part["kind"]) && (p.steps === undefined || texts(p.steps)))) out.push(err("P-SHAPE", `the design's parts aren't a list of { id, label, kind: ${PART_KINDS.join(" | ")}, steps? }`));
     if (!Array.isArray(d.links) || !d.links.every((l) => isObj(l) && isText(l.from) && isText(l.to) && (l.label === undefined || isText(l.label)))) out.push(err("P-SHAPE", "the design's links aren't a list of { from, to, label? }"));
+    if (Array.isArray(d.parts)) for (const p of d.parts.filter(isObj)) {
+      if (p.builds_on !== undefined && !texts(p.builds_on)) out.push(err("P-SHAPE", `the part ${p.id}'s builds_on isn't a list of north-star part ids`));
+      const a = p.propose;
+      if (a !== undefined && !(isObj(a) && isText(a.id) && /^[a-z][a-z0-9-]*$/.test(a.id) && isText(a.label) && PART_KINDS.includes(a.kind as Part["kind"]) && isText(a.what) && isText(a.why) && Array.isArray(a.links) && a.links.every((l) => isObj(l) && isText(l.from) && isText(l.to)))) out.push(err("P-SHAPE", `the part ${p.id}'s propose isn't { id: lower-case, label, kind, what, links: [{ from, to, label? }], why }`));
+    }
     if (d.machines !== undefined && (!Array.isArray(d.machines) || !d.machines.every((m) => isObj(m) && isText(m.of) && isText(m.start) && texts(m.states) && Array.isArray(m.moves) && m.moves.every((v) => isObj(v) && isText(v.from) && isText(v.to) && isText(v.on))))) out.push(err("P-SHAPE", "the design's machines aren't a list of { of, start, states, moves: { from, to, on } }"));
   }
   return out;
@@ -334,6 +354,7 @@ export type PlanRun = {
   desk?: DeskView;
   stuck?: Record<StepId, string>; // closed as blocked, or what it waits on won't merge cleanly
   checks?: Record<string, { state: string; head: string }>; // each check's run (plan-check.ts): what it said of which head
+  north?: StepId[]; // steps on a north-star part Lannon hasn't approved yet (northHeld)
 };
 
 /**
@@ -397,6 +418,7 @@ export function stepState(plan: Pick<Plan, "steps"> & { status?: Plan["status"];
     const i = items.get(s.id);
     const why = stuck.get(s.id);
     if (why) { out[s.id] = { state: "stuck", word: "stuck", why, ...(i?.pr ? { pr: i.pr.number } : {}) }; continue; }
+    if (!i && run.north?.includes(s.id)) { out[s.id] = { state: "waiting", word: NORTH_WAITS }; continue; }
     if (!i || i.state === "queued") {
       const open = s.depends_on.filter((d) => !doneOf(d) || !!stuck.get(d));
       const st = open.filter((d) => stuck.get(d));
@@ -471,7 +493,7 @@ export function nextSteps(plan: Pick<Plan, "steps" | "status"> & { agents?: Plan
   const depth = tailDepth(plan.steps, doneOf);
   const order = new Map(plan.steps.map((s, n) => [s.id, n]));
   const ready = plan.steps
-    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && s.depends_on.every((d) => doneOf(d) && !stuck.has(d)))
+    .filter((s) => !run.steps[s.id] && !stuck.has(s.id) && !run.north?.includes(s.id) && s.depends_on.every((d) => doneOf(d) && !stuck.has(d)))
     .map((s) => s.id)
     .sort((a, b) => depth.get(b)! - depth.get(a)! || order.get(a)! - order.get(b)!);
   const n = Math.max(0, cap - busy);

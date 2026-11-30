@@ -9,7 +9,7 @@
 //
 // Dates are Pacific days (YYYY-MM-DD). Pure and client-safe.
 import type { GLine, GRow } from "../../v2/src/lib/roadmap-gantt.ts";
-import { subsOf, type Box, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
+import { NORTH_WAITS, subsOf, type Box, type Finding, type Plan, type PlanStep, type StepId } from "./plan.ts";
 import type { Forecast } from "./plan-time.ts";
 import { shift, type Day } from "./roadmap.ts";
 
@@ -141,5 +141,6 @@ export function boxWord(b: Box | undefined, dt: DeckDate | undefined, approved: 
   if (b.state === "building") return "being built";
   if (b.state === "approved") return b.pr ? `PR #${b.pr} open` : "approved";
   if (b.state === "ready") return approved ? "ready" : "starts on approval";
+  if (b.state === "waiting" && b.word === NORTH_WAITS) return b.word; // held for a north-star part (gh#327)
   return b.state; // in review, stuck, waiting
 }

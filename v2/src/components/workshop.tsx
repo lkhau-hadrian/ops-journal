@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentGraph, agentStates, checkNode, checkStep, checkWord, whereWord, linked, type AgentNode, type Focus } from "@/lib/plan-agents";
 import { stepState, subsOf, toVerify, type Plan } from "@/lib/plan";
 import type { SeatState } from "@v2/lib/status-dot";
-import { headLine, nodeLook, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
+import { headLine, nodeLook, northWords, type NoPlan, type WorkshopData } from "@v2/lib/workshop";
 import { AskOptions } from "./ask-options";
 import { Conversation } from "./conversation";
 import { BlueprintChange, DesignPicture, PlanGraph } from "./plan-view";
@@ -275,13 +275,15 @@ function Inspector({ d, picked, onSeat, onNode, onStep }: { d: WorkshopData; pic
   if (picked.kind === "step") {
     const s = d.plan.steps.find((x) => x.id === picked.id) as Plan["steps"][number] | undefined, f = d.steps[picked.id], b = d.states[picked.id];
     if (!s) return null;
-    const subs = subsOf(s);
+    const subs = subsOf(s), north = northWords(d, s.id);
     return (
       <div className="wk-detail">
         <p><b>{s.id} · {s.title}</b> <span className="quiet">{subs.length > 1 ? `${subs.length} sub-tasks, one PR` : s.subtask ?? "sub-task made on approve"}</span></p>
         <p className="wk-small">{b?.word}{b?.why ? `: ${b.why}` : ""} · {s.size.est}{s.size.loc ? ` ~${s.size.loc} lines` : ""}{s.depends_on.length ? ` · waits on ${s.depends_on.join(", ")}` : ""}</p>
         {subs.length > 1 && !d.deck && <><h5>Its sub-tasks</h5><ul className="wk-list mono">{subs.map((k) => <li key={k}>{k}</li>)}</ul></>}
         {s.why && <p className="wk-why">{s.why}</p>}
+        {north.builds && <p className="wk-small">{north.builds}</p>}
+        {north.waits && <p className="wk-small">{north.waits}</p>}
         {d.deck && <DeckFacts d={d} id={s.id} />}
         <h5>Acceptance criteria</h5><ol className="wk-list">{s.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol>
         <ChecksList d={d} onPick={onNode} step={s.id} />

@@ -3,7 +3,7 @@
 // board's Target dates), the plan's days from the forecast, and the one Jira write Approve makes.
 // Server only: the Workshop's route and `ops plan approve|write` read through here.
 import { readCrew, type Crew } from "./crew.ts";
-import { stepState, type Box, type Plan, type StepId } from "./plan.ts";
+import { northHeld, stepState, type Box, type Plan, type StepId } from "./plan.ts";
 import { agentsOf } from "./plan-agents.ts";
 import { deckDates, dayPT, type Deck, type DeckFrame, type DeckSub } from "./plan-deck.ts";
 import { STARTS_ON } from "./plan-run.ts";
@@ -63,7 +63,7 @@ export function actualsOf(c: Crew): Record<StepId, Actual> {
 /** A Jira ticket's plan as the scheduler sees it now: its boxes and its forecast. */
 export function planTimes(plan: Plan, c: Crew, now: string): { states: Record<StepId, Box>; f: Forecast } {
   const loops = c.plan?.steps ?? {}, desk = c.plan?.desk;
-  const run = { steps: loops, stuck: c.plan?.stuck, checks: c.plan?.checks, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
+  const run = { steps: loops, stuck: c.plan?.stuck, checks: c.plan?.checks, north: northHeld(c.plan), ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) };
   return { states: stepState(plan, run, agentsOf(plan).cap, STARTS_ON), f: forecast(plan, { now, pool: readPool(), repo: repoName(Object.values(loops)[0]?.repo), actual: actualsOf(c) }) };
 }
 

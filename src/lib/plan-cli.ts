@@ -31,6 +31,7 @@ import { crewLoopCtx } from "./kickoff-loop.ts";
 import type { Decision } from "./decisions.ts";
 import { checkChange, type Known } from "./blueprint.ts";
 import type { Msg } from "./inbox.ts";
+import { askedOf, checkNorth, liftNorth, northDraft, type NorthCtx, type NorthStar } from "./northstar.ts";
 import { BIG_AT, checkPlan, emptyPlan, isIssueKey, plannerSeatId, readPlan, refusal, subsOf, type Box, type CheckCtx, type Finding, type Plan, type PlanCrew, type PlanStep, type StepId } from "./plan.ts";
 import { owed, type Deck, type DeckSkip } from "./plan-deck.ts";
 import { applyEdits, editWords, type Edit } from "./plan-agents.ts";
@@ -48,6 +49,10 @@ export type PlanIo = {
   save: (p: Plan) => void;
   /** The master blueprint's parts and placed files, to check a plan's blueprint change against (gh#261); null when it can't be read. */
   blueprint?: () => Known | null;
+  /** The epic's north star the plan is drawn against (gh#327): approved and waiting versions; null when the ticket is in no epic. Absent: not checked. */
+  north?: () => Pick<NorthCtx, "epic" | "star" | "proposed"> | null;
+  /** Sends the plan's asks to the PM as the next north-star version (ops northstar propose --from), and tells the PM. */
+  proposeNorth?: (epic: string, draft: Record<string, unknown>, from: string) => NorthStar;
   /** The ticket's sub-tasks, for the check and the bar; null when Jira can't say. */
   subtasks: () => { key: string; open: boolean }[] | null;
   /** The Planner's read-only worktree, made if it isn't there. */
@@ -266,7 +271,8 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   if (cur.status === "approved") refuse(`${c.key}'s plan r${cur.revision} is approved: a Change from Lannon comes first`);
   if (c.plan.ask?.mustAsk) refuse(`your question "${c.plan.ask.question.slice(0, 80)}" is a must-ask and Lannon hasn't answered: wait for him before proposing`);
   const { plan: read, findings: planFindings } = readPlan(raw, ctxOf(io, c));
-  const findings = [...planFindings, ...(read ? blueprintFindings(c.key, read.blueprint, io) : [])];
+  const north = read ? northCtx(c, read, io) : null;
+  const findings = [...planFindings, ...(read ? blueprintFindings(c.key, read.blueprint, io) : []), ...(read && north ? checkNorth(read.design.parts, north) : [])];
   if (!read || refusal(findings)) {
     io.save({ ...cur, refused: { at, findings: findings.filter((f) => f.level === "error") } });
     c.plan.quiet = { lastMove: at };
@@ -276,6 +282,7 @@ export function propose(c: Planned, raw: unknown, io: PlanIo): { plan: Plan; war
   const warnings = findings.filter((f) => f.level === "warn");
   const next: Plan = { ...cur, ...read, revision: cur.revision + 1, status: "proposed", written: at, warnings, refused: undefined };
   io.save(next);
+  if (north) askNorth(c, next, north, io);
   c.plan.quiet = { lastMove: at };
   c.plan.waiting = { on: "approval", since: at };
   const ready = next.steps.filter((s) => !s.depends_on.length).length;
@@ -338,6 +345,63 @@ export function autoApprove(c: Planned, p: Plan, io: PlanIo): { plan: Plan } | {
     choice: 0, answer: `(a) Approve r${p.revision}: by Auto, on his switch`, by: "Lannon", from: "Auto mode", changes: `its steps start; merging stays his${said ? ` · ${said}`.slice(0, 600) : ""}` });
   if (warns.length) io.ping({ kind: "manager", title: `FYI: Auto mode approved ${c.key}'s plan r${p.revision} with ${warns.length} warning${warns.length === 1 ? "" : "s"}`, body: warns.map((w) => `- ${w.text}`).join("\n").slice(0, 900) });
   return { plan };
+}
+
+/** What P-NORTH checks a plan against: its epic's north star, the asks Lannon refused, and for an issue the parts its blueprint change adds. */
+function northCtx(c: Planned, read: Pick<Plan, "blueprint">, io: PlanIo): NorthCtx | null {
+  const n = io.north?.();
+  if (!n) return null;
+  const refused = (c.plan.north?.epic === n.epic ? c.plan.north.waits : []).flatMap((w) => (w.refused ? [{ star: w.star, words: w.refused.words }] : []));
+  return { ...n, refused, ...(isIssueKey(c.key) ? { issue: true, added: (read.blueprint?.parts ?? []).map((p) => p.id) } : {}) };
+}
+
+/**
+ * A proposed revision's asks (§2.3): the north-star parts it needs go to the PM as one proposed version
+ * (joining one already waiting), and their steps wait for Lannon's word on it. Each revision says its
+ * asks afresh; the ones he refused stay, so the check holds the next revision to them.
+ */
+function askNorth(c: Planned, p: Plan, n: NorthCtx, io: PlanIo) {
+  // A refused ask the check let through has been redrawn: it holds no step now, and is kept so it can't be asked again.
+  const asks = askedOf(p.design.parts, n), refused = (c.plan.north?.epic === n.epic ? c.plan.north.waits : []).filter((w) => w.refused).map((w) => ({ ...w, steps: [] }));
+  let version: number | undefined;
+  if (asks.length && n.star && io.proposeNorth) {
+    const from = `${c.key} r${p.revision}, ${[...new Set(asks.flatMap((a) => a.steps))].join(", ") || asks.map((a) => a.part).join(", ")}`;
+    try { version = io.proposeNorth(n.epic, northDraft(n.star, n.proposed ?? null, asks), from).version; }
+    catch (e) { if (!(e instanceof Error)) throw e; log(c, `${c.key}'s north-star ask couldn't be proposed: ${e.message.slice(0, 200)}. Its steps wait; the PM can propose it by hand.`); }
+    log(c, `${c.key} r${p.revision} asks ${n.epic}'s north star for ${asks.map((a) => a.label).join(", ")}${version ? ` (v${version}, waiting on Lannon)` : ""}: ${[...new Set(asks.flatMap((a) => a.steps))].join(", ") || "its steps"} wait until he approves it.`);
+  }
+  const waits = [...refused, ...asks.map((a) => ({ star: a.id, label: a.label, part: a.part, steps: a.steps, ...(version ? { version } : {}) }))];
+  if (waits.length) c.plan.north = { epic: n.epic, waits };
+  else delete c.plan.north;
+}
+
+/**
+ * Lannon refused a north-star version a plan asked for (§2.3): its asks are marked refused, with his
+ * words, so the next revision has to redraw them (P-NORTH), and the Planner is told through its inbox.
+ * Their steps stay held. Returns the asks it marked.
+ */
+export function northRefused(c: Planned, epic: string, version: number, words: string, io: PlanIo): string[] {
+  const at = io.now?.() ?? new Date().toISOString();
+  const hit = (c.plan.north?.epic === epic ? c.plan.north.waits : []).filter((w) => !w.refused && (w.version === undefined || w.version === version));
+  if (!hit.length) return [];
+  for (const w of hit) w.refused = { at, words: words.slice(0, 600) };
+  const names = hit.map((w) => `'${w.label}'`).join(", "), parts = [...new Set(hit.map((w) => `"${w.part}"`))].join(", ");
+  log(c, `Lannon refused ${epic}'s north star v${version}: ${names} won't join it. ${c.key}'s plan redraws ${parts}.`);
+  if (c.plan.planner) {
+    try { wakePlanner(c, io, `[From Mission Control · Lannon's word on the north star] Lannon refused the north-star part${hit.length === 1 ? "" : "s"} ${names}: "${words.slice(0, 400)}". Redraw ${parts} on the parts there are, or send a Change.`, { kind: "plan", key: `north-refused:${c.key}:${epic}:v${version}`, from: "the north star" }); }
+    catch (e) { if (!(e instanceof Refused)) throw e; }
+  }
+  return hit.map((w) => w.star);
+}
+
+/** The beat's lift (§2.3): asks whose part is in the approved north star now free their steps, said once on the crew. True when any did. */
+export function liftHeld(c: Planned, star: NorthStar | null): boolean {
+  if (!c.plan.north) return false;
+  const { hold, lifted } = liftNorth(c.plan.north, star);
+  if (!lifted.length) return false;
+  if (hold.waits.length) c.plan.north = hold; else delete c.plan.north;
+  log(c, `Lannon approved ${hold.epic}'s north star v${star!.version} with ${lifted.map((w) => w.label).join(", ")}: ${[...new Set(lifted.flatMap((w) => w.steps))].join(", ") || "its steps"} can start.`);
+  return true;
 }
 
 /** B-*: a plan's blueprint change (gh#261), checked against the blueprint; only Mission Control's own issues change it. */

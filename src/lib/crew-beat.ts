@@ -28,7 +28,8 @@ import { architectureDue } from "./architecture-read.ts";
 import { beatPlan } from "./plan-beat.ts";
 import { beatChecks, dueChecks } from "./plan-check.ts";
 import { gatePing } from "./auto-held.ts";
-import { onPlan, type Planned } from "./plan-cli.ts";
+import { liftHeld, onPlan, type Planned } from "./plan-cli.ts";
+import { readNorthStar } from "./northstar-store.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { isIssueKey } from "./plan.ts";
 import { prsByBranch } from "./plan-issue.ts";
@@ -428,6 +429,8 @@ function beatOne(c: Crew, open: Set<string>): Beat | null {
     });
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);
+    // A north-star part Lannon approved frees the steps that waited on it (gh#327).
+    if (c.plan.north?.waits.some((w) => !w.refused) && liftHeld(c, readNorthStar(c.plan.north.epic))) saveCrew(c, { fileWins: true });
     // Only call ops when a stacked step's base moved, a step may start, or the Reviewer may move on (it runs git, makes worktrees, opens windows).
     const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
     // An issue's next step: only once the one at work has merged (plan-beat.ts said so).
