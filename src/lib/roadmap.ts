@@ -186,7 +186,9 @@ export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; wi
   // Fixed first: in progress at its real start, then the PM's own dates.
   for (const x of open) {
     const t = board.get(x.key)!;
-    if (t?.statusCategory === "inprogress" && t.actualStart) {
+    // A start the PM moved by hand stays as drawn, so R-STARTED refuses it rather than the layout hiding it.
+    if (t?.statusCategory === "inprogress" && t.actualStart && x.set === "pm" && x.start && x.start !== t.actualStart) placed.set(x.key, { ...x, est: est(x), start: x.start, end: x.end ?? x.start });
+    else if (t?.statusCategory === "inprogress" && t.actualStart) {
       const byRule = addWorkdays(t.actualStart, len(x) - 1), end = x.set === "pm" && x.end ? x.end : byRule > now ? byRule : now;
       placed.set(x.key, { ...x, est: est(x), start: t.actualStart, end: end < t.actualStart ? t.actualStart : end, locked: t.actualStart });
     } else if (x.set === "pm" && x.start && x.end) placed.set(x.key, { ...x, est: est(x), start: x.start, end: x.end });

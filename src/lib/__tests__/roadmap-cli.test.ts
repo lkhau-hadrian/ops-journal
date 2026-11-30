@@ -119,6 +119,29 @@ test("change, then r2: his words in the decision log, no write until Approve r2,
   assert.deepEqual(w.kept()[K(999)], { title: "Ticket 999", start: "2026-11-27", end: "2026-12-01", seen: "2026-12-02T19:20:00.000Z", planned: { start: "2026-11-27", end: "2026-12-01" } });
 });
 
+test("his words in the PM's chat (195-6): one decision line, the redraw is r+1, a moved in-progress start is refused, the start held says why", async () => {
+  const w = world();
+  await propose("ENTAPPS-980", R1_DRAFT, w.io);
+  w.clock.at = "2026-12-02T19:20:00.000Z";
+  const words = "Legal moved the deadline to 12 Dec";
+  change("ENTAPPS-980", words, w.io);
+  assert.deepEqual(w.decided.map((d) => [d.key, d.answer, d.by, d.from]), [["ENTAPPS-980", words, "Lannon", "pm"]]);
+  assert.deepEqual([w.cur()!.status, w.cur()!.changes.map((c) => [c.revision, c.because]), w.writes.length, w.told.length], ["changes", [[1, words]], 0, 0]);
+  // The PM's redraw moves 985, in progress since 24 Nov, to start 1 Dec: refused, and r1 stays as it was.
+  const due = { start: null, due: "2026-12-12", words };
+  const moved = { ...R1_DRAFT, window: due, rows: R1_DRAFT.rows.map((r) => (r.key === K(985) ? { ...r, set: "pm", start: "2026-12-01", end: "2026-12-04" } : r)) };
+  await assert.rejects(propose("ENTAPPS-980", moved, w.io), (e: Error) => e instanceof Refused && /ENTAPPS-985 started 24 Nov: its start can't move, only its end/.test(e.message));
+  assert.deepEqual([w.cur()!.revision, w.cur()!.status, w.writes.length], [1, "changes", 0]);
+  // Moving only its end (987 now laid out after it): r2, proposed, with the start held at 24 Nov and the reason on its row.
+  const endOnly = moved.rows.map((r) => (r.key === K(985) ? { ...r, start: undefined } : r.key === K(987) ? { ...r, set: undefined, start: undefined, end: undefined } : r));
+  const { roadmap } = await propose("ENTAPPS-980", { ...moved, rows: endOnly }, w.io);
+  const r985 = roadmap.rows.find((x) => x.key === K(985))!;
+  assert.deepEqual([roadmap.revision, roadmap.status, roadmap.window.due, roadmap.changes.map((c) => c.revision), w.writes.length], [2, "proposed", "2026-12-12", [1], 0]);
+  assert.deepEqual([r985.start, r985.end, r985.locked], ["2026-11-24", "2026-12-04", "2026-11-24"]);
+  const s = await show("ENTAPPS-980", w.io);
+  assert.match(("text" in s && s.text) || "", /ENTAPPS-985 {2}24 Nov – 4 Dec {2}after ENTAPPS-981 {2}· in progress since 24 Nov/);
+});
+
 test("who hears: Lannon's Change from the Workshop reaches the PM's inbox; the PM's own doesn't; Approve tells it what was written", async () => {
   const w = world();
   await propose("ENTAPPS-980", R1_DRAFT, w.io);
