@@ -166,7 +166,10 @@ export function startRefusal(l: Loop, key: string): string | null {
 /** The builder says it's done: the item goes to review. */
 export function done(l: Loop, key: string, what: Pick<Item, "summary" | "tests" | "report">, at = now()): Item {
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
-  if (i.state !== "building" && i.state !== "changes") refuse(`${key} is ${i.state}; only the item being built can be done`);
+  // A fix on an open PR after its approval (ENTAPPS-839 on #219, 1 Dec: CodeRabbit's Minors in a body its later approval didn't clear):
+  // a new round for the Reviewer, the old approval no longer holding, instead of a refusal.
+  if (i.state === "pr-open" && i.pr && !i.pr.merged) (i.github ??= []).push({ at, key: `self:${at}`, kind: "review", text: "The Builder handed in a fix on the open PR after its approval: the Reviewer checks it." } as GithubEvent);
+  else if (i.state !== "building" && i.state !== "changes") refuse(`${key} is ${i.state}; only the item being built can be done`);
   Object.assign(i, what, { state: "in review", updated: at, question: undefined, ask: undefined, stale: undefined });
   return i;
 }
