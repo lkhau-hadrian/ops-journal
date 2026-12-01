@@ -132,6 +132,23 @@ export function pushRead(worktree: string, branch: string): PushRead | null {
   return { head: git(worktree, "rev-parse", "HEAD"), ahead: times.length, oldest: times[0] ? new Date(times[0]).toISOString() : null, dirty, lastPush: moved ? new Date(moved).toISOString() : null };
 }
 
+/**
+ * Origin's head of `branch` once it moved past `reviewed` outside Mission Control (gh#446): a commit on top
+ * of it, or a head rewritten after `since` (the round's time; older is a last item's leftovers). Fetches the
+ * branch first. `caught`: the worktree is at that head now (fast-forwarded when clean). Null when it hasn't moved, or git can't say.
+ */
+export function pushedPast(worktree: string, branch: string, reviewed: string, since: string): { head: string; caught: boolean } | null {
+  const remote = `refs/remotes/origin/${branch}`, ok = (...a: string[]) => { try { git(worktree, ...a); return true; } catch { return false; } };
+  if (!ok("fetch", "--quiet", "origin", `+refs/heads/${branch}:${remote}`)) return null; // not on origin, or offline
+  const head = git(worktree, "rev-parse", remote);
+  if (head === reviewed) return null;
+  const past = ok("merge-base", "--is-ancestor", reviewed, head) || (!ok("merge-base", "--is-ancestor", head, reviewed) && Date.parse(git(worktree, "log", "-1", "--format=%cI", head)) > Date.parse(since));
+  if (!past) return null;
+  const at = git(worktree, "rev-parse", "HEAD"), clean = !git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all");
+  const caught = at === head || (clean && ok("merge-base", "--is-ancestor", at, head) && ok("merge", "--ff-only", "--quiet", head));
+  return { head, caught };
+}
+
 export const repoSlug = (worktree: string) => { try { return git(worktree, "remote", "get-url", "origin").replace(/^.*github\.com[:/]/, "").replace(/\.git$/, ""); } catch { return ""; } };
 
 /** GitHub's word on a PR: merged (with when), still open, or closed without merging. */

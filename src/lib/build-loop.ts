@@ -82,6 +82,7 @@ export type Item = {
   rewrite?: { at: string; wording?: string }; // the task lead's rewrite of the sub-task, from a triage
   split?: string[]; // the smaller sub-tasks a triage split it into
   reviewerDown?: { msg: string; at: string; failed?: string }; // a resubmission sat unread with no live Reviewer (gh#413): the inbox file, when the beat found it, and when its wake failed
+  stale?: { head: string; was: string; at: string; caught: boolean }; // a head pushed to origin past its approved round's (gh#446): the approval doesn't hold until the Reviewer looks again
 };
 
 export type Seat = {
@@ -163,7 +164,7 @@ export function startRefusal(l: Loop, key: string): string | null {
 export function done(l: Loop, key: string, what: Pick<Item, "summary" | "tests" | "report">, at = now()): Item {
   const i = find(l, key) ?? refuse(`${key} isn't in the loop`);
   if (i.state !== "building" && i.state !== "changes") refuse(`${key} is ${i.state}; only the item being built can be done`);
-  Object.assign(i, what, { state: "in review", updated: at, question: undefined, ask: undefined });
+  Object.assign(i, what, { state: "in review", updated: at, question: undefined, ask: undefined, stale: undefined });
   return i;
 }
 
@@ -174,14 +175,14 @@ export function review(l: Loop, key: string, verdict: Round["verdict"], notes: s
   i.rounds.push({ n: i.rounds.length + 1, at, verdict, ...(notes ? { notes } : {}), ...(sheet.criteria?.length ? { criteria: sheet.criteria } : {}), ...(sheet.head ? { head: sheet.head } : {}) });
   // Approved stays "in review" until the task lead opens the PR (openPr); changes goes back to the same builder.
   if (verdict === "changes") i.state = "changes";
-  i.updated = at;
+  i.updated = at; i.stale = undefined; // a new round is of the head the Reviewer looked at
   return i;
 }
 
 /** GitHub sent it back after its last review round: that round's approval no longer holds (ENTAPPS-746 S1, 30 Nov). */
 export const sentBackSince = (i: Item) => { const last = i.rounds.at(-1)?.at ?? ""; return (i.github ?? []).some((g) => SENT_BACK.includes(g.kind) && g.at > last); };
-/** Whether the item is approved and waiting for its PR: its last round approved it, and GitHub hasn't sent it back since. */
-export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved" && !sentBackSince(i);
+/** Whether the item is approved and waiting for its PR: its last round approved it, GitHub hasn't sent it back since, and no head was pushed past the approved one (stale, gh#446). */
+export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved" && !sentBackSince(i) && !i.stale;
 /** The folder an item's PR screenshots are committed to on the branch (agent.ts commitPrAssets). */
 export const prAssetsDir = (key: string) => `docs/pr-assets/${key.toLowerCase()}/`;
 /** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2), unless every file touched since (`since`) is in the item's own prAssetsDir. */
@@ -329,7 +330,7 @@ export function loopOf(c: Crew & { loop?: Loop }): Loop {
 export function render(l: Loop): string {
   const L = [`${l.branch} · ${l.worktree || "no worktree yet"}`];
   const c = current(l);
-  L.push(c ? `  on the branch: ${c.key} · ${c.state}${c.pr ? ` · PR #${c.pr.number}` : ""}${c.rounds.length ? ` · review round ${c.rounds.length}` : ""}` : "  the branch is free");
+  L.push(c ? `  on the branch: ${c.key} · ${c.state}${c.stale ? " (stale)" : ""}${c.pr ? ` · PR #${c.pr.number}` : ""}${c.rounds.length ? ` · review round ${c.rounds.length}` : ""}` : "  the branch is free");
   const q = queued(l);
   if (q.length) L.push(`  queued: ${q.map((i) => i.key).join(" → ")}`);
   const gone = left(l);

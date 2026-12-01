@@ -18,7 +18,7 @@ import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } 
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
 import { current, type Item, type Loop } from "./build-loop.ts";
-import { prState, pushRead, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
+import { prState, pushedPast, pushRead, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
@@ -302,6 +302,8 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     },
     progress: (item, since) => loopProgress(c, item, since),
     pushRead: () => { try { return pushRead(l.worktree, l.branch); } catch { return null; } },
+    // A head pushed past the approved one by hand (gh#446): fetched, the worktree fast-forwarded when clean.
+    pushedPast: (reviewed, since) => { try { return pushedPast(l.worktree, l.branch, reviewed, since); } catch { return null; } },
     ...(step ? { step } : {}),
     // When main moves (gh#415): a stacked step still on another is its plan's to restack.
     stacked: !!step && !!c.plan?.stacks?.[step]?.on.length,
