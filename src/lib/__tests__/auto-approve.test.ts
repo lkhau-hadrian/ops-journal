@@ -192,3 +192,12 @@ test("a step stuck on 'no recorded head' starts once what it waits on merged (EN
   assert.deepEqual(startSteps(c, p, run.io).started, ["S2", "S3"]);
   assert.deepEqual(c.plan.stuck, {});
 });
+
+test("a master plan with no cap of its own runs MASTER_CAP Builders (gh#460: ENTAPPS-292 r2 ran 3 of 6)", async () => {
+  const { capOf } = await import("../plan-run.ts");
+  const { MASTER_CAP } = await import("../plan-agents.ts");
+  const p = { agents: undefined } as unknown as Plan;
+  assert.equal(capOf({ master: undefined }, p), 3);
+  assert.equal(capOf({ master: {} as never }, p), MASTER_CAP);
+  assert.equal(capOf({ master: {} as never }, { agents: { runner: "steps", cap: 2, checks: [] } } as unknown as Plan), 2, "its own cap wins");
+});
