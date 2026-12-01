@@ -42,6 +42,7 @@ import { prsByBranch } from "./plan-issue.ts";
 import { dueSteps, stepOf as planStepOf, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
 import { prHold, restackDue } from "./plan-stack.ts";
+import { prWaitHold } from "./pr-wait.ts";
 import { releaseMerged } from "./claims.ts";
 import { followRead, mergedSince, pushRebased, tryRebase } from "./follow-git.ts";
 import { holdLine, holdRebase, pushOn, releaseRebase } from "./rebase-board.ts";
@@ -295,7 +296,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     autoPr: pmMerges(slug),
     openPr: (title, body) => openPrOnGithub(l.worktree, l.branch, title, body, path.join(OPS_HOME, "briefs", `pr-${c.key}-${Date.now().toString(36)}.md`)),
     prText: (i) => { commitPrAssets(l, i); return loopPrText(l, i); },
-    prHold: () => { if (!step) return null; const s = planStepOf(readPlanFile(c.key), current(l)?.key ?? ""); return s ? prHold(s, c.plan?.steps ?? {}) : null; },
+    prHold: () => { if (!step) return null; const s = planStepOf(readPlanFile(c.key), current(l)?.key ?? ""); return (s ? prHold(s, c.plan?.steps ?? {}) : null) ?? prWaitHold(c, step, prState); },
     baseOnMain: () => baseOnMain(l.worktree, l.base),
     nameClash: () => { try { return nameClashes(l.worktree, "HEAD", "origin/main"); } catch { return null; } },
     head: () => { try { return execFileSync("git", ["-C", l.worktree, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; } },

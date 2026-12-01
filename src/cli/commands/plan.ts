@@ -90,7 +90,7 @@ export const cmds = {
   //   ops plan move <KEY> <S1> [--worktree <path>|--from <ref>] [--dry]   a started step to its project's repo, seats and conversation kept (gh#408)
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|park|unpark|write <JIRA-KEY|gh#N> …";
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|park|unpark|hold|release|write <JIRA-KEY|gh#N> …";
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage));
     // One of Mission Control's own GitHub issues (gh#191): its ticket is found by its gh#N alias, never in Jira.
     const issue = isIssueKey(key);
@@ -254,6 +254,23 @@ export const cmds = {
         return out({ ok: true, key, skipped: true, note: `${key} runs on the build loop as today: ops agent hand <SUB-TASK>.` });
       }
       // ops plan park|unpark <KEY> --because "<his words>" (gh#436): one ticket per project; a parked one starts no step.
+      // ops plan hold|release <KEY> <step> --until <owner/repo>#<n> --because "<his words>" (1 Dec): the step's PR waits on that one.
+      case "hold":
+      case "release": {
+        lannons();
+        const words = b.because || die(`only on Lannon's word: ops plan ${sub} ${key} <step> … --because "<what he said>"`);
+        const p = planned(), id = (a._[1] ?? "").toUpperCase();
+        if (!p.plan.steps?.[id] && !readPlanFile(key)?.steps.some((s) => s.id === id)) die(`${key} has no step ${id || "(none given)"}`);
+        const role = currentSessionRole(), by = role ? `${roleWord(role) ?? role}, on Lannon's word` : "Lannon";
+        if (sub === "hold") {
+          const pr = str(a.until) ?? die(`which PR? --until <owner/repo>#<n> or <owner/repo>:<branch>`);
+          if (!/^[\w.-]+\/[\w.-]+(#\d+|:[\w./-]+)$/.test(pr)) die(`--until is <owner/repo>#<n> (Hadrian-MTV/litt#220) or <owner/repo>:<branch> (Hadrian-MTV/litt:agent/entapps-1066-followup-2)`);
+          (p.plan.prWaits ??= {})[id] = { pr, because: words, by, at: now() };
+          log(p, `${id}'s PR waits on ${pr} (${by}: "${words}"). Nobody opens it until that merges; it lifts by itself then.`);
+        } else if (p.plan.prWaits?.[id]) { delete p.plan.prWaits[id]; log(p, `${id}'s PR hold is lifted (${by}: "${words}").`); }
+        saveCrew(c);
+        return out({ ok: true, key, step: id, held: sub === "hold", until: p.plan.prWaits?.[id]?.pr ?? null });
+      }
       case "park":
       case "unpark": {
         lannons();

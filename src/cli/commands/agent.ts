@@ -14,7 +14,7 @@ import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal,
 import { approved as isApproved, current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../../lib/build-loop.ts";
 import * as loop from "../../lib/loop-cli.ts";
 import { parseScore, sheetVerdict } from "../../lib/criteria.ts";
-import { baseOnMain, ensureWorktree, repoSlug, resetToMain } from "../../lib/loop-git.ts";
+import { baseOnMain, ensureWorktree, prState, repoSlug, resetToMain } from "../../lib/loop-git.ts";
 import { commitPrAssets, loopPrText } from "../../lib/loop-pr.ts";
 import { answerText, askBody, choiceOf, optionLabel } from "../../lib/ask.ts";
 import { addDecision } from "../../lib/decisions.ts";
@@ -26,6 +26,7 @@ import { readPlanFile } from "../../lib/plan-store.ts";
 import { stepOf as planStepOf, stepView } from "../../lib/plan-run.ts";
 import { deskIo, releaseDesk, settleBuilder } from "../../lib/plan-desk.ts";
 import { prHold, restackDue } from "../../lib/plan-stack.ts";
+import { prWaitHold } from "../../lib/pr-wait.ts";
 import { workerBrief, reviewerBrief } from "../briefs.ts";
 import { nudgeManager, closeAgentWindow, launchEnv, seatScript, spawnClaude, typeInto, notDelivered, loopCwd, seatEnv, loopIo, scheduleSteps, restackSteps, drainDesk, openPrOfBranch } from "../seats.ts";
 import { type Args, arr, str, out, die, JIRA_KEY, resolveJira, deptOf, git, opsBinPath, askOf, askNote, subtasksOfKey, planEpic } from "../shared.ts";
@@ -378,7 +379,7 @@ export const cmds = {
             const i = loopFind(l, subtask) ?? die(`${subtask} isn't in the loop`);
             if (dry) { const b = baseOnMain(l.worktree, l.base); return out({ ok: true, dry: true, pr: true, branch: l.branch, repo: repoSlug(l.worktree), base_on_main: b.ok, state: i.state }); }
             // A stacked step's PR opens against main once what it's built on has merged (§4.4; prBaseRefusal still checks the branch itself).
-            if (planStep) { const ps = planStepOf(readPlanFile(x.key), subtask); const hold = ps ? prHold(ps, (x.crew as plan.Planned).plan.steps ?? {}) : null; if (hold) die(hold); }
+            if (planStep) { const ps = planStepOf(readPlanFile(x.key), subtask); const hold = (ps ? prHold(ps, (x.crew as plan.Planned).plan.steps ?? {}) : null) ?? (ps ? prWaitHold(x.crew, ps.id, prState) : null); if (hold) die(hold); }
             commitPrAssets(l, i);
             const r = run(() => loop.merge(c, subtask, { ...byLead, ...(str(a["names-ok"]) ? { namesOk: str(a["names-ok"]) } : {}) }, loopPrText(l, i), io));
             save();
