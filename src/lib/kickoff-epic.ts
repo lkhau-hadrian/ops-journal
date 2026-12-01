@@ -7,10 +7,13 @@
 // <KEY>` does; one whose plan is approved starts its change sets on the beat. The rest are next,
 // each after the ticket it waits for. Lannon's word is kept (floorWord), so the beat starts the next
 // when one merges. The world is passed in, so the tests run with no Planner and no Jira; ops.ts wires the real one.
+// A master plan (gh#460, `--master`): one task lead and one plan on the epic's own key over its phases'
+// tickets. It is the project's one lead: its tickets stay under it, and the rest of the line waits on it.
 import type { Crew } from "./crew.ts";
 import { afterOf, nextLine, partsOf, partsWord, standing, type Holder } from "./floor.ts";
+import type { KickoffBy } from "./kickoff.ts";
 import { planKeyOf, type Plan } from "./plan.ts";
-import type { Roadmap } from "./roadmap.ts";
+import type { Phase, Roadmap } from "./roadmap.ts";
 
 export const ON_THE_LOOP = "on the loop: moves over with #331";
 
@@ -42,6 +45,54 @@ export type Ready = Why & { plan?: number };
 export type LineUp = { order: string; running: Why[]; ready: Ready[]; next: Why[]; skipped: Why[] };
 export type EpicKickoff = LineUp & { epic: string; dry: boolean; started: (Why & Record<string, unknown>)[]; failed: Why[] };
 
+/** A sub-task of a master plan's ticket, as Jira had it at the kick-off. */
+export type MasterSub = { key: string; parent: string; title: string; status: string; open: boolean; on?: MasterOn };
+/** Where a sub-task already sits on its ticket's own plan, not merged: its step, state, branch and PR. It stays out of the master plan and finishes there. */
+export type MasterOn = { step: string; state: string; branch: string; pr?: number };
+
+/** Each open sub-task on its ticket's own started change sets, not merged: it finishes on that plan, and the master takes the rest. */
+export function onOwnPlan(c: Pick<Crew, "plan">): Record<string, MasterOn> {
+  const out: Record<string, MasterOn> = {};
+  for (const [step, l] of Object.entries(c.plan?.steps ?? {})) for (const i of l.items)
+    if (i.state !== "merged" && i.state !== "closed") out[i.key.toUpperCase()] = { step, state: i.state, branch: l.branch, ...(i.pr ? { pr: i.pr.number } : {}) };
+  return out;
+}
+/** A master plan's scope (gh#460), on the epic's crew: its phases, their tickets in the roadmap's order, every sub-task of them (`on`: finishing on its own ticket's plan, not the master's), and the phases' tickets it left out and why. */
+export type Master = { epic: string; phases: Phase[]; tickets: string[]; subtasks: MasterSub[]; left: Why[]; at: string; by: KickoffBy; because: string };
+
+/** "phases B, D" */
+export const masterPhases = (m: Pick<Master, "phases">) => `phase${m.phases.length === 1 ? "" : "s"} ${m.phases.map((p) => p.id).join(", ")}`;
+/** What the Now line and the floor call it: "master plan · B · Match the memo, D · The platform · 10 tickets". */
+export const masterTitle = (m: Pick<Master, "phases" | "tickets">) => `master plan · ${m.phases.map((p) => `${p.id} · ${p.name}`).join(", ")} · ${m.tickets.length} ticket${m.tickets.length === 1 ? "" : "s"}`;
+/** A ticket under the master plan, in the line's words. */
+/** "finishing on its own plan (PR #212)" */
+export const finishingWord = (on: MasterOn) => `finishing on its own plan (${on.pr ? `PR #${on.pr}` : `${on.step}, ${on.state}`})`;
+export const underMaster = (m: Pick<Master, "epic" | "phases">) => `under ${m.epic}'s master plan (${masterPhases(m)}): its task lead builds it, and it opens no lead of its own`;
+
+/** The tickets a master plan takes (gh#460): the open roadmap rows in `want` (else every phase with open, unparked work), in the roadmap's order. One in flight on its own keeps running; one merged waits on Done. A parked one comes: his park holds for its own lead only. A string is why there's none. */
+export function masterScope(io: Pick<EpicKickoffIo, "rows" | "roadmap" | "crew" | "plan">, want?: string[]): Pick<Master, "phases" | "tickets" | "left"> | string {
+  const map = io.roadmap();
+  if (!map) return "no roadmap: a master plan takes its phases from the approved roadmap (ops roadmap propose)";
+  if (!map.approved) return `roadmap r${map.revision} was never approved: a master plan takes its phases from an approved one`;
+  const open = new Set(io.rows().filter((r) => r.statusCategory !== "done").map((r) => planKeyOf(r.key)));
+  const rows = map.rows.filter((r) => r.phase && open.has(planKeyOf(r.key)));
+  const known = new Map(map.rows.flatMap((r) => (r.phase ? [[r.phase.id.toUpperCase(), r.phase] as const] : [])));
+  if (!known.size) return `roadmap r${map.revision} has no phases: give its rows a phase first`;
+  const ids = want?.length ? want.map((x) => x.trim().toUpperCase()) : [...known.keys()].filter((id) => rows.some((r) => r.phase!.id.toUpperCase() === id && !io.crew(planKeyOf(r.key)).plan?.parked));
+  const unknown = ids.filter((id) => !known.has(id));
+  if (unknown.length) return `roadmap r${map.revision} has no phase ${unknown.join(", ")}: its phases are ${[...known.keys()].join(", ")}`;
+  const tickets: string[] = [], left: Why[] = [];
+  for (const r of rows.filter((x) => ids.includes(x.phase!.id.toUpperCase()))) {
+    const key = planKeyOf(r.key), c = io.crew(key), s = standing(c, io.plan(key));
+    if (c.plan?.parked) tickets.push(key); // parked holds nothing, whatever its crew says (as lineUp reads it)
+    else if (s.at === "flight") left.push({ key, why: `in flight on its own (${s.why}): it keeps running` });
+    else if (s.at === "merged") left.push({ key, why: s.why });
+    else tickets.push(key);
+  }
+  if (!tickets.length) return `${ids.join(", ")} ${ids.length === 1 ? "has" : "have"} no open ticket to take${left.length ? `: ${left.map((l) => `${l.key} ${l.why}`).join("; ")}` : ""}`;
+  return { phases: ids.map((id) => known.get(id)!), tickets, left };
+}
+
 /** Why a ticket has a plan it can't start from yet (or needs none), or null. */
 function planned(c: Crew, p: Plan | null): string | null {
   if (c.plan?.skipped) return "needs no plan: Lannon skipped it";
@@ -65,10 +116,13 @@ export function lineUp(io: Omit<EpicKickoffIo, "kick">): LineUp {
   const keys = [...jumped, ...placed.filter((k) => !jumped.includes(k)), ...[...open.keys()].filter((k) => !placed.includes(k))];
   const after = new Map((map?.rows ?? []).map((r) => [planKeyOf(r.key), r.after.map(planKeyOf)]));
   const out: LineUp = { order: map ? `roadmap r${map.revision} (${map.status})` : "the board", running: [], ready: [], next: [], skipped: [] };
+  // A master plan on the epic's key (gh#460): its tickets stay under it, whatever their own crews say.
+  const epic = map ? planKeyOf(map.epic) : null, master = epic ? io.crew(epic).master : undefined, mine = new Set((master?.tickets ?? []).map(planKeyOf));
   // First, what's in flight anywhere in the line: it holds its parts whatever its place.
   // Another project's tickets in the same repo hold only the parts they name: projects run side by side (#396).
-  const held: Holder[] = (io.holds?.() ?? []).filter((h) => h.parts !== null).map((h) => ({ ...h, flight: true })), idle: string[] = [];
+  const held: Holder[] = (io.holds?.() ?? []).filter((h) => h.parts !== null && h.key !== epic).map((h) => ({ ...h, flight: true })), idle: string[] = [];
   for (const key of keys) {
+    if (mine.has(key)) { out.skipped.push({ key, why: underMaster(master!) }); continue; }
     // Parked on his word (gh#436): it starts nothing and holds no part, so the next in line can run.
     const pk = io.crew(key).plan?.parked;
     if (pk) { out.skipped.push({ key, why: `parked: "${pk.because}" (ops plan unpark ${key})` }); continue; }
@@ -76,6 +130,18 @@ export function lineUp(io: Omit<EpicKickoffIo, "kick">): LineUp {
     if (s.at === "flight") { out.running.push({ key, why: `in flight: ${s.why}; holds ${partsWord(s.holds)}` }); held.push({ key, parts: s.holds, flight: true }); }
     else if (s.at === "merged") out.skipped.push({ key, why: s.why });
     else idle.push(key);
+  }
+  // The master plan, before the rest of the line: in flight it holds its parts; approved with nothing started, its first change set waits on what's in flight that it meets.
+  if (master && epic) {
+    const p = io.plan(epic), s = standing(io.crew(epic), p), name = masterTitle(master);
+    if (s.at === "flight") { out.running.unshift({ key: epic, why: `${name}: ${s.why}; holds ${partsWord(s.holds)}` }); held.push({ key: epic, parts: s.holds, flight: true }); }
+    else if (s.at === "merged") out.skipped.unshift({ key: epic, why: `${name}: ${s.why}` });
+    else if (p?.status === "approved") {
+      const parts = partsOf(p), on = afterOf(parts, held);
+      held.push({ key: epic, parts, flight: false });
+      if (on.length) out.next.unshift({ key: epic, why: `${name}: ${nextLine(epic, on)}` });
+      else out.ready.unshift({ key: epic, why: `${name}: its plan r${p.revision} is approved and the parts it builds on (${partsWord(parts)}) are free: its change sets start on the beat`, plan: p.revision });
+    } else { out.skipped.unshift({ key: epic, why: `${name}: has no Planner: kick it off again (ops kickoff --epic ${epic} --master --because "<his words>")` }); held.push({ key: epic, parts: null, flight: false }); }
   }
   for (const key of idle) {
     const c = io.crew(key), p = io.plan(key), has = planned(c, p);

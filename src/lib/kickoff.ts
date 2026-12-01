@@ -16,7 +16,7 @@ export type Kickoff = {
   words: string; // Lannon's words: --because, or the Workshop's box
   also?: { at: string; by: KickoffBy; words: string }[]; // later kick-offs while the Planner drew: a note to it, never a second Planner
   ticket: { key: string; title: string; status: string; due: string | null; url: string; description: string };
-  subtasks: { key: string; title: string; status: string; open: boolean; criteria: string[] }[];
+  subtasks: { key: string; title: string; status: string; open: boolean; criteria: string[]; parent?: string }[]; // parent: a master plan's (gh#460), the ticket it's under
   pm: {
     epic: string | null; // the project it sits in; null = "No project"
     doc: { title: string; chapter: ChapterId; line: string; at: string; by: string; url: string }[];

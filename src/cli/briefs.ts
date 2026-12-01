@@ -24,6 +24,8 @@ import { checklistLines, DIR as CR_DIR, readChecklist, slugFile, type Stamp } fr
 import { lineOf, listDocs } from "../lib/docs.ts";
 import { decidedLines } from "../lib/decisions.ts";
 import { LOC_BUDGET, PART_KINDS, subsOf } from "../lib/plan.ts";
+import { MASTER_CAP } from "../lib/plan-agents.ts";
+import { finishingWord, masterTitle } from "../lib/kickoff-epic.ts";
 import { draftFile, readPlanFile } from "../lib/plan-store.ts";
 import { readNorthStar } from "../lib/northstar-store.ts";
 import { northSection } from "../lib/northstar.ts";
@@ -693,12 +695,26 @@ export function plannerBrief(t: Ticket, key: string, note?: string): string {
     "",
     ticketPicture(key),
   ];
-  if (subs.length) {
-    L.push("", "Its sub-tasks, with their acceptance criteria as Mission Control read them:");
-    for (const s of subs) {
-      const k = s.open ? contract(s.key) : null;
-      L.push(`- ${s.key} ${s.title} [${s.status}]${s.open ? "" : " (done: no step needed)"}`, ...(k?.criteria.length ? listCriteria(k.criteria).map((x) => `    ${x}`) : s.open ? ["    (no Acceptance criteria heading: write the step's criteria yourself)"] : []));
+  const sub = (s: (typeof subs)[number]) => {
+    const k = s.open ? contract(s.key) : null;
+    L.push(`- ${s.key} ${s.title} [${s.status}]${s.open ? "" : " (done: no step needed)"}`, ...(k?.criteria.length ? listCriteria(k.criteria).map((x) => `    ${x}`) : s.open ? ["    (no Acceptance criteria heading: write the step's criteria yourself)"] : []));
+  };
+  // A master plan (gh#460): one plan over every open sub-task of its phases' tickets, each under its ticket.
+  const m = c.master;
+  if (m) {
+    L.push("", `This is ${m.epic}'s master plan: ${masterTitle(m)}. One plan, approved once, runs to the end: no re-plan between tickets. Its change sets may carry any sub-task below, from any of its tickets, except one finishing on its own ticket's plan: that one and a sub-task of any other ticket are refused (P-SUBTASK), and every step names the sub-tasks it builds. Order the change sets by the files they touch: steps on disjoint files don't wait on each other and build at once, steps on the same files wait on each other. Keep the pool full: agents.cap is 4 to ${MASTER_CAP} Builders at once, with the one Reviewer desk.`);
+    if (m.left.length) L.push("", `Left out (each runs on its own, or is done): ${m.left.map((x) => `${x.key} ${x.why}`).join("; ")}.`);
+    for (const t of m.tickets) {
+      const mine = subs.filter((s) => s.parent === t), own = m.subtasks.filter((s) => s.parent === t && s.on);
+      L.push("", `${t}'s sub-tasks, with their acceptance criteria as Mission Control read them:`);
+      mine.forEach(sub);
+      // Started on the ticket's own plan: it finishes there, and no step of the master's carries it.
+      for (const s of own) L.push(`- ${s.key} ${s.title} [${s.status}]: ${finishingWord(s.on!)}, no step needed`);
+      if (!mine.length && !own.length) L.push("  (none in Jira: tell your task lead; it can't be built without one)");
     }
+  } else if (subs.length) {
+    L.push("", "Its sub-tasks, with their acceptance criteria as Mission Control read them:");
+    subs.forEach(sub);
   }
   if (guides.length) L.push("", "This repo's own guidance:", ...guides.map((g) => `- ${g}`));
   L.push(...planHistory(t, key, p));
@@ -790,7 +806,15 @@ export function leadBrief(key: string, s: LeadStart, parts: Pick<Kickoff, "ticke
   const claims = e ? readClaims(e) : null;
   const others = e && claims ? leadsOn(epicTickets(e).map((r) => r.key), openSurfaces(), claims).filter((l) => l.key !== key) : [];
   const pmLive = !!e && liveChainScopes("pm").has(e);
+  const m = readCrew(key).master;
   const L = [
+    // The master task lead (gh#460): one lead and one plan over the phases' tickets, approved once and run to the end.
+    ...(m ? [
+      `You're ${m.epic}'s master task lead: ${masterTitle(m)} (${m.tickets.join(", ")}). One Planner draws one plan over every open sub-task of those tickets not yet started (${m.subtasks.filter((x) => x.open && !x.on).length}; ${m.subtasks.filter((x) => x.on).length} finish on their own ticket's plan); once Lannon approves it, it runs to the end with no re-plan between tickets, and a Change only on his word. Those tickets open no task lead of their own while you run: you're the project's one lead.`,
+      `- Keep the pool full: the scheduler starts every change set whose dependencies merged, up to the plan's cap; disjoint files build at once. Your project manager merges each clean PR at once.`,
+      `- Jira moves each sub-task under its own ticket: In Progress when its Builder starts, Done when its change set merges (\`${me} jira move <SUB-TASK> inprogress|done --because "<his words>"\`).`,
+      "",
+    ] : []),
     "How you started, and your project manager:",
     "",
     `- Started ${new Date(s.at).toLocaleString("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} PT by ${LEAD_WHO[s.by]}. The words: "${s.words}"`,

@@ -13,6 +13,7 @@ import { homeIo, homeOf, jiraIssue } from "../lib/key-home.ts";
 import { optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { epicOfPlan } from "../lib/northstar-store.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
+import { readCrew } from "../lib/crew.ts";
 
 export type Args = { _: string[]; [k: string]: string | string[] | boolean };
 export const arr = (v: unknown): string[] => (v === undefined || v === true ? [] : ([] as string[]).concat(v as string[]));
@@ -292,8 +293,11 @@ export const askNote = (q: Ask) => q.mustAsk ? "Lannon sees this on Needs you, w
 
 // ── a big ticket's Planner (gh#174, docs/plans-on-the-map.md §6) ─────────────
 
-/** The ticket's sub-tasks from Jira, open or done; null when Jira can't say. */
-export function subtasksOfKey(key: string): { key: string; open: boolean; title: string; status: string }[] | null {
+/** The ticket's sub-tasks from Jira, open or done; null when Jira can't say. A master plan's key (gh#460): its phases' tickets' sub-tasks, each with its parent,
+ *  as its kick-off read them, less the ones finishing on their own ticket's plan. */
+export function subtasksOfKey(key: string): { key: string; open: boolean; title: string; status: string; parent?: string }[] | null {
+  const m = readCrew(key).master;
+  if (m) return m.subtasks.filter((x) => !x.on);
   try {
     const j = jiraGet<{ fields: { subtasks?: { key: string; fields: { summary: string; status: { name: string; statusCategory?: { key: string } } } }[] } }>(`/issue/${key}`, { fields: "subtasks" });
     return (j.fields.subtasks ?? []).map((x) => ({ key: x.key, title: x.fields.summary, status: x.fields.status.name, open: (x.fields.status.statusCategory?.key ?? "") !== "done" && !/^(done|closed|resolved)$/i.test(x.fields.status.name) }));

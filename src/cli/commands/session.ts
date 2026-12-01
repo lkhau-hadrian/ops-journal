@@ -25,7 +25,7 @@ import * as plan from "../../lib/plan-cli.ts";
 import { bigIssue, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { subtaskOf, sessionBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
-import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo, lookOf } from "../seats.ts";
+import { frontApp, refocus, openLead, launchEnv, homeOf, masterOver, masterRefusal, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo, lookOf } from "../seats.ts";
 import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh, planEpic } from "../shared.ts";
 
 /**
@@ -158,6 +158,9 @@ export const cmds = {
     if (asManager) {
       const by = str(a.by) ?? (currentSessionRole() === "pm" ? "pm" : "terminal");
       if (!(LEAD_BY as readonly string[]).includes(by)) die(`--by is one of ${LEAD_BY.join(", ")}`);
+      // Under its epic's master plan (gh#460): no lead of its own, and no jump to hold either.
+      const m = masterOver(key!, planEpic(key!));
+      if (m) die(masterRefusal(key!, m));
       // A task lead started by hand out of the roadmap's order is a jump (gh#422): the same gate as ops kickoff, so a held one opens nothing.
       const gate = (() => { try { return jumpGate(key!, planEpic(key!), by, str(a.because)?.trim() || LEAD_WORDS[by as LeadBy], { explicit: a.jump === true || by === "floor" || by === "terminal", dry: a.dry === true }); } catch (e) { if (e instanceof JumpRefused) die(e.message); throw e; } })();
       if (gate.at === "held" && a.dry !== true) return out({ ok: true, key, held: true, jump: jumpOut(gate.jump), note: `No task lead opened: ${gate.jump.conflict?.why.join("; ")}. It's one row on his Needs you, and its PM has it.` });

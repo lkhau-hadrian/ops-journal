@@ -27,6 +27,7 @@ import { autoAllowed, autoWords } from "./auto.ts";
 import { current } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { KICKOFF_WHO, kickoffSection, type Kickoff } from "./kickoff.ts";
+import { masterPhases } from "./kickoff-epic.ts";
 import { crewLoopCtx } from "./kickoff-loop.ts";
 import type { Decision } from "./decisions.ts";
 import { checkChange, type Known } from "./blueprint.ts";
@@ -270,7 +271,7 @@ export function applyDefault(c: Planned, io: Pick<PlanIo, "decide" | "answered">
 /** The steps that have started, as they were when they did (plan-run.ts records them): what a Change can't rewrite. */
 const startedOf = (c: Crew): PlanStep[] => Object.values(c.plan?.started ?? {}).map((x) => x.step);
 /** The check's context: the ticket's sub-tasks, and the steps that have started (P-LAUNCHED). */
-const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(c && io.isSubtask?.() ? { self: c.key } : {}), ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}), ...(c ? crewLoopCtx(c, s) : {}) }; };
+const ctxOf = (io: PlanIo, c?: Crew): CheckCtx => { const s = io.subtasks(), started = c ? startedOf(c) : []; return { ...(c && io.isSubtask?.() ? { self: c.key } : {}), ...(s ? { subtasks: s } : {}), ...(started.length ? { started } : {}), ...(c && isIssueKey(c.key) ? { issue: true } : {}), ...(c ? crewLoopCtx(c, s) : {}), ...(c?.master ? { master: `${c.master.epic}'s ${masterPhases(c.master)}` } : {}) }; };
 
 /**
  * `ops plan propose <KEY> --file <draft>` (the Planner, AC-2): the draft through checkPlan. Any

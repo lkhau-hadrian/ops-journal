@@ -7,11 +7,12 @@
 //   Next: ENTAPPS-742 (its task lead), then ENTAPPS-738 (no task lead yet), and 9 more · parked: ENTAPPS-737, ENTAPPS-293
 //
 // A parked ticket (gh#436) is never Now. A sub-task ticket's plan working under a board key
-// (ENTAPPS-831 under ENTAPPS-744, gh#408) is in flight under that key. Pure and client-safe.
+// (ENTAPPS-831 under ENTAPPS-744, gh#408) is in flight under that key. A master plan (gh#460) is Now
+// on the epic's own key, named by its phases; its tickets are under it, never next. Pure and client-safe.
 import { approved, onRing, sentBackSince, SENT_BACK, type Item } from "./build-loop.ts";
 import type { Crew } from "./crew.ts";
 import { standing } from "./floor.ts";
-import { lineUp, type EpicKickoffIo, type EpicRow } from "./kickoff-epic.ts";
+import { lineUp, masterTitle, type EpicKickoffIo, type EpicRow } from "./kickoff-epic.ts";
 import { planKeyOf, type Plan } from "./plan.ts";
 
 export type NowIo = Omit<EpicKickoffIo, "kick" | "holds" | "rows"> & {
@@ -109,7 +110,10 @@ export function nowLine(epic: string, io: NowIo): NowLine {
   const rows = io.rows(), title = new Map(rows.map((r) => [planKeyOf(r.key), r.title ?? ""]));
   const l = lineUp(io), map = io.roadmap();
   const placed = (map?.rows ?? []).map((r) => planKeyOf(r.key)), board = rows.map((r) => planKeyOf(r.key));
-  const pos = (k: string) => { const i = placed.indexOf(k); return i >= 0 ? i : placed.length + board.indexOf(k); };
+  // The master plan (gh#460) goes first, under its phases' name.
+  const master = io.crew(planKeyOf(epic)).master;
+  if (master) title.set(planKeyOf(epic), masterTitle(master));
+  const pos = (k: string) => { if (master && k === planKeyOf(epic)) return -1; const i = placed.indexOf(k); return i >= 0 ? i : placed.length + board.indexOf(k); };
   const parked = l.skipped.filter((s) => s.why.startsWith("parked:")).map((s) => s.key);
   // In flight: the line's running, and a sub-task ticket's plan working under a board key; parked never.
   const flight: { key: string; under: string | null }[] = l.running.map((r) => ({ key: r.key, under: null }));

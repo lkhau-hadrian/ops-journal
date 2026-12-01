@@ -15,7 +15,7 @@ import type { Ask } from "./ask.ts";
 import type { Evidence } from "./check-evidence.ts";
 import type { Change } from "./blueprint.ts";
 import type { Kickoff, KickoffBy } from "./kickoff.ts";
-import { checkAgents, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
+import { checkAgents, MASTER_CAP, readAgents, type Edit, type Orchestration } from "./plan-agents.ts";
 export { agentsOf } from "./plan-agents.ts";
 import { approved, type Item, type Loop } from "./build-loop.ts";
 import { under } from "./criteria.ts";
@@ -168,7 +168,7 @@ export type Stack = { base: string; on: { step: StepId; head: string }[]; at: st
 
 /** What the check knows beyond the plan: the ticket's sub-tasks, the steps already started (as approved), and whether it's an issue's plan (no Jira sub-tasks).
  *  From the loop (gh#331, kickoff-loop.ts): `doneOnLoop`, sub-tasks done there (merged or Done in Jira), and `adopt`, the item running on it, with its PR and the PR's base. */
-export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; self?: string; started?: PlanStep[]; issue?: boolean; doneOnLoop?: string[]; adopt?: { key: string; pr?: number; base?: string }[] };
+export type CheckCtx = { subtasks?: { key: string; open: boolean }[]; self?: string; started?: PlanStep[]; issue?: boolean; doneOnLoop?: string[]; adopt?: { key: string; pr?: number; base?: string }[]; /** A master plan (gh#460): its scope in words ("ENTAPPS-292's phases B, D"); `subtasks` are its tickets' sub-tasks, and its cap goes to MASTER_CAP. */ master?: string };
 
 const err = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "error", text, ...(step ? { step } : {}) });
 const warn = (rule: string, text: string, step?: StepId): Finding => ({ rule, level: "warn", text, ...(step ? { step } : {}) });
@@ -269,11 +269,14 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
     if (!JIRA_KEY.test(k)) out.push(err("P-SUBTASK", `${s.id}'s sub-task ${sub} isn't a Jira key`, s.id));
     // A ticket that is itself a sub-task (Jira can't nest them): each step carries the ticket's own key.
     else if (ctx.self && k === ctx.self.toUpperCase()) continue;
-    else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of this ticket's sub-tasks`, s.id));
+    else if (known && !known.has(k)) out.push(err("P-SUBTASK", `${s.id} names ${k}, which isn't one of ${ctx.master ? `the master plan's sub-tasks (${ctx.master})` : "this ticket's sub-tasks"}`, s.id));
     if (owner.get(k) === s.id) out.push(err("P-SUBTASK", `${s.id} lists ${k} twice`, s.id));
     else if (owner.has(k)) out.push(err("P-SUBTASK", `${owner.get(k)} and ${s.id} are both ${k}`, s.id));
     else owner.set(k, s.id);
   }
+
+  // A master plan's step carries its tickets' sub-tasks: none would be made under the epic itself.
+  if (ctx.master) for (const s of steps) if (!subsOf(s).length) out.push(err("P-SUBTASK", `${s.id} names no sub-task, but a master plan's steps carry its tickets' sub-tasks: name the ones it builds`, s.id));
 
   // From the loop (gh#331): a done sub-task gets no step; the running one is a change set of its own, first, waiting on nothing.
   const doneOnLoop = new Set((ctx.doneOnLoop ?? []).map((k) => k.toUpperCase()));
@@ -328,7 +331,7 @@ export function checkPlan(raw: unknown, ctx: CheckCtx = {}): Finding[] {
   }
   for (const x of ctx.subtasks ?? []) if (x.open && !owner.has(x.key.toUpperCase()) && !doneOnLoop.has(x.key.toUpperCase())) out.push(warn("P-SUBTASKS-LEFT", `${x.key} is in no step: it won't be built`));
   // Who runs it (gh#193): the O- rules, only when the Planner or Lannon gave an orchestration.
-  if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps, !!ctx.issue || isIssueKey((raw as { key?: string }).key ?? "")));
+  if ((raw as { agents?: unknown }).agents !== undefined) out.push(...checkAgents((raw as { agents: unknown }).agents, steps, !!ctx.issue || isIssueKey((raw as { key?: string }).key ?? ""), ctx.master ? MASTER_CAP : undefined));
   return out;
 }
 

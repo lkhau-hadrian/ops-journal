@@ -47,7 +47,9 @@ export const checkStep = (c: Pick<Check, "after" | "before">): StepId | null => 
 export const afterStep = (c: Pick<Check, "after">): StepId | null => (c.after && c.after !== END ? c.after : null);
 /** Where a check sits, in words: "after S2", "before S2", "at the end". */
 export const whereWord = (c: Pick<Check, "after" | "before">) => (c.before ? `before ${c.before}` : c.after === END ? "at the end" : `after ${c.after}`);
-export const CAPS = [1, 2, 3] as const;
+export const CAPS = [1, 2, 3, 4, 5, 6] as const;
+/** Builders at once: a ticket's plan up to 3; a master plan's (gh#460), a steady pool over a whole epic's phases, up to 6. */
+export const PLAN_CAP = 3, MASTER_CAP = 6;
 export const RUNNERS = ["steps", "one-branch"] as const;
 
 /**
@@ -110,7 +112,7 @@ export function widest(steps: Pick<PlanStep, "id" | "depends_on">[]): number {
 }
 
 /** The O- rules (docs/ticket-workshop.md §3.4), on the plan's `agents`; checkPlan adds them to its own. `issue`: a Mission Control issue's plan, which runs on one branch. */
-export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_on">[], issue = false): Finding[] {
+export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_on">[], issue = false, max: number = PLAN_CAP): Finding[] {
   if (!isObj(raw)) return [err("O-SHAPE", "the agents aren't { cap, checks }")];
   if (typeof raw.cap !== "number" || !Array.isArray(raw.checks)) return [err("O-SHAPE", "the agents aren't { cap, checks }")];
   if (raw.why !== undefined && !isText(raw.why)) return [err("O-SHAPE", "the agents' why isn't text")];
@@ -129,10 +131,11 @@ export function checkAgents(raw: unknown, steps: Pick<PlanStep, "id" | "depends_
   });
   if (out.length) return out;
   const checks = raw.checks as Check[];
-  if (!(CAPS as readonly number[]).includes(raw.cap)) out.push(err("O-CAP", `the cap is ${raw.cap}: Builders at once is 1, 2 or 3`));
+  const fits = Number.isInteger(raw.cap) && raw.cap >= 1 && raw.cap <= max;
+  if (!fits) out.push(err("O-CAP", `the cap is ${raw.cap}: Builders at once is ${max === PLAN_CAP ? "1, 2 or 3" : `1 to ${max}`}`));
   // One branch (a GitHub issue's plan): one Builder takes the steps in turn, and nothing else runs.
   const one = raw.runner === "one-branch" || issue;
-  if (one && raw.cap !== 1 && (CAPS as readonly number[]).includes(raw.cap)) out.push(err("O-CAP", `the cap is ${raw.cap}, but a one-branch plan has one Builder: the cap is 1`));
+  if (one && raw.cap !== 1 && fits) out.push(err("O-CAP", `the cap is ${raw.cap}, but a one-branch plan has one Builder: the cap is 1`));
   for (const c of one ? checks : []) out.push(c.after === END
     ? err("O-END", `${c.id} runs at the end, but a one-branch plan is one branch: its PR is the end, with no steps' branches to bring together`)
     : err("O-RUNNER", `${c.id} can't run: a one-branch plan has one Builder and no checks`));
