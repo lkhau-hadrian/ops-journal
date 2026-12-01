@@ -2440,7 +2440,10 @@ a.ch-a:focus-visible { outline: 2px solid var(--now); outline-offset: -2px; }
   .nw-facts dd { margin-bottom: 6px; }
 }
 /* The floor (gh#451): the Now ticket on top of its project, never read dead; a parked ticket and its seats read Parked. */
-.fm-card.now { box-shadow: 0 0 0 2px var(--now); background: var(--sheet); }
+/* The one ticket working now (gh#451): a clear outline and glow, seen from across the floor; its live Builder and Reviewer ringed too; parked cards step back. */
+.fm-card.now { box-shadow: 0 0 0 3px var(--now), 0 0 22px 4px color-mix(in srgb, var(--now) 38%, transparent); background: var(--sheet); z-index: 2; }
+.fm-card.now-crew { box-shadow: 0 0 0 2px color-mix(in srgb, var(--now) 75%, transparent), 0 0 12px 2px color-mix(in srgb, var(--now) 22%, transparent); }
+.fm-card.s-parked:not(.sel) { opacity: .5; }
 .fm-card.now .fm-c-name, .fm-card.now .fm-c-key { color: var(--ink); }
 .fm-c-nowb { font: 700 10px/1 var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--sheet); background: var(--now); padding: 3px 6px; margin-left: auto; }
 .fm-c-nowb + .fm-c-st { margin-left: 8px; }
