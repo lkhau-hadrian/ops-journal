@@ -23,6 +23,7 @@ import { log, type Crew } from "./crew.ts";
 import type { Contract } from "./criteria.ts";
 import { agentsOf, nextSteps, northHeld, subsOf, type Plan, type PlanStep, type Stack, type StepId } from "./plan.ts";
 import { baseFor } from "./plan-stack.ts";
+import { MASTER_CAP } from "./plan-agents.ts";
 import type { Planned } from "./plan-cli.ts";
 
 export class Refused extends Error {}
@@ -159,7 +160,10 @@ export function liveStuck(p: Plan, steps: Record<StepId, Loop>, stuck: Record<St
   return out;
 }
 
-export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = agentsOf(p).cap): { started: StepId[]; ready: StepId[] } {
+/** The Builders a plan runs at once: its own cap, else a master plan's MASTER_CAP (gh#460: "a quick and constant pool"), else the default. */
+export const capOf = (c: Pick<Planned, "master">, p: Plan) => (p.agents?.cap ?? (c.master ? MASTER_CAP : agentsOf(p).cap));
+
+export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = capOf(c, p)): { started: StepId[]; ready: StepId[] } {
   if (p.status !== "approved") return { started: [], ready: [] };
   const at = io.now?.() ?? new Date().toISOString();
   c.plan.steps ??= {};
@@ -231,7 +235,7 @@ export function contextReady(c: Planned, check: (() => string | null) | undefine
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap: number = agentsOf(p).cap, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !c.plan.parked ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: liveStuck(p, c.plan.steps ?? {}, c.plan.stuck), checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap: number = capOf(c, p), on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !c.plan.parked ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: liveStuck(p, c.plan.steps ?? {}, c.plan.stuck), checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);
