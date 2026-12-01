@@ -152,3 +152,13 @@ test("a parked ticket's seats are never flagged or woken (ENTAPPS-320 S5/S7, 30 
   assert.deepEqual(w.spawned, [], "nothing woken");
   assert.ok(!w.c.log.some((e) => /not running/.test(e.text)), "nothing flagged");
 });
+
+test("a parked ticket's quiet step is never nudged, stuck or triaged (ENTAPPS-320 S4/S5/S7 fired every 2–3 h, 30 Nov)", () => {
+  const w = builderWorld([], { step: "S4", state: "building" });
+  (w.c as Crew).plan = { since: AT, because: "go", parked: { at: AT, because: "one per project, go", by: "project manager, on Lannon's word" } };
+  w.c.loop.items[0].updated = "2026-11-30T18:00:00.000Z"; // hours quiet
+  beatLoop(w.c, w.io);
+  beatLoop(w.c, { ...w.io, at: "2026-12-01T03:39:00.000Z" });
+  assert.ok(!w.c.log.some((e) => /stuck|nudge|triage/i.test(e.text)), w.c.log.map((e) => e.text).join("\n"));
+  assert.equal(w.c.loop.items[0].triage, undefined);
+});
