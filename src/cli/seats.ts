@@ -26,7 +26,7 @@ import * as checks from "../lib/plan-check.ts";
 import { uiStep } from "../lib/check-evidence.ts";
 import { gatePing } from "../lib/auto-held.ts";
 import { isIssueKey, issueOf, planKeyOf, type Plan } from "../lib/plan.ts";
-import { lineUp } from "../lib/kickoff-epic.ts";
+import { lineUp, underMaster, type Master } from "../lib/kickoff-epic.ts";
 import { pausedBy, readJumps } from "../lib/jump.ts";
 import * as parts from "../lib/hot-parts.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
@@ -658,8 +658,18 @@ const leadScript = (env: Record<string, string>, cwd: string, title: string, fil
  * reader's (`parts`, when the kick-off already read it), the window opens behind the app in front,
  * and the check-in goes to the epic PM's inbox, its doorbell rung now when its window is open.
  */
+/** The master plan a ticket is under (gh#460): its epic's, when that takes it; null for the epic's own key. */
+export function masterOver(key: string, epic: string | null): Master | null {
+  if (!epic || planKeyOf(epic) === planKeyOf(key)) return null;
+  const m = readCrew(planKeyOf(epic)).master;
+  return m?.tickets.includes(planKeyOf(key)) ? m : null;
+}
+export const masterRefusal = (key: string, m: Master) => `${key} is ${underMaster(m)}. Its work goes in the master plan: a Change on Lannon's word (ops plan change ${m.epic} "<note>")`;
+
 export async function startLead(t: Ticket, key: string, by: LeadBy, words: string | undefined, o: { dry?: boolean; parts?: Pick<Kickoff, "ticket" | "subtasks" | "pm">; epic?: string | null } = {}): Promise<LeadStarted & { command?: string }> {
   const epic = o.epic !== undefined ? o.epic : planEpic(key);
+  const m = masterOver(key, epic);
+  if (m) throw new Error(masterRefusal(key, m));
   const dept = findRow((r) => r.key === key)?.dept ?? (epic ? epicDept(epic) : null);
   const file = path.join(OPS_HOME, "briefs", `${t.id}-${Date.now()}.md`);
   const r = await startTaskLead(key, { by, words }, {

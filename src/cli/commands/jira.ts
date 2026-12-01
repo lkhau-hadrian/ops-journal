@@ -13,8 +13,9 @@ export function moveSubtask(sub: string, to: Move, because: string, who: string)
   type Is = { key: string; fields: { summary: string; status: { name: string; statusCategory: { key: string } }; parent?: { key: string } } };
   const is = jiraGet<Is>(`/issue/${sub}`, { fields: "summary,status,parent" });
   const parent = is.fields.parent?.key ?? die(`${sub} isn't a sub-task; the manager moves sub-tasks only`);
-  // Only its own ticket: a manager for this parent must exist.
-  const mgr = listTickets().some((t) => t.segments.some((g) => g.role === "manager" && g.jira_key === parent));
+  // Only its own ticket: a manager for this parent must exist, or a master task lead whose plan takes it (gh#460).
+  const leads = new Set(listTickets().flatMap((t) => t.segments).filter((g) => g.role === "manager" && g.jira_key).map((g) => g.jira_key!));
+  const mgr = leads.has(parent) || [...leads].some((k) => readCrew(k).master?.tickets.includes(parent));
   if (!mgr) die(`${sub} belongs to ${parent}, which has no manager here`);
   // Done needs a report: the delivery report a worker files is "done" in this system.
   // A commit naming the sub-task isn't enough (ENTAPPS-125 had commits and wasn't done;

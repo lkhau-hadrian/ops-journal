@@ -13,6 +13,7 @@ import { readJson, writeJson } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import type { Ask } from "./ask.ts";
 import type { Loop } from "./build-loop.ts";
+import type { Master } from "./kickoff-epic.ts";
 import type { PlanCrew } from "./plan.ts";
 import { OPS_HOME, newId, now } from "./store.ts";
 
@@ -68,7 +69,9 @@ export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop
   /** The task lead's last start (gh#400): who and why, its epic, the check-in file in its PM's inbox, and when the PM answered it. */
   leadStart?: { at: string; by: "floor" | "workshop" | "pm" | "terminal"; words: string; epic: string | null; checkin: string | null; replied?: string };
   /** Its inbox held work unread with no live task lead window (gh#442): the file, when the beat found it, and when its wake failed. */
-  leadDown?: { msg: string; at: string; failed?: string } };
+  leadDown?: { msg: string; at: string; failed?: string };
+  /** A master plan on an epic's key (gh#460, kickoff-epic.ts): its phases' tickets and their sub-tasks, one task lead and one plan over them all. */
+  master?: Master };
 
 const DIR = path.join(OPS_HOME, "crew");
 // The same name plan-store.ts gives a plan: a Jira key as it is, gh#191 as GH_191 (gh#191).
