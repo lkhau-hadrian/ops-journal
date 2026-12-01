@@ -556,6 +556,13 @@ export function scheduleSteps(t: Ticket, key: string): { started: string[]; read
   const c = readCrew(key);
   const p = readPlanFile(key);
   if (!plan.onPlan(c) || !p || p.status !== "approved") return { started: [], ready: [] };
+  // Under its epic's master plan (gh#460), a ticket's own plan starts nothing new: the master owns its sub-tasks (ENTAPPS-737, 30 Nov: both started 1090, 749, 754). Its running steps finish.
+  const ep = planEpic(key), m = ep && planKeyOf(ep) !== planKeyOf(key) ? readCrew(planKeyOf(ep)).master : undefined;
+  if (m?.tickets.some((k) => planKeyOf(k) === planKeyOf(key))) {
+    const why = `under ${m.epic}'s master plan: its task lead starts this ticket's sub-tasks, not this plan`;
+    if (c.plan.floor !== why) { c.plan.floor = why; log(c, `${key}'s own plan starts nothing new: ${why}.`); saveCrew(c); }
+    return { started: [], ready: [] };
+  }
   if (c.plan.north) plan.liftHeld(c, readNorthStar(c.plan.north.epic, leadHome())); // an approved north-star part frees its steps (gh#327)
   const projRepo = t.project_id ? listProjects().find((x) => x.id === t.project_id)?.repo : null;
   const r = startSteps(c, p, {
