@@ -178,8 +178,10 @@ export function review(l: Loop, key: string, verdict: Round["verdict"], notes: s
   return i;
 }
 
-/** Whether the item is approved and waiting for its PR. */
-export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved";
+/** GitHub sent it back after its last review round: that round's approval no longer holds (ENTAPPS-746 S1, 30 Nov). */
+export const sentBackSince = (i: Item) => { const last = i.rounds.at(-1)?.at ?? ""; return (i.github ?? []).some((g) => SENT_BACK.includes(g.kind) && g.at > last); };
+/** Whether the item is approved and waiting for its PR: its last round approved it, and GitHub hasn't sent it back since. */
+export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved" && !sentBackSince(i);
 /** The folder an item's PR screenshots are committed to on the branch (agent.ts commitPrAssets). */
 export const prAssetsDir = (key: string) => `docs/pr-assets/${key.toLowerCase()}/`;
 /** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2), unless every file touched since (`since`) is in the item's own prAssetsDir. */
