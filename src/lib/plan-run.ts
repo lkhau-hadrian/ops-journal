@@ -173,7 +173,9 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap: number = capOf(c
   const run = { steps: c.plan.steps, stuck: c.plan.stuck, checks: c.plan.checks, north: northHeld(c.plan) };
   // Without a way to make a stacked base, a step waits for what it's on to merge and starts from main.
   const on = io.stackBase ? STARTS_ON : "merged";
-  const { start, ready } = nextSteps(p, run, cap, on);
+  const due = nextSteps(p, run, cap, on), fo = c.plan.focus;
+  // A focus ("B first", 1 Dec) starts only its steps; the others wait in ready.
+  const start = fo ? due.start.filter((id) => fo.steps.includes(id)) : due.start, ready = fo ? [...due.start.filter((id) => !fo.steps.includes(id)), ...due.ready] : due.ready;
   const started: StepId[] = [];
   if (c.plan.parked) return { started, ready: [...start, ...ready] }; // parked (gh#436): nothing starts until it's un-parked
   // No brief without the ticket's context (gh#291): its due steps wait, said once, and the first beat after it's written starts them.
@@ -235,7 +237,7 @@ export function contextReady(c: Planned, check: (() => string | null) | undefine
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap: number = capOf(c, p), on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !c.plan.parked ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: liveStuck(p, c.plan.steps ?? {}, c.plan.stuck), checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap: number = capOf(c, p), on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !c.plan.parked ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: liveStuck(p, c.plan.steps ?? {}, c.plan.stuck), checks: c.plan.checks, north: northHeld(c.plan) }, cap, on).start.filter((id) => !c.plan.focus || c.plan.focus.steps.includes(id)) : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);

@@ -16,7 +16,8 @@ import { boardFiles, grant as grantHot, holdsOf, mcPlans, mcRebaseHolds, readBoa
 import { Refused as IssueRefused, stepDone } from "../../lib/plan-issue.ts";
 import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk, loopCwd } from "../seats.ts";
 import { carryTranscript, findTranscript, projectDirOf } from "../../lib/harvest.ts";
-import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
+import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey, planEpic } from "../shared.ts";
+import { readRoadmapFile } from "../../lib/roadmap-store.ts";
 import { SeatTaken } from "../../lib/seat-panes.ts";
 
 /** Approve's Jira step (gh#328, plan-cli writeDates): each open sub-task's Target dates from its change set, never Due date. An issue's plan has none. */
@@ -90,7 +91,7 @@ export const cmds = {
   //   ops plan move <KEY> <S1> [--worktree <path>|--from <ref>] [--dry]   a started step to its project's repo, seats and conversation kept (gh#408)
   plan(a) {
     const sub = a._.shift();
-    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|park|unpark|hold|release|write <JIRA-KEY|gh#N> …";
+    const usage = "usage: ops plan start|show|propose|ask|tell|change|approve|skip|wake|next|park|unpark|hold|release|focus|write <JIRA-KEY|gh#N> …";
     const key = planKeyOf(a._[0] ?? process.env.OPS_LAUNCH_JIRA ?? die(usage));
     // One of Mission Control's own GitHub issues (gh#191): its ticket is found by its gh#N alias, never in Jira.
     const issue = isIssueKey(key);
@@ -270,6 +271,31 @@ export const cmds = {
         } else if (p.plan.prWaits?.[id]) { delete p.plan.prWaits[id]; log(p, `${id}'s PR hold is lifted (${by}: "${words}").`); }
         saveCrew(c);
         return out({ ok: true, key, step: id, held: sub === "hold", until: p.plan.prWaits?.[id]?.pr ?? null });
+      }
+      // ops plan focus <KEY> (--phase B[,D] | --steps S1,S3) | --clear --because "<his words>" (1 Dec, "B first"): only those steps start.
+      case "focus": {
+        lannons();
+        const words = b.because || die(`only on Lannon's word: ops plan focus ${key} --phase <id> --because "<what he said>"`);
+        const p = planned(), pf = readPlanFile(key) ?? die(`${key} has no plan`);
+        const role = currentSessionRole(), by = role ? `${roleWord(role) ?? role}, on Lannon's word` : "Lannon";
+        if (a.clear === true) { delete p.plan.focus; log(p, `${key}'s focus is cleared (${by}: "${words}"): every due step starts again.`); saveCrew(c); return out({ ok: true, key, focus: null }); }
+        let steps: string[] = [], phases: string[] | undefined;
+        if (str(a.steps)) steps = str(a.steps)!.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+        else if (str(a.phase)) {
+          phases = str(a.phase)!.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+          // A step is in a phase by its sub-tasks' tickets on the epic's roadmap (a master plan's sub-tasks name their ticket).
+          const m = p.master, map = readRoadmapFile(m?.epic ?? planEpic(key) ?? key);
+          const phaseOf = new Map((map?.rows ?? []).map((r) => [r.key.toUpperCase(), r.phase?.id?.toUpperCase() ?? null]));
+          const parentOf = new Map((m?.subtasks ?? []).map((s) => [s.key.toUpperCase(), s.parent.toUpperCase()]));
+          steps = pf.steps.filter((s) => [s.subtask, ...(s.subtasks ?? [])].filter((x): x is string => !!x).some((k) => phases!.includes(phaseOf.get(parentOf.get(k.toUpperCase()) ?? key.toUpperCase()) ?? ""))).map((s) => s.id);
+          if (!steps.length) die(`no step of ${key}'s plan is in phase ${phases.join(", ")} on ${m?.epic ?? key}'s roadmap`);
+        } else die(`which steps? --phase <id>[,<id>] or --steps S1,S3, or --clear`);
+        const bad = steps.filter((id) => !pf.steps.some((s) => s.id === id));
+        if (bad.length) die(`${key}'s plan has no ${bad.join(", ")}`);
+        p.plan.focus = { steps, ...(phases ? { phases } : {}), because: words, by, at: now() };
+        log(p, `${key}'s plan focuses on ${phases ? `phase ${phases.join(", ")} (${steps.join(", ")})` : steps.join(", ")} (${by}: "${words}"): only those start; running steps finish; the rest wait.`);
+        saveCrew(c);
+        return out({ ok: true, key, focus: steps, ...(phases ? { phases } : {}), note: `Only ${steps.join(", ")} start from now; steps already running finish. ops plan focus ${key} --clear lifts it.` });
       }
       case "park":
       case "unpark": {
