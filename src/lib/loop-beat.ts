@@ -246,7 +246,8 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   //    Builder building or fixing changes, the Reviewer in review (Trailboss #374). Anything the
   //    seat does (a commit, a word, the item changing state) starts the clock again.
   let stuck: { role: "builder" | "reviewer"; title: string; body: string; last: string } | null = null;
-  if (cur && ["building", "changes", "in review"].includes(cur.state)) {
+  // A parked ticket (gh#436) is never nudged, called stuck or triaged: it waits on purpose (ENTAPPS-320 S4/S5/S7, 30 Nov).
+  if (!parked && cur && ["building", "changes", "in review"].includes(cur.state)) {
     const role = cur.state === "in review" ? "reviewer" : "builder", who = SEAT_NAME[role];
     const moved = [cur.updated, cur.started, io.lastActive?.(role) ?? null].filter((x): x is string => !!x).sort().at(-1)!;
     const q = cur.quiet && cur.quiet.lastMove >= moved ? cur.quiet : { ...cur.quiet, lastMove: moved };
@@ -279,7 +280,7 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   //     the seat's last screen and commit; Lannon hears nothing yet. Blocked reports and second
   //     send-backs are raised by the CLI the same way. Not triaged in 30 minutes: one ping saying so.
   if (cur && stuck) raiseTriage(c, cur, "stuck", stuck.role, stuck, io, at);
-  for (const i of l.items) if (i.triage) lateTriage(c, i, io, at);
+  if (!parked) for (const i of l.items) if (i.triage) lateTriage(c, i, io, at);
 
   // 4b. Waiting on Lannon (quiet.ts waitStep, Trailboss TP-3): a question he hasn't answered or an
   //     approval whose PR waits on his word, from 24 hours raised again once a day: a fresh ping
