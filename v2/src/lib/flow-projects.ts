@@ -3,6 +3,7 @@
 // the same Epic Link the Gantt groups by, so the tree and the Gantt can't disagree, and a
 // project created from the Gantt shows up here with no code change. Pure and client-safe.
 import { projId } from "./flow-parse.ts";
+import type { NowLine } from "@/lib/now-line";
 
 /** A project seat: a Jira epic (or a department's "No project"), a group with no agent. */
 export type Project = { epic: string | null; url: string | null; planStart: string | null; planEnd: string | null; open: number; late: number; blocked: number; waiting: number; lateDays: number;
@@ -11,7 +12,9 @@ export type Project = { epic: string | null; url: string | null; planStart: stri
   /** How its tickets' order was found: Jira Blocks links, or planned dates (no links yet). */
   orderBy?: "links" | "dates";
   /** Tickets whose links go round in a circle: a mistake in Jira to fix. */
-  loops?: string[] };
+  loops?: string[];
+  /** Which ticket is working right now, and what's next (gh#451, now-line.ts): the floor's, not Jira's. */
+  now?: NowLine };
 
 /** What the project level reads off each board ticket. */
 export type ProjTicket = { key: string; title: string; url: string; dept: string; epic: string; isEpic: boolean; rank: string; done: boolean; lateDays: number; planStart: string | null; planEnd: string | null; owner?: string };
@@ -72,3 +75,24 @@ export function treeParent(dept: string, epic: string, projects: { id: string; d
   return projects.some((p) => p.id === id && p.dept === dept) ? id : projId(dept, null);
 }
 
+
+// ── the floor on the map (gh#451): the Now ticket, parked tickets, the roadmap's steps ─────
+/** A task lead's place in an approved roadmap: one ticket at a time, each after the one before. */
+export type LineStep = { step: number; by: "roadmap"; waitsOn: string[]; unblocks: string[]; ready: boolean };
+
+/** The approved roadmap's order over a project's open tickets: step 1 first; a ticket it hasn't placed has no step. */
+export function roadmapSteps(placed: string[], open: Set<string>): Map<string, LineStep> {
+  const line = placed.filter((k, i) => open.has(k) && placed.indexOf(k) === i);
+  return new Map(line.map((k, i) => [k, { step: i + 1, by: "roadmap" as const, waitsOn: i ? [line[i - 1]] : [], unblocks: line[i + 1] ? [line[i + 1]] : [], ready: i === 0 }]));
+}
+
+/** The task lead a project's Now lights: the Now ticket's own, else the board key it works under. */
+export const nowLeadKey = (now: NowLine["now"], has: (key: string) => boolean): string | null =>
+  !now ? null : has(now.key) ? now.key : now.under && has(now.under) ? now.under : null;
+
+/** A seat's parked words: its own, else its task lead's (a Builder, Reviewer or Planner under a parked ticket). */
+export function parkedOf<S extends { kind: string; parent: string | null; parked?: string }>(s: S, byId: (id: string) => S | undefined): string | undefined {
+  if (s.parked) return s.parked;
+  const up = s.parent ? byId(s.parent) : undefined;
+  return up && up.kind !== "project" && up.kind !== "director" ? parkedOf(up, byId) : undefined;
+}

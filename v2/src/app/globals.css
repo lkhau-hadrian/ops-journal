@@ -2404,3 +2404,47 @@ a.ch-a:focus-visible { outline: 2px solid var(--now); outline-offset: -2px; }
   .ch-fresh dd { margin-bottom: 6px; }
   .ch-s { white-space: normal; }
 }
+
+/* The Now line (gh#451): which ticket is working right now and what's next, the same words on the floor card, the project page and the department page. */
+.nw { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.nw-l { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.nw-l > b { font: 700 11px/1 var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-right: 2px; }
+.nw-now > b { color: var(--now); }
+.nw-idle .nw-now > b { color: var(--ink-3); }
+.nw-now { color: var(--ink); }
+.nw a { color: var(--now); text-decoration: none; }
+.nw a:hover { text-decoration: underline; }
+.nw a:focus-visible { outline: 2px solid var(--now); outline-offset: 1px; }
+.nw-key { font: 650 .95em var(--f-mono); }
+.nw-bar { flex: none; padding: 8px 20px; background: var(--sheet); border-bottom: 1px solid var(--rule); border-left: 3px solid var(--now); }
+.nw-wait { flex: none; margin: 0; padding: 6px 20px; font-size: 12.5px; color: var(--ink-3); border-bottom: 1px solid var(--rule); }
+.nw-compact { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule-soft); gap: 2px; }
+.nw-compact .nw-l { font-size: 11.5px; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.nw-compact .nw-also, .nw-compact .nw-next { -webkit-line-clamp: 2; color: var(--ink-3); }
+.nw-compact .nw-l > b { font-size: 10px; }
+.nw-row { border-bottom: 1px solid var(--rule); }
+.nw-row-h h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.nw-epic { font: 700 13px var(--f-mono); color: var(--now); text-decoration: none; }
+.nw-epic:hover { text-decoration: underline; }
+.nw-title { font-weight: 650; overflow-wrap: anywhere; }
+.nw-tags { display: flex; gap: 6px; flex: none; }
+.nw-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0 0; font-size: 13px; }
+.nw-facts dt { color: var(--ink-3); }
+.nw-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.nw-facts a { color: var(--now); text-decoration: none; } .nw-facts a:hover { text-decoration: underline; }
+.nw-needs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.nw-needs li { border-left: 2px solid var(--warn); padding-left: 8px; }
+@media (max-width: 640px) {
+  .nw-bar { padding: 8px 16px; }
+  .nw-facts { grid-template-columns: 1fr; gap: 2px; }
+  .nw-facts dd { margin-bottom: 6px; }
+}
+/* The floor (gh#451): the Now ticket on top of its project, never read dead; a parked ticket and its seats read Parked. */
+.fm-card.now { box-shadow: 0 0 0 2px var(--now); background: var(--sheet); }
+.fm-card.now .fm-c-name, .fm-card.now .fm-c-key { color: var(--ink); }
+.fm-c-nowb { font: 700 10px/1 var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--sheet); background: var(--now); padding: 3px 6px; margin-left: auto; }
+.fm-c-nowb + .fm-c-st { margin-left: 8px; }
+.fm-c-nowl { margin-top: 4px; font-size: 11.5px; line-height: 1.35; color: var(--now); overflow-wrap: anywhere; }
+.fm-card.s-parked:not(.k-you):not(.k-vp) { background: var(--sheet-2); border-style: dashed; }
+.fm-card.s-parked .fm-c-name, .fm-card.s-parked .fm-c-task, .fm-card.s-parked .fm-c-key { color: var(--ink-3); }
+.fm-c-st.s-parked { color: var(--ink-3); font-weight: 650; }
