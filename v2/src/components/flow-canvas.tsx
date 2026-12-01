@@ -100,12 +100,12 @@ export function FlowCanvas({ view, seats, byId, messages, parentOf, pos, sizeOf,
 
       {under}
       <div className="fm-cards" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
-        {seats.map((s) => {
+        {(() => { const nowIds = new Set(seats.filter((x) => x.now).map((x) => x.id)); return seats.map((s) => {
           const p = pos(s.id), c = sizeOf(s.id, s.kind);
           const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
           const dim = (!!litPath && !litPath.has(s.id)) || (!!lighting && seatLit(s) !== lighting);
           return (
-            <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.parked ? "parked" : planWaits(s) ? "waiting" : s.state}${s.stuck ? " stuck" : ""}${s.now ? " now" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+            <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.parked ? "parked" : planWaits(s) ? "waiting" : s.state}${s.stuck ? " stuck" : ""}${s.now ? " now" : ""}${!s.now && s.live && !s.parked && s.parent && nowIds.has(s.parent) ? " now-crew" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
               style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
               onPointerDown={(e) => onDown(e, s.id)} {...bind(s.id)}
               onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { foldOf(s); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
@@ -116,7 +116,7 @@ export function FlowCanvas({ view, seats, byId, messages, parentOf, pos, sizeOf,
               <span className="fm-grip" onPointerDown={(e) => onGrip(e, s.id, s.kind)} aria-label="Resize" title="Drag to resize · double-click the card to snap back" />
             </div>
           );
-        })}
+        }); })()}
       </div>
     </>
   );
