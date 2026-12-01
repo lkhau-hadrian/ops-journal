@@ -9,7 +9,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
-import { listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
+import { OPS_HOME, listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
 import { crewSeats, liveSeatPane, reconcileLive } from "./seat-panes.ts";
 import { listSessions } from "./tmux.ts";
 import { closeSurface, endedSurfaces, liveSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
@@ -20,7 +20,9 @@ import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } 
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
 import { current, type Item, type Loop } from "./build-loop.ts";
-import { prState, pushedPast, pushRead, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
+import { baseOnMain, openPrOnGithub, prState, pushedPast, pushLeased, pushRead, repoSlug, resetToMain, removeWorktree, touchedSince } from "./loop-git.ts";
+import { commitPrAssets, loopPrText } from "./loop-pr.ts";
+import { pmMerges } from "./approvals.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
@@ -37,9 +39,9 @@ import { readNorthStar } from "./northstar-store.ts";
 import { readPlanFile } from "./plan-store.ts";
 import { isIssueKey } from "./plan.ts";
 import { prsByBranch } from "./plan-issue.ts";
-import { dueSteps, stepView } from "./plan-run.ts";
+import { dueSteps, stepOf as planStepOf, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
-import { restackDue } from "./plan-stack.ts";
+import { prHold, restackDue } from "./plan-stack.ts";
 import { releaseMerged } from "./claims.ts";
 import { followRead, mergedSince, pushRebased, tryRebase } from "./follow-git.ts";
 import { holdLine, holdRebase, pushOn, releaseRebase } from "./rebase-board.ts";
@@ -288,8 +290,21 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     defect: (role, m, sub) => { noteNotRunning({ seat: l.seats[role].id, title: `${c.key}${step ? ` ${step}` : ""} ${role === "builder" ? "Builder" : "Reviewer"}`, key: sub, msg: m }); },
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
-    openPr: () => { throw new Error("the beat never opens a PR"); },
-    baseOnMain: () => ({ ok: true, basedOn: null }),
+    // Where the PM merges (gh#425): an approved item's PR is opened here, through merge()'s checks, and a reviewed fix is pushed to a PR
+    // the beat adopts. Elsewhere autoPr is off and merge() is never called from the beat, so openPr stays a seat's on Lannon's word.
+    autoPr: pmMerges(slug),
+    openPr: (title, body) => openPrOnGithub(l.worktree, l.branch, title, body, path.join(OPS_HOME, "briefs", `pr-${c.key}-${Date.now().toString(36)}.md`)),
+    prText: (i) => { commitPrAssets(l, i); return loopPrText(l, i); },
+    prHold: () => { if (!step) return null; const s = planStepOf(readPlanFile(c.key), current(l)?.key ?? ""); return s ? prHold(s, c.plan?.steps ?? {}) : null; },
+    baseOnMain: () => baseOnMain(l.worktree, l.base),
+    nameClash: () => { try { return nameClashes(l.worktree, "HEAD", "origin/main"); } catch { return null; } },
+    head: () => { try { return execFileSync("git", ["-C", l.worktree, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; } },
+    touchedSince: (from) => touchedSince(l.worktree, from),
+    pushFix: (o) => {
+      const sha = pushLeased(l.worktree, l.branch, o?.known ?? []);
+      if (slug && o?.pr) unlabel(slug, o.pr, "changes-requested");
+      return sha;
+    },
     ping: (p) => { gatePing(c.key, p, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: q.subtask, title: q.title, body: q.body }), { mustAsk: !!l.items.find((i) => i.key === p.subtask)?.ask?.mustAsk }); },
     nudge: () => { /* the beat tells the task lead itself, below */ },
     prState: (n) => (slug ? prState(slug, n) : null),

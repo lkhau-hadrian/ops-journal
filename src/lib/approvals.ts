@@ -4,6 +4,7 @@
 // question open, and a PR ready for his merge on a repo whose merges are his (~/.ops/merge-is-his.json).
 // Each row names the revision it shows; its Approve posts that one only. Server only.
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { approveHref, rowId } from "./approve-id.ts";
 import type { Ask } from "./ask.ts";
@@ -124,6 +125,12 @@ export function mergeIsHis(): Set<string> {
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()) : []);
   } catch { return new Set(); }
 }
+
+/** Mission Control's own repo (this checkout's origin): its merges are Lannon's too (floor.ts). */
+export const mcSlug = () => { try { return execFileSync("git", ["-C", path.join(import.meta.dirname, "../.."), "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().replace(/^.*github\.com[:/]/, "").replace(/\.git$/, "").toLowerCase(); } catch { return ""; } };
+
+/** The PM merges this repo (LITT): not in merge-is-his.json and not Mission Control's own. There, the heartbeat opens an approved item's PR itself (gh#425). */
+export const pmMerges = (slug: string, his = mergeIsHis(), mc = mcSlug()) => !!slug && !his.has(slug.toLowerCase()) && slug.toLowerCase() !== mc;
 
 /** A PR ready for his merge: it waits on him with checks green or approved, on a repo whose merges are his. */
 function mergeRow(p: Pr, io: ApprovalsIo, his: Set<string>): Waiting | null {

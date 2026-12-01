@@ -84,6 +84,8 @@ export type Item = {
   reviewerDown?: { msg: string; at: string; failed?: string }; // a resubmission sat unread with no live Reviewer (gh#413): the inbox file, when the beat found it, and when its wake failed
   stale?: { head: string; was: string; at: string; caught: boolean }; // a head pushed to origin past its approved round's (gh#446): the approval doesn't hold until the Reviewer looks again
   builderDown?: { msg: string; at: string; failed?: string }; // the same for the Builder's unread work (gh#442)
+  pushRefused?: { head: string; at: string; why: string }; // an approved fix that couldn't go to its open PR at this head, and the task lead was told (gh#425)
+  autoPr?: { head: string; at: string; why: string; held?: boolean }; // the heartbeat's PR open for this head was refused and the task lead told, or it's held (a stacked step's base not merged) (gh#425)
 };
 
 export type Seat = {
@@ -184,7 +186,7 @@ export function review(l: Loop, key: string, verdict: Round["verdict"], notes: s
 export const sentBackSince = (i: Item) => { const last = i.rounds.at(-1)?.at ?? ""; return (i.github ?? []).some((g) => SENT_BACK.includes(g.kind) && g.at > last); };
 /** Whether the item is approved and waiting for its PR: its last round approved it, GitHub hasn't sent it back since, and no head was pushed past the approved one (stale, gh#446). */
 export const approved = (i: Item) => i.state === "in review" && i.rounds.at(-1)?.verdict === "approved" && !sentBackSince(i) && !i.stale;
-/** The folder an item's PR screenshots are committed to on the branch (agent.ts commitPrAssets). */
+/** The folder an item's PR screenshots are committed to on the branch (loop-pr.ts commitPrAssets). */
 export const prAssetsDir = (key: string) => `docs/pr-assets/${key.toLowerCase()}/`;
 /** The last verdict no longer holds: the branch moved past the commit it reviewed (JR-2), unless every file touched since (`since`) is in the item's own prAssetsDir. */
 export const staleReview = (i: Item, head: string | null | undefined, since?: string[] | null) => { const h = i.rounds.at(-1)?.head; return !!(h && head && h !== head) && !(since?.length && since.every((f) => f.startsWith(prAssetsDir(i.key)))); };
