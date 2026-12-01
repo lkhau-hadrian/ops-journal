@@ -210,7 +210,7 @@ export function seatOfLaunch(env: Record<string, string>, cwd: string): { id: st
 }
 
 /** A window as windowHolds watches it: a tmux session's foreground command and screen, a WezTerm pane's screen; null when it's gone. */
-function lookOf(surface: string): WindowLook {
+export function lookOf(surface: string): WindowLook {
   const name = tmuxNameOf(surface);
   if (name) { const s = sessionInfo(name); return s ? { command: s.command, screen: screenOf(surface, 30) } : null; }
   return openSurfaces().has(surface) ? { command: "", screen: screenOf(surface, 30) } : null;

@@ -13,7 +13,8 @@ import { listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
 import { crewSeats, liveSeatPane, reconcileLive } from "./seat-panes.ts";
 import { listSessions } from "./tmux.ts";
 import { closeSurface, endedSurfaces, liveSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
-import { keyOf, post, seatOf, tellSeat, unread, type Msg } from "./inbox.ts";
+import { keyOf, post, seatOf, tellSeat, unread, windowOf, type Msg } from "./inbox.ts";
+import { leadDown } from "./lead-down.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -273,7 +274,8 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     ...(step ? { quietLead: true } : {}),
     // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
     // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
-    spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? l.items[0]?.key ?? "", role]).surface ?? "",
+    // A wake that failed (ok: false, gh#443: its window exited, or closed again) opened nothing the beat can count on.
+    spawn: (role) => { const r: { ok?: unknown; surface?: string } = execOps(["agent", "wake", current(l)?.key ?? l.items[0]?.key ?? "", role]); return r.ok === false ? "" : r.surface ?? ""; },
     // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
     tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key}${step ? ` ${step}` : ""} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
@@ -440,7 +442,37 @@ export function beatDrafting(c: Planned & { loop: Loop }, beats: { loop: (c: Pla
   return { key: c.key, lines: [...l.lines, ...p.lines], told: l.told || p.told, closed: [], loop: { merged: l.merged, started: l.started } };
 }
 
+/** The task lead not running (gh#442, lead-down.ts): its newest conversation is resumed through ops, watched 30 s (gh#443). */
+function leadBeatFor(c: Crew, open: Set<string>) {
+  const seat = seatOf({ role: "manager", key: c.key });
+  if (!seat) return;
+  const was = JSON.stringify([c.leadDown ?? null, c.log.length]);
+  const segs = listTickets().flatMap((t) => t.segments.filter((g) => g.role === "manager" && g.jira_key?.toUpperCase() === c.key.toUpperCase()).map((g) => ({ t, g })));
+  const last = segs.filter((x) => x.g.session_id).sort((a, b) => b.g.started_at.localeCompare(a.g.started_at))[0];
+  const ticket = last?.t ?? listTickets().find((t) => t.aliases.some((a) => a.toUpperCase() === c.key.toUpperCase()));
+  leadDown(c, {
+    unread: () => unread(seat),
+    // A pane of its conversation still open though its segment ended (idle expiry) is live too: ops resume would only bring it forward.
+    live: () => windowOf(seat, open) ?? segs.find((x) => x.g.surface_id && open.has(x.g.surface_id))?.g.surface_id ?? null,
+    open: () => ticket?.status === "open",
+    wake: () => {
+      if (!last) return { why: "it has no saved conversation on this machine to resume" };
+      const r: { ok?: unknown; surface?: string; why?: string } = execOps(["resume", last.t.id, last.g.id, "--watch"]);
+      return r.ok === true ? { surface: r.surface ?? "" } : { why: r.why ?? `ops resume ${last.t.id} ${last.g.id} failed` };
+    },
+    ping: (p) => { gatePing(c.key, { kind: "stuck" as const, subtask: "task-lead", ...p }, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: q.subtask, title: q.title, body: q.body })); },
+  });
+  if (JSON.stringify([c.leadDown ?? null, c.log.length]) !== was) saveCrew(c, { fileWins: true });
+}
+
+/** One crew's beat, then its task lead's (gh#442), whatever its route. */
 function beatOne(c: Crew, open: Set<string>): Beat | null {
+  const r = beatRoutes(c, open);
+  leadBeatFor(c, open);
+  return r;
+}
+
+function beatRoutes(c: Crew, open: Set<string>): Beat | null {
   const route = beatRoute(c);
   if (route === "drafting") {
     const r = beatDrafting(c as Planned & { loop: Loop }, { loop: (x) => beatLoopFor(x, open), plan: (x) => beatPlanFor(x, open) });
