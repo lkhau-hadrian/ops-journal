@@ -11,6 +11,7 @@
 // Blocked · Freshness. Every line names the one child it came from, so it drills down one level.
 // The world (boards, reports, tickets) is passed in, so `ops chain` and the V2 page read the same
 // tree. Server only (chain.ts reads files).
+import { progressWord, sumProgress, type Progress } from "./built.ts";
 import { freshness, rollup, staleLine, CADENCE_MS, type Freshness, type Level, type Report } from "./chain.ts";
 
 export type Row = { key: string; title: string; epic?: string; isEpic?: boolean; statusCategory?: string; children?: number; childrenDone?: number; end?: string; planEnd?: string };
@@ -21,6 +22,8 @@ export type World = {
   managers: Report[]; // every task lead's report
   /** A key on no board (a sub-task ticket, gh#408) → the board key its ticket works under. */
   homeOf?: (key: string) => string | null;
+  /** A ticket's bar (gh#491, built.ts): built first, Jira's Done after it; null or absent: the board's Jira counts. */
+  progress?: (key: string) => Progress | null;
 };
 export type Node = { level: Level; scope: string; title: string; report: Report | null; dept: string | null };
 export type Line = { text: string; sub?: string; href?: string; when?: string; due?: string | null; tone?: Report["health"] | "new" };
@@ -119,17 +122,17 @@ const HEALTH_RANK: Record<Report["health"], number> = { blocked: 0, "at-risk": 1
 const HW: Record<Report["health"], string> = { blocked: "blocked", "at-risk": "at risk", "on-track": "on track", done: "done" };
 const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 
-/** Counts from the board, never from a report: tickets done of all, and sub-tasks done of all. */
+/** Counts from the board, never from a report: tickets done of all, and sub-tasks built of all (Jira's Done after it when they differ). */
 function progressOf(level: Level, scope: string, w: World, nodes: Node[]): string[] {
   const rows = level === "vp" ? w.depts.flatMap((d) => w.rows(d.id))
     : level === "director" ? w.rows(scope)
     : level === "pm" ? w.depts.flatMap((d) => w.rows(d.id)).filter((r) => r.epic === scope)
     : [rowOf(w, scope) ?? rowOf(w, w.homeOf?.(scope) ?? "")].filter((r): r is Row => !!r);
   const tickets = rows.filter((r) => !r.isEpic);
-  const subs = tickets.reduce((a, r) => [a[0] + (r.childrenDone ?? 0), a[1] + (r.children ?? 0)], [0, 0]);
+  const subs = sumProgress(tickets.map((r) => w.progress?.(r.key) ?? (r.children ? { built: r.childrenDone ?? 0, jira: r.childrenDone ?? 0, total: r.children } : null)));
   const L: string[] = [];
   const label = level === "manager" ? scope : level === "vp" ? "Every department" : level === "pm" ? scope : w.depts.find((d) => d.id === scope)?.name ?? scope;
-  const parts = [level !== "manager" && tickets.length ? `tickets ${tickets.filter((r) => r.statusCategory === "done").length}/${tickets.length}` : null, subs[1] ? `sub-tasks ${subs[0]}/${subs[1]}` : null].filter(Boolean);
+  const parts = [level !== "manager" && tickets.length ? `tickets ${tickets.filter((r) => r.statusCategory === "done").length}/${tickets.length}` : null, subs.total ? `sub-tasks ${progressWord(subs)}` : null].filter(Boolean);
   if (parts.length) L.push(`${label}: ${parts.join("; ")}`);
   const reporting = nodes.filter((c) => c.report).length;
   if (nodes.length) L.push(`${reporting} of ${n(nodes.length, level === "vp" ? "department" : level === "director" ? "project or ticket" : "ticket", level === "director" ? "projects and tickets" : undefined)} below have reported`);

@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DeptGantt, GanttRow, Seat } from "@v2/lib/flow";
 import { rowVerify } from "@v2/lib/flow-parse";
+import { progressParts } from "@/lib/built";
 import { VerifyMark } from "./verify-mark";
 import { deptColor, deptName } from "@v2/lib/depts";
 import { colorsFor, initials, personColor } from "@v2/lib/people";
@@ -89,7 +90,7 @@ export function GanttTab({ gantts, seats, dept, focusKey, onDept, onPick }: { ga
               <div className="gt-name">
                 <b>{r.owner ? <i className="fm-who s" style={{ "--who": personColor(r.owner, colors) } as React.CSSProperties} title={`${r.owner}'s ticket`}>{initials(r.owner)}</i> : <i className="fm-who s none" title="No one owns this ticket in Jira yet">?</i>}{r.title}</b>
                 {v && <VerifyMark v={v} compact />}
-                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? ` · ${r.subtasks.done}/${r.subtasks.total}` : ""}</span>
+                <span>{r.key}{r.owner ? ` · ${r.owner.split(" ")[0]}` : " · unassigned"}{r.subtasks.total ? (() => { const w = progressParts(r.subtasks); return <> · {w.built}{w.jira && <em className="gt-jira"> · {w.jira}</em>}</>; })() : null}</span>
                 <em>{timing(r, g.today)}</em>
               </div>
               <div className="gt-track">

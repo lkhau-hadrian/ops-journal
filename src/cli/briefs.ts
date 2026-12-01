@@ -41,6 +41,8 @@ import { readNow } from "../lib/now-read.ts";
 import { unpushedLine } from "../lib/unpushed.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
 import { appPrs, outsideLines } from "../lib/outside-read.ts";
+import { progressWord, sumProgress, ticketProgress, type Progress } from "../lib/built.ts";
+import { crewPlanOf, floorMerged } from "../lib/built-read.ts";
 import type { PrFact } from "../lib/outside.ts";
 import { PM_RULE, tellLines } from "../lib/pm-tell.ts";
 import { BOARD_URL, projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, findRow, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
@@ -252,6 +254,19 @@ function outsideSection(keys: string[], scope: string): string[] {
       : ["(None: every PR on these tickets came from a seat on the floor.)"])];
 }
 
+/** Each ticket's bar (gh#491, built.ts): its Jira sub-tasks in one search, and what's merged on the floor and GitHub; empty when Jira doesn't answer. */
+function progressOfKeys(keys: string[], epic: string): Map<string, Progress | null> {
+  if (!keys.length) return new Map();
+  let subs: { key: string; parent: string; done: boolean }[];
+  try {
+    type Hit = { key: string; fields: { parent?: { key: string }; labels?: string[]; status: { statusCategory?: { key: string } } } };
+    subs = jiraGet<{ issues: Hit[] }>("/search", { jql: `parent in (${keys.join(",")}) ORDER BY Rank ASC`, fields: "parent,labels,status", maxResults: 500 }).issues
+      .filter((x) => !(x.fields.labels ?? []).includes("requirement")).map((x) => ({ key: x.key, parent: x.fields.parent?.key ?? "", done: x.fields.status.statusCategory?.key === "done" }));
+  } catch { return new Map(); }
+  const built = floorMerged(keys, floorPrs() ?? [], [epic]);
+  return new Map(keys.map((k) => [k, ticketProgress(subs.filter((s) => s.parent === k), built, crewPlanOf(k))]));
+}
+
 /** What a project manager, a director or the VP reads: every report below it, then its own last one. */
 /** The chain's tree on these boards (chain-view.ts): what says a level is stale against the ones below it (gh#427). */
 const chainWorld = (depts = Object.keys(DEPT_NAMES)) => worldOf(depts.filter((d) => DEPT_NAMES[d]).map((d) => ({ id: d, name: DEPT_NAMES[d].name })), boardRows);
@@ -292,7 +307,10 @@ export function chainPicture(level: Lead, scope: string): string {
     const er = epicRow(scope), rows = epicTickets(scope);
     // The Now line (gh#451): which ticket is working right now, from the floor, the same words as V2's pages.
     if (rows.length) L.push(...nowText(readNow(scope, rows, (k) => `/t/${epicDept(scope)}/${k}`)), "");
-    L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
+    // Built first (gh#491): merged on GitHub or the floor, Jira's Done after it when the two differ.
+    const bars = progressOfKeys(rows.filter((r) => r.statusCategory !== "done").map((r) => r.key), scope), all = sumProgress([...bars.values()]);
+    const bar = (k: string) => { const p = bars.get(k); return p ? ` · sub-tasks ${progressWord(p)}` : ""; };
+    L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}${all.total ? ` · open tickets' sub-tasks ${progressWord(all)}` : ""}`, "");
     if (!rows.length) L.push("(No tickets found: either the epic has none linked in Jira yet, or Mission Control's board on :3010 is down. Try `ops chain pm` again in a minute.)");
     // In the project's order: Jira's Blocks links between its tickets, else planned dates.
     const ord = orderOf(rows.map((r) => ({ key: r.key, blockedBy: r.blockedBy, planStart: r.planStart || null, planEnd: r.planEnd || null, done: r.statusCategory === "done" })));
@@ -302,7 +320,7 @@ export function chainPicture(level: Lead, scope: string): string {
     for (const r of [...rows].sort((x, y) => (stepOf(x.key)?.step ?? 99) - (stepOf(y.key)?.step ?? 99))) {
       const st = stepOf(r.key);
       const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
-      L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+      L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${bar(r.key)}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
     }
     L.push("", ...outsideSection(rows.map((r) => r.key), scope));
     L.push("", "## Not pushed (as of the last beat)", "", ...notPushed(rows.map((r) => r.key)));

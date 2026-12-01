@@ -974,6 +974,7 @@ main { min-height: calc(100vh - 56px); }
 .fm-c-subs i.s-done { background: var(--c); border-color: var(--c); }
 .fm-c-subs i.s-inprogress { background: color-mix(in srgb, var(--c) 35%, var(--sheet)); border-color: var(--c); }
 .fm-c-subs span { margin-left: 4px; font: 600 11px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
+.fm-c-subs span em, .gt-name .gt-jira, .tc-fact .tc-jira-n { font-style: normal; font-weight: 400; color: var(--ink-3); }
 .fm-sub { font: 700 11px var(--f-mono); color: var(--ink-2); }
 .fm-sub.s-done { text-decoration: line-through; color: var(--ink-3); }
 .fm-sub.s-inprogress { color: var(--ink); }

@@ -3,7 +3,9 @@
 // sub-task it holds, without a Jira call per ticket per poll. Server only.
 import { service } from "@/lib/pm/service";
 
-export type Subtask = { key: string; parent: string; title: string; status: "todo" | "inprogress" | "done"; statusName: string; requirement: boolean; order: number; due: string | null };
+export type Subtask = { key: string; parent: string; title: string; status: "todo" | "inprogress" | "done"; statusName: string; requirement: boolean; order: number; due: string | null;
+  /** Built on the floor or merged on GitHub while Jira hasn't caught up (gh#491, set by flow.ts). */
+  built?: boolean };
 
 const TTL_MS = 60_000;
 let cache: { at: number; keys: Set<string>; list: Subtask[] } | null = null;

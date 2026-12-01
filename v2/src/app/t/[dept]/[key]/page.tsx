@@ -18,6 +18,8 @@ import { findWriteup } from "@/lib/docs";
 import { MC_REPO, openIssues } from "@/lib/gh-issues";
 import { openPrsOf } from "@/lib/pr-groups";
 import { readPrs } from "@/lib/prs";
+import { progressParts, ticketProgress } from "@/lib/built";
+import { crewPlanOf, floorMerged } from "@/lib/built-read";
 import { expireVanished } from "@/lib/segment";
 import { runningTickets } from "@/lib/store";
 
@@ -64,7 +66,10 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
   // An unplanned ticket can be kicked off from its page (gh#193 193-4), on the loop too (gh#311): the Workshop opens on the kick-off.
   const view = ticketView({ planned, hasCrew, tab, view: shown });
   const base = `/t/${d.id}/${t.key}`;
-  const prs = openPrsOf(readPrs(MC_REPO).prs, [t.key, ...steps.map((s) => s.key)]);
+  const allPrs = readPrs(MC_REPO).prs, prs = openPrsOf(allPrs, [t.key, ...steps.map((s) => s.key)]);
+  // What's built (gh#491): merged on GitHub or the floor counts first, Jira's Done after it in grey.
+  const built = ticketProgress(steps.map((s) => ({ key: s.key, done: s.status === "done" })), floorMerged([t.key], allPrs, [t.epic ?? ""]), crewPlanOf(t.key));
+  const bw = built && progressParts(built);
   const back = { href: d.id === "legal" ? "/" : `/d/${d.id}`, label: `${d.name} Gantt` };
   const prFacts = (cls: string) => prs.map((p) => (
     <span key={p.url} className={`${cls} tc-pr`} title={`${p.repo} #${p.number}: ${p.title}`}>
@@ -84,7 +89,7 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         <Link href={back.href} className="tc-back">← {back.label}</Link>
         <span className="tc-key">{t.key}</span>
         <h1>{t.title}</h1>
-        <span className="tc-fact">{steps.filter((s) => s.status === "done").length}/{steps.length} sub-tasks</span>
+        {bw && <span className="tc-fact">{bw.built} {steps.length ? "sub-tasks" : "plan steps"}{bw.jira && <em className="tc-jira-n"> · {bw.jira}</em>}</span>}
         <span className="tc-fact">{t.planEnd ? `Due ${new Date(t.planEnd + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : "No due date"}</span>
         {prFacts("tc-fact")}
         <a href={t.url} target="_blank" rel="noreferrer" className="tc-jira">Open in Jira ↗</a>

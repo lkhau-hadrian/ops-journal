@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Flow, Seat } from "@v2/lib/flow";
 import { LEVEL, post, showTerm } from "@v2/lib/flow-ui";
 import { planLine } from "@/lib/plan";
+import { progressWord } from "@/lib/built";
 import { St } from "../flow-canvas";
 import { timing } from "../gantt-tab";
 import { Asks, Panel, ReportBlock, useAct } from "./parts";
@@ -70,7 +71,7 @@ export function SeatPanel({ s, now, byId, onClose, talking, onTalk, toast, onGan
       {(s.kind === "manager" || s.kind === "planner") && s.plan && <p className="fm-p-plan">{planLine(s.plan)} · it&apos;s open beside the map</p>}
       {s.subtasks && s.subtasks.length > 0 && !s.plan && (
         <>
-          <h4>Sub-tasks · {s.subtasks.filter((x) => x.status === "done").length} of {s.subtasks.length} done</h4>
+          <h4>Sub-tasks · {s.progress ? progressWord(s.progress) : `${s.subtasks.filter((x) => x.status === "done").length}/${s.subtasks.length}`}</h4>
           <ol className="fm-p-subs">{s.subtasks.map((x) => (
             <li key={x.key} className={`s-${x.status}`}>
               <b>{x.key}</b> {x.title}{x.requirement ? <em> · requirement</em> : null}

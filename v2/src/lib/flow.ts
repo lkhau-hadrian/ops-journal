@@ -22,6 +22,8 @@ import { checkWord } from "@/lib/plan-agents";
 import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
+import { progressOf, ticketProgress, type Progress } from "@/lib/built";
+import { crewPlanOf, floorMerged } from "@/lib/built-read";
 import { readCrew, type Worker } from "@/lib/crew";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
@@ -66,6 +68,8 @@ export type Seat = {
   report: Pick<Report, "health" | "headline" | "needsLannon" | "next" | "blocked" | "at" | "by"> | null;
   ticket?: Ticket;
   subtasks?: Subtask[]; // a manager's sub-tasks, in Jira's order
+  /** A task lead's bar (gh#491, built.ts): its sub-tasks built (merged on the floor or GitHub) and Done in Jira, else its plan's steps. */
+  progress?: Progress | null;
   subtask?: { key: string; title: string; status: Subtask["status"] } | null; // the one an agent or session holds
   workerState?: Worker["state"];
   window?: string | null; // wezterm:<pane>, when it has one
@@ -99,7 +103,7 @@ import type { Project } from "./flow-projects";
 export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string; owner: string;
   planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
 /** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
-export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
+export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: Progress };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
 export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[];
@@ -229,7 +233,7 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
 /** A department's Gantt for the side panel: every open ticket (and what finished in the
  *  last two weeks), in due-date order, with its bar, owner, lateness and sub-task count.
  *  The window runs from a week before the earliest bar to a week after the latest. */
-export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
+export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept]), built: Set<string> = new Set()): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
 
   const rows: GanttRow[] = [];
@@ -238,7 +242,7 @@ export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, 
     if (t.done) continue; // open work only: done tickets stay in Jira and on each department's Gantt
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
-    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
+    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: progressOf(st.map((x) => ({ key: x.key, done: x.status === "done" })), built) });
   }
   // Open first, soonest due first; then undated; then recently done.
   rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.end ?? "9").localeCompare(y.end ?? "9") || (x.start ?? "9").localeCompare(y.start ?? "9"));
@@ -424,12 +428,15 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
   ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await kept(`flow:subs:${[...keys].sort().join(",")}`, JIRA_MS, () => subtasksOf([...keys]));
+  // What's built (gh#491): merged on a loop, a plan, its epic's master plan or GitHub; Jira's Done counts after it.
+  const built = floorMerged([...keys], allPrs, [...keys].map((k) => onBoard.get(k)?.epic ?? ""));
   for (const key of keys) {
     const t = onBoard.get(key);
     const r = readReport("manager", key);
     const dept = t?.dept ?? deptOf.get(key) ?? null;
+    const mine = (subs.get(key) ?? []).filter((x) => !x.requirement).map((x) => ({ key: x.key, done: x.status === "done" }));
     fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
-      { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
+      { ...(t ? { ticket: t } : {}), subtasks: (subs.get(key) ?? []).map((x) => (x.status !== "done" && built.has(x.key) ? { ...x, built: true } : x)), progress: ticketProgress(mine, built, crewPlanOf(key)) });
   }
   // The order each project's tickets are done in: Jira's Blocks links between them, else their
   // planned dates. Every task lead gets its step; "No project" has no order.
@@ -558,7 +565,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   await breathe();
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null, undefined, agents).length;
-  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
+  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects, built));
 
   // Mission Control's own branch, shaped exactly like a department (gh#248): its director, then a
   // project per epic issue (an issue with sub-issues; its PM seat is proj:gh#N, so `ops lead pm

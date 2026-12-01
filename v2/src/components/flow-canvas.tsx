@@ -12,6 +12,7 @@ import { pathOf, wireKey, wires } from "@v2/lib/flow-wires";
 import { builderSlot, dotWord, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
 import { clamp, colorOf, LEVEL, shortDay, type Pulse, type Replay, type View } from "@v2/lib/flow-ui";
 import { planLine } from "@/lib/plan";
+import { progressParts, type Progress } from "@/lib/built";
 import { PlanStrip } from "./plan-view";
 import { StatusDot } from "./status-dot";
 import { VerifyMark } from "./verify-mark";
@@ -317,7 +318,6 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
   if (s.kind === "planner") return <PlannerCard s={s} />;
   const crew = s.kind === "worker" || s.kind === "session";
   const subs = s.subtasks?.filter((x) => !x.requirement) ?? [];
-  const done = subs.filter((x) => x.status === "done").length;
   return (
     <>
       <div className="fm-c-row">
@@ -349,12 +349,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       {s.pr && <PrChip pr={s.pr} />}
       {s.kind === "manager" && s.plan && <PlanChip plan={s.plan} />}
       {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
-      {s.kind === "manager" && subs.length > 0 && (
-        <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done in Jira: Jira's statuses, not agent work`}>
-          {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}
-          <span>Jira: {done}/{subs.length} done</span>
-        </div>
-      )}
+      {s.kind === "manager" && s.progress && <Built p={s.progress} subs={subs} />}
       {s.kind !== "manager" && s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.kind !== "manager" && s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>
@@ -433,6 +428,19 @@ function IssueCard({ s }: { s: Seat }) {
 }
 
 // A planned ticket's plan on its card: the strip of its steps and the line that says where it stands.
+// A task lead's bar (gh#491): what's built first, merged on GitHub or on the floor, or Done in Jira;
+// Jira's own count after it in grey when the two disagree. Each box is a sub-task, filled once built.
+function Built({ p, subs }: { p: Progress; subs: NonNullable<Seat["subtasks"]> }) {
+  const w = progressParts(p);
+  const tip = subs.length ? `${p.built} of ${p.total} sub-tasks built (merged on GitHub or on the floor, or Done in Jira)${w.jira ? `; Jira has ${p.jira} Done` : ""}` : `${p.built} of ${p.total} plan steps merged`;
+  return (
+    <div className="fm-c-subs" title={tip}>
+      {subs.map((x) => <i key={x.key} className={`s-${x.built ? "done" : x.status}`} />)}
+      <span>{w.built}{w.jira && <em> · {w.jira}</em>}</span>
+    </div>
+  );
+}
+
 function PlanChip({ plan }: { plan: NonNullable<Seat["plan"]> }) {
   return <div className="fm-c-plan" title={`${plan.summary || "Its plan"} · click for the plan`}><PlanStrip plan={plan} /><span className={`fm-c-pl s-${plan.status}`}>{planLine(plan)}</span></div>;
 }

@@ -6,6 +6,7 @@ import { hiddenBranches } from "@/lib/branches";
 import { levelOfSlug, levelPage, seenAsCmd } from "@/lib/chain-view";
 import { cachedRows, leavesOf, nudgedOf, seenOf, worldOf } from "@/lib/chain-world";
 import { liveDepts } from "@v2/lib/depts-live";
+import { progressByKey } from "@v2/lib/built-live";
 import { ChainPage } from "@v2/components/chain-page";
 
 // The reporting chain, one level a page (gh#427): /chain is the VP's, then /chain/director/legal,
@@ -28,6 +29,9 @@ export default async function ChainLevel({ params, searchParams }: { params: Pro
   const all = (await liveDepts().catch(() => [])).map((d) => ({ id: d.id, name: d.name }));
   // The VP absorbs only the branches Lannon is showing (lib/branches.ts); lower levels read their own.
   const w = worldOf(level === "vp" ? all.filter((d) => !hidden.includes(d.id)) : all, cachedRows);
+  // What's built (gh#491): each open ticket's sub-tasks merged on GitHub or the floor, Jira's Done after it.
+  const bars = await progressByKey(w.depts.flatMap((d) => w.rows(d.id)).filter((r) => !r.isEpic && r.statusCategory !== "done")).catch(() => new Map());
+  w.progress = (k) => bars.get(k) ?? null;
   const at = new Date().toISOString();
   const page = levelPage(level, scope, w, { at, marker: seenOf(level, scope), nudged: nudgedOf(level, scope), leaves: level === "manager" ? leavesOf(scope) : [] });
   const seenAs = view === "seen-as" ? await seenAsText(seenAsCmd(level, scope)) : null;
