@@ -17,7 +17,7 @@ import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import { unpushedLine } from "@/lib/unpushed";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
-import { summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
+import { planKeyOf, summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
 import { checkWord } from "@/lib/plan-agents";
 import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
@@ -32,13 +32,14 @@ import { movedToday, outsideList, outsideWord, type OutsidePr } from "@/lib/outs
 import { outsideByTicket } from "@/lib/outside-read";
 import { issueSummary, prsByBranch } from "@/lib/plan-issue";
 import { roadmapToVerify } from "@/lib/roadmap";
-import { readRoadmapFile } from "@/lib/roadmap-store";
+import { leadsOf, readNow } from "@/lib/now-read";
+import { readRoadmapFile, readRoadmapRevision } from "@/lib/roadmap-store";
 import { northStarToVerify } from "@/lib/northstar";
 import { readNorthStarFile } from "@/lib/northstar-store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
-import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
+import { blockedIn, nowLeadKey, parkedOf, projectsOf, reportsTo, roadmapSteps, treeParent } from "./flow-projects";
 import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { mcTree, type McEpic, type SubState } from "./mc-epics";
@@ -70,8 +71,12 @@ export type Seat = {
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
-  /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
-  order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
+  /** A task lead's place in its project's order: its approved roadmap's (gh#451), else Jira Blocks links, else planned dates. */
+  order?: { step: number; by: "roadmap" | "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
+  /** Its project's Now ticket (gh#451, now-line.ts): on top of its project and read Now, whether or not its window is open. */
+  now?: { step: string; waits: string };
+  /** Parked on his word (gh#436): the task lead and its seats read Parked, his words on hover. */
+  parked?: string;
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   plan?: PlanSummary; // a big ticket's plan (gh#174): on its task lead and its Planner, the step strip and the boxes' states
   verify?: Verify; // its plan waits on Lannon's approval (gh#207): the task lead and the issue leaf, from the plan file only
@@ -107,6 +112,14 @@ export { MC };
 export const issueId = (n: number) => `issue:${n}`;
 
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
+
+/** An epic's roadmap as last approved: the current one when it's approved, else the approved revision it replaces; null with none. */
+function approvedMap(epic: string) {
+  const r = readRoadmapFile(epic);
+  if (!r) return null;
+  if (r.status === "approved") return r;
+  return r.approved ? readRoadmapRevision(epic, r.approved.revision) : null;
+}
 
 // ── transcripts, read incrementally ──────────────────────────────────────────
 // A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
@@ -420,15 +433,30 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   }
   // The order each project's tickets are done in: Jira's Blocks links between them, else their
   // planned dates. Every task lead gets its step; "No project" has no order.
+  const nowLeads = leadsOf();
   for (const p of projects) {
     if (!p.project.epic) continue;
+    // The Now line (gh#451): its ticket working right now and what's next, from the floor, the same words as its pages.
+    const rows = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic).map((t) => ({ key: t.key, title: t.title, statusCategory: t.done ? "done" : "indeterminate", blockedBy: t.blockedBy }));
+    p.project.now = readNow(p.project.epic, rows, (k) => `/t/${p.dept}/${k}`, nowLeads);
     const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
     // Jira's own planned dates only: an unscheduled ticket's placeholder end (today) is not a plan.
     const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd, done: t.done })));
     p.project.orderBy = o.by;
     p.project.loops = o.loops;
     for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
+    // With an approved roadmap, the badge is its order (gh#451): one ticket at a time, each after the one before; a ticket it hasn't placed has none.
+    const map = approvedMap(p.project.epic);
+    if (map) {
+      const steps = roadmapSteps(map.rows.map((r) => planKeyOf(r.key)), new Set(mine.map((t) => t.key)));
+      for (const t of mine) { const lead = seats.get(mgrId(t.key)); if (lead) { const st = steps.get(t.key); if (st) lead.order = st; else delete lead.order; } }
+    }
+    // Its Now ticket reads Now (gh#451); a sub-task ticket's plan in flight lights the board key it works under.
+    const nw = p.project.now.now, lk = nowLeadKey(nw, (k) => seats.has(mgrId(k)));
+    if (nw && lk) seats.get(mgrId(lk))!.now = { step: nw.step, waits: nw.waits };
   }
+  // Parked on his word (gh#436): the task lead and its own seats read Parked.
+  for (const s of seats.values()) if (s.kind === "manager" && !s.issue) { const pk = readCrew(s.title).plan?.parked; if (pk) s.parked = pk.because; }
   // A project's worst state: how many of its open tickets are blocked, and how many are
   // waiting on something (late is counted from the board in projectsOf, open tickets only too).
   for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
@@ -628,6 +656,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       : s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean) : undefined;
     if (p) s.pr = { repo: p.repo, number: p.number, url: p.url, ci: p.ci, review: p.review, draft: p.draft, waits: p.waits, size: p.size };
   }
+  for (const s of seats.values()) if (s.kind !== "manager" && !s.parked) { const pk = parkedOf(s, (id) => seats.get(id)); if (pk) s.parked = pk; }
   // Work built outside the floor (gh#399): a Jira task lead's PRs, by its key or a sub-task's, that no seat of its made.
   const leads = [...seats.values()].filter((s) => s.kind === "manager" && !s.issue);
   const outside = outsideByTicket(leads.map((s) => s.title), allPrs, (k) => (seats.get(mgrId(k))?.subtasks ?? []).map((x) => x.key), tickets);

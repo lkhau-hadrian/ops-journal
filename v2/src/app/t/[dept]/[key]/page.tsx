@@ -11,6 +11,7 @@ import { readPlanFile } from "@/lib/plan-store";
 import { Workshop } from "@v2/components/workshop";
 import { KeyWorkshop, hasKeyPage, keyOfParam } from "@v2/components/key-workshop";
 import { PmWorkshop } from "@v2/components/roadmap-gantt";
+import { LiveNow } from "@v2/components/now-line";
 import { service } from "@/lib/pm/service";
 import { WriteupPane } from "@v2/components/writeup-pane";
 import { findWriteup } from "@/lib/docs";
@@ -20,7 +21,7 @@ import { readPrs } from "@/lib/prs";
 import { expireVanished } from "@/lib/segment";
 import { runningTickets } from "@/lib/store";
 
-// One ticket, opened from the Gantt or the map. An epic is its PM's Workshop (gh#195): the roadmap's Gantt. A planned one is its Workshop (gh#193): the agents,
+// One ticket, opened from the Gantt or the map. An epic is its PM's Workshop (gh#195): the roadmap's Gantt, under its Now line (gh#451). A planned one is its Workshop (gh#193): the agents,
 // the steps and design, the inspector and the scoreboard, with Jira's stages behind ?view=stages.
 // Any other: its build loop as a workspace (the first tab, when it's on the loop), and its stage map.
 // Any ticket shows its living write-up (gh#232): in the Workshop's pane, or under ?tab=writeup.
@@ -46,6 +47,8 @@ export default async function TicketPage({ params, searchParams }: { params: Pro
         <span className="tc-fact">{epic.planEnd ? `Due ${new Date(epic.planEnd + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : "No due date"}</span>
         <a href={epic.url} target="_blank" rel="noreferrer" className="tc-jira">Open in Jira ↗</a>
       </header>
+      {/* The Now line (gh#451): which ticket is working right now, from the floor, not Jira. */}
+      <LiveNow dept={d.id} epic={epic.key} />
       <PmWorkshop size="page" epicKey={epic.key} title={epic.title} color={d.color} />
     </div>
   );

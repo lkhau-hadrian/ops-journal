@@ -6,7 +6,7 @@
 // top of this, and passes the real size of every card in (a card grows to fit its words,
 // and you can drag its corner), so the wires (flow-wires.ts) always meet the edges.
 
-export type LSeat = { id: string; kind: string; parent: string | null; dept: string | null; live?: boolean };
+export type LSeat = { id: string; kind: string; parent: string | null; dept: string | null; live?: boolean; now?: unknown; order?: { step: number } };
 export type Pt = { x: number; y: number };
 export type Size = { w: number; h: number };
 
@@ -24,6 +24,8 @@ const isSeat = (k: string) => k === "planner" || k === "builder" || k === "revie
 /** Its leaves: the seats, then your sessions, running first within each, then by step (gh#377). */
 const isLeaf = (k: string) => isSeat(k) || isCrew(k);
 const LEAF_ORDER: Record<string, number> = { planner: 0, builder: 1, reviewer: 2, check: 3, worker: 4, session: 4 };
+/** A project's task leads: its Now ticket first (gh#451), then its order's steps; the rest as they came. */
+const byLine = (p: LSeat, q: LSeat) => Number(!!q.now) - Number(!!p.now) || (p.order?.step ?? Infinity) - (q.order?.step ?? Infinity);
 const byLeaf = (p: LSeat, q: LSeat) => LEAF_ORDER[p.kind] - LEAF_ORDER[q.kind] || Number(p.live === false) - Number(q.live === false) || p.id.localeCompare(q.id, "en", { numeric: true });
 /** Leaves per row in the block under a card: one row up to 3, four as 2×2, then rows of 3 (gh#377). */
 export const leafCols = (n: number) => (n === 4 ? 2 : Math.min(3, n));
@@ -48,7 +50,7 @@ export function layout(seats: LSeat[], sizeOf: (id: string, kind: string) => Siz
     ...dirs.map((d) => {
       const ps = kids(d.id).filter((k) => k.kind === "project");
       const own = kids(d.id).filter((k) => k.kind === "manager" || k.kind === "issue"); // an issue is Mission Control's leaf
-      const groups = ps.length ? [...ps.map((p) => ({ head: p, mgrs: kids(p.id).filter((m) => m.kind === "manager") })), ...(own.length ? [{ head: null, mgrs: own }] : [])] : [{ head: null, mgrs: own }];
+      const groups = ps.length ? [...ps.map((p) => ({ head: p, mgrs: kids(p.id).filter((m) => m.kind === "manager").sort(byLine) })), ...(own.length ? [{ head: null, mgrs: own }] : [])] : [{ head: null, mgrs: own }];
       return { head: d as LSeat | null, groups, split: ps.length > 0 };
     }),
     ...(loose.length ? [{ head: null, groups: [{ head: null, mgrs: loose }], split: false }] : []),

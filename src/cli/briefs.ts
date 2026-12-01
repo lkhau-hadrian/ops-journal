@@ -33,6 +33,8 @@ import { stepOf as planStepOf } from "../lib/plan-run.ts";
 import { leadsOn, LEAD_WHO, type LeadStart } from "../lib/lead-start.ts";
 import { claimLine, held, readClaims } from "../lib/claims.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
+import { nowText } from "../lib/now-line.ts";
+import { readNow } from "../lib/now-read.ts";
 import { unpushedLine } from "../lib/unpushed.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
 import { appPrs, outsideLines } from "../lib/outside-read.ts";
@@ -284,6 +286,8 @@ export function chainPicture(level: Lead, scope: string): string {
     L.push(...ghEpicPicture(scope), "", renderReport(readReport("pm", scope), "Your last report"));
   } else if (level === "pm") {
     const er = epicRow(scope), rows = epicTickets(scope);
+    // The Now line (gh#451): which ticket is working right now, from the floor, the same words as V2's pages.
+    if (rows.length) L.push(...nowText(readNow(scope, rows, (k) => `/t/${epicDept(scope)}/${k}`)), "");
     L.push(`## ${scope}${er ? ` · ${er.title}` : ""}: ${rows.length} ticket${rows.length === 1 ? "" : "s"} in the project${span(er)}`, "");
     if (!rows.length) L.push("(No tickets found: either the epic has none linked in Jira yet, or Mission Control's board on :3010 is down. Try `ops chain pm` again in a minute.)");
     // In the project's order: Jira's Blocks links between its tickets, else planned dates.

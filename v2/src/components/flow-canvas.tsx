@@ -16,6 +16,7 @@ import { PlanStrip } from "./plan-view";
 import { StatusDot } from "./status-dot";
 import { VerifyMark } from "./verify-mark";
 import { EpicCard } from "./mc-epic";
+import { NowLines } from "./now-line";
 
 /** Everyone's colour on this map (colorsFor), so no two owners share one. */
 export const Colors = React.createContext<Map<string, string> | undefined>(undefined);
@@ -26,6 +27,8 @@ const planWaits = (s: Seat) => !!s.verify && !s.stuck;
 export const St = ({ s, none }: { s: Seat; none?: boolean }) => <><StatusDot state={none ? null : s.state} stuck={s.stuck} ready={prReady(s.pr)} />{dotWord(none ? null : s.state, s.stuck, prReady(s.pr))}</>;
 /** A Builder's state slot (gh#399): with its window closed, its item in plain words ("waiting for the Reviewer"), never NOT RUNNING beside an item at work. */
 const BuilderSt = ({ s, none }: { s: Seat; none?: boolean }) => { const b = builderSlot(none ? null : s.state, s.stuck, s.item, prReady(s.pr)); return <span title={b.word}><StatusDot dot={b.dot} />{b.word}</span>; };
+/** Parked on his word (gh#436, gh#451): the slot reads Parked, and a question waits as "parked, answer later". */
+const Parked = ({ s }: { s: Seat }) => <span title={`Parked: "${s.parked}"`}><StatusDot dot="off" />{s.state === "waiting" || planWaits(s) ? "parked, answer later" : "parked"}</span>;
 /** A task lead's ticket built outside the floor (gh#399), with its window closed: the line replaces NOT RUNNING. */
 /** Its task line without the item's words when the state slot already says them (a Builder with its window closed). */
 const taskLine = (s: Seat) => (s.item && s.state === "off" && !s.stuck ? s.task.replace(` · ${s.item}`, "") : s.task);
@@ -102,7 +105,7 @@ export function FlowCanvas({ view, seats, byId, messages, parentOf, pos, sizeOf,
           const hot = pulses.some((x) => x.m.to === s.id && performance.now() - x.t0 > x.dur * 0.85 && performance.now() - x.t0 < x.dur + 400);
           const dim = (!!litPath && !litPath.has(s.id)) || (!!lighting && seatLit(s) !== lighting);
           return (
-            <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${planWaits(s) ? "waiting" : s.state}${s.stuck ? " stuck" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
+            <div key={s.id} data-seat={s.id} className={`fm-card k-${s.kind} s-${s.parked ? "parked" : planWaits(s) ? "waiting" : s.state}${s.stuck ? " stuck" : ""}${s.now ? " now" : ""}${sel === s.id ? " sel" : ""}${hot ? " hot" : ""}${dim ? " dim" : ""}${resized[s.id] ? " sized" : ""}`}
               style={{ left: p.x - c.w / 2, top: p.y - c.h / 2, width: c.w, height: c.h, "--c": colorOf(s) } as React.CSSProperties}
               onPointerDown={(e) => onDown(e, s.id)} {...bind(s.id)}
               onDoubleClick={(e) => { e.stopPropagation(); if (s.kind === "project" && !resized[s.id]) { foldOf(s); setTimeout(fit, 0); return; } setResized((r) => { const n = { ...r }; delete n[s.id]; return n; }); }}
@@ -319,8 +322,11 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        {outsideOnly(s) ? null : <span className={`fm-c-st s-${s.stuck ? "stuck" : planWaits(s) ? "waiting" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind !== "you" && (planWaits(s) ? <><StatusDot dot="waiting" />needs you</> : s.kind === "builder" ? <BuilderSt s={s} /> : s.kind === "manager" && !s.chat ? <><StatusDot dot="none" />not started</> : <St s={s} />)}</span>}
+        {s.now && <span className="fm-c-nowb" title="Its project's ticket working right now, from the floor's seats and loops">Now</span>}
+        {s.parked ? <span className="fm-c-st s-parked"><Parked s={s} /></span>
+          : outsideOnly(s) || (s.now && !s.live) ? null : <span className={`fm-c-st s-${s.stuck ? "stuck" : planWaits(s) ? "waiting" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind !== "you" && (planWaits(s) ? <><StatusDot dot="waiting" />needs you</> : s.kind === "builder" ? <BuilderSt s={s} /> : s.kind === "manager" && !s.chat ? <><StatusDot dot="none" />not started</> : <St s={s} />)}</span>}
       </div>
+      {s.now && <div className="fm-c-nowl" title={`${s.now.step} · waiting on: ${s.now.waits}`}>{s.now.step} · waiting on: {s.now.waits}</div>}
       {s.outside && <div className="fm-c-outside" title={`No Mission Control seat made these, facts from gh: ${s.outside.list}`}>{s.outside.word}</div>}
       {s.kind === "manager" ? (
         <>
@@ -376,6 +382,7 @@ function ProjectCard({ s, folded }: { s: Seat; folded: boolean }) {
         <b>{p.open} open</b>{worst && <span className={p.blocked ? "bad" : p.late ? "late" : p.waiting ? "wait" : undefined}>{worst}</span>}
       </div>
       {p.owners.length > 0 && <People owners={p.owners} />}
+      {p.now && <NowLines line={p.now} compact />}
     </>
   );
 }
@@ -440,7 +447,8 @@ function Doing({ s }: { s: Seat }) {
 // now; muted when the project has no links yet and the number is only its planned-date order.
 // The detail (what it waits on, what it unblocks) is in the tooltip and the project's panel.
 export function Step({ o }: { o: NonNullable<Seat["order"]> }) {
-  const tip = o.by === "dates" ? `Step ${o.step} by planned date: no Blocks links between this project's tickets in Jira yet`
+  const tip = o.by === "roadmap" ? `Step ${o.step} on its approved roadmap${o.waitsOn.length ? `, after ${o.waitsOn.join(", ")}` : ""}${o.unblocks.length ? ` · then ${o.unblocks.join(", ")}` : ""}`
+    : o.by === "dates" ? `Step ${o.step} by planned date: no Blocks links between this project's tickets in Jira yet`
     : `Step ${o.step}${o.ready ? ": can start now" : `: after ${o.waitsOn.join(", ")}`}${o.unblocks.length ? ` · unblocks ${o.unblocks.join(", ")}` : ""}`;
   return <i className={`fm-step${o.by === "dates" ? " guess" : o.ready ? " ready" : ""}`} title={tip}>{o.step}</i>;
 }
@@ -478,7 +486,8 @@ function SeatCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind === "builder" ? <BuilderSt s={s} none={v.state === "off" && !v.session} /> : <St s={s} none={v.state === "off" && !v.session} />}</span>
+        {s.parked ? <span className="fm-c-st s-parked"><Parked s={s} /></span>
+          : <span className={`fm-c-st s-${s.stuck ? "stuck" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind === "builder" ? <BuilderSt s={s} none={v.state === "off" && !v.session} /> : <St s={s} none={v.state === "off" && !v.session} />}</span>}
       </div>
       <div className="fm-c-item">{s.subtask ? <><span className="mono">{key}</span>{rest.length > 0 && <span className="fm-c-stage">{rest.join(" · ")}</span>}</> : <span className="fm-c-free">{s.task}</span>}</div>
       <div className="fm-c-who">{v.agent ?? (v.session ? "its session" : "no session yet")}{since ? ` · ${since}` : ""}</div>
@@ -492,7 +501,7 @@ function PlannerCard({ s }: { s: Seat }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">Planner</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} /></span>
+        {s.parked ? <span className="fm-c-st s-parked"><Parked s={s} /></span> : <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} /></span>}
       </div>
       <div className="fm-c-item"><span className="fm-c-free">{s.task}</span></div>
       {s.plan && s.plan.revision > 0 && <div className="fm-c-who">{s.plan.steps.length} step{s.plan.steps.length === 1 ? "" : "s"}{s.plan.warnings ? ` · ${s.plan.warnings} warning${s.plan.warnings === 1 ? "" : "s"}` : ""}</div>}
