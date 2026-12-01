@@ -28,8 +28,12 @@ import { criterionOf, intoOf, RAISED_WORD, reworkQuestion, triageLate, triageRef
 export type Io = {
   /** Opens a Claude window for a seat with its brief; returns the surface (wezterm:<pane>). */
   spawn: (role: SeatRole, brief: string, title: string) => string;
-  /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone. */
+  /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone, or its transcript isn't where a resume from the seat's folder looks (gh#443). */
   resume?: (role: SeatRole, session: string, title: string) => string | null;
+  /** A conversation a resume from the seat's folder can't reach (gh#443): where its transcript is (null: nowhere on this machine) and its last report; null when the folder reaches it. */
+  lastReport?: (session: string) => { file: string | null; text: string | null } | null;
+  /** Watches a window just opened for up to 30 s: null when it held (its Claude came up, or is still starting), else why it didn't (gh#443). */
+  holds?: (surface: string) => string | null;
   /** Tells a seat's open window; false if it's gone. With a Msg, the words go to the seat's
    *  inbox file and the window only gets the doorbell (inbox.ts); without, they're typed. */
   tell: (surface: string, text: string, msg?: Msg) => boolean;
@@ -126,7 +130,8 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
  * conversation is reopened (claude --resume): the Builder always resumes, so it keeps the
  * branch and the earlier items in mind instead of starting cold, the failure the loop fixes.
  * Only the very first wake, or a session that no longer exists, spawns fresh with the brief;
- * the note is typed in after. The Reviewer is fresh per item on purpose: afterMerge closes
+ * the note is typed in after. A session whose transcript a resume from the seat's folder can't
+ * reach (a step moved, gh#443) spawns fresh too, its last report in the brief, and says so in the log. The Reviewer is fresh per item on purpose: afterMerge closes
  * it and clears its session, so each item's review is a real second look. Returns the surface.
  */
 export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string, msg?: Msg): string {
@@ -149,12 +154,30 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
     io.woke?.(resumed, role);
     return resumed;
   }
-  if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
-  const surface = io.spawn(role, io.brief(role, item, note), title);
+  // That conversation can't come back here: the next bind sets the new one, which starts from its last report when there is one.
+  const lost = seat.session, was = lost ? io.lastReport?.(lost) ?? null : null;
+  const carry = lost && was?.file && was.text ? `Your earlier conversation (${lost.slice(0, 8)}) couldn't be resumed from this folder; its transcript is ${was.file}. Its last report, to carry on from:\n\n${was.text}` : null;
+  if (lost) seat.session = undefined;
+  const surface = io.spawn(role, io.brief(role, item, [note, carry].filter(Boolean).join("\n\n") || undefined), title);
   seat.surface = surface;
   seat.history.push({ item: item.key, at, what: `${role} window opened for ${item.key}` });
+  if (lost && was && surface) log(c, `The ${role}'s conversation ${lost.slice(0, 8)} ${was.file ? `can't be resumed from its window's folder (its transcript is ${was.file})` : "has no transcript on this machine"}: a new window opened for ${item.key} with its brief${carry ? " and that conversation's last report" : ""}.`, null, item.key);
   io.woke?.(surface, role);
   return surface;
+}
+
+/**
+ * After a wake (gh#443): a window that exits within 30 s of opening is a failed wake, never ok.
+ * The seat lets go of it and the log says why; null when it held, or the wake only told an open window.
+ */
+export function wakeFailed(c: Crew & { loop: Loop }, role: SeatRole, item: Item, surface: string, opened: boolean, io: Pick<Io, "holds">): string | null {
+  if (!opened || !surface) return null; // told an open window, or waits in line for the Reviewer (plan-desk.ts)
+  const why = io.holds?.(surface) ?? null;
+  if (!why) return null;
+  const seat = c.loop.seats[role];
+  if (seat.surface === surface) seat.surface = null;
+  log(c, `The ${role}'s wake for ${item.key} failed: ${why}.`, null, item.key);
+  return why;
 }
 
 /**

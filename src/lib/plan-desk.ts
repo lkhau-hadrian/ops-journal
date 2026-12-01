@@ -9,7 +9,7 @@
 // It plugs in through the Io the loop already takes (DNT-1): loop-cli's done wakes the Reviewer as
 // it always does, and the desk decides whether that wake opens a window now or waits in line.
 // Pure enough to test: the windows are the Io's.
-import type { Item, Loop } from "./build-loop.ts";
+import { openPr, type Item, type Loop } from "./build-loop.ts";
 import { log } from "./crew.ts";
 import type { Io } from "./loop-cli.ts";
 import type { StepId } from "./plan.ts";
@@ -138,3 +138,23 @@ export const inLine = (c: Planned, step: StepId) => !!c.plan.desk?.line.some((x)
 
 /** The step loops whose Builder window may close: approved by the Reviewer, so their slot is free (the conversation is kept, for a send-back). */
 export const builderIdle = (l: Loop) => { const i = l.items[0]; return !!i && i.state === "in review" && i.rounds.at(-1)?.verdict === "approved"; };
+
+/**
+ * An approved step's Builder, after a command (agent.ts settleStep): its window closes, since its slot is free. Unless a PR is
+ * open on its branch that the item never recorded (opened by hand, ENTAPPS-746 S1's #213, gh#443): that's recorded (openPr)
+ * and the window stays. `prOf` asks GitHub; null when there's none or it can't be told.
+ */
+export function settleBuilder(c: Planned, step: StepId, prOf: () => { number: number; url: string } | null, close: (surface: string) => void): "recorded" | "closed" | null {
+  const l = c.plan.steps![step], i = l.items[0];
+  if (!builderIdle(l) || !l.seats.builder.surface) return null;
+  const pr = prOf();
+  if (pr) {
+    openPr(l, i.key, pr);
+    log(c, `${i.key}'s PR #${pr.number} is open on ${l.branch} but was never recorded (opened by hand): it is now, and ${step}'s Builder window stays open.`, null, i.key);
+    return "recorded";
+  }
+  close(l.seats.builder.surface);
+  l.seats.builder.surface = null;
+  log(c, `${step}'s Builder window closed: the Reviewer approved ${i.key}, so its slot is free. Its conversation is kept for a send-back.`, null, i.key);
+  return "closed";
+}

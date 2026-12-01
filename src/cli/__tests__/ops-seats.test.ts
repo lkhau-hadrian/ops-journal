@@ -2,6 +2,8 @@
 // Builder open one window; a seat whose record went stale is re-bound by the next beat and told
 // there; a second live Builder in one worktree is refused, naming the first; a Builder whose Claude
 // exited to its shell reads "session ended" and is resumed in that same window before it's told.
+// gh#443: a Builder whose conversation a resume from its folder can't reach opens fresh with its last
+// report; a wake whose Claude exits at once is a failed wake (ok: false), never ok.
 // A tmux server of its own (mc-test-*), a scratch HOME and ~/.ops, a fake Claude that draws an
 // input box and logs what's submitted in it; fake Jira (curl) and gh. Nothing types into a real window.
 import assert from "node:assert/strict";
@@ -15,7 +17,9 @@ const HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ops-seats-")
 const OPS_HOME = path.join(HOME, ".ops"), BIN = path.join(HOME, "bin"), LOG = path.join(HOME, "claude");
 const OPS = path.join(import.meta.dirname, "..", "ops.ts");
 const REPO = path.join(HOME, "repo"), WT = path.join(HOME, "repo-test-1");
-for (const d of [BIN, OPS_HOME, LOG, path.join(HOME, ".claude", "projects", "x")]) fs.mkdirSync(d, { recursive: true });
+// Claude's project folders: the worktree's own, where a resume from it looks, and another worktree's ("x").
+const PROJ = path.join(HOME, ".claude", "projects", WT.replace(/[^A-Za-z0-9]/g, "-")), ELSEWHERE = path.join(HOME, ".claude", "projects", "x");
+for (const d of [BIN, OPS_HOME, LOG, PROJ, ELSEWHERE]) fs.mkdirSync(d, { recursive: true });
 const fake = (name: string, body: string, shebang = "#!/bin/sh") => { fs.writeFileSync(path.join(BIN, name), `${shebang}\n${body}\n`); fs.chmodSync(path.join(BIN, name), 0o755); };
 // Jira: TEST-2 is a sub-task of TEST-1, TEST-4 of TEST-3; anything else reads as TEST-1.
 fake("curl", `for u; do :; done
@@ -33,6 +37,7 @@ fake("wezterm", "exit 1");
 fake("claude", `const fs = require("node:fs"), path = require("node:path");
 const log = ${JSON.stringify(LOG)};
 fs.appendFileSync(path.join(log, "started"), JSON.stringify(process.argv.slice(2).filter((a) => !a.startsWith("Bash("))) + "\\n");
+if (process.argv.includes("sid-dies")) process.exit(1); // a resume that finds nothing exits at once
 let box = "";
 const draw = () => process.stdout.write("\\x1b[2J\\x1b[H" + "─".repeat(40) + "\\r\\n❯ " + box + "\\r\\n" + "─".repeat(40) + "\\r\\n");
 process.stdin.setRawMode(true); process.stdin.setEncoding("utf8");
@@ -50,7 +55,7 @@ const { enqueue, newLoop, startNext } = await import("../../lib/build-loop.ts");
 const { endedSurfaces, liveSurfaces, promptLine, screenOf } = await import("../../lib/surface.ts");
 const hasTmux = !!tmux.tmuxBin();
 after(() => { if (hasTmux) tmux.killServerForTests(); });
-const env = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "none", JIRA_URL: "https://jira.test", JIRA_TOKEN: "t", OPS_TMUX_LABEL: LABEL, OPS_PANE_START_MS: "0", PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", TMUX: "", TMUX_PANE: "",
+const env = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "none", JIRA_URL: "https://jira.test", JIRA_TOKEN: "t", OPS_TMUX_LABEL: LABEL, OPS_PANE_START_MS: "0", OPS_WAKE_HOLD_MS: "5000", PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", TMUX: "", TMUX_PANE: "",
   OPS_SEGMENT_ID: "", OPS_TMUX_SESSION: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_SEAT: "", OPS_WORKER: "", OPS_LAUNCH_TICKET: "", OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_RESUMED_FROM: "" };
 const skip = { skip: !hasTmux && "no tmux here" };
 const until = (f: () => boolean, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end && !f()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); return f(); };
@@ -132,7 +137,7 @@ test("AC-3: a second live Builder in the same worktree is refused, naming the fi
 test("a Builder whose Claude exited to its shell reads session ended, and tell resumes it in that same window before delivering", skip, async () => {
   for (const s of tmux.listSessions() ?? []) tmux.killSession(s.name);
   editCrew("TEST-1", (c) => { c.loop.seats.builder.surface = null; c.loop.seats.builder.session = "sid-214"; });
-  fs.writeFileSync(path.join(HOME, ".claude", "projects", "x", "sid-214.jsonl"), "{}\n"); // its conversation's transcript
+  fs.writeFileSync(path.join(PROJ, "sid-214.jsonl"), "{}\n"); // its conversation's transcript, where a resume from its worktree looks
   const n = lines("started").length;
   const surface = ops("agent", "wake", "TEST-2", "builder").surface as string, name = surface.slice(5);
   assert.ok(until(() => lines("started").length > n));
@@ -151,4 +156,38 @@ test("a Builder whose Claude exited to its shell reads session ended, and tell r
   assert.equal(crew("TEST-1").loop.seats.builder.surface, surface, "in the same window");
   assert.equal(seatSessions(SEAT).length, 1, "no second window");
   assert.ok(until(() => lines("submitted").includes("your answer is b")), "then delivered");
+});
+
+test("gh#443 AC-2: a Builder whose conversation sits in another folder opens fresh, with its brief and that conversation's last report, and the log says so", skip, () => {
+  for (const s of tmux.listSessions() ?? []) tmux.killSession(s.name);
+  // As 746's S1 was after its step moved: its transcript is under another worktree's folder, which claude --resume here never reads.
+  fs.writeFileSync(path.join(ELSEWHERE, "sid-moved.jsonl"), [
+    { type: "user", timestamp: "2026-11-30T10:00:00.000Z", message: { role: "user", content: "build the seed" } },
+    { type: "assistant", timestamp: "2026-11-30T10:05:00.000Z", requestId: "r1", message: { role: "assistant", model: "m", content: [{ type: "text", text: "S1 is half done: the seed runs, the users table is next." }], usage: {} } },
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  editCrew("TEST-1", (c) => { c.loop.seats.builder.surface = null; c.loop.seats.builder.session = "sid-moved"; });
+  const n = lines("started").length;
+  const r = ops("agent", "wake", "TEST-2", "builder");
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(until(() => lines("started").length > n));
+  const argv = JSON.parse(lines("started").at(-1)!) as string[];
+  assert.ok(!argv.includes("--resume"), "never a resume that would exit at once");
+  assert.match(argv[0], /You are the Builder for TEST-1/, "its brief");
+  assert.match(argv[0], /Your earlier conversation \(sid-move\) couldn't be resumed from this folder; its transcript is .*\/x\/sid-moved\.jsonl\. Its last report, to carry on from:\n\nS1 is half done: the seed runs, the users table is next\./);
+  const c = crew("TEST-1");
+  assert.equal(c.loop.seats.builder.session, undefined, "the next bind sets its new conversation");
+  assert.ok(c.log.some((e: { text: string }) => /The builder's conversation sid-move can't be resumed from its window's folder \(its transcript is .*sid-moved\.jsonl\): a new window opened for TEST-2 with its brief and that conversation's last report\./.test(e.text)), "the crew log says so");
+  assert.ok(fs.existsSync(path.join(ELSEWHERE, "sid-moved.jsonl")), "the old transcript untouched");
+});
+
+test("gh#443 AC-3: a wake whose Claude exits at once returns ok: false with why, and the crew log says the wake failed", skip, () => {
+  for (const s of tmux.listSessions() ?? []) tmux.killSession(s.name);
+  fs.writeFileSync(path.join(PROJ, "sid-dies.jsonl"), "{}\n");
+  editCrew("TEST-1", (c) => { c.loop.seats.builder.surface = null; c.loop.seats.builder.session = "sid-dies"; });
+  const r = ops("agent", "wake", "TEST-2", "builder");
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.match(r.why, /^the wake failed: its Claude (exited to the shell within \d+ s of opening|never came up in \d+ s: the window sits at its shell)$/);
+  const c = crew("TEST-1");
+  assert.equal(c.loop.seats.builder.surface, null, "the seat lets go of the dead window");
+  assert.ok(c.log.some((e: { text: string }) => /^The builder's wake for TEST-2 failed: its Claude /.test(e.text)), "the crew log says the wake failed");
 });

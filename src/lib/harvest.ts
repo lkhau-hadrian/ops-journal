@@ -39,6 +39,39 @@ export function findTranscript(sessionId: string): string | null {
   return null;
 }
 
+// Claude Code's project folder for a cwd: its real path with every character but a letter or digit as "-" (/Users/lannon.khau/repos → -Users-lannon-khau-repos).
+export function projectDirOf(cwd: string): string {
+  const real = (() => { try { return fs.realpathSync(cwd); } catch { return path.resolve(cwd); } })();
+  return path.join(CLAUDE_PROJECTS, real.replace(/[^A-Za-z0-9]/g, "-"));
+}
+
+// A session's transcript where `claude --resume` run in `cwd` looks for it (that cwd's project folder only), or null (gh#443).
+export function transcriptFrom(cwd: string, sessionId: string): string | null {
+  const fp = path.join(projectDirOf(cwd), `${sessionId}.jsonl`);
+  return fs.existsSync(fp) ? fp : null;
+}
+
+// Copies a session's transcript (and its folder of subagents and tool results) into `cwd`'s project folder, so a resume there finds it (gh#443).
+// The original is never moved or deleted. "there" when `cwd` already reaches it; null when there's no transcript anywhere.
+export function carryTranscript(sessionId: string, cwd: string): { from: string; to: string } | "there" | null {
+  if (transcriptFrom(cwd, sessionId)) return "there";
+  const from = findTranscript(sessionId);
+  if (!from) return null;
+  const dir = projectDirOf(cwd), to = path.join(dir, `${sessionId}.jsonl`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+  const side = path.join(path.dirname(from), sessionId);
+  if (fs.existsSync(side)) fs.cpSync(side, path.join(dir, sessionId), { recursive: true, force: false });
+  return { from, to };
+}
+
+// A conversation's last report: its newest assistant turn with words, cut to `max` characters; null when it has none.
+export function lastReport(file: string, max = 4000): string | null {
+  const said = (turns: Turn[]) => turns.findLast((t) => t.role === "assistant" && t.text)?.text ?? null;
+  const text = said(tailTurns(file, null, null, null, (turns) => !!said(turns), 1 << 20).turns);
+  return text ? (text.length > max ? `…${text.slice(-max)}` : text) : null;
+}
+
 // Fallback when no session id: newest transcript for this cwd.
 export function newestTranscriptFor(cwd: string): string | null {
   const dir = path.join(CLAUDE_PROJECTS, cwd.replace(/\//g, "-"));

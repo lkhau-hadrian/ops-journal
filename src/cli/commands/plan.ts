@@ -14,7 +14,8 @@ import { draftFile, readPlanFile, savePlan } from "../../lib/plan-store.ts";
 import { contextRefusal } from "../../lib/ticket-context.ts";
 import { boardFiles, grant as grantHot, holdsOf, mcPlans, mcRebaseHolds, readBoard } from "../../lib/hot-files.ts";
 import { Refused as IssueRefused, stepDone } from "../../lib/plan-issue.ts";
-import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
+import { scheduleIssue, planIo, scheduleSteps, restackSteps, drainDesk, loopCwd } from "../seats.ts";
+import { carryTranscript, findTranscript, projectDirOf } from "../../lib/harvest.ts";
 import { type Args, str, out, die, git, JIRA_KEY, resolveJira, MC_SCOPE, roleWord, currentSessionRole, leadHome, askOf, askNote, subtasksOfKey } from "../shared.ts";
 import { SeatTaken } from "../../lib/seat-panes.ts";
 
@@ -185,6 +186,7 @@ export const cmds = {
         // project's repo. One its Builder already made is adopted, never a second: --worktree names it, else any worktree there
         // on the step's branch; only with neither is one made (from --from, else main). Its item, seats, windows and
         // conversations stay as they are; the old worktree goes once no window is in it. Work in the old repo can't move.
+        // Each seat's conversation is copied into the new cwd's ~/.claude/projects folder, so claude --resume there finds it (gh#443).
         lannons();
         if (issue) die(`${key} is a Mission Control issue: its steps run in this repo`);
         const p = planned(), id = (a._[1] ?? die(`usage: ops plan move ${key} <S1> [--from <ref>] [--dry]`)).toUpperCase();
@@ -205,17 +207,26 @@ export const cmds = {
         const own = named ? trees.find((x) => real(x.path) === real(named)) ?? die(`${named} isn't a worktree of ${top}`) : trees.find((x) => x.branch === stepBranch(key, id));
         if (own && !own.branch) die(`${own.path} is on no branch: check out the step's branch there first`);
         const open = new Set([l.seats.builder.surface, l.seats.reviewer.surface].filter(Boolean));
-        if (a.dry === true) return out({ ok: true, dry: true, key, step: id, from: l.worktree, to_repo: top, ...(own ? { would_adopt: own.path, branch: own.branch } : { would_make: true, from_ref: from ?? "origin/main" }), item: loopCurrent(l)?.key ?? null });
+        const sessions = [l.seats.builder, l.seats.reviewer].flatMap((s) => (s.session ? [{ role: s.role, session: s.session }] : []));
+        if (a.dry === true) return out({ ok: true, dry: true, key, step: id, from: l.worktree, to_repo: top, ...(own ? { would_adopt: own.path, branch: own.branch } : { would_make: true, from_ref: from ?? "origin/main" }), item: loopCurrent(l)?.key ?? null,
+          would_carry: sessions.map((s) => ({ ...s, from: findTranscript(s.session), to_dir: own ? projectDirOf(loopCwd(t!, { ...l, worktree: own.path })) : "the new worktree's project folder" })) });
         const wt = own ? { worktree: own.path, branch: own.branch, base: from ?? mergeBase(own.path), made: false } : ensureWorktree(top, key, id, from);
         const old = { repo: l.repo, worktree: l.worktree, branch: l.branch };
         Object.assign(l, { repo: top, worktree: wt.worktree, branch: wt.branch, base: wt.base });
         for (const seat of [l.seats.builder, l.seats.reviewer]) Object.assign(seat, { repo: top, worktree: wt.worktree, branch: wt.branch });
+        // Its seats' conversations, copied where a resume from the new cwd looks; the old copies stay.
+        const cwd = loopCwd(t!, l);
+        const carried = sessions.map((s) => {
+          try { const r = carryTranscript(s.session, cwd); return { ...s, ...(r === "there" ? { there: true } : r ? { from: r.from, to: r.to } : { missing: true }) }; }
+          catch (e) { return { ...s, failed: (e as Error).message.slice(0, 160) }; }
+        });
+        const carriedWords = carried.map((s) => ` Its ${s.role}'s conversation (${s.session.slice(0, 8)}) ${"to" in s ? `was copied to ${path.dirname(s.to!)}` : "there" in s ? "was already reachable there" : "missing" in s ? "has no transcript on this machine: its next wake opens fresh" : `couldn't be copied (${s.failed}): its next wake opens fresh`}.`).join("");
         // The old worktree goes now only when no seat's window could be sitting in it.
         let dropped = false;
         if (!open.size) { try { git(old.repo, "worktree", "remove", old.worktree); git(old.repo, "branch", "-D", old.branch); dropped = true; } catch { /* left for by hand */ } }
-        log(p, `${id} of ${key}'s plan moved from ${old.worktree} to ${wt.worktree} (${wt.made ? "made" : "already there, adopted"}, ${wt.branch} at ${wt.base.slice(0, 7)}), its project's repo. Its item, seats and conversations are kept.${dropped ? " The old worktree is gone." : ""}`, null, loopCurrent(l)?.key);
+        log(p, `${id} of ${key}'s plan moved from ${old.worktree} to ${wt.worktree} (${wt.made ? "made" : "already there, adopted"}, ${wt.branch} at ${wt.base.slice(0, 7)}), its project's repo. Its item, seats and conversations are kept.${carriedWords}${dropped ? " The old worktree is gone." : ""}`, null, loopCurrent(l)?.key);
         saveCrew(c);
-        return out({ ok: true, key, step: id, worktree: wt.worktree, branch: wt.branch, base: wt.base, adopted: !wt.made, item: loopCurrent(l)?.key ?? null,
+        return out({ ok: true, key, step: id, worktree: wt.worktree, branch: wt.branch, base: wt.base, adopted: !wt.made, item: loopCurrent(l)?.key ?? null, carried,
           old_worktree: dropped ? null : old.worktree, ...(dropped ? {} : { remove_later: `git -C ${old.repo} worktree remove ${old.worktree} && git -C ${old.repo} branch -D ${old.branch}` }),
           note: `${id} works in ${wt.worktree} now. Its Builder's window is still where it was: tell it to work there from now on (ops agent tell <its sub-task> builder "…").` });
       }

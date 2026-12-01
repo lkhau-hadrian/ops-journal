@@ -3,10 +3,10 @@ import path from "node:path";
 import fs from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { OPS_HOME, createTicket, listProjects, listTickets, liveSeatSurface, newId, now, runningSegments } from "../lib/store.ts";
-import { findTranscript } from "../lib/harvest.ts";
+import { findTranscript, lastReport, transcriptFrom } from "../lib/harvest.ts";
 import { closeSurface, currentTmuxSurface, focusPane, isPaneSurface, isTmuxSurface, isWezSurface, liveSurfaces, openSurfaces, openViewer, screenOf, tmuxNameOf, tmuxSurface, typeIntoPane } from "../lib/surface.ts";
 import { hasSession, respawn, sessionInfo, sessionName, startSession, tmuxBin, tmuxOn } from "../lib/tmux.ts";
-import { SeatTaken, findSeat, issueSeatId, liveSeatPane, placeSeat, waitForBox, withSeatLock } from "../lib/seat-panes.ts";
+import { SeatTaken, findSeat, issueSeatId, liveSeatPane, placeSeat, waitForBox, windowHolds, withSeatLock, type WindowLook } from "../lib/seat-panes.ts";
 import type { Ticket } from "../lib/types.ts";
 import { jiraGet, jiraPost } from "../lib/jira.ts";
 import { addPing, markSeenWhere } from "../lib/pings.ts";
@@ -209,6 +209,13 @@ export function seatOfLaunch(env: Record<string, string>, cwd: string): { id: st
   return { id: env.OPS_SEAT, worktree };
 }
 
+/** A window as windowHolds watches it: a tmux session's foreground command and screen, a WezTerm pane's screen; null when it's gone. */
+function lookOf(surface: string): WindowLook {
+  const name = tmuxNameOf(surface);
+  if (name) { const s = sessionInfo(name); return s ? { command: s.command, screen: screenOf(surface, 30) } : null; }
+  return openSurfaces().has(surface) ? { command: "", screen: screenOf(surface, 30) } : null;
+}
+
 /** A builder's or reviewer's Claude flags: the commands it can never run (loop.SEAT_DENY), last, since the flag takes every word after it. */
 export const seatDeny = () => ` --disallowedTools ${loop.SEAT_DENY.map(sh).join(" ")}`;
 
@@ -229,10 +236,11 @@ export function spawnClaude(t: Ticket, cwd: string, firstMessage: string, title:
 /**
  * Reopens a seat's own Claude conversation (claude --resume <session>) in a new window, the
  * way `ops resume` does for a session: same cwd, same env, so the SessionStart hook binds it
- * to the same seat. Null when that conversation has no transcript any more.
+ * to the same seat. Null when that conversation has no transcript `cwd` can reach: claude --resume
+ * looks only in its cwd's project folder, and exits at once when it isn't there (gh#443).
  */
 function resumeClaude(t: Ticket, cwd: string, session: string, title: string, env: Record<string, string>): string | null {
-  if (!findTranscript(session)) return null;
+  if (!transcriptFrom(cwd, session)) return null;
   return openTerminal(t.id, cwd, seatScript(cwd, title, launchEnv(t.id, env), { session }), title, { seat: seatOfLaunch(env, cwd) }).surface;
 }
 
@@ -269,6 +277,12 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
     // The Builder comes back to its own conversation (it knows the branch and the earlier items);
     // the Reviewer's session is dropped after each item (freeBranch), so it always starts fresh.
     resume: (role, session, title) => resumeClaude(t, cwd, session, `${t.id} · ${title}`, seatEnv(key, l, role)),
+    lastReport: (session) => {
+      if (transcriptFrom(cwd, session)) return null;
+      const file = findTranscript(session);
+      return { file, text: file ? (() => { try { return lastReport(file); } catch { return null; } })() : null };
+    },
+    holds: (surface) => windowHolds(surface, lookOf),
     // Review notes and resubmits go to the seat's inbox and ring at once (inbox.ts); the file is
     // there even if the doorbell couldn't be typed, and the heartbeat rings again. Lannon's own
     // words (ops agent tell, no Msg) are typed.
@@ -363,6 +377,16 @@ function issuePlannerWorktree(n: number): string {
 }
 
 // ── a GitHub issue's steps (gh#221): one Builder at a time, a branch and a PR each ─
+
+/** The open PR on a branch of the repo a worktree pushes to (gh#443: one opened by hand); null when there's none or gh can't be asked. */
+export function openPrOfBranch(worktree: string, branch: string): { number: number; url: string } | null {
+  const slug = repoSlug(worktree);
+  if (!slug) return null;
+  try {
+    const r = JSON.parse(execFileSync("gh", ["pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--limit", "1", "--json", "number,url"], { encoding: "utf8", timeout: 30_000 })) as { number: number; url: string }[];
+    return r[0] ? { number: r[0].number, url: r[0].url } : null;
+  } catch { return null; }
+}
 
 /** A step's PR, from gh by its branch: open, merged or closed; null when it has none yet. */
 function prOfBranch(branch: string): BranchPr | null {
