@@ -118,6 +118,8 @@ export type PlanCrew = {
   noContext?: string;
   /** Why its first step waits at the floor (gh#397), as last told: one ticket at a time in its project. */
   floor?: string;
+  /** A step's PR waits on another PR (pr-wait.ts, 1 Dec): until it merges, nobody opens this step's. */
+  prWaits?: Record<StepId, import("./pr-wait.ts").PrWait>;
   /** Parked on Lannon's word (gh#436): the scheduler and Auto start none of its steps until it's un-parked; running ones finish. */
   parked?: { at: string; because: string; by: string };
   /** Why its next steps wait, as last told: Lannon paused it until a jumped ticket merges (gh#422, jump.ts). */
