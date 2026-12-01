@@ -18,6 +18,8 @@ export type LeadDownIo = {
   /** Resumes its newest conversation: the window, or why it couldn't. */
   wake: () => { surface: string } | { why: string };
   ping: (p: { title: string; body: string }) => void;
+  /** The lead found not running with unread work, once per message: a defect (gh#461). */
+  defect?: (msg: InboxMsg) => void;
   at?: string;
 };
 
@@ -39,6 +41,7 @@ export function leadDown(c: Crew, io: LeadDownIo): string | null {
   const before = c.log.length;
   if (c.leadDown?.msg !== waiting.name) {
     c.leadDown = { msg: waiting.name, at };
+    io.defect?.(waiting);
     log(c, `stuck: task lead not running. ${c.key}'s ${waiting.kind || "inbox"} message${waiting.from ? ` from ${waiting.from}` : ""} has waited unread in the task lead's inbox since ${waiting.at.slice(11, 16)} UTC with no live task lead window; Mission Control wakes it.`);
   }
   const w = io.wake();

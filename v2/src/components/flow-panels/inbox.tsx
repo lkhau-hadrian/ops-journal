@@ -9,7 +9,7 @@ import { deptColor } from "@v2/lib/depts";
 import { AskOptions } from "../ask-options";
 import { PlanGraph } from "../plan-view";
 
-const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission", rebase: "Behind main", merged: "Merged", flag: "Flag", jump: "Jump" };
+const KIND: Record<Item["kind"], string> = { stuck: "Stuck", question: "Question", approve: "Ready to go in", plan: "Plan to approve", decision: "Decision", undelivered: "Not delivered", unsent: "Unsent", choice: "Question", permission: "Permission", rebase: "Behind main", merged: "Merged", flag: "Flag", jump: "Jump", defect: "Defect" };
 const ago = (iso: string, now: number) => { const s = Math.max(0, (now - Date.parse(iso)) / 1000); return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 
 async function post(url: string, body: unknown) {

@@ -10,6 +10,7 @@ import { jiraGet } from "../lib/jira.ts";
 import { readManager } from "../lib/manager.ts";
 import { sessionsByJiraKey } from "../lib/pm/sessions.ts";
 import { renderPlaybook } from "../lib/playbook.ts";
+import { defectsSection, readDefects } from "../lib/defects.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { readReport, render as renderReport } from "../lib/chain.ts";
@@ -259,7 +260,8 @@ export function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
   const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
   if (level === "director" && scope === MC_SCOPE) {
-    L.push(...mcPicture());
+    // The week's defects first (gh#461): every stop for Lannon that wasn't a real decision, by kind and count.
+    L.push(...defectsSection(readDefects()), "", ...mcPicture());
     return L.join("\n");
   }
   if (level === "director") {

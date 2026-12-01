@@ -57,6 +57,7 @@ export const JOBS: { id: string; what: string; mods: string[]; every?: string; c
   { id: "roadmap-keep", what: "Each epic keeps its done tickets past the board's 90 days", mods: ["roadmap-store.ts"] },
   { id: "floor", what: "Each epic Lannon kicked off is run again on his kept word: the next ticket starts when one merges", mods: ["kickoff-epic.ts", "hot-parts.ts"] },
   { id: "coderabbit", what: "Each repo's CodeRabbit checklist is relearned after a merge (gh reads only)", mods: ["coderabbit.ts"] },
+  { id: "defects", what: "Each stop for Lannon that isn't a real decision (a permission prompt, a 'say go' menu, a wake, a seat's refused ops command) is logged once to defects.jsonl and filed on one GitHub issue per root (gh#461)", mods: ["defects.ts"] },
   { id: "merges", what: "After any merge on a project repo, whoever merged: Build & Push, staging and prod pods on its digest (read only), a prepared Done on Needs you, the PM's report line; a failed check is a flag", mods: ["merge-watch.ts"] },
   { id: "writeups", what: "Every living write-up refreshes from the boards and the PR list", mods: ["writeup-beat.ts"], calls: ["/api/prs"] },
   { id: "blueprint-news", what: "git fetch of main; the MC director hears when the blueprint is behind", mods: ["blueprint-read.ts", "inbox.ts"] },

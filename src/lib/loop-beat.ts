@@ -80,6 +80,8 @@ export type LoopIo = Io & {
   answered?: (subtask: string) => void;
   /** A seat's unread inbox files; [] for a Reviewer whose step waits in line for the desk (plan-desk.ts). */
   unread?: (role: "builder" | "reviewer") => InboxMsg[];
+  /** A seat found not running with unread work, once per message: a defect (gh#461). */
+  defect?: (role: "builder" | "reviewer", msg: InboxMsg, subtask: string) => void;
   at?: string;
 };
 
@@ -173,6 +175,7 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const down = role === "builder" ? "builderDown" : "reviewerDown";
     if (cur[down]?.msg !== waiting.name) {
       cur[down] = { msg: waiting.name, at };
+      io.defect?.(role, waiting, cur.key);
       log(c, `stuck: ${role} not running. ${cur.key}'s ${what} has waited unread in the ${who}'s inbox since ${waiting.at.slice(11, 16)} UTC with no live ${who} window; Mission Control wakes it.`, null, cur.key);
     }
     const s = io.spawn(role, "", `${c.key} · ${role} · ${cur.key}`);
