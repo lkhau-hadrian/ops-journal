@@ -6,7 +6,7 @@ import { OPS_HOME, createTicket, getTicket, listProjects, listTickets, logEvent,
 import { currentSessionId, gitInfo } from "../../lib/harvest.ts";
 import { currentSurface, endedSurfaces, focusPane, isPaneSurface, isTmuxSurface, openSurfaces, openWindow, supersededSegments, tmuxNameOf } from "../../lib/surface.ts";
 import { labelSession, respawn } from "../../lib/tmux.ts";
-import { SeatTaken } from "../../lib/seat-panes.ts";
+import { SeatTaken, windowHolds } from "../../lib/seat-panes.ts";
 import type { Segment, Ticket } from "../../lib/types.ts";
 import { loopStep, openFlags } from "../../lib/repo.ts";
 import { finalizeSegment } from "../../lib/segment.ts";
@@ -25,7 +25,7 @@ import * as plan from "../../lib/plan-cli.ts";
 import { bigIssue, planKeyOf } from "../../lib/plan.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { subtaskOf, sessionBrief, managerReturn, leadMd, chainPicture, issuePlannerBrief } from "../briefs.ts";
-import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo } from "../seats.ts";
+import { frontApp, refocus, openLead, launchEnv, homeOf, startLead, envVars, needsInstall, openTerminal, seatOfLaunch, seatDeny, issuePlannerPath, scheduleIssue, planIo, lookOf } from "../seats.ts";
 import { type Args, str, out, die, must, JIRA_KEY, currentSessionRole, resolveJira, openSegment, type Lead, leadTitle, oldName, leadHome, type GhIssue, readIssue, issueWorktreePath, sh, planEpic } from "../shared.ts";
 
 /**
@@ -205,7 +205,7 @@ export const cmds = {
     if (r === "no-wezterm") die("WezTerm didn't open a window");
     out({ ok: true, ticket_id: t.id, segment: g.id, surface: g.surface_id, window: r });
   },
-  // ops resume <ticket> <segment> [--dry] — the app's "Continue this conversation".
+  // ops resume <ticket> <segment> [--dry] [--watch] — the app's "Continue this conversation".
   // Reopens that exact Claude conversation (claude --resume <session id>) in a new badged
   // window, in the folder it ran in, as a fresh session on the same ticket and sub-task.
   resume(a) {
@@ -219,8 +219,10 @@ export const cmds = {
       ?? t.segments.filter((x) => x.session_id === g.session_id && isTmuxSurface(x.surface_id) && open.has(x.surface_id!)).sort((p, q) => q.started_at.localeCompare(p.started_at))[0];
     // A window whose Claude exited to its shell (ENTAPPS-214 S1, 30 Nov) isn't open for this: the conversation resumes in it, below (gh#413).
     const ended = run && endedSurfaces().has(run.surface_id!) ? run.surface_id! : null;
+    // --watch: the heartbeat's wake of a task lead not running (gh#442). It brings nothing forward, and a window that doesn't hold 30 s is ok: false.
+    const watch = a.watch === true;
     if (run && !ended) {
-      focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
+      if (!watch) focusPane(run.surface_id!); // activates WezTerm and switches desktop, not just the pane
       return out({ ok: true, ticket_id: t.id, segment: run.id, focused: run.surface_id, already_open: true });
     }
     // A lead or manager resumes where it opened; a session that ran in $HOME moves to the
@@ -263,7 +265,7 @@ export const cmds = {
     const at = Date.now();
     const sid = g.session_id!; // checked at the top: a session with no saved conversation is refused
     if (!claimResume(sid, at)) return out({ ok: true, ticket_id: t.id, session: g.id, already_open: true, opening: true });
-    const front = asManager || asLead ? frontApp() : null;
+    const front = (asManager || asLead) && !watch ? frontApp() : null;
     let term: ReturnType<typeof openTerminal>;
     try {
       if (ended && respawn(tmuxNameOf(ended)!, home, ["zsh", "-lic", script])) term = { surface: ended, pane: null };
@@ -271,6 +273,8 @@ export const cmds = {
     }
     catch (e) { releaseResume(sid, at); if (e instanceof SeatTaken) die(e.message); throw e; }
     if (front && term.pane) refocus(front); // only a WezTerm window comes forward
+    const failed = watch && term.surface ? windowHolds(term.surface, lookOf) : null;
+    if (failed) return out({ ok: false, ticket_id: t.id, session: g.id, surface: term.surface, why: `the wake failed: ${failed}` });
     out({ ok: true, ticket_id: t.id, session: g.id, segment: term.segment ?? null, cwd: home, surface: term.surface, pane_id: term.pane, branch: moved, ...(ended ? { revived: true } : {}) });
   },
   // ops bind — infer the ticket for this terminal and open a segment, silently.

@@ -83,10 +83,12 @@ export type LoopIo = Io & {
   at?: string;
 };
 
-/** One heartbeat: a resubmission unread longer than this with no live Reviewer means the Reviewer isn't running (gh#413). */
+/** One heartbeat: work unread longer than this with no live window means its seat isn't running (gh#413, gh#442). */
 export const BEAT_MS = 10 * 60_000;
 
 const SEAT_NAME = { builder: "Builder", reviewer: "Reviewer", lead: "Task lead" } as const;
+/** What a seat's unread inbox file is, in the stuck line: by its kind, else "<kind> message". */
+const UNREAD_WORD: Record<string, string> = { resubmitted: "resubmission", github: "GitHub round", "review-notes": "review notes", default: "default answer", nudge: "nudge" };
 
 export type LoopBeat = { key: string; merged: string[]; started: string[]; lines: string[]; told: boolean };
 
@@ -158,21 +160,24 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     seat.surface = null;
   }
 
-  // 2b. A resubmission unread in the Reviewer's inbox for over a beat, with no live Reviewer window
-  //     (ENTAPPS-293, 30 Nov: three PRs sat for hours): stuck, reviewer not running, said once per
-  //     resubmission, and Mission Control wakes it itself. Lannon hears only if that wake fails.
-  const waiting = cur?.state === "in review" && io.unread ? io.unread("reviewer").find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS) : undefined;
-  if (cur && waiting && !reclaim(l.seats.reviewer, io)) {
-    const fresh = cur.reviewerDown?.msg !== waiting.name;
-    if (fresh) {
-      cur.reviewerDown = { msg: waiting.name, at };
-      log(c, `stuck: reviewer not running. ${cur.key}'s resubmission has waited unread in the Reviewer's inbox since ${waiting.at.slice(11, 16)} UTC with no live Reviewer window; Mission Control wakes it.`, null, cur.key);
+  // 2b. Work unread in a seat's inbox for over a beat, with no live window (ENTAPPS-293, 30 Nov: three
+  //     PRs sat for hours; ENTAPPS-746 S1: a CodeRabbit round nobody read): stuck, <seat> not running,
+  //     said once per message, and Mission Control wakes it itself (gh#413, gh#442). Lannon hears only if that wake fails.
+  for (const role of ["builder", "reviewer"] as const) {
+    const onIt = role === "builder" ? !!cur && ["building", "changes", "pr-open"].includes(cur.state) : cur?.state === "in review";
+    const waiting = onIt && io.unread ? io.unread(role).find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS) : undefined;
+    if (!cur || !waiting || reclaim(l.seats[role], io)) continue;
+    const who = SEAT_NAME[role], what = UNREAD_WORD[waiting.kind] ?? `${waiting.kind || "inbox"} message`;
+    const down = role === "builder" ? "builderDown" : "reviewerDown";
+    if (cur[down]?.msg !== waiting.name) {
+      cur[down] = { msg: waiting.name, at };
+      log(c, `stuck: ${role} not running. ${cur.key}'s ${what} has waited unread in the ${who}'s inbox since ${waiting.at.slice(11, 16)} UTC with no live ${who} window; Mission Control wakes it.`, null, cur.key);
     }
-    const s = io.spawn("reviewer", "", `${c.key} · reviewer · ${cur.key}`);
-    if (s) { l.seats.reviewer.surface = s; log(c, `The Reviewer is woken on ${cur.key} (${s}): its inbox doorbell rings there.`, null, cur.key); }
-    else if (!cur.reviewerDown!.failed) {
-      cur.reviewerDown!.failed = at;
-      io.ping({ kind: "stuck", subtask: cur.key, title: `stuck: reviewer not running on ${cur.key}`, body: `Its resubmission has waited unread since ${waiting.at}, and Mission Control couldn't wake the Reviewer. It tries again each beat.` });
+    const s = io.spawn(role, "", `${c.key} · ${role} · ${cur.key}`);
+    if (s) { l.seats[role].surface = s; log(c, `The ${who} is woken on ${cur.key} (${s}): its inbox doorbell rings there.`, null, cur.key); }
+    else if (!cur[down]!.failed) {
+      cur[down]!.failed = at;
+      io.ping({ kind: "stuck", subtask: cur.key, title: `stuck: ${role} not running on ${cur.key}`, body: `Its ${what} has waited unread since ${waiting.at}, and Mission Control couldn't wake the ${who}. It tries again each beat.` });
     }
   }
 

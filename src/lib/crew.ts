@@ -66,7 +66,9 @@ export type Crew = { key: string; workers: Worker[]; log: LogLine[]; loop?: Loop
   /** Auto mode's switch (gh#193 193-7, auto.ts) and what it held back from Needs you, newest last. */
   auto?: AutoMode; held?: HeldPing[];
   /** The task lead's last start (gh#400): who and why, its epic, the check-in file in its PM's inbox, and when the PM answered it. */
-  leadStart?: { at: string; by: "floor" | "workshop" | "pm" | "terminal"; words: string; epic: string | null; checkin: string | null; replied?: string } };
+  leadStart?: { at: string; by: "floor" | "workshop" | "pm" | "terminal"; words: string; epic: string | null; checkin: string | null; replied?: string };
+  /** Its inbox held work unread with no live task lead window (gh#442): the file, when the beat found it, and when its wake failed. */
+  leadDown?: { msg: string; at: string; failed?: string } };
 
 const DIR = path.join(OPS_HOME, "crew");
 // The same name plan-store.ts gives a plan: a Jira key as it is, gh#191 as GH_191 (gh#191).

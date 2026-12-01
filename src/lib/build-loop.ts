@@ -83,6 +83,7 @@ export type Item = {
   split?: string[]; // the smaller sub-tasks a triage split it into
   reviewerDown?: { msg: string; at: string; failed?: string }; // a resubmission sat unread with no live Reviewer (gh#413): the inbox file, when the beat found it, and when its wake failed
   stale?: { head: string; was: string; at: string; caught: boolean }; // a head pushed to origin past its approved round's (gh#446): the approval doesn't hold until the Reviewer looks again
+  builderDown?: { msg: string; at: string; failed?: string }; // the same for the Builder's unread work (gh#442)
 };
 
 export type Seat = {
