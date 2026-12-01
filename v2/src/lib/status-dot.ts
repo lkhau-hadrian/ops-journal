@@ -42,3 +42,24 @@ export const headerCounts = (seats: SeatLike[]): Record<Lit, number> => {
   for (const s of seats) { const l = seatLit(s); if (l) n[l]++; }
   return n;
 };
+
+// ── a Builder's item in plain words (gh#399) ───────────────────────────────
+/** The loop's item states (build-loop.ts ItemState). */
+export type ItemState = "queued" | "building" | "in review" | "changes" | "pr-open" | "merged" | "closed";
+/** Where a Builder's item stands, in words: what it waits on, never its window's state. rounds: review rounds so far; waits: who its open PR waits on (prs.ts). */
+export function itemWord(state: ItemState, rounds = 0, waits?: "you" | "agent" | "ci" | null): string {
+  switch (state) {
+    case "queued": return "queued";
+    case "building": return "building";
+    case "in review": return "waiting for the Reviewer";
+    case "changes": return `fixing round ${rounds + 1}`;
+    case "pr-open": return waits === "agent" ? "PR open, sent back to it" : waits === "ci" ? "PR open, checks running" : "PR open, waiting on you";
+    case "merged": return "done, merged";
+    case "closed": return "done, closed";
+  }
+}
+/** A Builder card's state slot: its LED and word while its window is open; with the window closed, the hollow ring and its item's words, never "not running" beside an item at work. */
+export function builderSlot(state: SeatState | null | undefined, stuck: string | boolean | null | undefined, item: string | null | undefined, ready?: boolean): { dot: Dot; word: string } {
+  if (item && !stuck && (state === "off" || state == null)) return { dot: "off", word: item };
+  return { dot: dotOf(state, stuck, ready), word: dotWord(state, stuck, ready) };
+}

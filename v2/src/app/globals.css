@@ -969,11 +969,11 @@ main { min-height: calc(100vh - 56px); }
 }
 
 /* sub-tasks on a manager card, the held sub-task on an agent, questions and stuck seats */
-.fm-c-subs { display: flex; align-items: center; gap: 3px; margin-top: 4px; }
+.fm-c-subs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 4px; }
 .fm-c-subs i { width: 10px; height: 6px; border-radius: 2px; background: var(--rule); border: 1px solid var(--rule); }
 .fm-c-subs i.s-done { background: var(--c); border-color: var(--c); }
 .fm-c-subs i.s-inprogress { background: color-mix(in srgb, var(--c) 35%, var(--sheet)); border-color: var(--c); }
-.fm-c-subs span { margin-left: 4px; font: 600 11px var(--f-mono); color: var(--ink-2); }
+.fm-c-subs span { margin-left: 4px; font: 600 11px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
 .fm-sub { font: 700 11px var(--f-mono); color: var(--ink-2); }
 .fm-sub.s-done { text-decoration: line-through; color: var(--ink-3); }
 .fm-sub.s-inprogress { color: var(--ink); }
@@ -1113,8 +1113,15 @@ main { min-height: calc(100vh - 56px); }
 .gt-name b .fm-who { margin-right: 6px; }
 .fm-p-mgrs b .fm-who { margin-right: 6px; }
 .k-worker .fm-c-name.wrap, .k-reviewer .fm-c-name.wrap, .k-session .fm-c-name.wrap { font-size: 13px; }
-.fm-c-key { font: 600 11px var(--f-mono); color: var(--ink-3); display: flex; gap: 8px; align-items: baseline; margin-top: 2px; }
+.fm-c-key { font: 600 11px var(--f-mono); color: var(--ink-3); display: flex; flex-wrap: wrap; row-gap: 3px; gap: 8px; align-items: baseline; margin-top: 2px; white-space: nowrap; }
 .fm-c-key .fm-sub { font-weight: 600; }
+/* gh#399: Jira's status beside the key, apart from the agent's light; a ticket built outside the floor, in its own quiet dashed line. */
+.fm-c-jira { font: 600 10.5px var(--f-body); color: var(--ink-2); border: 1px solid var(--rule); padding: 0 4px; white-space: nowrap; }
+.fm-c-outside { justify-self: start; width: fit-content; max-width: 100%; margin-top: 3px; font: 600 11px/1.35 var(--f-body); color: var(--ink-2); border: 1px dashed var(--ink-3); padding: 1px 6px; background: var(--sheet-2); }
+.fm-c-st.s-item { color: var(--ink-2); text-transform: none; letter-spacing: 0; font-weight: 600; }
+.k-builder .fm-c-row { flex-wrap: wrap; row-gap: 2px; }
+.fm-floor { color: var(--ink-2); }
+.fm-floor b { color: var(--ink); }
 .fm-card.s-off .fm-c-key { color: var(--ink-3); }
 .ib-ticket { font-size: 12.5px; font-weight: 600; color: var(--ink); margin-top: 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .ib-ticket span { font: 500 11px var(--f-mono); color: var(--ink-3); }

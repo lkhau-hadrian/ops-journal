@@ -28,6 +28,8 @@ import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
 import { readPrs, type Pr } from "@/lib/prs";
+import { movedToday, outsideList, outsideWord, type OutsidePr } from "@/lib/outside";
+import { outsideByTicket } from "@/lib/outside-read";
 import { issueSummary, prsByBranch } from "@/lib/plan-issue";
 import { roadmapToVerify } from "@/lib/roadmap";
 import { readRoadmapFile } from "@/lib/roadmap-store";
@@ -40,6 +42,7 @@ import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
 import { mcTree, type McEpic, type SubState } from "./mc-epics";
+import { itemWord } from "./status-dot";
 import { readInbox } from "./inbox";
 import { kept } from "./shared";
 import { YOU, VP, PLAN_SEAT, chainSeatOf, planRunOf, plannerTask, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
@@ -81,6 +84,9 @@ export type Seat = {
   /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
   pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
   blueprint?: { version: number; at: string; commit: string }; // Mission Control's director: the master blueprint's version, opened at /blueprint (gh#261)
+  item?: string; // a Builder's item in plain words (gh#399): "waiting for the Reviewer", "fixing round 2"
+  /** A task lead whose ticket has PRs no Mission Control seat made (gh#399): the card's line, every PR for its tooltip, and the PRs. */
+  outside?: { word: string; list: string; prs: OutsidePr[] };
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -93,7 +99,9 @@ export type DeptGantt = { dept: string; from: string; to: string; today: string;
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
 export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[];
   /** Mission Control's own branch (its GitHub issues): when gh last answered, and why not when it couldn't. */
-  mc: { at: number; error: string | null } };
+  mc: { at: number; error: string | null };
+  /** The header's tooltip (gh#399): task leads running in Mission Control, and tickets that moved outside it today (Pacific). */
+  floor: { leads: number; outsideToday: number } };
 
 export { MC };
 export const issueId = (n: number) => `issue:${n}`;
@@ -352,6 +360,10 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   }
 
   await breathe();
+  // Every PR gh has given the app (open, and merged in the last 30 days), once: a Builder's PR's lane, and the work built outside the floor.
+  const allPrs = readPrs(MC_REPO, at).prs;
+  const prByUrl = new Map(allPrs.map((p) => [p.url, p]));
+  const prWaits = (url: string) => prByUrl.get(url)?.waits.on ?? null;
   // Seats.
   const seats = new Map<string, Seat>();
   const add = (s: Seat) => { if (!seats.has(s.id)) seats.set(s.id, s); return seats.get(s.id)!; };
@@ -448,11 +460,13 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
       // Work its PR doesn't have yet (gh#414): "fix committed, not pushed (40 min)", on the Builder's card.
       const pushWord = role === "builder" && ringItem && ringItem.key === onIt ? unpushedLine(ringItem.unpushed, at) : null;
-      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}${pushWord ? ` · ${pushWord}` : ""}` : summary.onLoop ? "free" : "nothing in flight";
+      // The Builder's item in plain words (gh#399): what it waits on, never "Review" under NOT RUNNING.
+      const item = role === "builder" && cur && cur.key === onIt ? itemWord(cur.state, cur.round, cur.pr ? prWaits(cur.pr.url) : null) : undefined;
+      const task = onIt ? `${onIt} · ${role === "builder" ? item ?? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}${pushWord ? ` · ${pushWord}` : ""}` : summary.onLoop ? "free" : "nothing in flight";
       const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
       add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
         stuck: v.state === "dead-auth" ? "Logged out" : null, ask: role === "builder" ? ringItem?.question ?? null : null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
-        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}) });
+        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}), ...(item ? { item } : {}) });
     }
   }
 
@@ -482,7 +496,8 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       const bid = sl.seats.builder.id;
       const a = liveOf(bid);
       const pushWord = unpushedLine(it.unpushed, at);
-      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}${pushWord ? ` · ${pushWord}` : ""}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
+      const item = itemWord(it.state, it.rounds.length, it.pr ? prWaits(it.pr.url) : null);
+      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${item}${pushWord ? ` · ${pushWord}` : ""}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, item, ...(a ? {} : { live: false, state: "off" as const }) });
     }
     // Each check he added while it runs (gh#193 193-6): a leaf under the task lead, beside the step Builders.
     for (const [cid, run] of Object.entries(c.plan?.checks ?? {})) {
@@ -570,7 +585,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
         const v = toVerify(p); if (v) tl.verify = v;
         for (const { sid, r, box } of stepsAt(i.number)) {
           const bid = `seat:${key}:${sid}:builder`, a = liveOf(bid);
-          fill(bid, "builder", id, MC.id, `Builder · ${sid}`, `${sid} · ${box.word}`, null, { ...(a ? {} : { live: false, state: "off" as const }), ...(r.done ? { lastSaid: r.done.summary } : {}) });
+          fill(bid, "builder", id, MC.id, `Builder · ${sid}`, `${sid} · ${box.word}`, null, { item: box.word, ...(a ? {} : { live: false, state: "off" as const }), ...(r.done ? { lastSaid: r.done.summary } : {}) });
         }
         if (plannerUp(i.number)) fill(`seat:${key}:planner`, "planner", id, MC.id, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: tl.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
       }
@@ -603,7 +618,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   // A PR names the ticket or one of its sub-tasks in its title, and its branch is often the
   // ticket's own (agent/entapps-407 for [ENTAPPS-475], a 407 sub-task): any of those finds it.
   const prOf = new Map<string, Pr>();
-  for (const p of readPrs(MC_REPO, at).prs) {
+  for (const p of allPrs) {
     if (p.state !== "open") continue;
     const branchKey = p.branch.match(/([a-z][a-z0-9]+-\d+)/i)?.[1]?.toUpperCase();
     for (const k of [p.ticket, branchKey]) if (k && !prOf.has(k)) prOf.set(k, p);
@@ -613,9 +628,17 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       : s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean) : undefined;
     if (p) s.pr = { repo: p.repo, number: p.number, url: p.url, ci: p.ci, review: p.review, draft: p.draft, waits: p.waits, size: p.size };
   }
+  // Work built outside the floor (gh#399): a Jira task lead's PRs, by its key or a sub-task's, that no seat of its made.
+  const leads = [...seats.values()].filter((s) => s.kind === "manager" && !s.issue);
+  const outside = outsideByTicket(leads.map((s) => s.title), allPrs, (k) => (seats.get(mgrId(k))?.subtasks ?? []).map((x) => x.key), tickets);
+  for (const s of leads) {
+    const o = outside.get(s.title);
+    if (o) s.outside = { word: outsideWord(o)!, list: outsideList(o), prs: o };
+  }
+  const floor = { leads: leads.filter((s) => s.live).length, outsideToday: [...outside.values()].filter((o) => movedToday(o, at)).length };
   return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts,
     depts: [...DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })), ...(gh.issues.length ? [{ id: MC.id, name: MC.name, color: MC.color }] : [])],
-    mc: { at: gh.at, error: gh.error } };
+    mc: { at: gh.at, error: gh.error }, floor };
 }
 
 export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");

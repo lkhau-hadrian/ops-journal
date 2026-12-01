@@ -33,7 +33,10 @@ import { claimLine, held, readClaims } from "../lib/claims.ts";
 import { readRoadmapFile } from "../lib/roadmap-store.ts";
 import { unpushedLine } from "../lib/unpushed.ts";
 import type { Kickoff } from "../lib/kickoff.ts";
-import { projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, findRow, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
+import { appPrs, outsideLines } from "../lib/outside-read.ts";
+import type { PrFact } from "../lib/outside.ts";
+import { PM_RULE, tellLines } from "../lib/pm-tell.ts";
+import { BOARD_URL, projectName, DEPT_NAMES, MC_SCOPE, GH_EPIC, type Lead, leadHome, type GhIssue, DOCS_URL, boardRows, findRow, epicOf, epicRow, epicTickets, epicDept, git, opsBinPath, subtasksOfKey, planEpic } from "./shared.ts";
 
 /**
  * The first message a launched session starts with: who this is for, what to do, what
@@ -228,6 +231,20 @@ function liveChainScopes(role: "pm" | "director"): Set<string> {
   return new Set(listTickets().flatMap((t) => t.segments.filter((g) => g.role === role && g.chain_scope && g.ended_at === null && isPaneSurface(g.surface_id) && panes.has(g.surface_id)).map((g) => g.chain_scope!)));
 }
 
+// ── work built outside the floor (gh#399) ────────────────────────────────────
+let prsRead: PrFact[] | null | undefined;
+/** The app's PR list, once per command; null when it doesn't answer. */
+const floorPrs = () => (prsRead === undefined ? (prsRead = appPrs(BOARD_URL)) : prsRead);
+/** These tickets' lines built outside the floor (PRs with no task lead seat when they opened), from gh via the app; null when the app doesn't answer. */
+export function outsideOf(keys: string[]): string[] | null { const prs = floorPrs(); return prs ? outsideLines(keys, prs) : null; }
+function outsideSection(keys: string[], scope: string): string[] {
+  const L = outsideOf(keys);
+  return ["## Built outside the floor (a PR on the ticket, no task lead seat when it opened; facts from gh)", "",
+    ...(L === null ? ["(The app on :3010 didn't answer, so no PR facts to check. Try `ops chain` again in a minute.)"]
+      : L.length ? [...L.map((l) => `- ${l}`), "", `Name these in your report: they're the floor's capacity spent where it can't count it. Mission Control adds this list to every report on ${scope}.`]
+      : ["(None: every PR on these tickets came from a seat on the floor.)"])];
+}
+
 /** What a project manager, a director or the VP reads: every report below it, then its own last one. */
 export function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
@@ -254,6 +271,9 @@ export function chainPicture(level: Lead, scope: string): string {
     const loose = rows.filter((r) => !r.epic);
     if (loose.length && epics.length) L.push("### No project");
     for (const r of loose) L.push(renderReport(readReport("manager", r.key), r.key));
+    L.push("", ...outsideSection(rows.map((r) => r.key), scope));
+    const tells = tellLines(scope);
+    L.push("", `## Project managers building themselves (flagged, never blocked: playbook rule ${PM_RULE}, the last 7 days)`, "", ...(tells.length ? tells : ["(None seen.)"]));
     L.push("", renderReport(readReport("director", scope), "Your last report"));
   } else if (level === "pm" && GH_EPIC.test(scope)) {
     L.push(...ghEpicPicture(scope), "", renderReport(readReport("pm", scope), "Your last report"));
@@ -271,6 +291,7 @@ export function chainPicture(level: Lead, scope: string): string {
       const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
       L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
     }
+    L.push("", ...outsideSection(rows.map((r) => r.key), scope));
     L.push("", "## Not pushed (as of the last beat)", "", ...notPushed(rows.map((r) => r.key)));
     L.push("", renderReport(readReport("pm", scope), "Your last report"));
     // The plans on either side of this one (gh#259): the other PMs' current steps, and who holds the hot files.
@@ -279,7 +300,15 @@ export function chainPicture(level: Lead, scope: string): string {
   } else {
     // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
     const hidden = hiddenBranches();
-    for (const d of shownBranches(Object.keys(DEPT_NAMES), hidden)) L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`), "");
+    for (const d of shownBranches(Object.keys(DEPT_NAMES), hidden)) {
+      L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`));
+      // Built outside the floor, and PMs building themselves (gh#399): named per department, so capacity counts stay honest.
+      const o = outsideOf(boardRows(d).filter((r) => !r.isEpic).map((r) => r.key)), t = tellLines(d);
+      if (o?.length) L.push(`  built outside the floor: ${o.length} ticket${o.length === 1 ? "" : "s"} (${o.map((x) => x.split(" · ")[0]).join(", ")})`);
+      if (t.length) L.push(`  project managers building themselves (flag, rule ${PM_RULE}): ${t.length} in the last 7 days`);
+      L.push("");
+    }
+    L.push("Name both in your report; `ops chain director <dept>` has the PRs and the tells.", "");
     const off = hidden.filter((d) => DEPT_NAMES[d]);
     if (off.length) L.push(`(Hidden by Lannon today, leave out of your report: ${off.map((d) => DEPT_NAMES[d].name).join(", ")}.)`, "");
     L.push(renderReport(readReport("vp", "all"), "Your last report"));

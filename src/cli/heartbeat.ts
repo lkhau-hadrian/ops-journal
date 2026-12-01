@@ -40,6 +40,8 @@ import { hiddenBranches } from "../lib/branches.ts";
 import { saveBoardCache } from "../lib/board-cache.ts";
 import { beatCodeRabbit, ghGet } from "../lib/coderabbit.ts";
 import { beatMerges, liveMergeIo } from "../lib/merge-watch.ts";
+import { appPrs, outsideLines } from "../lib/outside-read.ts";
+import { beatPmTells } from "../lib/pm-tell.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -264,7 +266,10 @@ async function tick() {
     const ops = path.join(import.meta.dirname, "../../bin/ops");
     const hidden = hiddenBranches();
     const peers = (epic: string) => { const x = livePeers(path.join(import.meta.dirname, "..", "..")); return peersText(x.plans, x.holds, x.waits, epic).join("\n"); };
-    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers }, ops);
+    // Built outside the floor (gh#399): the app's PR list as it is, read once a tick, for a director's or the VP's roll-up.
+    const floorPrs = appPrs("http://localhost:3010");
+    const outside = (level: "director" | "vp", scope: string) => !floorPrs ? [] : outsideLines(level === "vp" ? depts.filter((d) => !hidden.includes(d)).flatMap(deptKeys) : deptKeys(scope), floorPrs);
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers, outside }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
@@ -276,6 +281,12 @@ async function tick() {
       if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
       if (q.done) console.log(`[request ${q.id}] done`);
     }
+    // The tell, flagged (gh#399): a PM seat that sends Agent-tool builders or writes code itself, to its director's inbox once a day.
+    try {
+      const pms = [...new Map(listTickets().flatMap((t) => t.segments).filter((g) => g.role === "pm" && g.chain_scope && g.session_ref).map((g) => [g.session_ref!, { epic: g.chain_scope!, ref: g.session_ref! }])).values()];
+      const deptOfEpic = (epic: string) => /^gh#\d+$/i.test(epic) ? "mc" : depts.find((d) => { boardOf(d); return (rowsOf.get(d) ?? []).some((t) => t.key === epic) || boardOf(d).some((t) => t.epic === epic); }) ?? null;
+      for (const l of beatPmTells({ pms, deptOf: deptOfEpic, post: (seat, m) => { postInbox(seat, m); return true; } })) console.log(`[pm-tell] ${l}`);
+    } catch (e) { console.error("pm tell beat failed:", e); }
     // The running docs keep Jira's facts current from the boards read above (#133): a doc is written only when a fact changed.
     try {
       for (const d of depts) { boardOf(d); const changed = refreshBoards(d, rowsOf.get(d) ?? []); if (changed.length) console.log(`[docs] board facts: ${changed.join(", ")}`); }

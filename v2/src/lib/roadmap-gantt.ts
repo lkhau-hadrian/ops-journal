@@ -211,12 +211,13 @@ export function movedLine(d: RoadmapData): string | null {
 
 /** The tree (§7.4): the Gantt's rows as #174's step boxes, done ones green leaves; edges only between tickets on it. */
 export type TreeStep = { id: string; title: string; subtask: null; depends_on: string[]; box: { state: "waiting" | "ready" | "building" | "done" | "stuck"; word: string } };
-export function treeSteps(lines: GLine[]): TreeStep[] {
+/** `from`: where a box's done and in-progress come from (gh#399): Jira's status, or GitHub's for a gh#N epic, never the agents'. */
+export function treeSteps(lines: GLine[], from: "Jira" | "GitHub" = "Jira"): TreeStep[] {
   const rows = lines.filter(isRow).filter((x) => x.state !== "dropped"), on = new Set(rows.map((x) => x.key)), done = new Set(rows.filter((x) => x.state === "done").map((x) => x.key));
   return rows.map((x) => {
     const open = x.after.filter((a) => on.has(a) && !done.has(a));
-    const box: TreeStep["box"] = x.state === "done" ? { state: "done", word: x.end ? `done ${fmt(x.end)}` : "done" }
-      : x.state === "doing" ? { state: "building", word: "in progress" }
+    const box: TreeStep["box"] = x.state === "done" ? { state: "done", word: `${from}: ${x.end ? `done ${fmt(x.end)}` : "done"}` }
+      : x.state === "doing" ? { state: "building", word: `${from}: in progress` }
       : x.state === "blocked" ? { state: "stuck", word: x.word }
       : open.length ? { state: "waiting", word: `after ${open.map((a) => a.replace(/^[A-Z]+-/, "")).join(", ")}` } : { state: "ready", word: "can start" };
     if (x.tag === "new") box.word = `new · ${box.word}`;
