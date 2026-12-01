@@ -12,7 +12,7 @@ import path from "node:path";
 import { sleepSync } from "./atomic.ts";
 import { withLock } from "./lock.ts";
 import { OPS_HOME, listTickets } from "./store.ts";
-import { paneLife, promptLine, promptOn, screenOf, tmuxSurface } from "./surface.ts";
+import { SHELL, paneLife, promptLine, promptOn, screenOf, tmuxSurface } from "./surface.ts";
 import { labelSeat, listSessions, type SessionInfo } from "./tmux.ts";
 import type { Ticket } from "./types.ts";
 
@@ -103,6 +103,30 @@ export function waitForBox(surface: string, ms = 60_000, read = (s: string) => s
     wait(500);
   }
   return false;
+}
+
+/** What a window is now, for windowHolds: gone (null), or open with what runs in it (tmux's command; "" when it can't be told) and its screen. */
+export type WindowLook = { command: string; screen: string | null } | null;
+/** How long a wake watches its new window (gh#443). OPS_WAKE_HOLD_MS: a test's own. */
+export const holdMs = () => Number(process.env.OPS_WAKE_HOLD_MS ?? 30_000);
+
+/**
+ * A window just opened by a wake, watched for up to `ms` (gh#443): null once its Claude is up (its
+ * input box, or a dialog), or if it's still starting at the end; else why it didn't hold: closed,
+ * or at its shell (the seat's script ends in `exec $SHELL -l`, so a Claude that exited leaves one).
+ */
+export function windowHolds(surface: string, look: (s: string) => WindowLook, ms = holdMs(), wait = sleepSync): string | null {
+  let ran = false;
+  for (let t = 0; ; t += 500) {
+    const w = look(surface), secs = Math.round(t / 1000);
+    if (!w) return `its window closed within ${secs} s of opening`;
+    if (promptLine(w.screen) !== null || promptOn(w.screen)) return null;
+    const shell = SHELL.test(w.command);
+    if (shell && ran) return `its Claude exited to the shell within ${secs} s of opening`;
+    if (w.command && !shell) ran = true;
+    if (t >= ms) return shell ? `its Claude never came up in ${secs} s: the window sits at its shell` : null;
+    wait(500);
+  }
 }
 
 /** One thing the beat's step found: a record re-bound (written to the crew log), or a seat with copies (the heartbeat's log only: it repeats each beat). */

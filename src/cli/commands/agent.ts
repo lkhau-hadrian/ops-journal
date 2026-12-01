@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { OPS_HOME, getTicket, listProjects, listTickets, now, runningSegments, runningTickets } from "../../lib/store.ts";
-import { findTranscript, transcriptTurns } from "../../lib/harvest.ts";
+import { findTranscript, transcriptFrom, transcriptTurns } from "../../lib/harvest.ts";
 import { openSurfaces } from "../../lib/surface.ts";
 import type { Ticket } from "../../lib/types.ts";
 import { jiraGet } from "../../lib/jira.ts";
@@ -23,10 +23,10 @@ import { readEvidence, evidenceText, type Evidence } from "../../lib/check-evide
 import { defaultStart, shoot, shotEvidence } from "../../lib/check-shot.ts";
 import { readPlanFile } from "../../lib/plan-store.ts";
 import { stepOf as planStepOf, stepView } from "../../lib/plan-run.ts";
-import { builderIdle, deskIo, releaseDesk } from "../../lib/plan-desk.ts";
+import { deskIo, releaseDesk, settleBuilder } from "../../lib/plan-desk.ts";
 import { prHold, restackDue } from "../../lib/plan-stack.ts";
 import { workerBrief, reviewerBrief } from "../briefs.ts";
-import { nudgeManager, closeAgentWindow, launchEnv, seatScript, spawnClaude, typeInto, notDelivered, loopCwd, seatEnv, loopIo, scheduleSteps, restackSteps, drainDesk } from "../seats.ts";
+import { nudgeManager, closeAgentWindow, launchEnv, seatScript, spawnClaude, typeInto, notDelivered, loopCwd, seatEnv, loopIo, scheduleSteps, restackSteps, drainDesk, openPrOfBranch } from "../seats.ts";
 import { type Args, arr, str, out, die, JIRA_KEY, resolveJira, deptOf, git, opsBinPath, askOf, askNote, subtasksOfKey } from "../shared.ts";
 import { SeatTaken } from "../../lib/seat-panes.ts";
 
@@ -137,15 +137,11 @@ function checkEvidence(key: string, id: string, flag: unknown): Evidence[] {
   return r.evidence.map((e) => ({ ...e, ...(e.screenshot ? { screenshot: kept(e.screenshot) } : {}), ...(e.shots ? { shots: e.shots.map(kept) } : {}) }));
 }
 
-/** After a step's command (plan-desk.ts): a held Reviewer wake is noted; an approved step's Builder window closes; the desk lets go of a step no longer in review. */
+/** After a step's command (plan-desk.ts): a held Reviewer wake is noted; an approved step's Builder window closes, unless its PR is open on GitHub (recorded, gh#443); the desk lets go of a step no longer in review. */
 function settleStep(t: Ticket, key: string, c: plan.Planned, step: string, held: boolean) {
   const l = c.plan.steps![step], i = l.items[0];
   if (held) log(c, `${i.key} waits in line for the Reviewer, which is on ${c.plan.desk?.on}.`, null, i.key);
-  if (builderIdle(l) && l.seats.builder.surface) {
-    closeAgentWindow(l.seats.builder.surface);
-    l.seats.builder.surface = null;
-    log(c, `${step}'s Builder window closed: the Reviewer approved ${i.key}, so its slot is free. Its conversation is kept for a send-back.`, null, i.key);
-  }
+  settleBuilder(c, step, () => openPrOfBranch(l.worktree, l.branch), (s) => closeAgentWindow(s));
   // The desk's step had its verdict here: its Reviewer window closes; drainDesk (after the save) wakes the next.
   if (c.plan.desk?.on === step && !(i.state === "in review" && i.rounds.at(-1)?.verdict !== "approved")) releaseDesk(c, step, { close: (s) => closeAgentWindow(s) });
 }
@@ -427,11 +423,19 @@ export const cmds = {
             if (dry) {
               // What wake would do, without a window: the open one is told, else its conversation resumes, else a fresh one starts with the brief.
               const seat = l.seats[role], cwd = loopCwd(x.t, l), title = `${x.t.id} · ${x.key} · ${role} · ${i.key}`;
-              const open = io.alive(seat.surface), back = !open && !!seat.session && !!findTranscript(seat.session);
+              const open = io.alive(seat.surface), back = !open && !!seat.session && !!transcriptFrom(cwd, seat.session);
               const command = open ? null : seatScript(cwd, title, launchEnv(x.t.id, seatEnv(x.key, l, role)), back ? { session: seat.session! } : { brief: "<its brief, written on wake>" });
               return out({ ok: true, dry: true, seat: role, item: i.key, would: open ? `tell its open window (${seat.surface})` : back ? "resume its conversation" : "open a new window with its brief", cwd, disallowed_tools: loop.SEAT_DENY, command });
             }
-            const surface = run(() => loop.wake(c, role, i, io, note)); save();
+            const seat = l.seats[role], had = seat.history.length;
+            const surface = run(() => loop.wake(c, role, i, io, note));
+            // A window that exits within 30 s, or one this command's settle closes again, is a failed wake, never ok (gh#443).
+            const failed = loop.wakeFailed(c, role, i, surface, seat.history.length > had, io);
+            save();
+            if (failed) return out({ ok: false, seat: role, surface, why: `the wake failed: ${failed}` });
+            if (surface && seat.surface !== surface) return out({ ok: false, seat: role, surface, why: role === "builder"
+              ? `closed again as idle approved: the Reviewer approved ${i.key} and its branch has no open PR, so its Builder's slot was freed in the same command. Open the PR (ops agent merge ${subtask}), or send it back for a change`
+              : `closed again in the same command: the Reviewer desk let go of ${i.key}` });
             return out({ ok: true, seat: role, surface });
           }
           case "triage": {

@@ -28,9 +28,10 @@ esac
 printf '\\n200'`);
 // Windows: mc-1-s_live is open; its input box is a file, a paste fills it, any key submits it to "typed".
 fake("tmux", `W=${WIN}; cmd=""
-for a; do case "$a" in list-sessions|has-session|load-buffer|paste-buffer|send-keys|capture-pane|new-session|set-option|kill-session) cmd=$a ;; esac; done
+for a; do case "$a" in list-sessions|has-session|load-buffer|paste-buffer|send-keys|capture-pane|new-session|set-option|kill-session|display-message) cmd=$a ;; =*) t=\${a#=}; t=\${t%:} ;; esac; done
 case "$cmd" in
   list-sessions) printf 'mc-1-s_live\\t1\\ts_live\\t\\t0\\t/tmp\\t0\\n' ;;
+  display-message) printf '%s\\t1\\t\\t\\t0\\t/tmp\\t0\\t\\tclaude\\n' "$t" ;;
   has-session|new-session|set-option|kill-session) exit 0 ;;
   load-buffer) cat > $W/buf ;;
   paste-buffer) cat $W/buf > $W/box ;;
@@ -38,9 +39,12 @@ case "$cmd" in
   send-keys) if [ -s $W/box ]; then cat $W/box >> $W/typed; echo >> $W/typed; fi; : > $W/box ;;
   *) exit 1 ;;
 esac`);
-fake("gh", "exit 1");
+// gh: the open PRs on a branch, from ~/gh-pr when a test writes one (gh#443); anything else fails.
+fake("gh", `[ "$1 $2" = "pr list" ] && [ -f ${HOME}/gh-pr ] && { cat ${HOME}/gh-pr; exit 0; }; exit 1`);
 fake("wezterm", "exit 1");
-fake("claude", "exit 0");
+// claude --resume looks a session up in its cwd's project folder only, and exits when it isn't there (gh#443).
+fake("claude", `if [ "$1" = "--resume" ]; then d="$HOME/.claude/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"; [ -f "$d/$2.jsonl" ] || { echo "No conversation found with session ID: $2" >&2; exit 1; }; echo "resumed $2"; fi
+exit 0`);
 const env = { ...process.env, HOME, OPS_HOME, OPS_BOARD_URL: "none", JIRA_URL: "https://jira.test", JIRA_TOKEN: "t", OPS_TMUX_BIN: path.join(BIN, "tmux"), OPS_TMUX_LABEL: "mc-test-subtask", PATH: `${BIN}:${process.env.PATH}`, TERM_PROGRAM: "", WEZTERM_PANE: "", TMUX: "", TMUX_PANE: "",
   OPS_SEGMENT_ID: "", OPS_TMUX_SESSION: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_SESSION_ID: "", OPS_ROLE: "", OPS_CHAIN_SCOPE: "", OPS_SEAT: "", OPS_WORKER: "", OPS_LAUNCH_TICKET: "", OPS_LAUNCH_JIRA: "", OPS_LAUNCH_SUB: "", OPS_RESUMED_FROM: "" };
 const raw = (args: string[], more: Record<string, string> = {}) => execFileSync("node", ["--no-warnings", OPS, ...args], { encoding: "utf8", env: { ...env, ...more }, stdio: ["ignore", "pipe", "pipe"] });
@@ -48,6 +52,7 @@ const ops = (...args: string[]) => JSON.parse(raw(args));
 const refused = (args: string[], more: Record<string, string> = {}) => { try { raw(args, more); } catch (e) { return String((e as { stderr?: string }).stderr); } return assert.fail(`ops ${args.join(" ")} wasn't refused`); };
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(OPS_HOME, f), "utf8"));
 const write = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(path.join(OPS_HOME, f)), { recursive: true }); fs.writeFileSync(path.join(OPS_HOME, f), JSON.stringify(v)); };
+const projects = (cwd: string) => path.join(HOME, ".claude", "projects", fs.realpathSync(cwd).replace(/[^A-Za-z0-9]/g, "-"));
 const top = (wt: string) => execFileSync("git", ["-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim().replace(/\/\.git$/, "");
 
 for (const r of [LMS, LITT]) {
@@ -119,7 +124,13 @@ test("ops plan move: a step started in the wrong repo moves to its project's, it
   const lms = fs.realpathSync(path.join(HOME, "repos", "lms-test-31-s1"));
   for (const x of [s1, s1.seats.builder, s1.seats.reviewer]) Object.assign(x, { repo: fs.realpathSync(LMS), worktree: lms });
   s1.base = execFileSync("git", ["-C", LMS, "rev-parse", "main"], { encoding: "utf8" }).trim();
+  // Its Builder's conversation, opened in the LMS worktree: its transcript sits in that worktree's project folder (gh#443).
+  s1.seats.builder.session = "sid-746";
+  const was = path.join(projects(lms), "sid-746.jsonl"), said = '{"type":"user","message":{"content":"build the seed"}}\n';
+  fs.mkdirSync(path.dirname(was), { recursive: true });
+  fs.writeFileSync(was, said);
   write("crew/TEST-31.json", c);
+  assert.equal(ops("plan", "move", "TEST-31", "S1", "--dry").would_carry[0].from, was, "--dry names the transcript it would copy");
   assert.match(refused(["plan", "move", "TEST-31", "S1"], { OPS_SEAT: "seat:TEST-31:S1:builder" }), /a seat can't/);
   const r = ops("plan", "move", "TEST-31", "S1");
   assert.equal(r.adopted, true, "the LITT worktree already there is taken as it is");
@@ -130,6 +141,13 @@ test("ops plan move: a step started in the wrong repo moves to its project's, it
   assert.equal(JSON.stringify(after.items), wasItem, "its item as it was");
   assert.ok(fs.existsSync(lms) && r.remove_later, "the old worktree stays while a window may be in it, with the command to drop it");
   assert.match(refused(["plan", "move", "TEST-31", "S1"]), /already works in/);
+  // gh#443 AC-1: the conversation is copied into the new worktree's project folder; the old one is untouched.
+  const now = path.join(projects(after.worktree), "sid-746.jsonl");
+  assert.deepEqual(r.carried, [{ role: "builder", session: "sid-746", from: was, to: now }]);
+  assert.equal(fs.readFileSync(now, "utf8"), said, "copied whole");
+  assert.equal(fs.readFileSync(was, "utf8"), said, "the old one stays as it was");
+  assert.equal(execFileSync("claude", ["--resume", "sid-746"], { cwd: after.worktree, env, encoding: "utf8" }).trim(), "resumed sid-746", "a resume from the new cwd finds it");
+  assert.ok(read("crew/TEST-31.json").log.some((e: { text: string }) => /Its builder's conversation \(sid-746\) was copied to /.test(e.text)), "the crew log says so");
 });
 
 test("ops plan move on a step that moved itself (746, 30 Nov): its Builder's own LITT worktree is adopted, no second one made", () => {
@@ -151,6 +169,39 @@ test("ops plan move on a step that moved itself (746, 30 Nov): its Builder's own
   const r2 = ops("plan", "move", "TEST-31", "S1", "--worktree", other);
   assert.deepEqual([fs.realpathSync(r2.worktree), r2.branch], [fs.realpathSync(other), "agent/test-31-by-hand"]);
   assert.equal(read("crew/TEST-31.json").plan.steps.S1.seats.builder.branch, "agent/test-31-by-hand", "the seat re-bound to it");
+});
+
+test("gh#443 AC-6/AC-5: an approved Builder woken with no PR on its branch is closed again and the wake says so; with a PR opened by hand, it's recorded and the window stays", () => {
+  // S1's item approved by the Reviewer, its PR never recorded (746's S1, 30 Nov: #213 opened by hand).
+  const approve = () => {
+    const c = read("crew/TEST-31.json"), s1 = c.plan.steps.S1, i = s1.items[0];
+    Object.assign(i, { state: "in review", rounds: [{ n: 1, at: new Date().toISOString(), verdict: "approved" }] });
+    delete i.pr;
+    s1.seats.builder.surface = null;
+    write("crew/TEST-31.json", c);
+  };
+  approve();
+  const r = ops("agent", "wake", "TEST-31", "builder");
+  assert.equal(r.ok, false, "never ok with a dead surface");
+  assert.match(r.why, /^closed again as idle approved: the Reviewer approved TEST-31 and its branch has no open PR/);
+  assert.equal(read("crew/TEST-31.json").plan.steps.S1.seats.builder.surface, null);
+  // AC-5: GitHub has the PR on the step's branch: recorded, and the window stays.
+  approve();
+  const branch = read("crew/TEST-31.json").plan.steps.S1.branch;
+  execFileSync("git", ["-C", LITT, "remote", "add", "origin", path.join(HOME, "github.com", "test", "litt.git")]);
+  fs.writeFileSync(path.join(HOME, "gh-pr"), JSON.stringify([{ number: 213, url: "https://github.com/test/litt/pull/213" }]));
+  try {
+    const r2 = ops("agent", "wake", "TEST-31", "builder");
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+    const c = read("crew/TEST-31.json"), s1 = c.plan.steps.S1;
+    assert.equal(s1.items[0].state, "pr-open");
+    assert.deepEqual(s1.items[0].pr, { number: 213, url: "https://github.com/test/litt/pull/213" });
+    assert.equal(s1.seats.builder.surface, r2.surface, "its window stays");
+    assert.ok(c.log.some((e: { text: string }) => e.text === `TEST-31's PR #213 is open on ${branch} but was never recorded (opened by hand): it is now, and S1's Builder window stays open.`), "the crew log says so");
+  } finally {
+    execFileSync("git", ["-C", LITT, "remote", "remove", "origin"]);
+    fs.rmSync(path.join(HOME, "gh-pr"), { force: true });
+  }
 });
 
 test("AC-2: ops tickets remap --dry lists the move and writes nothing; for real it's refused from a seat, and moves with a log", () => {
