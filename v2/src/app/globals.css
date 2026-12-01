@@ -2356,3 +2356,50 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dw-link { border: 0; padding: 0; background: none; color: var(--now); font: 700 12.5px var(--f-body); cursor: pointer; }
 .dw-link:hover { text-decoration: underline; }
 .dw-bp-none { margin: 0; padding: 14px; border: 1px dashed var(--rule); }
+
+/* The reporting chain, one level a page (gh#427): the same seven sections in order at every level, in the blueprint look. */
+.ch { max-width: 1040px; margin: 0 auto; padding: 24px 28px 60px; }
+.ch-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.ch-up { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font-size: 12.5px; color: var(--ink-3); }
+.ch-up > * + *::before { content: "›"; padding: 0 8px; color: var(--ink-3); }
+.ch-up a { color: var(--ink-2); text-decoration: none; }
+.ch-up a:hover { color: var(--ink); text-decoration: underline; }
+.ch-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ch-title h1 { margin: 0; font: 700 clamp(19px, 1.5vw, 23px)/1.25 var(--f-display); overflow-wrap: anywhere; }
+.ch-health, .ch-stale { font: 700 12px/1 var(--f-body); padding: 4px 8px; border: 1px solid currentColor; }
+.ch-health.h-on-track { color: var(--ok); } .ch-health.h-done { color: var(--ok); background: var(--ok-soft); }
+.ch-health.h-at-risk { color: var(--warn); } .ch-health.h-blocked { color: var(--late); background: var(--late-soft); }
+.ch-stale { color: var(--late); }
+.ch-tabs { border: 1px solid var(--rule); align-self: flex-start; max-width: 100%; overflow-x: auto; }
+.ch-body { border: 1px solid var(--rule); border-bottom: 0; }
+.ch-sec h4 { display: flex; align-items: baseline; gap: 8px; }
+.ch-n { font: 600 11px var(--f-mono); color: var(--ink-3); }
+.ch-count { font: 700 11.5px var(--f-body); font-style: normal; color: var(--ink); padding: 0 6px; border: 1px solid var(--rule); }
+.ch-none { margin: 0; font-size: 13.5px; color: var(--ink-3); }
+.ch-lines { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule-soft); }
+.ch-line { border-bottom: 1px solid var(--rule-soft); border-left: 2px solid transparent; }
+.ch-line.t-blocked { border-left-color: var(--late); } .ch-line.t-at-risk { border-left-color: var(--warn); } .ch-line.t-new { border-left-color: var(--now); }
+.ch-a { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; padding: 7px 8px; color: var(--ink); text-decoration: none; font-size: 14px; line-height: 1.4; }
+a.ch-a:hover { background: var(--rule-soft); }
+a.ch-a:focus-visible { outline: 2px solid var(--now); outline-offset: -2px; }
+.ch-t { flex: 1 1 420px; min-width: 0; overflow-wrap: anywhere; }
+.ch-s { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.ch-due { color: var(--warn); font-weight: 650; }
+.ch-headline { margin: 0 0 6px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.ch-progress { margin: 0 0 4px; font-size: 12.5px; color: var(--ink-2); }
+.ch-sub { margin: 12px 0 4px; font: 650 11px var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.ch-fresh { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13.5px; }
+.ch-fresh dt { color: var(--ink-3); }
+.ch-fresh dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ch-stale-line { color: var(--late); font-weight: 650; }
+.ch .ap-list { margin-top: 8px; gap: 0; }
+.ch .ap-row { border-radius: 0; border-width: 0 0 1px 2px; border-color: var(--rule-soft); border-left-color: var(--dept, var(--ink-3)); padding: 10px 8px; }
+.ch-seen { border: 1px solid var(--rule); }
+.ch-pre { margin: 8px 0 0; padding: 12px; max-height: 70vh; overflow: auto; background: var(--rule-soft); font: 12px/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ch-err { color: var(--late); font-size: 13.5px; }
+@media (max-width: 640px) {
+  .ch { padding: 16px 16px 48px; }
+  .ch-fresh { grid-template-columns: 1fr; gap: 2px; }
+  .ch-fresh dd { margin-bottom: 6px; }
+  .ch-s { white-space: normal; }
+}

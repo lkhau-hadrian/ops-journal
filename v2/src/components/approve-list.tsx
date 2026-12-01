@@ -29,7 +29,8 @@ export function useApprovals() {
   return d;
 }
 
-export function ApproveList() {
+/** The whole list, or (`match`, `bare`) one level's own rows inside its Needs you (gh#427), with the same buttons. */
+export function ApproveList({ match, bare, empty }: { match?: (r: Waiting) => boolean; bare?: boolean; empty?: React.ReactNode } = {}) {
   const d = useApprovals();
   const [toast, setToast] = useState("");
   const [lit, setLit] = useState("");
@@ -43,7 +44,13 @@ export function ApproveList() {
   useEffect(() => { if (lit && d) document.getElementById(lit)?.scrollIntoView({ block: "center" }); }, [lit, d]);
   useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(""), 6000); return () => window.clearTimeout(t); }, [toast]);
   const done = (id: string) => { setGone((g) => new Set(g).add(id)); window.dispatchEvent(new Event("mc:approve")); };
-  const rows = (d?.rows ?? []).filter((r) => !gone.has(r.id));
+  const rows = (d?.rows ?? []).filter((r) => !gone.has(r.id) && (!match || match(r)));
+  if (bare) return rows.length ? (
+    <>
+      <ol className="ap-list">{rows.map((r) => <Row key={r.id} r={r} lit={false} onToast={setToast} onDone={() => done(r.id)} />)}</ol>
+      {toast && <div className="ap-toast" role="status">{toast}</div>}
+    </>
+  ) : <>{empty ?? null}</>;
   return (
     <div className="ap">
       <header className="ap-head">

@@ -20,7 +20,7 @@ import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicke
 import { livePeers, peersText } from "../lib/peers.ts";
 import { keepFromBoard, readRoadmapFile, roadmapKeys } from "../lib/roadmap-store.ts";
 import { beatWriteups, cacheReaders, type CachedPrs } from "../lib/writeup-beat.ts";
-import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
+import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, liveTaskLeads, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { flagUnsent, openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { refreshChoices } from "../lib/choice.ts";
@@ -269,8 +269,9 @@ async function tick() {
     // Built outside the floor (gh#399): the app's PR list as it is, read once a tick, for a director's or the VP's roll-up.
     const floorPrs = appPrs("http://localhost:3010");
     const outside = (level: "director" | "vp", scope: string) => !floorPrs ? [] : outsideLines(level === "vp" ? depts.filter((d) => !hidden.includes(d)).flatMap(deptKeys) : deptKeys(scope), floorPrs);
-    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers, outside }, ops);
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers, outside, leads: liveTaskLeads() }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
+    if (c.nudged.length) console.log(`[chain] stale, nudged: ${c.nudged.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
     const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director").filter((r) => !hidden.includes(r.scope)))

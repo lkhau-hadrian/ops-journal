@@ -81,6 +81,33 @@ export function validate(r: Partial<Report>): string[] {
  */
 export const CADENCE_MS: Record<Level, number> = { manager: 60 * 60_000, pm: 90 * 60_000, director: 2 * 60 * 60_000, vp: 4 * 60 * 60_000 };
 
+/**
+ * How fresh a level's report is against the ones below it (gh#427): stale when the newest report
+ * below is more than one stretch (90 min) newer than its own, or it has none while some below do.
+ * notAbsorbed counts the reports below written after it.
+ */
+export const STALE_MS = 90 * 60_000;
+export type Freshness = { at: string | null; by: Report["by"] | null; newestBelow: string | null; notAbsorbed: number; stale: boolean };
+export function freshness(r: Report | null, below: (Report | null)[]): Freshness {
+  const got = below.filter((b): b is Report => !!b);
+  const newestBelow = got.map((b) => b.at).sort().at(-1) ?? null;
+  const notAbsorbed = got.filter((b) => !r || b.at > r.at).length;
+  const stale = r ? !!newestBelow && Date.parse(newestBelow) - Date.parse(r.at) > STALE_MS : notAbsorbed > 0;
+  return { at: r?.at ?? null, by: r?.by ?? null, newestBelow, notAbsorbed, stale };
+}
+/** "stale: 3 reports below not absorbed", or null when it's fresh. */
+export const staleLine = (f: Freshness) => (f.stale ? `stale: ${f.notAbsorbed} report${f.notAbsorbed === 1 ? "" : "s"} below not absorbed` : null);
+
+/** The stretch each stale level was nudged for (its report's at), so the beat nudges it once a stretch. */
+const NUDGED = () => path.join(ROOT(), "nudged.json");
+export function readNudged(): Map<string, string> {
+  try { return new Map(Object.entries(JSON.parse(fs.readFileSync(NUDGED(), "utf8")) as Record<string, string>)); } catch { return new Map(); }
+}
+export function writeNudged(m: Map<string, string>) {
+  fs.mkdirSync(ROOT(), { recursive: true });
+  writeJson(NUDGED(), Object.fromEntries(m));
+}
+
 export function dueFor(r: Report | null, newestBelow: string | null, at = now()): "missing" | "stale" | "changed" | null {
   if (!r) return "missing";
   if (newestBelow && newestBelow > r.at) return "changed";
@@ -132,8 +159,9 @@ export function directorChildren(managers: Report[], pms: Report[], epicOf: (key
 }
 
 /** The report as an agent reads it, in plain text. */
-export function render(r: Report | null, title: string): string {
-  if (!r) return `${title}: no report yet.`;
+export function render(r: Report | null, title: string, f?: Freshness): string {
+  const st = f && staleLine(f);
+  if (!r) return `${title}: no report yet.${st ? ` ⚠ ${st}` : ""}`;
   const age = Math.round((Date.now() - Date.parse(r.at)) / 60_000);
   const L = [`${title} · ${r.health} · ${r.headline} (${age < 60 ? `${age}m` : `${Math.round(age / 60)}h`} ago, ${r.by === "agent" ? "written by its agent" : "rolled up"})`];
   if (r.moved.length) L.push(`  moved: ${r.moved.join("; ")}`);
@@ -142,5 +170,6 @@ export function render(r: Report | null, title: string): string {
   if (r.needsLannon.length) L.push(`  needs Lannon: ${r.needsLannon.join("; ")}`);
   if (r.due) L.push(`  due ${r.due}`);
   if (r.outside?.length) L.push(`  built outside the floor (${r.outside.length}): ${r.outside.join("; ")}`);
+  if (st) L.push(`  ⚠ ${st}: the newest from ${Math.round((Date.now() - Date.parse(f!.newestBelow!)) / 60_000)}m ago`);
   return L.join("\n");
 }
