@@ -7,7 +7,7 @@ import { loopOf } from "../../lib/build-loop.ts";
 import { historyNow } from "../../lib/prs.ts";
 import { FLAG_LABEL, hrs, line as scoreLine, n as num, scoreOf, sectionHtml } from "../../lib/scoreboard.ts";
 import { PARTS, isPart, partsOf, type PartData, type PartId } from "../../lib/framework.ts";
-import { appendSection, editPart, partText, sectionHtml as docSectionHtml, upsertWriteup, writeupPreview, deptIdFor, filePending, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../../lib/docs.ts";
+import { appendSection, deleteSection, editPart, editSection, partText, sectionHtml as docSectionHtml, upsertWriteup, writeupPreview, deptIdFor, filePending, listDocs, newDoc, readDoc, readLog, readSuggestions, refreshBoards, runningDoc, setStand, slugOf, snapshotDocs, standFromReport, standings, startDocs, suggestDoc, waitingAll } from "../../lib/docs.ts";
 import { CHAPTER_BLOCK, esc, isChapter, kitHelp, kitPage, outline } from "../../lib/doc-kit.ts";
 import { CHAPTERS, OUTLOOKS, type Outlook } from "../../lib/docs-types.ts";
 import { type Args, arr, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, leadTitle, BOARD_URL, DOCS_URL, boardRows, boardUp } from "../shared.ts";
@@ -168,8 +168,20 @@ export const cmds = {
     // ops doc edit <dept> <doc> <section> --part <id> (--html <file> | --line "…" | --outlook <word> | --remove) --because "<his words>" (gh#230):
     // one part of a write-up, as Lannon asked. From a seat it needs his words; the part is his from then on.
     if (sub === "edit") {
-      const usage = 'usage: ops doc edit <dept> <doc> <section> --part <id> (--html <file> | --line "…" | --outlook <word> | --remove) --because "<his words>"';
+      const usage = 'usage: ops doc edit <dept> <doc> <section> [--part <id>] (--html <file> | --line "…" | --outlook <word> | --remove) --because "<his words>"';
       const d = dept(), doc = slugOf(a._[1] ?? die(usage)), sid = a._[2] ?? die(usage);
+      // A whole section, no --part (1 Dec, ENTAPPS-320's "road to done"): --html is its next version (every earlier one stays), --remove hides it.
+      if (a.part === undefined && (str(a.html) || a.remove === true)) {
+        const seat = process.env.OPS_SEAT || process.env.OPS_ROLE || process.env.OPS_WORKER, because = str(a.because)?.trim();
+        if (seat && !because) die(`on Lannon's word only: pass --because "<his words>", quoting what he asked. Nothing was changed.`);
+        const by = seat ? `${seat} on Lannon's word` : "lannon";
+        try {
+          if (a.remove === true) { const s = deleteSection(d, doc, sid); return out({ ok: true, doc: `${d}/${doc}`, section: sid, removed: true, title: s.title, by, ...(because ? { because } : {}), note: "hidden from the doc; its versions stay, and it can be brought back" }); }
+          const file = str(a.html)!, html = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : die(`no file ${file}`);
+          const s = editSection(d, doc, sid, html, by, because);
+          return out({ ok: true, doc: `${d}/${doc}`, section: sid, version: s.versions.at(-1)!.n, by, ...(because ? { because } : {}), open: `${DOCS_URL}/docs/${d}/${doc}#s=${sid}` });
+        } catch (e) { die(`${(e as Error).message}. Nothing was changed.`); }
+      }
       const id = isPart(a.part) ? a.part : die(a.part === undefined ? `which part? --part ${PARTS.map((p) => p.id).join("|")}` : `no part "${String(a.part)}": ${PARTS.map((p) => p.id).join(", ")}`);
       const seat = process.env.OPS_SEAT || process.env.OPS_ROLE || process.env.OPS_WORKER, because = str(a.because)?.trim();
       if (seat && !because) die(`on Lannon's word only: pass --because "<his words>", quoting what he asked. Nothing was changed.`);
