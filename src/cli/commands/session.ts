@@ -148,7 +148,9 @@ export const cmds = {
     // ticket's last worktree. A session started from the app never lands in the wrong repo
     // just because an earlier session ran somewhere else.
     const home = homeOf(t);
-    const key = viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
+    // A sub-task with its own plan (ENTAPPS-831 under ENTAPPS-744, 30 Nov) keeps its own key: its task lead leads that plan, not its parent.
+    const ownPlan = JIRA_KEY.test(ref.toUpperCase()) && Object.keys(readCrew(ref.toUpperCase()).plan?.started ?? {}).length ? ref.toUpperCase() : null;
+    const key = ownPlan ?? viaJira?.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
     if (a.manager === true) oldName("--manager", "--task-lead");
     const asManager = a["task-lead"] === true || a.manager === true;
     if (asManager && !key) die("the task lead works on a Jira ticket: ops launch <JIRA-KEY> --task-lead");

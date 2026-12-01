@@ -83,6 +83,8 @@ export function jumpGate(key: string, epic: string | null, by: string, words: st
   const open = jump.openJump(key);
   if (open?.state === "started") return { at: "none", why: `it jumped already (${open.id})` };
   if (open?.state === "held") return open.pick && open.pick.choice !== "cancel" ? { at: "go", jump: open, draft: null } : { at: "held", jump: open };
+  // Its plan is already running (ENTAPPS-831, 30 Nov): a task lead opened on it again starts nothing new, so it's no jump.
+  if (Object.keys(readCrew(planKeyOf(key)).plan?.started ?? {}).length) return { at: "none", why: "its plan is already running" };
   const rows = rowsOf(epic, map.dept);
   if (!rows.length) return { at: "none", why: "the board isn't answering: the order can't be read, so it isn't held back" };
   const own = new Set(rows.map((x) => planKeyOf(x.key))), repo = parts.repoOf(key);
