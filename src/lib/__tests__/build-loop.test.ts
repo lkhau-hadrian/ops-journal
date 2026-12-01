@@ -124,3 +124,11 @@ test("an approval GitHub sent back since no longer holds (ENTAPPS-746 S1, 30 Nov
   i.rounds.push({ n: 2, at: "2026-12-01T00:10:00.000Z", verdict: "approved" } as never);
   assert.equal(approved(i), true, "the Reviewer's new round approves it again");
 });
+
+test("done on an open PR after its approval opens a new round; the old approval no longer holds (ENTAPPS-839 on #219)", async () => {
+  const { done, approved } = await import("../build-loop.ts");
+  const l = { branch: "b", worktree: "/w", repo: "/r", base: "a", items: [{ key: "E-1", state: "pr-open", rounds: [{ n: 1, at: "2026-12-01T18:47:00.000Z", verdict: "approved" }], pr: { number: 219, url: "u" } }] } as never;
+  const i = done(l, "E-1", { summary: "fixes CodeRabbit's 2 Minors" }, "2026-12-01T21:50:00.000Z");
+  assert.equal(i.state, "in review");
+  assert.equal(approved(i), false, "the Reviewer looks at the fix");
+});
