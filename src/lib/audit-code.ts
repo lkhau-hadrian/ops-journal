@@ -80,6 +80,7 @@ export const TABS: { page: string; app: App; q?: string; name: string; shows: st
   { app: "v2", page: "/", name: "Gantt · Timeline / Board (in-page)", shows: "src/components/pm/tracker.tsx" },
   { app: "v2", page: "/", name: "Gantt side panel · ticket sections (in-page)", shows: "src/components/pm/tracker.tsx" },
   { app: "v2", page: "/flow", name: "Flow map · Gantt tab departments (in-page)", shows: "v2/src/components/gantt-tab.tsx" },
+  { app: "v2", page: "/chain/[[...path]]", q: "?view=seen-as", name: "Reports · Seen as (the page that level's agent reads)", shows: "v2/src/components/chain-page.tsx" },
   { app: "v1", page: "/project/[id]", q: "?tab=gantt", name: "Project · Gantt", shows: "src/components/project-view.tsx" },
 ];
 

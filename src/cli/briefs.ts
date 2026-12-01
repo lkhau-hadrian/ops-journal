@@ -13,6 +13,8 @@ import { renderPlaybook } from "../lib/playbook.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { readReport, render as renderReport } from "../lib/chain.ts";
+import { freshnessOf } from "../lib/chain-view.ts";
+import { worldOf } from "../lib/chain-world.ts";
 import { holder, readCrew, type Worker } from "../lib/crew.ts";
 import type { Item, Loop, SeatRole } from "../lib/build-loop.ts";
 import * as loop from "../lib/loop-cli.ts";
@@ -246,6 +248,9 @@ function outsideSection(keys: string[], scope: string): string[] {
 }
 
 /** What a project manager, a director or the VP reads: every report below it, then its own last one. */
+/** The chain's tree on these boards (chain-view.ts): what says a level is stale against the ones below it (gh#427). */
+const chainWorld = (depts = Object.keys(DEPT_NAMES)) => worldOf(depts.filter((d) => DEPT_NAMES[d]).map((d) => ({ id: d, name: DEPT_NAMES[d].name })), boardRows);
+
 export function chainPicture(level: Lead, scope: string): string {
   const L: string[] = [`As of ${new Date().toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`, ""];
   const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
@@ -254,7 +259,7 @@ export function chainPicture(level: Lead, scope: string): string {
     return L.join("\n");
   }
   if (level === "director") {
-    const rows = boardRows(scope).filter((r) => !r.isEpic);
+    const rows = boardRows(scope).filter((r) => !r.isEpic), w = chainWorld();
     L.push(`## ${DEPT_NAMES[scope]?.name ?? scope}: ${rows.length} tickets on its Gantt`, "");
     if (!rows.length) L.push("(No tickets found: Mission Control's board on :3010 may be down. Try `ops chain` again in a minute.)");
     // By project: the project manager's report first (when it has a session it stands for its
@@ -264,7 +269,7 @@ export function chainPicture(level: Lead, scope: string): string {
     for (const e of epics) {
       const er = epicRow(e);
       L.push(`### Project ${e}${er ? ` · ${er.title}` : ""}${span(er)}${live.has(e) ? " · project manager live" : " · no project manager open"}`);
-      L.push(renderReport(readReport("pm", e), "  Its project manager"));
+      L.push(renderReport(readReport("pm", e), "  Its project manager", freshnessOf("pm", e, w)));
       for (const r of rows.filter((x) => x.epic === e)) L.push(renderReport(readReport("manager", r.key), `  ${r.key}`));
       L.push("");
     }
@@ -274,7 +279,7 @@ export function chainPicture(level: Lead, scope: string): string {
     L.push("", ...outsideSection(rows.map((r) => r.key), scope));
     const tells = tellLines(scope);
     L.push("", `## Project managers building themselves (flagged, never blocked: playbook rule ${PM_RULE}, the last 7 days)`, "", ...(tells.length ? tells : ["(None seen.)"]));
-    L.push("", renderReport(readReport("director", scope), "Your last report"));
+    L.push("", renderReport(readReport("director", scope), "Your last report", freshnessOf("director", scope, w)));
   } else if (level === "pm" && GH_EPIC.test(scope)) {
     L.push(...ghEpicPicture(scope), "", renderReport(readReport("pm", scope), "Your last report"));
   } else if (level === "pm") {
@@ -293,15 +298,15 @@ export function chainPicture(level: Lead, scope: string): string {
     }
     L.push("", ...outsideSection(rows.map((r) => r.key), scope));
     L.push("", "## Not pushed (as of the last beat)", "", ...notPushed(rows.map((r) => r.key)));
-    L.push("", renderReport(readReport("pm", scope), "Your last report"));
+    L.push("", renderReport(readReport("pm", scope), "Your last report", freshnessOf("pm", scope, chainWorld())));
     // The plans on either side of this one (gh#259): the other PMs' current steps, and who holds the hot files.
     const peers = livePeers(leadHome());
     L.push("", "## The other project managers' plans (`ops roadmap all`)", "", ...peersText(peers.plans, peers.holds, peers.waits, scope));
   } else {
     // Only the branches Lannon is showing (lib/branches.ts); the hidden ones are named so the VP doesn't guess.
-    const hidden = hiddenBranches();
-    for (const d of shownBranches(Object.keys(DEPT_NAMES), hidden)) {
-      L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`));
+    const hidden = hiddenBranches(), shown = shownBranches(Object.keys(DEPT_NAMES), hidden), w = chainWorld(shown);
+    for (const d of shown) {
+      L.push(renderReport(readReport("director", d), `Director · ${DEPT_NAMES[d].name}`, freshnessOf("director", d, w)));
       // Built outside the floor, and PMs building themselves (gh#399): named per department, so capacity counts stay honest.
       const o = outsideOf(boardRows(d).filter((r) => !r.isEpic).map((r) => r.key)), t = tellLines(d);
       if (o?.length) L.push(`  built outside the floor: ${o.length} ticket${o.length === 1 ? "" : "s"} (${o.map((x) => x.split(" · ")[0]).join(", ")})`);
@@ -311,7 +316,7 @@ export function chainPicture(level: Lead, scope: string): string {
     L.push("Name both in your report; `ops chain director <dept>` has the PRs and the tells.", "");
     const off = hidden.filter((d) => DEPT_NAMES[d]);
     if (off.length) L.push(`(Hidden by Lannon today, leave out of your report: ${off.map((d) => DEPT_NAMES[d].name).join(", ")}.)`, "");
-    L.push(renderReport(readReport("vp", "all"), "Your last report"));
+    L.push(renderReport(readReport("vp", "all"), "Your last report", freshnessOf("vp", "all", w)));
   }
   return L.join("\n");
 }

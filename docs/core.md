@@ -30,7 +30,7 @@ Rows: `v2 tab /t/[dept]/[key]?view=kickoff`, `v2 tab /t/[dept]/[key]?tab=plan`, 
 
 The reporting chain and Needs you: reports up to the directors and the VP, Lannon's asks walking down and back, the bell, the inbox, and everything waiting on his approval.
 
-Rows: `v2 page /approve`, `v2 page /approve/**`, `v2/src/components/approve-list.tsx`, `v2 api /api/approve`, `v2/src/components/lead.tsx`, `v2/src/components/report-on.tsx`, `v2/src/components/inbox-panel.tsx`, `v2/src/components/flow-panels/inbox.tsx`, `v2/src/components/bell.tsx`, `v2/src/components/meeting-end.tsx`, `v2/src/components/last-thursday.tsx`, `v2/src/components/suggest-band.tsx`, `v2 api /api/lead/**`, `v2 api /api/report-on`, `v2 api /api/report/**`, `v2 api /api/manager/**`, `v2 api /api/inbox`, `v2 api /api/unsent`, `v2 api /api/undelivered`, `v2 api /api/pings`, `heartbeat job chain`, `heartbeat job requests`, `heartbeat job boards`
+Rows: `v2 page /chain`, `v2 page /chain/**`, `v2/src/components/chain-page.tsx`, `v2 api /api/chain/**`, `v2 page /approve`, `v2 page /approve/**`, `v2/src/components/approve-list.tsx`, `v2 api /api/approve`, `v2/src/components/lead.tsx`, `v2/src/components/report-on.tsx`, `v2/src/components/inbox-panel.tsx`, `v2/src/components/flow-panels/inbox.tsx`, `v2/src/components/bell.tsx`, `v2/src/components/meeting-end.tsx`, `v2/src/components/last-thursday.tsx`, `v2/src/components/suggest-band.tsx`, `v2 api /api/lead/**`, `v2 api /api/report-on`, `v2 api /api/report/**`, `v2 api /api/manager/**`, `v2 api /api/inbox`, `v2 api /api/unsent`, `v2 api /api/undelivered`, `v2 api /api/pings`, `heartbeat job chain`, `heartbeat job requests`, `heartbeat job boards`
 
 ## 5. Ship it
 

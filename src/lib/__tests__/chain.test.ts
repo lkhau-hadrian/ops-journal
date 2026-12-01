@@ -68,7 +68,7 @@ test("beatChain: asks live agents once a cadence, rolls up levels with no window
   assert.equal(readReport("vp", "all")!.blocked[0].on, "Sean");
   // Next beat, ten minutes on: not asked again, nothing below changed, nothing re-rolled.
   const b = beatChain(io(later(11), { "manager:ENTAPPS-2": "wezterm:2" }), "ops");
-  assert.deepEqual(b, { asked: [], rolled: [] });
+  assert.deepEqual(b, { asked: [], rolled: [], nudged: [] });
   assert.equal(told.length, 1);
   // A live director is asked, not written for, when a manager below it reports.
   writeReport(mgr("ENTAPPS-2", { at: later(12) }));

@@ -25,6 +25,7 @@ export function Nav({ depts }: { depts: Dept[] }) {
       <DeptSwitcher depts={depts} current={current} />
       <Link href="/flow" className={`v2-org${path.startsWith("/flow") ? " on" : ""}`}>Flow map</Link>
       <Link href="/org" className={`v2-org v2-org-2${path.startsWith("/org") ? " on" : ""}`}>Control room</Link>
+      <Link href="/chain" className={`v2-org v2-org-2${path.startsWith("/chain") ? " on" : ""}`} title="The reporting chain: VP → director → project manager → task lead, the same seven sections at each">Reports</Link>
       <Link href="/prs" className={`v2-org v2-org-2${path.startsWith("/prs") ? " on" : ""}`}>PRs</Link>
       <Link href="/docs" className={`v2-org v2-org-2${path.startsWith("/docs") ? " on" : ""}`}>Docs</Link>
       <UpdateChip />

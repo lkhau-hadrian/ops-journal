@@ -115,15 +115,17 @@ export const cmds = {
     try { const m = level === "pm" || level === "director" ? standFromReport(r, leadTitle(level, r.scope)) : null; doc = m ? `${m.dept}/${m.id}` : null; } catch (e) { console.error(`ops: the report is saved, but its doc wasn't updated: ${(e as Error).message}`); }
     return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at, ...(doc ? { doc, open: `${DOCS_URL}/docs/${doc}` } : {}), ...(r.outside ? { outside: r.outside, note: `Mission Control added the ${r.outside.length} ticket${r.outside.length === 1 ? "" : "s"} built outside the floor to this report` } : {}) });
   },
-  // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
+  // ops chain <director dept|pm EPIC|task-lead KEY|vp> — what that level sees right now, the page its agent
+  // reads before it writes its report (V2's "seen as", gh#427). A task lead's is its brief. Read-only.
   chain(a) {
     const level = a._[0];
+    if ((level === "task-lead" || level === "manager") && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(ticketPicture(a._[1].toUpperCase()));
     if (level === "vp") return console.log(chainPicture("vp", "all"));
     if (level === MC_SCOPE || (level === "director" && a._[1] === MC_SCOPE)) return console.log(chainPicture("director", MC_SCOPE));
     if (level === "director" && a._[1] && DEPT_NAMES[a._[1]]) return console.log(chainPicture("director", a._[1]));
     if (level === "pm" && a._[1] && GH_EPIC.test(a._[1])) return console.log(chainPicture("pm", a._[1].toLowerCase()));
     if (level === "pm" && a._[1] && JIRA_KEY.test(a._[1].toUpperCase())) return console.log(chainPicture("pm", a._[1].toUpperCase()));
-    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC|gh#N> | ops chain mc | ops chain vp`);
+    die(`usage: ops chain director <${Object.keys(DEPT_NAMES).join("|")}> | ops chain pm <EPIC|gh#N> | ops chain task-lead <KEY> | ops chain mc | ops chain vp`);
   },
   // ops lead <director dept|pm EPIC|pm gh#N|vp> [--dry] — open (or bring forward) a director's, a
   // project manager's or the VP's window. `ops launch <EPIC> --pm` is the same for a project.
