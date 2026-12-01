@@ -9,7 +9,7 @@ import { addChange, harvestRepo } from "../lib/repo.ts";
 import { jiraConfig, jiraGet } from "../lib/jira.ts";
 import { finalizeSegment } from "../lib/segment.ts";
 import { DEPARTMENTS, deptOfProject } from "../lib/departments.ts";
-import { homeIo, homeOf } from "../lib/key-home.ts";
+import { homeIo, homeOf, jiraIssue } from "../lib/key-home.ts";
 import { optionLabel, parseAsk, type Ask } from "../lib/ask.ts";
 import { epicOfPlan } from "../lib/northstar-store.ts";
 import { readBoardCache } from "../lib/board-cache.ts";
@@ -301,4 +301,5 @@ export function subtasksOfKey(key: string): { key: string; open: boolean; title:
 }
 
 /** A Jira plan's epic (gh#327): the board's, else its kick-off's or the roadmap that places it. */
-export const planEpic = (key: string): string | null => epicOf(key) ?? epicOfPlan(key);
+/** A key's project: its board row, its plan's kick-off or roadmap, else its Jira parent's (a sub-task with its own plan, ENTAPPS-831 under 744). */
+export const planEpic = (key: string): string | null => epicOf(key) ?? epicOfPlan(key) ?? ((p) => (p ? epicOf(p) : null))(jiraIssue(key)?.parent ?? null);

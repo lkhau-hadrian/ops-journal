@@ -13,7 +13,7 @@ import { addDecision, decidedBefore, decideOf, decisionLine, readDecisions } fro
 import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
 import { subtaskOf, ticketPicture, chainPicture, outsideOf } from "../briefs.ts";
 import { openLead, typeInto, notDelivered } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, currentChainScope, DOCS_URL, boardUp, epicOf, boardRows, epicTickets } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, currentChainScope, DOCS_URL, boardUp, epicOf, planEpic, boardRows, epicTickets } from "../shared.ts";
 import { hiddenBranches, shownBranches } from "../../lib/branches.ts";
 
 /**
@@ -22,7 +22,7 @@ import { hiddenBranches, shownBranches } from "../../lib/branches.ts";
  * Lannon's word, and only from the lead's own PM, a director or the VP, as `ops tell <session>`.
  */
 function tellLead(key: string, text: string, because: string | undefined) {
-  const sender = currentSessionRole(), epic = epicOf(key);
+  const sender = currentSessionRole(), epic = planEpic(key);
   const mine = sender === "pm" && !!epic && epic === currentChainScope();
   if (!(sender === "vp" || sender === "director" || mine)) {
     if (sender === "pm" && !boardUp()) die(`can't check which project ${key} is in: Mission Control's board on :3010 isn't answering`);
@@ -157,10 +157,10 @@ export const cmds = {
       const sender = currentSessionRole();
       const tkey = g.jira_key ?? t.aliases.find((x) => JIRA_KEY.test(x)) ?? null;
       const ok = sender === "vp" || (sender === "director" && g.role !== "director")
-        || (sender === "pm" && g.role === "manager" && !!tkey && epicOf(tkey) === currentChainScope());
+        || (sender === "pm" && g.role === "manager" && !!tkey && planEpic(tkey) === currentChainScope());
       if (!ok) {
         if (sender === "pm" && g.role === "manager" && !boardUp()) die(`can't check which project ${tkey ?? "that ticket"} is in: Mission Control's board on :3010 isn't answering`);
-        if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && epicOf(tkey) ? `in ${epicOf(tkey)}` : "in no project"}, not in ${currentChainScope()}; a project manager only speaks to the task leads of its own project`);
+        if (sender === "pm" && g.role === "manager") die(`${tkey ?? "that ticket"} is ${tkey && planEpic(tkey) ? `in ${planEpic(tkey)}` : "in no project"}, not in ${currentChainScope()}; a project manager only speaks to the task leads of its own project`);
         die(`that's a ${g.role === "manager" ? "task lead" : roleWord(g.role)}; talk to it in its own chat`);
       }
     }
