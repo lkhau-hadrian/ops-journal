@@ -18,7 +18,8 @@ import { current as loopCurrent, type Loop, type SeatRole } from "../lib/build-l
 import * as loop from "../lib/loop-cli.ts";
 import { knownBlueprint } from "../lib/blueprint-read.ts";
 import { parseContract } from "../lib/criteria.ts";
-import { baseOnMain, checkWorktree, ensureWorktree, pushBranch, repoSlug, touchedSince } from "../lib/loop-git.ts";
+import { baseOnMain, checkWorktree, ensureWorktree, openPrOnGithub, pushLeased, repoSlug, touchedSince } from "../lib/loop-git.ts";
+import { pmMerges } from "../lib/approvals.ts";
 import { unlabel } from "../lib/review-labels.ts";
 import { addDecision, decidedBefore } from "../lib/decisions.ts";
 import * as plan from "../lib/plan-cli.ts";
@@ -307,25 +308,20 @@ export function loopIo(t: Ticket, key: string, l: Loop): loop.Io {
       return reviewerBriefLoop(key, l, item, note);
     },
     openPr: (title, body) => {
-      const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
-      try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
-      const bodyFile = path.join(OPS_HOME, "briefs", `pr-${key}-${Date.now().toString(36)}.md`);
-      fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
-      fs.writeFileSync(bodyFile, body);
-      let url = "";
-      try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", l.branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
-      catch (e) { die(`pushed ${l.branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
-      return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+      try { return openPrOnGithub(l.worktree, l.branch, title, body, path.join(OPS_HOME, "briefs", `pr-${key}-${Date.now().toString(36)}.md`)); } catch (e) { return die((e as Error).message); }
     },
-    // A fix to a PR GitHub sent back: pushed to the same PR without a new word (Lannon, #79, 10 Nov).
-    // His changes-requested label comes off: that round is answered, and the next application is the next round.
-    pushFix: () => {
-      const slug = repoSlug(l.worktree) || die(`can't tell which GitHub repo ${l.worktree} pushes to`);
-      try { pushBranch(l.worktree, l.branch); } catch (e) { die(`couldn't push ${l.branch}: ${(e as Error).message}`); }
-      const pr = loopCurrent(l)?.pr;
-      if (pr) unlabel(slug, pr.number, "changes-requested");
-      return git(l.worktree, "rev-parse", "HEAD");
+    // A fix to a PR GitHub sent back, or one open on the branch (gh#425): pushed to the same PR without a new word (Lannon, #79, 10 Nov),
+    // leased on origin's head. His changes-requested label comes off: that round is answered, and the next application is the next round.
+    pushFix: (o) => {
+      const slug = repoSlug(l.worktree);
+      if (!slug) throw new Error(`can't tell which GitHub repo ${l.worktree} pushes to`);
+      const sha = pushLeased(l.worktree, l.branch, o?.known ?? []);
+      const pr = o?.pr ?? loopCurrent(l)?.pr?.number;
+      if (pr) unlabel(slug, pr, "changes-requested");
+      return sha;
     },
+    branchPr: () => openPrOfBranch(l.worktree, l.branch),
+    autoPr: pmMerges(repoSlug(l.worktree)),
     baseOnMain: () => baseOnMain(l.worktree, l.base),
     // After baseOnMain's fetch: the branch's new names against origin/main's (gh#415).
     nameClash: () => { try { return nameClashes(l.worktree, "HEAD", "origin/main"); } catch { return null; } },

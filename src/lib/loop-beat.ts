@@ -5,9 +5,9 @@
 // mid-item, raises what waits on Lannon once a day, reports a line of progress, and tells the task lead what's new, exactly once,
 // the way crew-beat does for the old path. Pure enough to test: GitHub, git and the windows
 // are handed in. Server only.
-import { approved, current, HOLDS_BRANCH, holdsBranch, SENT_BACK, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
+import { approved, current, HOLDS_BRANCH, holdsBranch, SENT_BACK, sentBack, staleReview, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
-import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
+import { afterClosed, afterMerge, applyDefault, lateTriage, merge, pushApproved, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
 import { DIALOG_WORD, dialogStep, nudgeText, quietStep, waitStep, type DialogKind } from "./quiet.ts";
 import { seatOf, type InboxMsg } from "./inbox.ts";
@@ -76,6 +76,10 @@ export type LoopIo = Io & {
   follow?: FollowIo;
   /** A stacked step still on another (plan-restack.ts moves it, not this). */
   stacked?: boolean;
+  /** The PR's title and body from the item's report, its screenshots committed to the branch first (loop-pr.ts): with autoPr, the beat opens an approved item's PR (gh#425). */
+  prText?: (i: Item) => { title: string; body: string };
+  /** A stacked step's PR waits for what it's built on to merge (plan-stack.ts prHold): why, or null. */
+  prHold?: () => string | null;
   /** Lannon answered: his open question pings about the sub-task are marked seen. */
   answered?: (subtask: string) => void;
   /** A seat's unread inbox files; [] for a Reviewer whose step waits in line for the desk (plan-desk.ts). */
@@ -99,6 +103,8 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const l = c.loop;
   const before = c.log.length;
   const merged: string[] = [], started: string[] = [];
+  // A parked ticket (gh#436) holds its work locally: the beat neither pushes nor opens a PR for it (gh#425; ENTAPPS-320 S5/S7, 30 Nov).
+  const parked = !!(c as { plan?: { parked?: unknown } }).plan?.parked;
 
   // 0. A PR opened by hand (Trailboss G102–G104, gh#446): an item with none on record that GitHub has
   //    one for, naming its key or on the branch it holds and newer than the item, follows that PR from
@@ -112,9 +118,13 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
     const onBranch = () => (holdsBranch(i) ? prFor(named!.filter((p) => !l.items.some((x) => x !== i && x.key.toUpperCase() === p.ticket)), null, since, l.branch) : null);
     const p = prFor(named!, i.key, since) ?? onBranch();
     if (!p) continue;
-    log(c, `adopted: PR #${p.number} (${p.branch}) was opened outside Mission Control and is ${p.state} on GitHub; ${i.key} was ${i.state}${approved(i) ? " (approved)" : ""}, and the loop follows that PR from here.`, null, i.key);
-    Object.assign(i, { state: "pr-open", pr: { number: p.number, url: p.url }, updated: at });
+    const was = approved(i);
+    log(c, `adopted: PR #${p.number} (${p.branch}) was opened outside Mission Control and is ${p.state} on GitHub; ${i.key} was ${i.state}${was ? " (approved)" : ""}, and the loop follows that PR from here.`, null, i.key);
     found.set(i, { state: p.state, mergedAt: p.merged });
+    // Approved, and its worktree still at the reviewed head (gh#425): the fix goes to that PR now, not a 30-minute "not pushed" (3d).
+    const head = io.head?.() ?? null, r = i.rounds.at(-1)?.head;
+    if (was && p.state === "open" && !i.legacy && !parked && io.pushFix && !staleReview(i, head, r && head && r !== head ? io.touchedSince?.(r) : null) && pushApproved(c, i, { number: p.number, url: p.url }, io, at)) continue;
+    Object.assign(i, { state: "pr-open", pr: { number: p.number, url: p.url }, updated: at });
   }
 
   // 1. GitHub says merged → the item leaves, the branch resets, the next item starts.
@@ -144,6 +154,11 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const held = current(l);
   if (held) adoptPush(c, held, io, at);
 
+  // 1c. Approved with no PR, on a repo the PM merges (gh#425, ENTAPPS-831 S2 sat on a seat's permission prompt
+  //     for ops agent merge): Mission Control opens it now, through the same merge() and openPr, so no seat holds the button.
+  const ready = current(l);
+  if (ready && io.autoPr && io.prText && approved(ready) && !ready.pr && !ready.legacy && !parked) autoOpen(c, ready, io, at);
+
   // 2. A seat whose window closed mid-item: the item stays where it is (its work is on the
   //    branch), the log says so, Lannon hears (Trailboss #374), and the seat wakes again on the next command.
   const cur = current(l);
@@ -166,7 +181,6 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   //     PRs sat for hours; ENTAPPS-746 S1: a CodeRabbit round nobody read): stuck, <seat> not running,
   //     said once per message, and Mission Control wakes it itself (gh#413, gh#442). Lannon hears only if that wake fails.
   // A parked ticket (gh#436) is never flagged or woken: its seats wait for the un-park (ENTAPPS-320 S5/S7, 30 Nov).
-  const parked = !!(c as { plan?: { parked?: unknown } }).plan?.parked;
   for (const role of parked ? [] : (["builder", "reviewer"] as const)) {
     const onIt = role === "builder" ? !!cur && ["building", "changes", "pr-open"].includes(cur.state) : cur?.state === "in review";
     const waiting = onIt && io.unread ? io.unread(role).find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS) : undefined;
@@ -410,6 +424,31 @@ function followMain(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string) {
   i.follow = { ...base, state: "asked", after, to: t.to };
   if (fio.on && fio.push(base.from, t.to)) { markPushed(c, c.loop, i, t.to, at, "Lannon's D2: a clean rebase goes straight to its PR"); fio.release(i); return; }
   log(c, `PR #${n} for ${i.key} fell behind main ${afterWords(after)}: it rebases cleanly onto ${main7} (now ${t.to.slice(0, 7)}, no conflict edits, no name declared twice). ${fio.on ? "The push didn't go (its branch moved), so" : "D2 is off for this repo, so"} it waits on Lannon's Push on Needs you.`, null, i.key);
+}
+
+/**
+ * The approved item's PR, opened by the beat where the PM merges (gh#425): merge()'s own checks (a stale
+ * verdict, a base off main, a name main has) refuse it the way they refuse `ops agent merge`. A refusal is
+ * logged and the task lead hears once per head; a stacked step waiting on its base is said once and tried each beat.
+ */
+function autoOpen(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string) {
+  const head = io.head?.() ?? i.rounds.at(-1)?.head ?? "";
+  const hold = io.prHold?.() ?? null;
+  if (hold) {
+    if (i.autoPr?.why !== hold) { i.autoPr = { head, at, why: hold, held: true }; log(c, `${i.key} is approved; Mission Control opens its PR once it can: ${hold}.`, null, i.key); }
+    return;
+  }
+  if (i.autoPr && !i.autoPr.held && i.autoPr.head === head) return; // refused at this head already: once
+  try {
+    const r = merge(c, i.key, { lead: false, auto: "the PM merges this repo" }, io.prText!(i), io);
+    i.autoPr = undefined;
+    io.nudge(`${i.key}'s PR #${r.pr.number} is open (${r.pr.url}), opened by Mission Control on the Reviewer's approval.`, i.key);
+  } catch (e) {
+    const why = (e as Error).message.split("\n")[0].slice(0, 300), now = io.head?.() ?? head; // prText may have committed the PR's screenshots
+    i.autoPr = { head: now, at, why };
+    log(c, `Mission Control couldn't open ${i.key}'s PR: ${why}.`, null, i.key);
+    io.toLead?.(`[From Mission Control's heartbeat · not Lannon] ${i.key} is approved, but its PR couldn't be opened: ${why}. See to it; tell Lannon in one line only if it needs him.`, `auto-pr:${i.key}:${now}`);
+  }
 }
 
 /**

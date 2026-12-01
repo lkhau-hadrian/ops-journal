@@ -541,7 +541,7 @@ export function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?:
       `You are the Builder for ${key}: the one seat that writes code on this ticket. Lannon queued sub-task ${item.key} for you${item.because ? ` (his words: "${item.because}")` : ""}. Work on it on your own; he checks in through Mission Control.`,
       `- Your worktree is ${l.worktree}, on branch ${l.branch}: the ticket's one branch, which you keep from sub-task to sub-task. Work only here. Never touch other checkouts.`,
     ]),
-    "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: the task lead opens the PR on Lannon's word, and he merges.",
+    "- Commit as you go. Never push, never open a PR, never merge, never write to Jira or post anywhere: once the Reviewer approves, Mission Control opens the PR (where the PM merges the repo) or the task lead does on Lannon's word.",
     "- Follow the repo's CLAUDE.md. Run its tests and checks before you say you're done.",
     "- Never delete outside your worktree, and avoid `rm -rf` even inside it.",
     ...contractLines(item.contract, "builder"),

@@ -7,8 +7,8 @@
 //   hand   → the item queues; the builder starts it at once if the branch is free
 //   done   → in review; the reviewer seat wakes with the report
 //   (hand reads the sub-task's acceptance criteria and do-not-touch, criteria.ts; it warns when there are none)
-//   review → scored against each criterion; approve is refused while one fails (JR-4). approved (the task lead opens the PR, or, on a PR GitHub sent back, the fix is pushed
-//            to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
+//   review → scored against each criterion; approve is refused while one fails (JR-4). approved (the task lead opens the PR, or the heartbeat does where the PM
+//            merges, gh#425; on a PR already open, sent back or opened by hand, the fix is pushed to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
 //   merge  → push --force-with-lease, PR against main, item pr-open; the worktree STAYS. Only
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
@@ -44,8 +44,12 @@ export type Io = {
   brief: (role: SeatRole, item: Item, note?: string) => string;
   /** Pushes the branch (--force-with-lease) and opens the PR against main; returns the PR. */
   openPr: (title: string, body: string) => { number: number; url: string };
-  /** Pushes the branch (--force-with-lease) to its open PR and takes Lannon's changes-requested label off (that round is answered); returns the head pushed. */
-  pushFix?: () => string;
+  /** Pushes the branch to its open PR, leased on origin's head (loop-git.ts pushLeased: `known` are heads Mission Control pushed or saw there), and takes Lannon's changes-requested label off (that round is answered); returns the head pushed, or throws why not. */
+  pushFix?: (o?: { known: string[]; pr: number }) => string;
+  /** The PR open on GitHub for the branch, whether or not the item has it on record (gh#425); null when there's none or gh can't say. */
+  branchPr?: () => { number: number; url: string } | null;
+  /** The PM merges this repo (not in merge-is-his.json, not Mission Control's own): the heartbeat opens an approved item's PR itself (gh#425). */
+  autoPr?: boolean;
   /** Whether the branch's base is on main, and what it sits on when not. */
   baseOnMain: () => { ok: boolean; basedOn: { branch: string; pr?: number } | null };
   /** The names the branch declares new that main already has (name-clash.ts, gh#415); null when it can't be read. */
@@ -118,11 +122,13 @@ export const SEAT_DENY: string[] = [
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
-const who = (by: { lead: boolean; because?: string }) => (by.lead ? `The task lead, on Lannon's word ("${(by.because ?? "").slice(0, 120)}"),` : "Lannon");
+/** Who acted: the task lead on his word, Mission Control on the playbook (`auto`, gh#425), else Lannon. */
+type By = { lead: boolean; because?: string; auto?: string };
+const who = (by: By) => (by.auto ? `Mission Control (${by.auto})` : by.lead ? `The task lead, on Lannon's word ("${(by.because ?? "").slice(0, 120)}"),` : "Lannon");
 
 /** The task lead acts only on Lannon's word: --because carries it. */
-export function requireWord(by: { lead: boolean; because?: string }, verb: string) {
-  if (by.lead && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
+export function requireWord(by: By, verb: string) {
+  if (by.lead && !by.auto && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
 }
 
 /**
@@ -278,17 +284,46 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
   }
   const lannons = scores.filter((x) => x.verdict === "n/a").map((x) => `${x.id}: ${x.note}`);
   log(c, `The reviewer approved ${subtask}${scores.length ? ` (${scores.filter((x) => x.verdict === "pass").length} pass, ${lannons.length} n/a)` : ""}: ${notes.slice(0, 240)}`, null, subtask);
-  if (i.pr && !i.pr.merged) {
-    // A fix to a PR that's already open (GitHub sent it back): pushed to it now, no new word
-    // from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
-    const sha = io.pushFix ? io.pushFix() : refuse(`can't push to PR #${i.pr.number} from here`);
-    repushed(c.loop, subtask, sha);
-    log(c, `Mission Control pushed the reviewed fix to PR #${i.pr.number} at ${sha.slice(0, 7)}. Lannon merges.`, null, subtask);
-    io.nudge(`${subtask}'s fix is pushed to PR #${i.pr.number} (${i.pr.url}). Tell Lannon it's ready for another look.`, subtask);
+  // A fix to a PR that's already open (GitHub sent it back, or one opened by hand on the branch, gh#425):
+  // pushed to it now, no new word from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
+  const onRecord = i.pr && !i.pr.merged ? i.pr : null;
+  const pr = onRecord ?? io.branchPr?.() ?? null;
+  if (pr) {
+    if (!onRecord) log(c, `PR #${pr.number} is open on ${c.loop.branch} (${pr.url}) though ${subtask} never had it on record: the reviewed fix goes to it.`, null, subtask);
+    pushApproved(c, i, pr, io);
     return i;
   }
-  io.nudge(`${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.${lannons.length ? ` Criteria the Reviewer couldn't check, for him: ${lannons.join("; ")}.` : ""}`, subtask);
+  const crit = lannons.length ? ` Criteria the Reviewer couldn't check, for him: ${lannons.join("; ")}.` : "";
+  io.nudge(io.autoPr ? `${subtask} is approved by the reviewer. The PM merges this repo, so Mission Control opens its PR on the next heartbeat.${crit}` : `${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.${crit}`, subtask);
   return i;
+}
+
+/** The heads Mission Control pushed or GitHub showed on the item's PR: a push over one of them overwrites nobody's work (pushLeased). */
+export const knownHeads = (i: Item) => [i.pushed?.sha, i.follow?.from, i.follow?.to, i.stale?.head, ...(i.github ?? []).map((g) => g.sha)].filter((x): x is string => !!x);
+
+/**
+ * An approved fix onto its open PR (gh#425): pushed (leased on origin's head, so a Builder's rebase goes
+ * up), the item pr-open again. Refused (someone else's head on origin, or git couldn't push): nothing
+ * moves, the log says why and the task lead hears once per head. True when it was pushed.
+ */
+export function pushApproved(c: Crew & { loop: Loop }, i: Item, pr: { number: number; url: string }, io: Io, at = io.now?.() ?? new Date().toISOString()): boolean {
+  let sha: string;
+  try { sha = io.pushFix ? io.pushFix({ known: knownHeads(i), pr: pr.number }) : refuse("this command can't push"); }
+  catch (e) {
+    const head = io.head?.() ?? i.rounds.at(-1)?.head ?? "", why = (e as Error).message.split("\n")[0].slice(0, 300);
+    if (i.pushRefused?.head === head) return false;
+    i.pushRefused = { head, at, why };
+    log(c, `${i.key}'s reviewed fix wasn't pushed to PR #${pr.number}: ${why}.`, null, i.key);
+    const text = `[From Mission Control · not Lannon] ${i.key}'s reviewed fix${head ? ` (${head.slice(0, 7)})` : ""} couldn't be pushed to PR #${pr.number} (${pr.url}): ${why}. See that it reaches the PR; tell Lannon in one line only if it needs him.`;
+    if (!io.toLead?.(text, `push-refused:${i.key}:${head}`)) io.nudge(text, i.key);
+    return false;
+  }
+  if (!i.pr) i.pr = { number: pr.number, url: pr.url };
+  repushed(c.loop, i.key, sha, at);
+  i.pushRefused = undefined;
+  log(c, `Mission Control pushed the reviewed fix to PR #${pr.number} at ${sha.slice(0, 7)}. ${io.autoPr ? "The PM merges." : "Lannon merges."}`, null, i.key);
+  io.nudge(`${i.key}'s fix is pushed to PR #${pr.number} (${pr.url}). ${io.autoPr ? "It's ready for the PM's look." : "Tell Lannon it's ready for another look."}`, i.key);
+  return true;
 }
 
 /**
@@ -296,7 +331,7 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
  * last item's pre-squash commits) and open the PR against main. The item is pr-open and the
  * worktree STAYS: review fixes land on the same PR. Only the watcher marks it merged.
  */
-export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string; namesOk?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
+export function merge(c: Crew & { loop: Loop }, subtask: string, by: By & { namesOk?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
   requireWord(by, "opens a pull request");
   const l = c.loop;
   const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
@@ -316,6 +351,7 @@ export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boo
   if (said.length) log(c, `${subtask}'s branch exports ${said.length === 1 ? "a TypeScript name" : "TypeScript names"} that main also started exporting while it was open: ${clashNote(said)}. It compiles; the Reviewer or Lannon may want only one.`, null, subtask);
   const opened = io.openPr(pr.title, pr.body);
   openPr(l, subtask, opened);
+  const sha = io.head?.(); if (sha) i.pushed = { at: io.now?.() ?? new Date().toISOString(), sha }; // the head the PR opened at: a lease's known head (gh#425)
   log(c, `${who(by)} opened PR #${opened.number} for ${subtask} (${opened.url}). The branch and worktree stay until it merges.`, null, subtask);
   io.ping({ kind: "complete", subtask, title: `${subtask} · PR #${opened.number} open`, body: i.summary?.slice(0, 400) });
   return { item: i, pr: opened };

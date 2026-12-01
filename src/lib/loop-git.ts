@@ -121,6 +121,35 @@ export function pushBranch(worktree: string, branch: string) {
   execFileSync("git", ["-C", worktree, "push", "--force-with-lease", "-u", "origin", branch], { stdio: "ignore", timeout: 120_000 });
 }
 
+/**
+ * Pushes an approved fix to its open PR (gh#425): origin's branch is fetched, then replaced with
+ * --force-with-lease on the head just seen, so a branch the Builder rebased goes up. Refused, with
+ * nothing pushed, when origin is at a head this worktree doesn't have and Mission Control never pushed
+ * or saw on the PR (`known`): someone else's commit, which the push would overwrite. Returns HEAD.
+ */
+export function pushLeased(worktree: string, branch: string, known: string[]): string {
+  const remote = `refs/remotes/origin/${branch}`, ok = (...a: string[]) => { try { git(worktree, ...a); return true; } catch { return false; } };
+  const seen = ok("fetch", "--quiet", "origin", `+refs/heads/${branch}:${remote}`) ? git(worktree, "rev-parse", remote) : null;
+  const head = git(worktree, "rev-parse", "HEAD");
+  if (seen && seen !== head && !ok("merge-base", "--is-ancestor", seen, head) && !known.some((k) => k.length >= 7 && seen.startsWith(k)))
+    throw new Error(`origin's ${branch} is at ${seen.slice(0, 7)}, which this worktree doesn't have and Mission Control didn't push: nothing was pushed, so that commit isn't overwritten`);
+  git(worktree, "push", "--quiet", `--force-with-lease=${branch}:${seen ?? ""}`, "-u", "origin", `HEAD:refs/heads/${branch}`);
+  return head;
+}
+
+/** Pushes the branch (--force-with-lease) and opens its PR against main with gh; the body goes through a file. Throws with git's or gh's last words. */
+export function openPrOnGithub(worktree: string, branch: string, title: string, body: string, bodyFile: string): { number: number; url: string } {
+  const slug = repoSlug(worktree);
+  if (!slug) throw new Error(`can't tell which GitHub repo ${worktree} pushes to`);
+  try { pushBranch(worktree, branch); } catch (e) { throw new Error(`couldn't push ${branch}: ${(e as Error).message}`); }
+  fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
+  fs.writeFileSync(bodyFile, body);
+  let url = "";
+  try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
+  catch (e) { throw new Error(`pushed ${branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
+  return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+}
+
 /** Where a worktree stands against its branch on origin (gh#414): read only, no fetch, no index lock. Null when origin has no such branch here. */
 export function pushRead(worktree: string, branch: string): PushRead | null {
   const remote = `refs/remotes/origin/${branch}`;
