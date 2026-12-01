@@ -3,13 +3,14 @@
 // the kept record once the board has dropped them), with what the approved roadmap planned for them;
 // open ones carry their target dates and state; dropped ones and tickets the roadmap hasn't placed
 // are listed, never hidden. Then the progress line, and where everything sits on the day axis.
+// gh#450: a roadmap whose rows carry a phase draws them under phase bands, A first, the unphased last.
 // Pure and client-safe; the day maths is the tracker's (timeline.ts).
 import { addDays, barSpan, isWeekend, parseDay, weekStart, type Range } from "../../../src/components/pm/timeline.ts";
 import type { NorthStar } from "../../../src/lib/northstar.ts";
 import type { Claim } from "../../../src/lib/claims.ts";
 import type { EpicLead } from "../../../src/lib/lead-start.ts";
 import type { Finding, Verify } from "../../../src/lib/plan.ts";
-import { diffRoadmap, shift, type Day, type Kept, type Roadmap, type RoadmapDiff, type RowEstimate } from "../../../src/lib/roadmap.ts";
+import { diffRoadmap, phaseLabel, phasesOf, shift, workdays, type Day, type Kept, type Phase, type Roadmap, type RoadmapDiff, type RowEstimate } from "../../../src/lib/roadmap.ts";
 
 /** A ticket under the epic as the board has it: actual dates are "" until they happen. */
 export type GanttTicket = { key: string; title: string; url: string; statusCategory: string; actualStart: string; actualEnd: string; planStart: string; planEnd: string; blockedBy: string[] };
@@ -38,8 +39,11 @@ export type GRow = {
   tag?: "new" | "moved";
   keys?: string[]; // the lower deck (gh#328): a change set's sub-task keys, listed at the right of its label in place of the row's own key
   ask?: Day; // the lower deck: the earliest Due date Legal set among its sub-tasks, a ◇ on the row
+  phase?: Phase; // its roadmap row's phase (gh#450)
 };
-export type GLine = { group: string } | GRow;
+/** A phase band's head (gh#450): its phase (null: the unphased band), its tickets' span and count. */
+export type GPhase = { phase: Phase | null; start: Day | null; end: Day | null; n: number };
+export type GLine = { group: string; band?: GPhase } | GRow;
 const isRow = (x: GLine): x is GRow => "key" in x;
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -78,6 +82,7 @@ export function ganttRows(d: RoadmapData): GLine[] {
   // Done before this revision was drawn, but planned by an earlier one: at the head of the roadmap, in the order they started.
   order.unshift(...doneKeys.filter((k) => !order.includes(k) && d.kept[k]?.planned).sort((a, b) => d.kept[a].planned!.start.localeCompare(d.kept[b].planned!.start)));
   const rowOf = new Map(r.rows.map((x) => [x.key, x])), placed = new Set([...order, ...r.dropped.map((x) => x.key)]);
+  const phaseOf = (k: string) => rowOf.get(k)?.phase ?? base?.rows.find((x) => x.key === k)?.phase;
   const road = order.map((k): GRow => {
     const x = rowOf.get(k), t = by.get(k);
     if (!x || isDone(k)) return done(k, x?.after ?? base?.rows.find((y) => y.key === k)?.after ?? []);
@@ -91,7 +96,10 @@ export function ganttRows(d: RoadmapData): GLine[] {
     const shifted = m ? (m.startDays && state !== "doing" ? (m.startDays === m.endDays ? by1(m.endDays) : `start ${by1(m.startDays)} · end ${by1(m.endDays)}`) : `end ${by1(m.endDays)}${state === "doing" ? " · start kept" : ""}`) : "";
     return { ...common(k), state, start: state === "doing" ? t?.actualStart || x.start : x.start, end: x.end, planned: null, after: x.after, word: added ? "new" : shifted ? [shifted, word].filter(Boolean).join(" · ") : word, why: x.why, est: x.est, jira: r.jira?.[k],
       ...(m ? { ghost: m.from, tag: "moved" as const } : added ? { tag: "new" as const } : {}) };
-  });
+  }).map((g) => { const p = phaseOf(g.key); return p ? { ...g, phase: p } : g; });
+  // Under their phases when any row has one: a head per band naming it and its tickets' span; else as it always was.
+  const bands = phasesOf(road);
+  const roadLines: GLine[] = bands.length ? bands.flatMap((b) => [{ group: phaseLabel(b.phase), band: { phase: b.phase, start: b.start, end: b.end, n: b.rows.length } }, ...b.rows]) : road;
   const before = doneKeys.filter((k) => !placed.has(k)).map((k) => done(k));
   const dropped = r.dropped.filter((x) => by.has(x.key) && !isDone(x.key)).map((x): GRow => {
     const was = diff?.dropped.some((y) => y.key === x.key) ? base?.rows.find((y) => y.key === x.key) : undefined;
@@ -100,7 +108,7 @@ export function ganttRows(d: RoadmapData): GLine[] {
   const outside = d.tickets.filter((t) => t.statusCategory !== "done" && !placed.has(t.key)).map(unplanned);
   return [
     ...(before.length ? [{ group: "Done before this roadmap" }, ...before] : []),
-    { group: `The roadmap · r${r.revision} ${r.status}` }, ...road,
+    { group: `The roadmap · r${r.revision} ${r.status}` }, ...roadLines,
     ...(dropped.length ? [{ group: "Dropped" }, ...dropped] : []),
     ...(outside.length ? [{ group: "Under the epic, not on the roadmap" }, ...outside] : []),
   ];
@@ -140,6 +148,8 @@ export type GLaid = {
   was: { x: number; label: string } | null; // the due date the last approved revision had, when it moved
   frame: { x1: number; x2: number; label: string } | null; // the lower deck (gh#328): the PM's row for the ticket, its first day's left edge to its last day's right
   finish: { x: number; label: string } | null; // the lower deck: all PRs ready
+  /** Phase bands (gh#450): from a head's top to its last row's foot, its span a dimension line on the head (x1, x2 null with no dates). */
+  bands: { y: number; h: number; headH: number; x1: number | null; x2: number | null; label: string; none: boolean }[];
 };
 
 /** Where everything sits on a track `width` px wide: a Monday-to-Sunday window round the work, today and the due date. */
@@ -172,6 +182,14 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
     y += o.rowH;
     return l;
   });
+  // Each band runs from its head to the next group's head (or the last line).
+  const bands = lines.flatMap((x, i) => {
+    if (isRow(x) || !x.band) return [];
+    const j = lines.findIndex((y, k) => k > i && !isRow(y)), last = laid[(j < 0 ? lines.length : j) - 1], b = x.band;
+    const n = b.start && b.end ? workdays(b.start, b.end) : 0;
+    return [{ y: laid[i].y, h: last.y + last.h - laid[i].y, headH: laid[i].h, x1: b.start ? at(b.start) : null, x2: b.end ? at(addDaysIso(b.end, 1)) : null,
+      label: b.start && b.end ? `${fmt(b.start)} – ${fmt(b.end)} · ${n} d` : "no dates", none: !b.phase }];
+  });
   const days = range.cols.filter(isWeekend).map((t) => ({ x: ((t - from) / (to - from)) * W, w: dx }));
   // A tick each Monday, or every second or fourth one when the weeks are too narrow for their labels.
   const every = Math.max(1, 2 ** Math.ceil(Math.log2(Math.max(1, 48 / (7 * dx)))));
@@ -188,7 +206,7 @@ export function layoutGantt(lines: GLine[], o: { width: number; today: Day; due:
     return [{ from: a, to: l.row!.key, d: `M${r1(x1)},${r1(y1)} H${r1(mx)} V${r1(y2)} H${r1(x2 - 1)}` }];
   }) : []));
   return {
-    w: W, h: y + 22, range, days, ticks, lines: laid, arrows,
+    w: W, h: y + 22, range, days, ticks, lines: laid, arrows, bands,
     today: { x: at(o.today) + dx / 2, label: `today ${fmt(o.today)}` },
     due: o.due && dueIn ? { x: at(addDaysIso(o.due, 1)), label: `due ${fmt(o.due, true)}` } : null,
     frame: o.frame ? { x1: at(o.frame.start), x2: at(addDaysIso(o.frame.end, 1)), label: `${fmt(o.frame.start)} → ${fmt(o.frame.end)}` } : null,

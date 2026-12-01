@@ -156,3 +156,26 @@ test("the floor (gh#397): a roadmap the forecast lays draws the project's ticket
   const bars = layoutGantt(ganttRows(d), { width: 900, today: "2026-11-30", due: null, rowH: 26, groupH: 20 }).lines.filter((l) => l.row && ks.map(K).includes(l.row.key)).map((l) => l.bars.find((b) => b.cls !== "ghost")!);
   for (let i = 1; i < bars.length; i++) assert.ok(bars[i].x >= bars[i - 1].x + bars[i - 1].w, `bar ${i + 1} starts after bar ${i} ends`);
 });
+
+test("phases (gh#450): the roadmap's rows under phase bands, A first, the unphased last; each head names its phase and its tickets' span", () => {
+  const A = { id: "A", name: "Release" }, B = { id: "B", name: "Match the memo" };
+  const at: Record<string, typeof A> = { [K(988)]: A, [K(1010)]: A, [K(985)]: B, [K(987)]: B, [K(989)]: B };
+  const phased = { ...R2, rows: R2.rows.map((r) => (at[r.key] ? { ...r, phase: at[r.key] } : r)) };
+  const lines = ganttRows(DATA({ roadmap: phased, base: phased }));
+  assert.deepEqual(view(lines), [
+    "# Done before this roadmap", "982 done · done", "983 done · done", "984 done · done", "981 done · done",
+    "# The roadmap · r2 approved",
+    "# A · Release", "988 doing · in progress", "1010 planned",
+    "# B · Match the memo", "985 done · done · 1 d early", "987 done · done · 1 d early", "989 doing · in progress",
+    "# Unphased", "999 done · done · on time", "986 done · done · on time",
+    "# Dropped", "990 dropped · dropped: “drop withdraw for now”",
+  ]);
+  const heads = lines.filter((x): x is Extract<GLine, { group: string }> => !("key" in x) && !!x.band).map((x) => x.band);
+  assert.deepEqual(heads.map((b) => [b!.phase?.id ?? null, b!.start, b!.end, b!.n]), [["A", "2026-12-07", "2026-12-21", 2], ["B", "2026-11-24", "2026-12-17", 3], [null, "2026-11-27", "2026-12-04", 2]]);
+  assert.deepEqual(rowsOf(lines).find((x) => x.key === K(985))?.phase, B, "a done row keeps its phase");
+  const l = layoutGantt(lines, { width: 700, today: "2026-12-10", due: "2026-12-18", rowH: 26, groupH: 20 });
+  assert.deepEqual(l.bands.map((b) => [b.h, b.label, b.none]), [[20 + 2 * 26, "7 Dec – 21 Dec · 11 d", false], [20 + 3 * 26, "24 Nov – 17 Dec · 18 d", false], [20 + 2 * 26, "27 Nov – 4 Dec · 6 d", true]]);
+  const b = l.bands[0], row1010 = l.lines.find((x) => x.row?.key === K(1010))!;
+  assert.ok(b.x1! < b.x2! && b.y + b.h === row1010.y + row1010.h, "A's band runs from its head to its last row's foot");
+  assert.deepEqual(layoutGantt(ganttRows(DATA()), { width: 700, today: "2026-12-10", due: null, rowH: 26, groupH: 20 }).bands, [], "no phases: no bands");
+});

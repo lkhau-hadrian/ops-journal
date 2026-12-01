@@ -11,11 +11,12 @@
 // timeline's and #272's coming bp-*, to move onto it. gh#326: the epic's north star under the roadmap,
 // its inspector beside it (northstar-view.tsx), and "North star to verify" in the header while a version waits on him.
 // gh#400: every task lead on the epic, however it was started, with its state and its claims.
+// gh#450: a roadmap with phases draws its rows under phase bands (blueprint.ts's bp-band, bp-ph), A first.
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
+import { diffOf, fmt, ganttRows, layoutGantt, movedLine, progressOf, treeSteps, type GLaid, type GPhase, type GRow, type RoadmapData } from "@v2/lib/roadmap-gantt";
 import { isIssueKey, issueOf } from "@/lib/plan";
-import { workdays } from "@/lib/roadmap";
+import { phaseLabel, phasesOf, workdays } from "@/lib/roadmap";
 import { hasLevels, NorthStarDetail, NorthStarPicture, starName, StarPartDetail } from "./northstar-view";
 import { PlanGraph } from "./plan-view";
 import { ProposalActions, roadmapProposal } from "./proposal";
@@ -140,7 +141,8 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
                 {x.row.dot && <VerifyMark v={x.row.dot} compact />}
                 <button type="button" className="rg-t" onClick={() => onPick(x.row!.key)} onFocus={() => onLight(x.row!.key)} onBlur={() => onLight(null)} aria-pressed={picked === x.row.key}>{x.row.title}</button>
               </div>
-            ) : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{group ? group((lines[i] as { group: string }).group) : (lines[i] as { group: string }).group}</div>)}
+            ) : (lines[i] as GGroup).band ? <PhaseHead key={`g${i}`} band={(lines[i] as GGroup).band!} y={x.y} h={x.h} />
+              : <div key={`g${i}`} className="rg-grp" style={{ top: x.y, height: x.h }}>{group ? group((lines[i] as GGroup).group) : (lines[i] as GGroup).group}</div>)}
           </div>
           <svg className="rg-svg" width={l.w} height={l.h} viewBox={`0 0 ${l.w} ${l.h}`} role="img" aria-label={`${label ?? "The epic's tickets"} from ${fmt(new Date(l.range.from).toISOString().slice(0, 10))}: each bar from its start to its end, today${l.due ? ` and ${l.due.label}` : ""}`}>
             <defs>
@@ -156,6 +158,7 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
               <line className="frame-e" x1={l.frame.x1} x2={l.frame.x1} y1={36} y2={l.h - 18} /><line className="frame-e" x1={l.frame.x2} x2={l.frame.x2} y1={36} y2={l.h - 18} />
             </>}
             {l.ticks.map((t) => <g key={t.x}><line className="grid" x1={t.x} x2={t.x} y1={18} y2={l.h - 18} /><text className="tick" x={t.x + 3} y={14}>{t.label}</text></g>)}
+            {l.bands.map((b) => <Band key={b.y} b={b} w={l.w} />)}
             {l.lines.map((x) => x.row && (
               <g key={x.row.key} className={on(x.row.key) ? "lit" : undefined} onMouseEnter={() => onLight(x.row!.key)} onMouseLeave={() => onLight(null)} onClick={() => onPick(x.row!.key)}>
                 <title>{`${x.row.keys ? x.row.keys.join(", ") : x.row.key} · ${x.row.title}${x.row.start && x.row.end ? ` · ${fmt(x.row.start)} – ${fmt(x.row.end)}` : ""}${x.row.word ? ` · ${x.row.word}` : ""}${x.row.est ? ` · ${x.row.est.text}` : ""}`}</title>
@@ -179,6 +182,39 @@ export function Gantt({ d, lines, compact, lit, picked, onLight, onPick, onTicke
   );
 }
 
+type GGroup = { group: string; band?: GPhase };
+
+/** A phase band's head in the label column (gh#450): its id boxed, its name, and how many tickets it has. */
+function PhaseHead({ band, y, h }: { band: GPhase; y: number; h: number }) {
+  return (
+    <div className={`rg-ph bp-ph${band.phase ? "" : " none"}`} style={{ top: y, height: h }} title={`${phaseLabel(band.phase)} · ${band.n} ticket${band.n === 1 ? "" : "s"}${band.start && band.end ? ` · ${fmt(band.start)} – ${fmt(band.end)}` : ""}`}>
+      {band.phase && <span className="bp-ph-id">{band.phase.id}</span>}
+      <span className="bp-ph-n">{band.phase?.name ?? "Unphased"}</span>
+      <span className="bp-ph-c">{band.n}</span>
+    </div>
+  );
+}
+
+/** A phase band on the track: the head strip and its rule, the span as a dimension line with its dates, extension lines down its rows. */
+function Band({ b, w }: { b: GLaid["bands"][number]; w: number }) {
+  const mid = b.y + b.headH / 2 + 1, foot = b.y + b.h, has = b.x1 !== null && b.x2 !== null;
+  const tw = b.label.length * 6.3, right = has && b.x2! + 6 + tw <= w, left = has && !right && b.x1! - 6 - tw >= 0;
+  return (
+    <g className={`bp-band${b.none ? " none" : ""}`} aria-hidden="true">
+      <rect className="bp-band-h" x={0} y={b.y} width={w} height={b.headH} />
+      <line className="bp-band-r" x1={0} x2={w} y1={b.y + 0.5} y2={b.y + 0.5} />
+      {has && <>
+        <line className="bp-ext" x1={b.x1!} x2={b.x1!} y1={b.y + b.headH} y2={foot} /><line className="bp-ext" x1={b.x2!} x2={b.x2!} y1={b.y + b.headH} y2={foot} />
+        <line className="bp-dim" x1={b.x1!} x2={b.x2!} y1={mid} y2={mid} />
+        <line className="bp-dim" x1={b.x1!} x2={b.x1!} y1={mid - 4} y2={mid + 4} /><line className="bp-dim" x1={b.x2!} x2={b.x2!} y1={mid - 4} y2={mid + 4} />
+      </>}
+      {/* No room either side: the words sit on the line's middle, the strip behind them. */}
+      {has && !right && !left && <rect className="bp-band-h" x={(b.x1! + b.x2!) / 2 - tw / 2 - 4} y={mid - 6} width={tw + 8} height={12} />}
+      <text className="bp-dim-l" x={!has ? 8 : right ? b.x2! + 6 : left ? b.x1! - 6 : (b.x1! + b.x2!) / 2} y={mid + 3.5} textAnchor={!has || right ? "start" : left ? "end" : "middle"}>{b.label}</text>
+    </g>
+  );
+}
+
 /** A bar's word: right of it, or left of it when it would run off the edge. */
 function Word({ x, y, w, left, cls, text }: { x: number; y: number; w: number; left: number; cls: string; text: string }) {
   const fits = x + text.length * 5.7 <= w, back = !fits && left - text.length * 5.7 >= 0;
@@ -194,6 +230,7 @@ function RowDetail({ d, gh, row, lines, onTicket, ticketHref }: { d: RoadmapData
     <div className="wk-detail">
       <p><b>{row.title}</b></p>
       <p className="wk-small"><b className={`rg-st st-${row.state}`}>{row.state === "doing" ? "in progress" : row.state}</b>{row.word && !row.word.startsWith("done") ? ` · ${row.word}` : row.word.startsWith("done · ") ? ` · ${row.word.slice(7)}` : ""}</p>
+      {row.phase && <><h5>Phase</h5><p>{phaseLabel(row.phase)}</p></>}
       {row.why && <><h5>Its place</h5><p>{row.why}</p></>}
       {span && <><h5>{row.state === "done" ? "Done" : "Dates"}</h5><p>{span}</p></>}
       {row.planned && <p className="wk-small">planned {fmt(row.planned.start)} – {fmt(row.planned.end)}</p>}
@@ -243,11 +280,13 @@ function LeadsDetail({ d, gh, ticketHref }: { d: RoadmapData; gh: boolean; ticke
 /** Nothing picked: the roadmap as the PM proposed it, what the check says today, and his words. */
 function RoadmapDetail({ d, gh }: { d: RoadmapData; gh: boolean }) {
   const r = d.roadmap, errs = d.findings.filter((f) => f.level === "error"), warns = d.findings.filter((f) => f.level === "warn"), kept = Object.keys(d.kept).filter((k) => !d.tickets.some((t) => t.key === k)).length;
+  const phases = phasesOf(r?.rows ?? []);
   if (!r) return <div className="wk-detail"><p>No roadmap yet. Ask the project manager to propose one: it reads the epic&apos;s {gh ? "sub-issues, their “Depends on” lines" : "tickets, their Blocks links"} and how long past tickets took, then puts an order and dates here for you to approve.</p></div>;
   return (
     <div className="wk-detail">
       {r.summary && <p className="pc-sum">{r.summary}</p>}
       {d.verify && <p className="wk-small">r{r.revision} waits on your approval. {gh ? "Approving keeps its dates in Mission Control; nothing is written to GitHub." : "Until you approve, nothing is written to Jira."}</p>}
+      {phases.length > 0 && <><h5>Phases, in order</h5><ul className="wk-small">{phases.map((p) => <li key={p.phase?.id ?? ""}><b>{phaseLabel(p.phase)}</b> · {p.start && p.end ? `${fmt(p.start)} – ${fmt(p.end)}` : "no dates"} · {p.rows.length} ticket{p.rows.length === 1 ? "" : "s"}</li>)}</ul></>}
       {errs.length > 0 && <ul className="pc-warn">{errs.map((f, i) => <li key={i}><b>Refused now</b> {f.text}</li>)}</ul>}
       {warns.length > 0 && <ul className="pc-warn">{warns.map((w, i) => <li key={i}><b>Warning</b> {w.text}</li>)}</ul>}
       <p className="wk-small">Due {r.window.due ? fmt(r.window.due, true) : "date not set"}{r.window.from === "lannon" ? `, in your words: “${r.window.words ?? "changed by you"}”` : gh ? ", none on GitHub" : ", from the epic in Jira"} · {r.wip} ticket{r.wip === 1 ? "" : "s"} at once</p>
