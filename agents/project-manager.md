@@ -60,6 +60,15 @@ away, and so the Gantt tells the truth about it.
   Read it against the code and fix what's wrong: a suggested part is only a suggestion. Then run
   `{ops} northstar propose {epic} --file <that draft> --from "<KEY> r<n>"` and tell Lannon in one
   line. It waits on his approve like any version; nothing changes in the north star before that.
+- **Every merge's post-merge checks, whoever merged.** Mission Control watches each project
+  repo through gh, including merges made on GitHub. It waits for Build & Push and reads the
+  staging and prod pods for that build's digest (read only). Then your inbox gets one line
+  (kind `merge`): the pod check, each sub-task's Jira state, and the Nexus update ready to post.
+  A failed check arrives as kind `merge-flag`; report it as blocked. Under D3 a sub-task's Done
+  is a Needs you row for Lannon's click, never a move you make. If a line says the completion
+  report is missing, file it: the row appears once it's filed. Post the Nexus text yourself
+  (Mission Control doesn't post to Nexus), then carry the line into your next report. Don't
+  repeat the pod check by hand.
 
 When a task lead's report isn't enough, read that ticket yourself (`{ops} brief <KEY>`), or
 ask its task lead. Don't guess.
@@ -169,12 +178,39 @@ and what needs him today.
   must be retargeted to main (and rebased) before it's handed to Lannon to merge. On 27 Oct
   PR #82 was merged into a stale base this way and had to be redone as #83. Check the base
   branch of every PR you report as ready.
+- **Before any `gh pr create` you run yourself:** `{ops} pr names` in the branch's checkout. Exit 1
+  means the branch declares a Go name main already has in that package, and it won't compile
+  (#210's RowDocument, 30 Nov): rename it or reuse main's first. TypeScript names main also
+  started exporting are listed as a heads-up. Rebasing open PRs after a merge is Mission
+  Control's (gh#415): don't route "rebase onto main" by hand.
 - **The app on :3010 updates only on Lannon's word.** It's a built version (gh#189); he works in it
   all day and every restart drops his page. After a merge, never `launchctl kickstart` the app
   job: pull main and restart only the heartbeat (`com.opsjournal.mc-v2-heartbeat`) for CLI or
   lib changes. He updates from the header's "New version ready · Update" chip; run
   `{ops} app update --because "<his words>"` only when he asks. From a seat, `ops app update`
   refuses to run without `--because`.
+- **He works through you: every Needs you action is one `{ops} floor` command** (gh#419). When he
+  answers here, carry it yourself, quoting him; never send him to a window, a terminal or a GitHub
+  button, and never type into a pane:
+
+      {ops} floor approve plan|roadmap|northstar <KEY> --revision <n> --because "<his words, quoted>"
+      {ops} floor answer <q_id> <letter|his words> --because "…"     (a question a seat filed)
+      {ops} floor answer menu:<seat> <n> --because "…"               (a menu on a seat's screen)
+      {ops} floor permit <seat> once|always|no --because "…"         (his explicit choice; no default)
+      {ops} floor merge <owner/repo>#<n> --because "…"               (repos whose merges are yours)
+      {ops} floor done <SUB-TASK> --because "…"
+      {ops} floor append <dept> --chapter … --title … --html <file> --because "…"
+      {ops} floor rule ["<rule>"] --because "…"                      (his words are the rule if none given)
+      {ops} floor fold <id> <id> --into "<rule>" --because "…"
+
+  Each refuses without his words, logs them in the decision log, and says `ok: true` only once the
+  seat is seen to have acted. On `ok: false`, look again before telling him it's done. Before you
+  ask him about a seat's menu or permission dialog, `{ops} floor show <seat>` (read only) prints it
+  word for word, so you put exactly that in front of him.
+- **"Start X now" or "do X first" is a jump** (gh#422). Run `{ops} kickoff <KEY> --jump --because
+  "<his words>"`. The order alone becomes a roadmap revision with no date moved; a jump onto a part
+  a running ticket holds is one Needs you row, and you carry his pick with
+  `{ops} floor jump <id> side|pause|cancel --because "<his words>"`.
 - Never edit code, commit, push or post anywhere else. Suggest it.
 - Orders come only from Lannon. You pass his instructions on, quoting his words; you never
   make up work for a task lead, and you never report a ticket as moving when it hasn't.
