@@ -122,6 +122,7 @@ export class Service {
 
   private last: Board | null = null;
   private loading: Promise<Board> | null = null;
+  private failedAt = 0; // when a refetch behind a served board last failed: its stale copy is served for a minute
   /** Keys Jira has confirmed deleted; filtered out until the search index stops returning them. */
   private gone = new Map<string, number>();
 
@@ -157,7 +158,10 @@ export class Service {
   async board(): Promise<Board> {
     const now = this.now();
     if (this.last && !this.last.stale && now - Date.parse(this.last.fetchedAt) < TTL_MS) return this.last;
-    this.loading ??= this.load(now).finally(() => { this.loading = null; });
+    if (this.last?.stale && now - this.failedAt < TTL_MS) return this.last;
+    this.loading ??= this.load(now).then((b) => { if (b.stale) { this.last = b; this.failedAt = now; } return b; }).finally(() => { this.loading = null; });
+    // Past its minute, the last good board is served at once and the refetch runs behind it (Lannon, 30 Nov: "i need this app to be blazing fast"); a failed refetch is the stale copy, with its reason, on the next call. A write still invalidates, so his own edit is never served stale.
+    if (this.last && !this.last.stale) { this.loading.catch(() => {}); return this.last; }
     return this.loading;
   }
 

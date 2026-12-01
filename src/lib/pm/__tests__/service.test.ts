@@ -84,6 +84,8 @@ test("board: cached, then served stale with a reason when Jira fails", async () 
   await s.board(); await s.board();
   assert.equal(j.searches, 1);
   now += 60_000; j.searchErr = new Unauthorized();
+  assert.equal((await s.board()).stale, false, "past its minute, the last board at once; the refetch runs behind it");
+  await new Promise((r) => setTimeout(r, 0));
   const b = await s.board();
   assert.deepEqual([b.stale, b.error, b.tasks.length, j.searches], [true, "Jira token rejected — it may have expired", 2, 2]);
 });
@@ -129,6 +131,7 @@ test("board: without its off-board epics it fails or serves the last full copy s
   fail = false;
   assert.deepEqual((await s.board()).epics.map((e) => e.key), ["E-2"]);
   now += 60_000; fail = true;
+  await s.board(); await new Promise((r) => setTimeout(r, 0)); // served at once; the refetch fails behind it
   const b = await s.board();
   assert.deepEqual([b.stale, b.epics.map((e) => e.key)], [true, ["E-2"]]);
 });
