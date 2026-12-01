@@ -9,7 +9,7 @@
 // It plugs in through the Io the loop already takes (DNT-1): loop-cli's done wakes the Reviewer as
 // it always does, and the desk decides whether that wake opens a window now or waits in line.
 // Pure enough to test: the windows are the Io's.
-import { openPr, type Item, type Loop } from "./build-loop.ts";
+import { approved, openPr, type Item, type Loop } from "./build-loop.ts";
 import { log } from "./crew.ts";
 import type { Io } from "./loop-cli.ts";
 import type { StepId } from "./plan.ts";
@@ -20,7 +20,7 @@ export type Desk = { on: StepId | null; since: string | null; line: { step: Step
 export const deskOf = (c: Planned): Desk => (c.plan.desk ??= { on: null, since: null, line: [] });
 
 /** The step's item waits on the Reviewer: done, and not approved (a "changes" verdict moves it out of review). */
-const awaitsReview = (i: Item | undefined) => !!i && i.state === "in review" && i.rounds.at(-1)?.verdict !== "approved";
+const awaitsReview = (i: Item | undefined) => !!i && i.state === "in review" && !approved(i);
 
 /**
  * The step's Io with its Reviewer wakes routed through the desk. When the desk is free or already
@@ -137,7 +137,7 @@ export function deskPlace(c: Planned, step: StepId): { on: boolean; line: number
 export const inLine = (c: Planned, step: StepId) => !!c.plan.desk?.line.some((x) => x.step === step);
 
 /** The step loops whose Builder window may close: approved by the Reviewer, so their slot is free (the conversation is kept, for a send-back). */
-export const builderIdle = (l: Loop) => { const i = l.items[0]; return !!i && i.state === "in review" && i.rounds.at(-1)?.verdict === "approved"; };
+export const builderIdle = (l: Loop) => { const i = l.items[0]; return !!i && approved(i); };
 
 /**
  * An approved step's Builder, after a command (agent.ts settleStep): its window closes, since its slot is free. Unless a PR is

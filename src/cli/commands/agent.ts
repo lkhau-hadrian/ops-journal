@@ -11,7 +11,7 @@ import { askClaude, extractJson } from "../../lib/claude.ts";
 import { publishReport, updateReport, validateReport, type ReportInput } from "../../lib/report.ts";
 import { addPing, markSeenWhere } from "../../lib/pings.ts";
 import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal, holder, isActive, isDone, log, readCrew, resumeRefusal, saveCrew, set, type Crew, type Worker } from "../../lib/crew.ts";
-import { current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../../lib/build-loop.ts";
+import { approved as isApproved, current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../../lib/build-loop.ts";
 import * as loop from "../../lib/loop-cli.ts";
 import { parseScore, sheetVerdict } from "../../lib/criteria.ts";
 import { baseOnMain, ensureWorktree, repoSlug, resetToMain } from "../../lib/loop-git.ts";
@@ -143,7 +143,7 @@ function settleStep(t: Ticket, key: string, c: plan.Planned, step: string, held:
   if (held) log(c, `${i.key} waits in line for the Reviewer, which is on ${c.plan.desk?.on}.`, null, i.key);
   settleBuilder(c, step, () => openPrOfBranch(l.worktree, l.branch), (s) => closeAgentWindow(s));
   // The desk's step had its verdict here: its Reviewer window closes; drainDesk (after the save) wakes the next.
-  if (c.plan.desk?.on === step && !(i.state === "in review" && i.rounds.at(-1)?.verdict !== "approved")) releaseDesk(c, step, { close: (s) => closeAgentWindow(s) });
+  if (c.plan.desk?.on === step && !(i.state === "in review" && !isApproved(i))) releaseDesk(c, step, { close: (s) => closeAgentWindow(s) });
 }
 
 /** The branch reset for the CLI's own ways of freeing the branch (a closed item): the same rule the watcher runs. */
