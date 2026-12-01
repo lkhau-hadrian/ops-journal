@@ -144,3 +144,11 @@ test("in flight: a loop or plan step's item at work, an issue step not merged, o
   assert.equal(inFlight({ ...base(), plan: { since: AT, because: "b", issue: { S1: { branch: "b", worktree: "/w", at: AT } } } as Crew["plan"] }), true);
   assert.equal(inFlight({ ...base(), plan: { since: AT, because: "b", issue: { S1: { branch: "b", worktree: "/w", at: AT, pr: { number: 1, url: "", merged: AT } } } } as Crew["plan"] }), false);
 });
+
+test("a parked ticket's seats are never flagged or woken (ENTAPPS-320 S5/S7, 30 Nov: gh#436 park, one per project)", () => {
+  const w = builderWorld([msg("github", "2026-11-30T23:10:00.000Z")], { step: "S7" });
+  (w.c as Crew).plan = { since: AT, because: "go", parked: { at: AT, because: "one per project, go", by: "project manager, on Lannon's word" } };
+  beatLoop(w.c, w.io);
+  assert.deepEqual(w.spawned, [], "nothing woken");
+  assert.ok(!w.c.log.some((e) => /not running/.test(e.text)), "nothing flagged");
+});

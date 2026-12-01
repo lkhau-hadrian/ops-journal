@@ -163,7 +163,9 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   // 2b. Work unread in a seat's inbox for over a beat, with no live window (ENTAPPS-293, 30 Nov: three
   //     PRs sat for hours; ENTAPPS-746 S1: a CodeRabbit round nobody read): stuck, <seat> not running,
   //     said once per message, and Mission Control wakes it itself (gh#413, gh#442). Lannon hears only if that wake fails.
-  for (const role of ["builder", "reviewer"] as const) {
+  // A parked ticket (gh#436) is never flagged or woken: its seats wait for the un-park (ENTAPPS-320 S5/S7, 30 Nov).
+  const parked = !!(c as { plan?: { parked?: unknown } }).plan?.parked;
+  for (const role of parked ? [] : (["builder", "reviewer"] as const)) {
     const onIt = role === "builder" ? !!cur && ["building", "changes", "pr-open"].includes(cur.state) : cur?.state === "in review";
     const waiting = onIt && io.unread ? io.unread(role).find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS) : undefined;
     if (!cur || !waiting || reclaim(l.seats[role], io)) continue;
