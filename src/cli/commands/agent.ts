@@ -28,7 +28,8 @@ import { deskIo, releaseDesk, settleBuilder } from "../../lib/plan-desk.ts";
 import { prHold, restackDue } from "../../lib/plan-stack.ts";
 import { workerBrief, reviewerBrief } from "../briefs.ts";
 import { nudgeManager, closeAgentWindow, launchEnv, seatScript, spawnClaude, typeInto, notDelivered, loopCwd, seatEnv, loopIo, scheduleSteps, restackSteps, drainDesk, openPrOfBranch } from "../seats.ts";
-import { type Args, arr, str, out, die, JIRA_KEY, resolveJira, deptOf, git, opsBinPath, askOf, askNote, subtasksOfKey } from "../shared.ts";
+import { type Args, arr, str, out, die, JIRA_KEY, resolveJira, deptOf, git, opsBinPath, askOf, askNote, subtasksOfKey, planEpic } from "../shared.ts";
+import { planKeyOf } from "../../lib/plan.ts";
 import { SeatTaken } from "../../lib/seat-panes.ts";
 
 /** The worker's own session, so a ping can open how it did the work. */
@@ -201,7 +202,14 @@ export const cmds = {
         // A ticket that is itself a sub-task plans on its own key (ENTAPPS-831, gh#408): its steps' seats are there, not on its parent's.
         const own = j.jira_subtask ? readCrew(up) : null;
         if (own && plan.onPlan(own)) return { t: j.t, key: up, crew: own, subtask: up };
-        return { t: j.t, key: j.jira_key, crew: readCrew(j.jira_key), subtask: j.jira_subtask ?? null };
+        const c = readCrew(j.jira_key);
+        // A sub-task its epic's master plan builds (gh#460): its step and seats are on the epic's crew, not its own ticket's (ENTAPPS-763 under ENTAPPS-292, 1 Dec).
+        const holds = (x: Crew) => Object.values(x.plan?.steps ?? {}).some((l) => l.items.some((i) => i.key.toUpperCase() === up)) || !!x.loop?.items.some((i) => i.key.toUpperCase() === up);
+        if (j.jira_subtask && !holds(c)) {
+          const ep = planEpic(j.jira_key), m = ep ? readCrew(planKeyOf(ep)) : null;
+          if (m?.master && holds(m)) return { t: resolveJira(m.key)?.t ?? j.t, key: m.key, crew: m, subtask: up };
+        }
+        return { t: j.t, key: j.jira_key, crew: c, subtask: j.jira_subtask ?? null };
       };
       const byLead = { lead: a.by === "manager" || a.by === "task-lead", because: str(a.because)?.trim() };
       const run = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof loop.Refused || e instanceof SeatTaken || (e as Error).constructor?.name === "Refused") die((e as Error).message); throw e; } };
