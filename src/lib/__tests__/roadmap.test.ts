@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { refusal } from "../plan.ts";
-import { addWorkdays, checkRoadmap, diffRoadmap, layoutRoadmap, roadmapToVerify, shift, workdays, type BoardTicket, type DraftRow, type Roadmap, type RoadmapRow, type RowEstimate } from "../roadmap.ts";
+import { addWorkdays, checkRoadmap, diffRoadmap, layoutRoadmap, phaseLabel, phasesOf, roadmapToVerify, shift, workdays, type BoardTicket, type DraftRow, type Roadmap, type RoadmapRow, type RowEstimate } from "../roadmap.ts";
 
 const K = (n: number) => `ENTAPPS-${n}`;
 const est = (days: number, p25: number | null = null, p75: number | null = null): RowEstimate => ({ days, p25, p75, text: `${days} days`, history: true });
@@ -155,4 +155,19 @@ test("R-ORDER on a started ticket (ENTAPPS-292, 30 Nov): its start is history, s
   assert.deepEqual([of999(text(ok, "R-ORDER")), of999(text(ok, "R-STARTED"))], [[], []]);
   const bad = checkRoadmap(map({ rows: swap(R1(), 999, { after: [K(985)], end: "2026-12-01" }) }), CTX);
   assert.deepEqual(of999(text(bad, "R-ORDER")), ["ENTAPPS-999 waits on ENTAPPS-985, which ends 1 Dec, but ends 1 Dec: a started ticket's rest comes after it, so it ends later"]);
+});
+
+test("phases (gh#450): optional, { id, name } when given, one name per id; phasesOf bands them A first, the unphased last", () => {
+  const A = { id: "A", name: "Release" }, B = { id: "B", name: "Match the memo" };
+  const phased = R1().map((r, i) => (i === 6 ? r : { ...r, phase: i % 2 ? A : B }));
+  assert.deepEqual(checkRoadmap(map({ rows: phased }), CTX), [], "a roadmap with phases checks clean");
+  assert.deepEqual(text(checkRoadmap(map({ rows: swap(R1(), 986, { phase: { id: "A" } as never }) }), CTX), "R-SHAPE"), ["ENTAPPS-986's phase isn't { id, name }, each with words"]);
+  assert.deepEqual(text(checkRoadmap(map({ rows: swap(phased, 988, { phase: { id: "A", name: "Ship" } }) }), CTX), "R-PHASE"), ["phase A is named both “Release” and “Ship” (ENTAPPS-988): give it one name"]);
+  const bands = phasesOf(phased);
+  assert.deepEqual(bands.map((b) => [phaseLabel(b.phase), b.rows.map((r) => r.key.slice(8)), b.start, b.end]), [
+    ["A · Release", ["999", "987", "989"], "2026-11-27", "2026-12-14"],
+    ["B · Match the memo", ["985", "986", "988"], "2026-11-24", "2026-12-14"],
+    ["Unphased", ["990"], "2026-12-15", "2026-12-17"],
+  ]);
+  assert.deepEqual(phasesOf(R1()), [], "no phase on any row: no bands, the rows as they always were");
 });

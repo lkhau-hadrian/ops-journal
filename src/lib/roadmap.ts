@@ -3,11 +3,13 @@
 // Here are the rules only, pure and client-safe:
 //
 //   checkRoadmap   refuses a roadmap with a cycle, a ticket placed twice or not at all, a start
-//                  before what it waits on ends, or an in-progress start that moved (§2.3)
+//                  before what it waits on ends, an in-progress start that moved (§2.3), or one
+//                  phase under two names (gh#450)
 //   layoutRoadmap  fills in the dates the PM didn't set: the PM's order, working days, at most
 //                  `wip` tickets in flight (§3.3), end to end but where plans build on disjoint
 //                  north-star parts (the floor, gh#397)
 //   diffRoadmap    what moved against the last approved revision, for the ghost bars (§5.2)
+//   phasesOf       the rows under their phases (gh#450), A first, the unphased last
 //
 // Dates are Jira's YYYY-MM-DD days; spans are working days (Monday to Friday), the end inclusive.
 import { findCycle, toVerify, type Finding, type Plan } from "./plan.ts";
@@ -20,8 +22,12 @@ export type RowEstimate = { days: number; p25: number | null; p75: number | null
 /** With no estimate at all (§3.2's last rung): 5 working days, labelled. */
 export const FALLBACK_ESTIMATE: RowEstimate = { days: 5, p25: 3, p75: 10, text: "no history: 5 working days", history: false };
 
+/** Which part of the epic a row belongs to (gh#450): bands are drawn in `id` order, A first. */
+export type Phase = { id: string; name: string };
+
 export type RoadmapRow = {
   key: string; // a ticket whose Epic Link is the epic
+  phase?: Phase; // optional: a roadmap with none draws as it always has
   after: string[]; // the rows (or done tickets) it waits on
   start: Day;
   end: Day; // inclusive
@@ -116,6 +122,8 @@ function shape(raw: unknown): Finding[] {
     if (e !== undefined && !(isObj(e) && typeof e.days === "number" && e.days > 0 && num(e.p25) && num(e.p75) && isText(e.text))) out.push(err("R-SHAPE", `${name}'s est isn't { days, p25, p75, text }`));
     if (r.set !== undefined && r.set !== "pm") out.push(err("R-SHAPE", `${name}'s set isn't "pm"`));
     if (r.locked !== undefined && !isDay(r.locked)) out.push(err("R-SHAPE", `${name}'s locked isn't a date`));
+    const p = r.phase;
+    if (p !== undefined && !(isObj(p) && filled(p.id) && filled(p.name))) out.push(err("R-SHAPE", `${name}'s phase isn't { id, name }, each with words`));
   });
   return out;
 }
@@ -136,6 +144,13 @@ export function checkRoadmap(raw: unknown, ctx: RoadmapCtx): Finding[] {
   for (const k of new Set(keys.filter((k, i) => keys.indexOf(k) !== i))) out.push(err("R-ONCE", `${k} is placed twice`));
   for (const d of r.dropped) if (rowOf.has(d.key)) out.push(err("R-ONCE", `${d.key} is both placed and dropped`));
   for (const t of ctx.tickets) if (t.statusCategory !== "done" && !rowOf.has(t.key) && !r.dropped.some((d) => d.key === t.key)) out.push(err("R-MISSING", `${t.key} is under the epic and isn't on the roadmap: place it, or drop it with his words`));
+  // One name per phase: the same id twice with two names is two phases the PM meant as one.
+  const named = new Map<string, string>();
+  for (const x of r.rows) if (x.phase) {
+    const was = named.get(x.phase.id);
+    if (was === undefined) named.set(x.phase.id, x.phase.name);
+    else if (was !== x.phase.name) out.push(err("R-PHASE", `phase ${x.phase.id} is named both “${was}” and “${x.phase.name}” (${x.key}): give it one name`));
+  }
   for (const x of r.rows) for (const a of x.after) if (!rowOf.has(a) && !done(a)) out.push(err("R-AFTER", `${x.key} waits on ${a}, which isn't on this roadmap`));
   const cycle = findCycle(r.rows.map((x) => ({ id: x.key, depends_on: x.after.filter((a) => rowOf.has(a)) })));
   if (cycle) out.push(err("R-ACYCLIC", `the tickets go round in a circle: ${cycle.join(" → ")}`));
@@ -231,6 +246,27 @@ export function layoutRoadmap(rows: DraftRow[], o: { today: Day; wip: number; wi
   }
   return open.map((x) => placed.get(x.key)!);
 }
+
+// ── the phases ───────────────────────────────────────────────────────────────
+/** A phase's rows and their span, in the roadmap's order; `phase` null is the unphased band. */
+export type PhaseBand<R> = { phase: Phase | null; rows: R[]; start: Day | null; end: Day | null };
+const byId = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
+/** The rows under their phases (gh#450): bands in id order (A first), the unphased last; [] when no row has a phase. */
+export function phasesOf<R extends { phase?: Phase; start?: Day | null; end?: Day | null }>(rows: R[]): PhaseBand<R>[] {
+  if (!rows.some((x) => x.phase)) return [];
+  const bands = new Map<string | null, PhaseBand<R>>();
+  for (const x of rows) {
+    const k = x.phase?.id ?? null, b = bands.get(k) ?? { phase: x.phase ?? null, rows: [], start: null, end: null };
+    b.rows.push(x);
+    if (x.start && (!b.start || x.start < b.start)) b.start = x.start;
+    if (x.end && (!b.end || x.end > b.end)) b.end = x.end;
+    bands.set(k, b);
+  }
+  return [...bands.values()].sort((a, b) => (!a.phase ? 1 : !b.phase ? -1 : byId(a.phase.id, b.phase.id)));
+}
+/** A phase's name with its id: "A · Release", or "Unphased". */
+export const phaseLabel = (p: Phase | null) => (p ? `${p.id} · ${p.name}` : "Unphased");
 
 // ── the diff and the dot ─────────────────────────────────────────────────────
 export type RoadmapDiff = {

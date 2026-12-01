@@ -237,3 +237,28 @@ test("a gh#N roadmap: proposed and approved in ~/.ops, nothing written anywhere;
   const s = await show("gh#195", w.io);
   assert.match("text" in s ? s.text ?? "" : "", /gh#245 .* · open on GitHub/, "show says where it stands on GitHub, not Jira");
 });
+
+test("phases (gh#450): a draft with phases proposes and approves, keeping each row's; show lists the rows under them, A first, the unphased last", async () => {
+  const w = world(), P = { A: { id: "A", name: "Release" }, B: { id: "B", name: "Match the memo" } };
+  const at = { [K(985)]: P.B, [K(999)]: P.A, [K(986)]: P.A, [K(988)]: P.B, [K(989)]: P.B };
+  const draft = { ...R1_DRAFT, rows: R1_DRAFT.rows.map((r) => (at[r.key] ? { ...r, phase: at[r.key] } : r)) };
+  const { roadmap } = await propose("ENTAPPS-980", draft, w.io);
+  assert.deepEqual(roadmap.rows.map((r) => [r.key.slice(8), r.phase?.id ?? null]), [["985", "B"], ["999", "A"], ["986", "A"], ["987", null], ["988", "B"], ["989", "B"], ["990", null]]);
+  await approve("ENTAPPS-980", 1, "yes", w.io);
+  assert.deepEqual([w.cur()!.status, w.cur()!.rows[1].phase], ["approved", P.A], "approved with its phases");
+  const s = await show("ENTAPPS-980", w.io);
+  assert.ok("text" in s && s.text);
+  const heads = s.text.split("\n").filter((l) => /^ {2}\S/.test(l)), under = s.text.split("\n").filter((l) => /^ {4}ENTAPPS/.test(l)).map((l) => l.trim().slice(8, 11));
+  assert.deepEqual(heads, ["  A · Release  27 Nov – 4 Dec · 6 working days · 2 tickets", "  B · Match the memo  24 Nov – 14 Dec · 15 working days · 3 tickets", "  Unphased  2 Dec – 17 Dec · 12 working days · 2 tickets"]);
+  assert.deepEqual(under, ["999", "986", "985", "988", "989", "987", "990"]);
+  await assert.rejects(propose("ENTAPPS-981", { ...draft, rows: draft.rows.map((r) => (r.key === K(990) ? { ...r, phase: "C" } : r)) }, world().io), /ENTAPPS-990's phase isn't \{ id, name \}/);
+});
+
+test("phases (gh#450): a draft without them shows as it always has, one line a row", async () => {
+  const w = world();
+  await propose("ENTAPPS-980", R1_DRAFT, w.io);
+  const s = await show("ENTAPPS-980", w.io);
+  assert.ok("text" in s && s.text);
+  assert.ok(w.cur()!.rows.every((r) => !("phase" in r)));
+  assert.deepEqual(s.text.split("\n").filter((l) => l.startsWith("  ")).map((l) => l.slice(0, 13)), R1_DRAFT.rows.map((r) => `  ${r.key}`));
+});

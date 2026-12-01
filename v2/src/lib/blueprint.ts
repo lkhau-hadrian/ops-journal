@@ -16,6 +16,7 @@
 //              .bp-chk                    a check on an edge (C1): dashed in the accent
 //              .bp-led + an LED state     #200's status dot, drawn in SVG
 //   Timeline   .bp-tl and its parts       hatched estimates, solid actuals, whiskers, the red now, finish marks
+//   Phases     .bp-band (SVG) .bp-ph (HTML)   a roadmap's phase bands (gh#450): a ruled head strip, the span a dimension line
 //   States     step boxes: st-waiting st-ready st-building st-in-review st-approved st-done st-stuck
 //              agents:     st-off st-work st-review st-ok st-new st-you st-verify (the same tints)
 //              a design:   st-gone, a part a proposal drops (struck through); .bp-wire.gone, a link it drops
@@ -137,6 +138,21 @@ export const BP_DRAW_CSS = `
 .bp-tl .ml.now { fill: var(--late); }
 .bp-tl .due { font-size: 10.5px; font-weight: 650; fill: var(--ok); }
 .bp-tl .due.late { fill: var(--late); }
+
+/* ── phase bands (gh#450) ────────────────────────────────────────────────── */
+/* A band's head is a strip ruled in ink across the label and the track; its span is a dimension line, ticks at its
+   ends and dotted extension lines down its rows. The unphased band is ruled dashed and its id left out. */
+.bp-band .bp-band-h { fill: var(--sheet-2); }
+.bp-band .bp-band-r { stroke: var(--ink-3); stroke-width: 1; }
+.bp-band.none .bp-band-r { stroke-dasharray: 4 3; }
+.bp-band .bp-dim { stroke: var(--ink-2); stroke-width: 1; fill: none; }
+.bp-band .bp-ext { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 3; }
+.bp-band .bp-dim-l { font: 10.5px var(--f-mono); fill: var(--ink-2); paint-order: stroke; stroke: var(--sheet-2); stroke-width: 3px; stroke-linejoin: round; }
+.bp-ph { display: flex; align-items: center; gap: 6px; min-width: 0; background: var(--sheet-2); border-top: 1px solid var(--ink-3); font: 650 11px/1 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.bp-ph.none { border-top-style: dashed; color: var(--ink-3); }
+.bp-ph-id { flex: none; padding: 1px 4px; border: 1px solid var(--ink-2); font: 650 10.5px/1.2 var(--f-mono); letter-spacing: 0; color: var(--ink); }
+.bp-ph-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-ph-c { flex: none; margin-left: auto; font: 400 11px var(--f-mono); letter-spacing: 0; text-transform: none; color: var(--ink-3); }
 
 /* At work, a box breathes: its ease-in-out curve held a frame at a time, about 4 a second, so a page redraws it 4 times a
    second, not 60 (gh#395). Held still where data-still is set: off screen, or the tab hidden (still.ts). */

@@ -7,7 +7,8 @@
 //   change   his words: the status goes to changes, and one decision-log line keyed on the epic
 //   approve  his word on exactly the revision he saw; then the writes, each recorded in `jira`
 //   write    what the approved revision still owes Jira, after a write that failed
-//   show     the roadmap, what moved against the last approved revision, and what Jira has
+//   show     the roadmap, what moved against the last approved revision, and what Jira has; its rows
+//            under their phases when it has any (gh#450)
 //
 // Every command also records newly done tickets (keepDone). The world is passed in (RoadmapIo), so
 // the tests run with no Jira and no files; liveRoadmapIo is the real one. A Mission Control epic
@@ -18,7 +19,7 @@ import { isIssueKey, issueOf, planKeyOf, type Finding } from "./plan.ts";
 import { blueprintFindings } from "./plan-cli.ts";
 import type { Known } from "./blueprint.ts";
 import { planParts, type Parts } from "./floor.ts";
-import { checkRoadmap, diffRoadmap, isDay, keepDone, layoutRoadmap, type BoardTicket, type Day, type DraftRow, type Kept, type Roadmap, type RowEstimate } from "./roadmap.ts";
+import { checkRoadmap, diffRoadmap, isDay, keepDone, layoutRoadmap, phaseLabel, phasesOf, workdays, type BoardTicket, type Day, type DraftRow, type Kept, type Phase, type Roadmap, type RoadmapRow, type RowEstimate } from "./roadmap.ts";
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
@@ -79,7 +80,7 @@ function draftRows(raw: unknown[], b: EpicBoard, io: RoadmapIo): DraftRow[] {
   return raw.map((x, n) => {
     const ok = isObj(x) && typeof x.key === "string" && (x.after === undefined || (Array.isArray(x.after) && x.after.every((a) => typeof a === "string")))
       && (x.start === undefined || isDay(x.start)) && (x.end === undefined || isDay(x.end)) && (x.est === undefined || isObj(x.est));
-    if (!ok) refuse(`row ${n + 1} of the draft isn't { key, why, after?, start?, end?, set?, est? }`);
+    if (!ok) refuse(`row ${n + 1} of the draft isn't { key, why, after?, start?, end?, set?, est?, phase? }`);
     const r = x as Record<string, unknown>, t = by.get(r.key as string);
     return {
       key: planKeyOf(r.key as string),
@@ -88,6 +89,7 @@ function draftRows(raw: unknown[], b: EpicBoard, io: RoadmapIo): DraftRow[] {
       ...(r.est ? { est: r.est as RowEstimate } : t ? { est: io.estimate(t, b) } : {}),
       ...(r.set === "pm" ? { set: "pm" as const } : r.set !== undefined ? { set: r.set as "pm" } : {}),
       ...(r.start ? { start: r.start as Day } : {}), ...(r.end ? { end: r.end as Day } : {}),
+      ...(r.phase !== undefined ? { phase: r.phase as Phase } : {}), // checkRoadmap says when it isn't { id, name }
     };
   });
 }
@@ -194,19 +196,23 @@ export async function show(epic: string, io: RoadmapIo) {
   if (!cur) {
     const open = b.tickets.filter((t) => t.statusCategory !== "done");
     const seed = { summary: "", wip: 2, rows: open.map((t) => ({ key: t.key, title: t.title, after: (t.blockedBy ?? []).filter((k) => by.has(k)), why: "", est: io.estimate(t, b) })), dropped: [] };
-    return { epic, roadmap: null, seed, note: `No roadmap yet. Save the seed as the draft, write each row's why (set start and end, with "set": "pm", only where you must), then: ops roadmap propose ${epic} --file <draft>. ${open.length} open ticket${open.length === 1 ? "" : "s"} under ${epic}; ${Object.keys(kept).length} done kept.` };
+    return { epic, roadmap: null, seed, note: `No roadmap yet. Save the seed as the draft, write each row's why (set start and end, with "set": "pm", only where you must; a "phase": { "id": "A", "name": "…" } groups rows, A first), then: ops roadmap propose ${epic} --file <draft>. ${open.length} open ticket${open.length === 1 ? "" : "s"} under ${epic}; ${Object.keys(kept).length} done kept.` };
   }
   const base = lastApproved(cur, io), diff = base && base.revision !== cur.revision ? diffRoadmap(base, cur) : null;
+  const rowLine = (r: RoadmapRow) => {
+    const t = by.get(r.key), j = cur.jira?.[r.key];
+    const jira = !t ? "not on the board" : isIssueKey(epic) ? (t.statusCategory === "done" ? "closed on GitHub" : "open on GitHub") : t.planStart === r.start && t.planEnd === r.end ? "Jira has it" : `Jira has ${fmt(t.planStart)} – ${fmt(t.planEnd)}`;
+    return `  ${r.key}  ${fmt(r.start)} – ${fmt(r.end)}${r.after.length ? `  after ${r.after.join(", ")}` : ""}${r.locked ? `  · in progress since ${fmt(r.locked)}` : ""}  · ${jira}${j ? ` (written r${j.revision}${j.how === "line" ? ", Planned line" : ""})` : ""}`;
+  };
+  // With phases (gh#450), each phase's head and span, its rows under it; with none, the rows as they always were.
+  const bands = phasesOf(cur.rows);
   const lines = [
     `${epic} · ${b.epic.title} · roadmap r${cur.revision} · ${cur.status}${cur.approved ? ` · last approved r${cur.approved.revision}` : ""} · wip ${cur.wip} · due ${fmt(cur.window.due)}${cur.window.from === "lannon" ? " (his)" : ""}`,
     ...(cur.absorbed ? [`r${cur.revision} absorbs a jump (gh#422): ${cur.absorbed.key} went ahead of ${cur.absorbed.ahead.join(", ") || "nothing"} on his word ("${cur.absorbed.words.slice(0, 160)}"); order only, no date moved`] : []),
     ...(cur.jump && cur.status === "proposed" ? [`r${cur.revision} is a jump's (${cur.jump}): it moves dates, so it waits on his Approve`] : []),
     ...(diff ? [`what moved since r${base!.revision}: ${[...diff.moved.map((m) => `${m.key} ${m.startDays ? `start ${days(m.startDays)} · ` : ""}end ${days(m.endDays)}`), ...diff.added.map((k) => `${k} added`), ...diff.dropped.map((x) => `${x.key} dropped ("${x.because}")`), ...(diff.window ? [`due ${fmt(diff.window.from)} → ${fmt(diff.window.to)}`] : [])].join("; ") || "nothing"}`] : []),
-    ...cur.rows.map((r) => {
-      const t = by.get(r.key), j = cur.jira?.[r.key];
-      const jira = !t ? "not on the board" : isIssueKey(epic) ? (t.statusCategory === "done" ? "closed on GitHub" : "open on GitHub") : t.planStart === r.start && t.planEnd === r.end ? "Jira has it" : `Jira has ${fmt(t.planStart)} – ${fmt(t.planEnd)}`;
-      return `  ${r.key}  ${fmt(r.start)} – ${fmt(r.end)}${r.after.length ? `  after ${r.after.join(", ")}` : ""}${r.locked ? `  · in progress since ${fmt(r.locked)}` : ""}  · ${jira}${j ? ` (written r${j.revision}${j.how === "line" ? ", Planned line" : ""})` : ""}`;
-    }),
+    ...(bands.length ? bands.flatMap((p) => [`  ${phaseLabel(p.phase)}  ${fmt(p.start)} – ${fmt(p.end)}${p.start && p.end ? ` · ${workdays(p.start, p.end)} working day${workdays(p.start, p.end) === 1 ? "" : "s"}` : ""} · ${p.rows.length} ticket${p.rows.length === 1 ? "" : "s"}`, ...p.rows.map((x) => `  ${rowLine(x)}`)])
+      : cur.rows.map(rowLine)),
     ...(cur.dropped.length ? [`dropped: ${cur.dropped.map((x) => `${x.key} ("${x.because}")`).join("; ")}`] : []),
     `done kept: ${Object.keys(kept).length}`,
     ...(cur.warnings ?? []).map((w) => `warning ${w.rule}: ${w.text}`),
