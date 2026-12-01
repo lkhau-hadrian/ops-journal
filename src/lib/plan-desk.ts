@@ -19,7 +19,7 @@ import type { Planned } from "./plan-cli.ts";
 export type Desk = { on: StepId | null; since: string | null; line: { step: StepId; at: string; note?: string }[] };
 export const deskOf = (c: Planned): Desk => (c.plan.desk ??= { on: null, since: null, line: [] });
 
-/** The step's item waits on the Reviewer: done, and not approved (a "changes" verdict moves it out of review). */
+/** The step's item waits on the Reviewer: done, and not approved (a "changes" verdict moves it out of review); a stale approval waits again (gh#446). */
 const awaitsReview = (i: Item | undefined) => !!i && i.state === "in review" && !approved(i);
 
 /**

@@ -11,7 +11,7 @@
 // Client component: it reads the loop through the API and imports only types and the pure
 // helpers from build-loop (never store, crew or harvest).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
+import { approved as isApproved, stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
 import { sheetVerdict } from "@/lib/criteria";
 import { dialogLine } from "@/lib/quiet";
 import { Conversation } from "./conversation";
@@ -168,13 +168,13 @@ function Facts({ loop, tags }: { loop: Loop; tags: Workspace["tags"] }) {
 
 /** One item: its PR and checks, its review rounds, its report, and the actions that fit its state. */
 function ItemPanel({ ticketKey, item, title, checks, summary, head, onDone }: { ticketKey: string; item: Item; title: string; checks: "success" | "failure" | "pending" | null; summary: LoopSummary; head?: string | null; onDone: () => void }) {
-  const approved = item.state === "in review" && item.rounds.at(-1)?.verdict === "approved";
+  const approved = isApproved(item);
   const inLoop = !["merged", "closed"].includes(item.state);
   return (
     <section className="ws-panel">
       <h4>{item.key}</h4>
       <h3>{title || item.key}</h3>
-      <p className="ws-state">{item.state}{item.because ? <span className="quiet"> · queued on “{item.because}”</span> : null}</p>
+      <p className="ws-state">{item.state}{item.stale ? " (stale: pushed past the approved head)" : ""}{item.because ? <span className="quiet"> · queued on “{item.because}”</span> : null}</p>
       {item.question && <p className="ws-ask"><b>Asking you:</b> {item.question}</p>}
       {item.ask && !item.legacy && <AskOptions ask={item.ask} ticketKey={ticketKey} subtask={item.key} onDone={onDone} />}
       {item.pr && (

@@ -5,7 +5,7 @@
 // mid-item, raises what waits on Lannon once a day, reports a line of progress, and tells the task lead what's new, exactly once,
 // the way crew-beat does for the old path. Pure enough to test: GitHub, git and the windows
 // are handed in. Server only.
-import { approved, current, HOLDS_BRANCH, SENT_BACK, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
+import { approved, current, HOLDS_BRANCH, holdsBranch, SENT_BACK, sentBack, type GithubEvent, type Item, type Loop } from "./build-loop.ts";
 import { log, type Crew } from "./crew.ts";
 import { afterClosed, afterMerge, applyDefault, lateTriage, raiseTriage, reclaim, wake, type Io } from "./loop-cli.ts";
 import { defaultDue, defaultText } from "./ask.ts";
@@ -66,6 +66,8 @@ export type LoopIo = Io & {
   director?: (text: string, key: string) => boolean;
   /** A step of a planned ticket (gh#174): the plan's beat tells the task lead once for all its steps, so this loop's beat doesn't. */
   quietLead?: boolean;
+  /** Origin's head of the branch once it moved past `reviewed` (loop-git.ts pushedPast, gh#446), fetched; null when it hasn't, or git can't say. */
+  pushedPast?: (reviewed: string, since: string) => { head: string; caught: boolean } | null;
   /** Where the worktree stands against the PR's branch on origin (loop-git.ts pushRead, gh#414); null when git can't say. */
   pushRead?: () => PushRead | null;
   /** The planned ticket's step this loop is (S1), for the task lead's message. */
@@ -94,23 +96,26 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
   const before = c.log.length;
   const merged: string[] = [], started: string[] = [];
 
-  // 0. A PR opened by hand (Trailboss G102–G104): an item with none on record that GitHub has
-  //    one for, naming its key and newer than the item, follows that PR from here (pr-open),
-  //    and step 1 settles it at once if it already merged or closed.
+  // 0. A PR opened by hand (Trailboss G102–G104, gh#446): an item with none on record that GitHub has
+  //    one for, naming its key or on the branch it holds and newer than the item, follows that PR from
+  //    here (pr-open), and step 1 settles it at once if it already merged or closed. Logged once: it has its PR after.
   const found = new Map<Item, { state: "open" | "merged" | "closed"; mergedAt: string | null }>();
   const bare = l.items.filter((x) => !x.pr && ["building", "in review", "changes"].includes(x.state));
   const named = bare.length && io.prsNaming ? io.prsNaming() : null;
   for (const i of named ? bare : []) {
-    const p = prFor(named!, i.key, i.started ?? i.queued);
+    const since = i.started ?? i.queued;
+    // On the branch: a step's PR names its ticket, not the sub-task; one naming another item of this loop is that item's.
+    const onBranch = () => (holdsBranch(i) ? prFor(named!.filter((p) => !l.items.some((x) => x !== i && x.key.toUpperCase() === p.ticket)), null, since, l.branch) : null);
+    const p = prFor(named!, i.key, since) ?? onBranch();
     if (!p) continue;
-    log(c, `PR #${p.number} (${p.branch}) names ${i.key} and is ${p.state} on GitHub, though the loop never opened it; ${i.key} was ${i.state}, and the loop follows that PR from here.`, null, i.key);
+    log(c, `adopted: PR #${p.number} (${p.branch}) was opened outside Mission Control and is ${p.state} on GitHub; ${i.key} was ${i.state}${approved(i) ? " (approved)" : ""}, and the loop follows that PR from here.`, null, i.key);
     Object.assign(i, { state: "pr-open", pr: { number: p.number, url: p.url }, updated: at });
     found.set(i, { state: p.state, mergedAt: p.merged });
   }
 
   // 1. GitHub says merged → the item leaves, the branch resets, the next item starts.
-  //    An item GitHub sent back still has its PR open: if Lannon merges or closes it meanwhile, that settles it the same way.
-  for (const i of l.items.filter((x) => x.pr && !x.pr.merged && (x.state === "pr-open" || (x.github?.length && ["changes", "in review"].includes(x.state))))) {
+  //    An item GitHub sent back, or back in review on a hand push (1b), still has its PR open: if Lannon merges or closes it meanwhile, that settles it the same way.
+  for (const i of l.items.filter((x) => x.pr && !x.pr.merged && (x.state === "pr-open" || ((x.github?.length || x.stale) && ["changes", "in review"].includes(x.state))))) {
     let s = found.get(i) ?? io.prState(i.pr!.number);
     if (!s) continue; // GitHub unreachable: ask again next beat
     // Main moved under it (gh#415): rebased and pushed, asked of Lannon, or back to the Builder, before GitHub's own word on it.
@@ -129,6 +134,11 @@ export function beatLoop(c: Crew & { loop: Loop }, io: LoopIo): LoopBeat {
       if (r.next) started.push(r.next.key);
     }
   }
+
+  // 1b. A head pushed to origin past the approved one, outside Mission Control (gh#446): the item on the
+  //     branch, approved or with its PR open, is in review again (stale), and the Reviewer gets a round.
+  const held = current(l);
+  if (held) adoptPush(c, held, io, at);
 
   // 2. A seat whose window closed mid-item: the item stays where it is (its work is on the
   //    branch), the log says so, Lannon hears (Trailboss #374), and the seat wakes again on the next command.
@@ -389,6 +399,31 @@ function followMain(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string) {
   i.follow = { ...base, state: "asked", after, to: t.to };
   if (fio.on && fio.push(base.from, t.to)) { markPushed(c, c.loop, i, t.to, at, "Lannon's D2: a clean rebase goes straight to its PR"); fio.release(i); return; }
   log(c, `PR #${n} for ${i.key} fell behind main ${afterWords(after)}: it rebases cleanly onto ${main7} (now ${t.to.slice(0, 7)}, no conflict edits, no name declared twice). ${fio.on ? "The push didn't go (its branch moved), so" : "D2 is off for this repo, so"} it waits on Lannon's Push on Needs you.`, null, i.key);
+}
+
+/**
+ * A head on origin past the approved round's, pushed by anyone but Mission Control (gh#446): the approval is
+ * stale (approved() says no), the item is in review again with its PR kept, and the Reviewer is told and woken.
+ * Once per head: a stale item isn't approved, so the next beat doesn't look again until the Reviewer's next round.
+ */
+function adoptPush(c: Crew & { loop: Loop }, i: Item, io: LoopIo, at: string) {
+  const pr = i.state === "pr-open" && i.pr && !i.pr.merged ? i.pr : null;
+  if (i.legacy || !io.pushedPast || !(approved(i) || pr)) return;
+  const r = [...i.rounds].reverse().find((x) => x.verdict === "approved");
+  if (!r?.head) return;
+  const p = io.pushedPast(r.head, r.at);
+  // Mission Control's own pushes to the PR (a reviewed fix, a rebase onto main) aren't outside actions.
+  const ours = [i.pushed?.sha, i.follow?.to, ...(i.github ?? []).filter((g) => g.kind === "pushed").map((g) => g.sha)];
+  if (!p || ours.includes(p.head)) return;
+  const l = c.loop, h7 = p.head.slice(0, 7), r7 = r.head.slice(0, 7);
+  Object.assign(i, { state: "in review", stale: { head: p.head, was: r.head, at, caught: p.caught }, updated: at });
+  log(c, `adopted: ${l.branch} was pushed to ${h7} outside Mission Control, past ${i.key}'s approved round ${r.n} at ${r7}${pr ? ` (PR #${pr.number})` : ""}. The approval is stale: ${i.key} is in review again, and the Reviewer gets a round on ${r7}..${h7}${p.caught ? "" : "; the worktree couldn't fast-forward to it, so the Reviewer is asked to send it back for the Builder to bring it in"}.`, null, i.key);
+  const how = p.caught
+    ? `The worktree (${l.worktree}) is at ${h7} now: review ${r7}..${h7}, re-run the checks, then give your verdict again${pr ? `; approve keeps PR #${pr.number} at that head` : ""}.`
+    : `The worktree (${l.worktree}) couldn't fast-forward to it (uncommitted files, or commits origin doesn't have): send it back (changes) so the Builder brings origin/${l.branch} in. Don't approve what's there: its push would overwrite ${h7}.`;
+  const seat = l.seats.reviewer;
+  io.tell(seat.surface ?? "", `[From Mission Control's heartbeat · not Lannon] ${l.branch} was pushed to ${h7} outside Mission Control, past the round you approved on ${i.key} (${r7}). ${how}`, { kind: "stale", key: `stale:${i.key}:${p.head}`, seat: seat.id });
+  if (!io.alive(seat.surface)) { try { wake(c, "reviewer", i, io); } catch { /* the inbox holds it; 2b wakes the Reviewer next beat */ } }
 }
 
 /** A rebase that needs the Builder: sent back as GitHub's send-backs are, its inbox told, its seat woken. */
