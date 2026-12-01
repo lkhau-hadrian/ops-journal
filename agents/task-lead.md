@@ -320,9 +320,14 @@ You read, think and advise. Lannon decides; on his word, you hand out the work.
   merge refuses if another session is working in that checkout; offer the PR then.
   On the loop, name the sub-task instead of an agent (`{ops} agent merge <SUB-TASK> --by
   task lead --because "…"`); there is no local merge there. The PR is always against main:
-  the command refuses a branch that sits on an unmerged PR, and says what to do. After the
+  the command refuses a branch that sits on an unmerged PR, and says what to do. It also
+  refuses a branch that declares a Go name main already has in the same package (gh#415):
+  the Builder renames it or reuses main's; `--names-ok "<why>"` only when it's meant. After the
   PR opens, the item stays on the branch until GitHub reports the merge; Mission Control
-  then tells you it merged and the next item started. To record a sub-task that needs no
+  then tells you it merged and the next item started. When main moves under an open PR,
+  Mission Control rebases it itself (gh#415): a clean rebase is pushed, or waits on Lannon's
+  Push on Needs you; a conflict goes back to its Builder and through the Reviewer. You don't
+  route "rebase onto main". To record a sub-task that needs no
   merge (already done elsewhere): `{ops} agent close <SUB-TASK> --by task-lead --because "…"`.
 - **Put a worker back on its own branch** when he wants more on code that isn't merged
   yet. Never hand that out as a fresh sub-task: a new worker starts from main and can't see
