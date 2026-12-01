@@ -9,7 +9,7 @@ import type { Flow, Message, Seat, Ticket } from "@v2/lib/flow";
 import { initials, peopleOf, personColor } from "@v2/lib/people";
 import { MAX_CARD, MIN_CARD, route, type Pt, type Size } from "@v2/lib/flow-layout";
 import { pathOf, wireKey, wires } from "@v2/lib/flow-wires";
-import { dotWord, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
+import { builderSlot, dotWord, prReady, seatLit, type Lit } from "@v2/lib/status-dot";
 import { clamp, colorOf, LEVEL, shortDay, type Pulse, type Replay, type View } from "@v2/lib/flow-ui";
 import { planLine } from "@/lib/plan";
 import { PlanStrip } from "./plan-view";
@@ -24,6 +24,12 @@ export const Colors = React.createContext<Map<string, string> | undefined>(undef
 /** Its plan waits on Lannon (gh#207): the card reads needs you, whatever its window is doing, unless it's stuck (gh#346). */
 const planWaits = (s: Seat) => !!s.verify && !s.stuck;
 export const St = ({ s, none }: { s: Seat; none?: boolean }) => <><StatusDot state={none ? null : s.state} stuck={s.stuck} ready={prReady(s.pr)} />{dotWord(none ? null : s.state, s.stuck, prReady(s.pr))}</>;
+/** A Builder's state slot (gh#399): with its window closed, its item in plain words ("waiting for the Reviewer"), never NOT RUNNING beside an item at work. */
+const BuilderSt = ({ s, none }: { s: Seat; none?: boolean }) => { const b = builderSlot(none ? null : s.state, s.stuck, s.item, prReady(s.pr)); return <span title={b.word}><StatusDot dot={b.dot} />{b.word}</span>; };
+/** A task lead's ticket built outside the floor (gh#399), with its window closed: the line replaces NOT RUNNING. */
+/** Its task line without the item's words when the state slot already says them (a Builder with its window closed). */
+const taskLine = (s: Seat) => (s.item && s.state === "off" && !s.stuck ? s.task.replace(` · ${s.item}`, "") : s.task);
+const outsideOnly = (s: Seat) => !!s.outside && s.state === "off" && !planWaits(s) && !s.stuck;
 // What a leaf's state word means, on hover (gh#194).
 const STATE_TIP: Record<Seat["state"] | "none", string> = {
   working: "Its window is open and it wrote in the last 90 seconds",
@@ -313,13 +319,14 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : planWaits(s) ? "waiting" : s.state}`}>{s.kind !== "you" && (planWaits(s) ? <><StatusDot dot="waiting" />needs you</> : <St s={s} />)}</span>
+        {outsideOnly(s) ? null : <span className={`fm-c-st s-${s.stuck ? "stuck" : planWaits(s) ? "waiting" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind !== "you" && (planWaits(s) ? <><StatusDot dot="waiting" />needs you</> : s.kind === "builder" ? <BuilderSt s={s} /> : s.kind === "manager" && !s.chat ? <><StatusDot dot="none" />not started</> : <St s={s} />)}</span>}
       </div>
+      {s.outside && <div className="fm-c-outside" title={`No Mission Control seat made these, facts from gh: ${s.outside.list}`}>{s.outside.word}</div>}
       {s.kind === "manager" ? (
         <>
           {s.verify && <VerifyMark v={s.verify} rev />}
           <div className="fm-c-name wrap">{s.ticket && <Owner name={s.ticket.owner} />}{s.task}</div>
-          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.auto && <span className="fm-c-auto" title="Auto mode: it runs to PRs ready without stopping for Lannon">Auto</span>}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
+          <div className="fm-c-key">{s.order && <Step o={s.order} />}{s.title}{s.auto && <span className="fm-c-auto" title="Auto mode: it runs to PRs ready without stopping for Lannon">Auto</span>}{s.ticket && <span className="fm-c-jira" title="Jira's status for the ticket, not what its agent is doing (the light above)">Jira: {s.ticket.status}</span>}{s.ticket?.done && <span className="fm-c-done">✓ done</span>}{s.ticket && !s.ticket.done && <DueBadge t={s.ticket} />}</div>
           {s.order && s.order.by === "links" && s.order.waitsOn.length > 0 && <div className="fm-c-after">after {s.order.waitsOn.join(", ")}</div>}
         </>
       ) : crew && s.subtask ? (
@@ -330,16 +337,16 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       ) : (
         <>
           <div className="fm-c-name">{s.title}</div>
-          <div className={`fm-c-task${crew ? " one" : ""}`}>{s.task}</div>
+          <div className={`fm-c-task${crew ? " one" : ""}`}>{taskLine(s)}</div>
         </>
       )}
       {s.pr && <PrChip pr={s.pr} />}
       {s.kind === "manager" && s.plan && <PlanChip plan={s.plan} />}
       {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
       {s.kind === "manager" && subs.length > 0 && (
-        <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done`}>
+        <div className="fm-c-subs" title={`${done} of ${subs.length} sub-tasks done in Jira: Jira's statuses, not agent work`}>
           {subs.map((x) => <i key={x.key} className={`s-${x.status}`} />)}
-          <span>{done}/{subs.length}</span>
+          <span>Jira: {done}/{subs.length} done</span>
         </div>
       )}
       {s.kind !== "manager" && s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
@@ -466,12 +473,12 @@ function People({ owners }: { owners: string[] }) {
 function SeatCard({ s }: { s: Seat }) {
   const v = s.seat!;
   const since = v.since ? agoShort(v.since) : null;
-  const [key, ...rest] = s.task.split(" · ");
+  const [key, ...rest] = taskLine(s).split(" · ");
   return (
     <>
       <div className="fm-c-row">
         <span className="fm-c-lvl">{LEVEL[s.kind]}</span>
-        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.state}`}><St s={s} none={v.state === "off" && !v.session} /></span>
+        <span className={`fm-c-st s-${s.stuck ? "stuck" : s.item && s.state === "off" ? "item" : s.state}`}>{s.kind === "builder" ? <BuilderSt s={s} none={v.state === "off" && !v.session} /> : <St s={s} none={v.state === "off" && !v.session} />}</span>
       </div>
       <div className="fm-c-item">{s.subtask ? <><span className="mono">{key}</span>{rest.length > 0 && <span className="fm-c-stage">{rest.join(" · ")}</span>}</> : <span className="fm-c-free">{s.task}</span>}</div>
       <div className="fm-c-who">{v.agent ?? (v.session ? "its session" : "no session yet")}{since ? ` · ${since}` : ""}</div>

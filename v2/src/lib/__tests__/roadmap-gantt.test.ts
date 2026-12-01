@@ -134,8 +134,10 @@ test("what moved (195-4): a ghost at each old date, the shift at the new bar, ne
 
 test("treeSteps: done tickets are green leaves with their date; edges only between tickets on the tree", () => {
   const t = treeSteps(ganttRows(DATA())), at = (n: number) => t.find((x) => x.id === K(n))!;
-  assert.deepEqual(at(987).box, { state: "done", word: "done 9 Dec" });
-  assert.deepEqual([at(988).box.state, at(1010).box], ["building", { state: "waiting", word: "after 988" }]);
+  // Done and in progress are Jira's statuses, labelled so (gh#399): never read as the agents' work.
+  assert.deepEqual(at(987).box, { state: "done", word: "Jira: done 9 Dec" });
+  assert.deepEqual([at(988).box, at(1010).box], [{ state: "building", word: "Jira: in progress" }, { state: "waiting", word: "after 988" }]);
+  assert.equal(treeSteps(ganttRows(DATA()), "GitHub").find((x) => x.id === K(988))!.box.word, "GitHub: in progress", "a gh#N epic's are GitHub's");
   assert.deepEqual(at(985).depends_on, [K(981)], "981 is done before the roadmap, kept on the tree: the edge stays");
   assert.ok(t.every((x) => x.depends_on.every((d) => t.some((y) => y.id === d))));
   assert.equal(t.some((x) => x.id === K(990)), false, "dropped tickets aren't on the tree");

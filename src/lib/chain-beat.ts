@@ -37,6 +37,8 @@ export type ChainIO = {
   hidden?: string[];
   /** The other PMs' current steps and the hot files, for a PM's report ask (peers.ts, gh#259). */
   peers?: (epic: string) => string;
+  /** Tickets built outside the floor under a director (its department) or the VP (every department shown), from gh (gh#399): a roll-up names them too. */
+  outside?: (level: "director" | "vp", scope: string) => string[];
   at?: string;
 };
 
@@ -60,6 +62,8 @@ function ask(io: ChainIO, level: Level, scope: string, why: string, ops: string)
 }
 
 export type ChainBeat = { asked: string[]; rolled: string[] };
+/** A roll-up with the tickets built outside the floor on it, when there are any. */
+const named = (r: Report, outside: string[] | undefined): Report => (outside?.length ? { ...r, outside } : r);
 
 export function beatChain(io: ChainIO, ops: string): ChainBeat {
   const DEPTS_NOW = io.depts?.length ? io.depts : DEPTS;
@@ -98,7 +102,7 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
     const got = ask(io, "director", dept, d === "changed" ? `a ${newestRep?.level === "pm" ? "project manager" : "task lead"} below you reported` : d === "missing" ? "you haven't reported yet" : "it's been two hours", ops);
     if (got) { if (got === "asked") asked.push(`director ${dept}`); continue; }
     // No live director: a factual roll-up keeps the VP current.
-    writeReport(rollup("director", dept, below, at)); rolled.push(`director ${dept}`);
+    writeReport(named(rollup("director", dept, below, at), io.outside?.("director", dept))); rolled.push(`director ${dept}`);
   }
   // 4. the VP, over the branches Lannon is showing (a hidden director still reports, above)
   const hidden = io.hidden ?? [];
@@ -109,7 +113,7 @@ export function beatChain(io: ChainIO, ops: string): ChainBeat {
   if (d) {
     const got = ask(io, "vp", "all", d === "changed" ? "a director reported" : d === "missing" ? "you haven't reported yet" : "it's been four hours", ops);
     if (got === "asked") asked.push("vp");
-    else if (!got) { writeReport(rollup("vp", "all", directors, at)); rolled.push("vp"); }
+    else if (!got) { writeReport(named(rollup("vp", "all", directors, at), io.outside?.("vp", "all"))); rolled.push("vp"); }
   }
   return { asked, rolled };
 }

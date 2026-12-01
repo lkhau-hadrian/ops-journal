@@ -39,6 +39,8 @@ export type Report = {
   needsLannon: string[]; // decisions only he can make
   due?: string | null; // YYYY-MM-DD, the scope's own due date
   children?: { scope: string; health: Report["health"]; headline: string; at: string }[]; // what it rolled up
+  /** Tickets built outside the floor (gh#399), from gh: added by Mission Control to every PM, director and VP report, so capacity counts stay honest. */
+  outside?: string[];
 };
 
 const ROOT = () => path.join(OPS_HOME, "reports-chain");
@@ -139,5 +141,6 @@ export function render(r: Report | null, title: string): string {
   if (r.blocked.length) L.push(`  blocked: ${r.blocked.map((b) => `${b.what} (on ${b.on})`).join("; ")}`);
   if (r.needsLannon.length) L.push(`  needs Lannon: ${r.needsLannon.join("; ")}`);
   if (r.due) L.push(`  due ${r.due}`);
+  if (r.outside?.length) L.push(`  built outside the floor (${r.outside.length}): ${r.outside.join("; ")}`);
   return L.join("\n");
 }

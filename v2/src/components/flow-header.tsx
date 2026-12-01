@@ -4,13 +4,14 @@
 import type { Flow } from "@v2/lib/flow";
 import type { Lit } from "@v2/lib/status-dot";
 import { day, hhmm, RANGES, type Replay } from "@v2/lib/flow-ui";
+import { floorLine } from "@/lib/outside";
 import { BranchFilter } from "./branch-filter";
 import { MeetingStart } from "./meeting-end";
 import type { useSketch } from "./sketch-layer";
 import { StatusDot } from "./status-dot";
 
-export function FlowHeader({ counts, lighting, onLit, msgs, range, onRange, replay, setReplay, startReplay, depts, hidden, onHidden, drawOn, onDraw, sketch, onMeeting, hideIdle, onHideIdle, onAsk }: {
-  counts: Record<Lit, number>; lighting: Lit | null; onLit: (l: Lit) => void; msgs: number; range: string; onRange: (id: string) => void;
+export function FlowHeader({ floor, counts, lighting, onLit, msgs, range, onRange, replay, setReplay, startReplay, depts, hidden, onHidden, drawOn, onDraw, sketch, onMeeting, hideIdle, onHideIdle, onAsk }: {
+  floor?: Flow["floor"]; counts: Record<Lit, number>; lighting: Lit | null; onLit: (l: Lit) => void; msgs: number; range: string; onRange: (id: string) => void;
   replay: Replay | null; setReplay: React.Dispatch<React.SetStateAction<Replay | null>>; startReplay: () => void;
   depts: Flow["depts"]; hidden: string[]; onHidden: (h: string[]) => void; drawOn: boolean; onDraw: () => void; sketch: ReturnType<typeof useSketch>; onMeeting: () => void;
   hideIdle: boolean; onHideIdle: (on: boolean) => void; onAsk: () => void;
@@ -23,12 +24,14 @@ export function FlowHeader({ counts, lighting, onLit, msgs, range, onRange, repl
   ) : null;
   return (
     <header className="fm-top" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="fm-sum">
+      {/* The floor in one line (gh#399): task leads running in Mission Control, and tickets built outside it today. */}
+      <div className="fm-sum" title={floor ? floorLine(floor.leads, floor.outsideToday) : undefined}>
         {counts.working ? bucket("working", "working", "@max-6xl:hidden") : <span className="@max-6xl:hidden">none working</span>}
         {bucket("waiting", "asking you")}
         {bucket("stuck", "stuck", "fm-stuck")}
         {bucket("done", "ready to merge", "@max-6xl:hidden")}
         {bucket("idle", "idle", "@max-6xl:hidden")}
+        {floor && floor.outsideToday > 0 && <span className="fm-floor @max-5xl:hidden"><b>{floor.outsideToday}</b> built outside today</span>}
         <span className="quiet @max-7xl:hidden">{msgs} msgs · {RANGES.find((r) => r.id === range)!.id}</span>
       </div>
       <div className="fm-ctl">

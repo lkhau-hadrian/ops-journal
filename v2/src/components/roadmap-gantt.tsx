@@ -82,8 +82,8 @@ export function PmWorkshop({ epicKey, title, size, href, color, onClose, onChat,
     </div>
   );
   const gantt = <Sec h="Roadmap" note={r ? `solid: what happened · hatched: planned${diffOf(d) ? ` · dashed: r${d.base!.revision}, ${gh ? "the last approved" : "what Jira has"}` : ""} · click a row for its details` : "the board as it is: the PM hasn't proposed a roadmap"}><Gantt d={d} lines={lines} compact={cols === 1} lit={lit} picked={picked} onLight={setLit} onPick={(k) => setPicked(k === picked ? null : k)} onTicket={onTicket} ticketHref={ticketHref} /></Sec>;
-  const steps = treeSteps(lines);
-  const tree = <Sec h="Tree" note="the same tickets: what waits on what"><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
+  const steps = treeSteps(lines, gh ? "GitHub" : "Jira");
+  const tree = <Sec h="Tree" note={`the same tickets: what waits on what · status from ${gh ? "GitHub" : "Jira"}, not the agents`}><PlanGraph steps={steps} words lit={lit} onLight={setLit} onStep={(s) => setPicked(s.id === picked ? null : s.id)} wrap={cols === 1 ? 3 : undefined} maxRows={Math.max(4, Math.ceil(steps.length / (cols === 2 ? 5 : 3)))} /></Sec>;
   const star = <Sec h="North star" note={ns ? hasLevels(ns) ? `${ns.containers!.length} containers · ${ns.design.parts.length} parts, a level at a time` : `${ns.design.parts.length} parts, one sentence each` : "none yet"}>{ns ? <NorthStarPicture ns={ns} base={nsBase} picked={part} onPick={(k) => setPart(k === part ? null : k)} />
     : <p className="wk-small">No north star yet. The project manager draws the epic&apos;s design from its repo, its parts and how they connect, and proposes it here for your word. Plans under the epic are drawn against it once you approve.</p>}</Sec>;
   const partName = part && ns ? starName(ns, nsBase, part) : null;

@@ -255,7 +255,7 @@ export function FlowMap() {
 
         {peek.node}
         {drawOn && <SketchLayer part="over" view={view} wrap={wrap} tool={tool} setTool={setTool} seatBox={seatBox} seatAt={seatAt} sketch={sketch} ties={ties} />}
-        <FlowHeader counts={counts} lighting={lighting} onLit={(l) => setLit((v) => (v === l ? null : l))} msgs={messages.length} range={range} onRange={(id) => { setRange(id); setReplay(null); seen.current = null; }}
+        <FlowHeader floor={flow?.floor} counts={counts} lighting={lighting} onLit={(l) => setLit((v) => (v === l ? null : l))} msgs={messages.length} range={range} onRange={(id) => { setRange(id); setReplay(null); seen.current = null; }}
           replay={replay} setReplay={setReplay} startReplay={startReplay} depts={flow.depts} hidden={hiddenDepts} onHidden={(h) => { setHiddenDepts(h); setTimeout(fit, 0); }}
           drawOn={drawOn} onDraw={() => { setDrawOn((v) => !v); setTool("select"); }} sketch={sketch} onMeeting={() => { setDrawOn(true); setTool("select"); }}
           hideIdle={hideIdle} onHideIdle={(on) => { setHideIdle(on); setTimeout(fit, 0); }} onAsk={() => setAsk((v) => !v)} />

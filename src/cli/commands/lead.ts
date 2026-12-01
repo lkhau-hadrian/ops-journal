@@ -11,9 +11,10 @@ import { log, readCrew, saveCrew } from "../../lib/crew.ts";
 import { standFromReport } from "../../lib/docs.ts";
 import { addDecision, decidedBefore, decideOf, decisionLine, readDecisions } from "../../lib/decisions.ts";
 import { isIssueKey, planKeyOf } from "../../lib/plan.ts";
-import { subtaskOf, ticketPicture, chainPicture } from "../briefs.ts";
+import { subtaskOf, ticketPicture, chainPicture, outsideOf } from "../briefs.ts";
 import { openLead, typeInto, notDelivered } from "../seats.ts";
-import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, currentChainScope, DOCS_URL, boardUp, epicOf } from "../shared.ts";
+import { type Args, str, out, die, JIRA_KEY, DEPT_NAMES, MC_SCOPE, GH_EPIC, leadTitle, roleWord, oldName, currentSessionRole, currentChainScope, DOCS_URL, boardUp, epicOf, boardRows, epicTickets } from "../shared.ts";
+import { hiddenBranches, shownBranches } from "../../lib/branches.ts";
 
 /**
  * `ops tell <KEY> "<words>"` (gh#400): to a task lead's inbox, its doorbell rung when its window is
@@ -102,11 +103,17 @@ export const cmds = {
     const problems = validateChain(input);
     if (problems.length) die(`the report isn't ready:\n- ${problems.join("\n- ")}`);
     const r: Report = { level, scope: level === "pm" && GH_EPIC.test(scope) ? scope.toLowerCase() : level === "manager" || level === "pm" ? scope.toUpperCase() : scope, at: now(), by: "agent", health: input.health!, headline: input.headline!.trim(), moved: input.moved ?? [], next: input.next ?? [], blocked: input.blocked ?? [], needsLannon: input.needsLannon ?? [], due: input.due ?? null };
+    // Built outside the floor (gh#399): Mission Control names it on every PM, director and VP report, whatever the agent wrote.
+    const keys = level === "pm" && !GH_EPIC.test(r.scope) ? epicTickets(r.scope).map((x) => x.key)
+      : level === "director" && DEPT_NAMES[r.scope] ? boardRows(r.scope).filter((x) => !x.isEpic).map((x) => x.key)
+      : level === "vp" ? shownBranches(Object.keys(DEPT_NAMES), hiddenBranches()).flatMap((d) => boardRows(d).filter((x) => !x.isEpic).map((x) => x.key)) : [];
+    const outside = keys.length ? outsideOf(keys) : null;
+    if (outside?.length) r.outside = outside;
     writeReport(r);
     // A director's or a project manager's report is also its running doc's "where things stand": written once, here.
     let doc: string | null = null;
     try { const m = level === "pm" || level === "director" ? standFromReport(r, leadTitle(level, r.scope)) : null; doc = m ? `${m.dept}/${m.id}` : null; } catch (e) { console.error(`ops: the report is saved, but its doc wasn't updated: ${(e as Error).message}`); }
-    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at, ...(doc ? { doc, open: `${DOCS_URL}/docs/${doc}` } : {}) });
+    return out({ ok: true, saved: `${level === "manager" ? "task-lead" : level} ${r.scope}`, at: r.at, ...(doc ? { doc, open: `${DOCS_URL}/docs/${doc}` } : {}), ...(r.outside ? { outside: r.outside, note: `Mission Control added the ${r.outside.length} ticket${r.outside.length === 1 ? "" : "s"} built outside the floor to this report` } : {}) });
   },
   // ops chain <director dept|pm EPIC|vp> — what that level sees right now. Read-only.
   chain(a) {
