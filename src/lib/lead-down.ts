@@ -35,7 +35,7 @@ export function inFlight(c: Crew): boolean {
 export function leadDown(c: Crew, io: LeadDownIo): string | null {
   const at = io.at ?? new Date().toISOString();
   const waiting = io.unread().find((m) => Date.parse(at) - (Date.parse(m.at) || Date.parse(at)) >= BEAT_MS);
-  if (!waiting || !inFlight(c) || !io.open() || io.live()) return null;
+  if (!waiting || c.plan?.parked || !inFlight(c) || !io.open() || io.live()) return null; // a parked ticket's lead isn't woken (gh#436)
   const before = c.log.length;
   if (c.leadDown?.msg !== waiting.name) {
     c.leadDown = { msg: waiting.name, at };
