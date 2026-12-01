@@ -205,7 +205,8 @@ export const cmds = {
         if (own && plan.onPlan(own)) return { t: j.t, key: up, crew: own, subtask: up };
         const c = readCrew(j.jira_key);
         // A sub-task its epic's master plan builds (gh#460): its step and seats are on the epic's crew, not its own ticket's (ENTAPPS-763 under ENTAPPS-292, 1 Dec).
-        const holds = (x: Crew) => Object.values(x.plan?.steps ?? {}).some((l) => l.items.some((i) => i.key.toUpperCase() === up)) || !!x.loop?.items.some((i) => i.key.toUpperCase() === up);
+        // An item closed as handed over (ENTAPPS-749, 1 Dec) isn't held: its Builder hands in on the plan that owns it now.
+        const holds = (x: Crew) => Object.values(x.plan?.steps ?? {}).some((l) => l.items.some((i) => i.key.toUpperCase() === up && i.state !== "closed")) || !!x.loop?.items.some((i) => i.key.toUpperCase() === up && i.state !== "closed");
         if (j.jira_subtask && !holds(c)) {
           const ep = planEpic(j.jira_key), m = ep ? readCrew(planKeyOf(ep)) : null;
           if (m?.master && holds(m)) return { t: resolveJira(m.key)?.t ?? j.t, key: m.key, crew: m, subtask: up };
