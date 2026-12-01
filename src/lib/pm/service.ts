@@ -853,7 +853,9 @@ function filesOf(as: Attachment[]): FileRec[] {
 // An edit to this file makes a new Service class; the old instances are dropped then.
 const g = globalThis as unknown as { __pmServices?: Map<SourceId, Service | null>; __pmClass?: unknown };
 export function service(id: SourceId = "legal"): Service | null {
-  if (g.__pmClass !== Service) { g.__pmServices = new Map(); g.__pmClass = Service; }
+  // Only a dev hot reload drops them. In the production build a page and a route handler each carry their own copy of
+  // this class, so comparing classes there threw the cache away on every switch: each board load waited ~15 s on Jira (30 Nov).
+  if (process.env.NODE_ENV !== "production" && g.__pmClass !== Service) { g.__pmServices = new Map(); g.__pmClass = Service; }
   g.__pmServices ??= new Map();
   if (!g.__pmServices.has(id)) {
     const c = trackerJira();
