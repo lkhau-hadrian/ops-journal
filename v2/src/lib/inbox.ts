@@ -10,6 +10,7 @@
 //   - a seat that can't go on by itself (agents-live's stuck)
 //   - an open PR main moved under, rebased cleanly, waiting on his Push (follow-main.ts, gh#415)
 //   - a report's "needs Lannon" lines, from managers up (the chain's reports)
+//   - a defect: a stop for him that wasn't a real decision, logged and filed on GitHub (gh#461)
 // Idle agents don't appear: the inbox is decisions, not a list of who's running.
 // Server only.
 import { liveAgents } from "@/lib/agents-live";
@@ -32,6 +33,7 @@ import { letter } from "@/lib/ask";
 import { askedRow } from "@/lib/follow-main";
 import { mergeRows, readMerges, type Answer as MergeAnswer } from "@/lib/merge-watch";
 import { doneReportOf } from "@/lib/report";
+import { defectLine, readDefects } from "@/lib/defects";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -62,7 +64,7 @@ export type Action =
 export type Item = {
   id: string;
   rank: number; // lower first
-  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase" | "merged" | "flag" | "jump";
+  kind: "question" | "approve" | "plan" | "stuck" | "decision" | "undelivered" | "unsent" | "choice" | "permission" | "rebase" | "merged" | "flag" | "jump" | "defect";
   who: string; // "Agent 1", "ENTAPPS-197 task lead", "VP"
   seat: string; // the flow map's seat id, to light it up
   key: string | null; // the Jira ticket
@@ -80,6 +82,9 @@ export type Item = {
   choice?: { options: ChoiceOption[]; sent: number | null }; // a menu in a seat's window: its options, the recommended first, each a "choose" action
 };
 
+
+/** How long an ended defect stays on Needs you. */
+const DEFECT_SHOWN_MS = 2 * 3_600_000;
 
 /** Department of a ticket, from the manager report's children or the Gantt boards' dept map. */
 export function readInbox(deptOf: (key: string) => string | null, at = Date.now(), titleOf: (key: string) => string | null = () => null, subTitleOf: (key: string) => string | null = () => null, agents = liveAgents(at)): Item[] {
@@ -206,6 +211,13 @@ export function readInbox(deptOf: (key: string) => string | null, at = Date.now(
       actions: [...(a.prompt?.answer ? [{ do: "answer-prompt", label: "Answer the prompt", ticketId: a.ticketId, segmentId: a.id } as Action] : []), { do: "talk", label: "Open its chat", ticketId: a.ticketId, segmentId: a.id }, { do: "resume", label: "Reopen its window", ticketId: a.ticketId, segmentId: a.id }] });
     else if (a.ask && !(a.kind === "vp" && /^(status|needs you|i filed)/i.test(a.ask))) items.push({ id: `a:${a.id}`, rank: 15, kind: "question", who, seat, key, ticket, subtask: null, dept, title: `${who} is asking you`, detail: a.ask, since: a.lastAt ?? a.started,
       actions: [{ do: "talk", label: "Answer in its chat", ticketId: a.ticketId, segmentId: a.id }] });
+  }
+
+  // 0f: defects (gh#461): each stop for him that wasn't a real decision, while it waits and two hours after. No buttons: its root is filed on GitHub.
+  for (const d of readDefects()) {
+    if (d.ended && at - Date.parse(d.ended) > DEFECT_SHOWN_MS) continue;
+    const { title, detail } = defectLine(d, new Date(at).toISOString());
+    items.push({ id: `df:${d.id}`, rank: 40, kind: "defect", who: d.title, seat: d.seat ?? "", key: d.key, ticket: d.key ? titleOf(d.key) : null, subtask: null, dept: d.key ? deptOf(d.key) : null, title, detail, since: d.since, actions: [] });
   }
 
   // 5: "needs Lannon" from the reports, manager level (the directors' and VP's lines repeat them).

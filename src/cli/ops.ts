@@ -2,7 +2,7 @@
 // ops — the terminal face of Mission Control. Runs on plain Node ≥ 22.6 (type
 // stripping), no build step. Skills call this; the app reads the same files.
 // The entry: arguments, the command table, the call. Each family is a module in commands/; helpers in shared, briefs and seats.
-import { type Args, die } from "./shared.ts";
+import { type Args, die, refused } from "./shared.ts";
 import { cmds as ticket } from "./commands/ticket.ts";
 import { cmds as session } from "./commands/session.ts";
 import { cmds as doc } from "./commands/doc.ts";
@@ -22,6 +22,7 @@ import { cmds as coderabbit } from "./commands/coderabbit.ts";
 import { cmds as claim } from "./commands/claim.ts";
 import { cmds as audit } from "./commands/audit.ts";
 import { cmds as floor } from "./commands/floor.ts";
+import { noteRefusal, seatFromEnv } from "../lib/defects.ts";
 
 function parse(argv: string[]): Args {
   const a: Args = { _: [] };
@@ -49,6 +50,13 @@ const cmds: Record<string, (a: Args) => void> = {
   flags: ticket.flags, list: ticket.list, running: ticket.running, home: ticket.home, jira: jira.jira, imports: pr.imports,
   blueprint: blueprint.blueprint, pr: pr.pr, follow: pr.follow, perf: perf.perf, audit: audit.audit, usage: audit.usage, coderabbit: coderabbit.coderabbit, digest: digest.digest, app: app.app, claim: claim.claim, floor: floor.floor, doctor: ticket.doctor,
 };
+
+// A seat's command refused (die, exit 1) or crashed is a defect (gh#461): the command and the words it stopped with.
+// An exit 1 that is a verdict (ops perf over budget, a gate that failed) isn't a refusal.
+if (seatFromEnv()) {
+  process.on("uncaughtExceptionMonitor", (e) => { refused.message ??= `crashed: ${e instanceof Error ? e.message : String(e)}`; });
+  process.on("exit", (code) => { if (code === 1 && refused.message) try { noteRefusal(process.argv.slice(2), refused.message); } catch { /* never in the way of the exit */ } });
+}
 
 const a = parse(process.argv.slice(2));
 const cmd = a._.shift() ?? "list";

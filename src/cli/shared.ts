@@ -19,7 +19,9 @@ export type Args = { _: string[]; [k: string]: string | string[] | boolean };
 export const arr = (v: unknown): string[] => (v === undefined || v === true ? [] : ([] as string[]).concat(v as string[]));
 export const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 export const out = (o: unknown) => console.log(JSON.stringify(o, null, 2));
-export const die = (m: string): never => { console.error("ops: " + m); process.exit(1); };
+/** What this run was refused with, for ops.ts's defect line from a seat (gh#461). */
+export const refused: { message: string | null } = { message: null };
+export const die = (m: string): never => { refused.message = m; console.error("ops: " + m); process.exit(1); };
 
 export function must(ref: string | undefined): Ticket {
   if (!ref) die("ticket id required");

@@ -15,6 +15,7 @@ import { listSessions } from "./tmux.ts";
 import { closeSurface, endedSurfaces, liveSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
 import { keyOf, post, seatOf, tellSeat, unread, windowOf, type Msg } from "./inbox.ts";
 import { leadDown } from "./lead-down.ts";
+import { noteNotRunning } from "./defects.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
@@ -284,6 +285,7 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     ended: (s) => ended().has(s),
     // A step in line for the one Reviewer waits on the desk, not on a Reviewer that isn't running.
     unread: (role) => { const s = seatOf({ seat: l.seats[role].id }); return !s || (role === "reviewer" && waitingReview) ? [] : unread(s); },
+    defect: (role, m, sub) => { noteNotRunning({ seat: l.seats[role].id, title: `${c.key}${step ? ` ${step}` : ""} ${role === "builder" ? "Builder" : "Reviewer"}`, key: sub, msg: m }); },
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
     openPr: () => { throw new Error("the beat never opens a PR"); },
@@ -452,6 +454,7 @@ function leadBeatFor(c: Crew, open: Set<string>) {
   const ticket = last?.t ?? listTickets().find((t) => t.aliases.some((a) => a.toUpperCase() === c.key.toUpperCase()));
   leadDown(c, {
     unread: () => unread(seat),
+    defect: (m) => { noteNotRunning({ seat: `mgr:${c.key}`, title: `${c.key} task lead`, key: c.key, msg: m }); },
     // A pane of its conversation still open though its segment ended (idle expiry) is live too: ops resume would only bring it forward.
     live: () => windowOf(seat, open) ?? segs.find((x) => x.g.surface_id && open.has(x.g.surface_id))?.g.surface_id ?? null,
     open: () => ticket?.status === "open",

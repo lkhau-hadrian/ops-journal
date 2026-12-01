@@ -25,6 +25,7 @@ import { nameWindows, windowScreens } from "../lib/windows.ts";
 import { flagUnsent, openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { refreshChoices } from "../lib/choice.ts";
 import { refreshPermissions } from "../lib/permission.ts";
+import { choiceStops, fileDefects, ghFileIo, noteStops, permissionStops, type Defect } from "../lib/defects.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
 import { post as postInbox, ringAll, seatOf as inboxSeat } from "../lib/inbox.ts";
 import { blueprintNews } from "../lib/blueprint-read.ts";
@@ -58,6 +59,12 @@ function usageDelta(total: Usage, prev: Usage | null): Partial<Usage> {
     cache_creation_input_tokens: total.cache_creation_input_tokens - prev.cache_creation_input_tokens,
     cache_read_input_tokens: total.cache_read_input_tokens - prev.cache_read_input_tokens, turns: total.turns - prev.turns,
   };
+}
+
+/** A scan's defects, in the beat's log. */
+function logDefects(r: { opened: Defect[]; ended: Defect[] }) {
+  for (const d of r.opened) console.log(`[defect] ${d.kind}: ${d.title} stopped on ${d.command ?? "a tool"}`);
+  for (const d of r.ended) console.log(`[defect] ${d.kind} cleared after ${Math.round((d.waited_ms ?? 0) / 60_000)} min: ${d.title}`);
 }
 
 // Anything flat on the ticket (a story the skill forgot to mark, a where-we-are the model returned plain) gets its marks now.
@@ -217,8 +224,9 @@ async function tick() {
     if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`);
     for (const f of flagUnsent((key, text, msgKey) => { const lead = inboxSeat({ role: "manager", key }); if (!lead) return false; postInbox(lead, { kind: "unsent", key: msgKey, text }); return true; })) console.log(`[unsent] ${f.key} task lead told: ${f.title}`);
   } catch (e) { console.error("unsent scan failed:", e); }
-  try { const c = refreshChoices(screens); if (c.length) console.log(`[choice] ${c.length} waiting on Lannon: ${c.map((x) => x.title).join(", ")}`); } catch (e) { console.error("choice scan failed:", e); }
-  try { const p = refreshPermissions(screens); if (p.length) console.log(`[permission] ${p.length} waiting on Lannon: ${p.map((x) => x.title).join(", ")}`); } catch (e) { console.error("permission scan failed:", e); }
+  // Each one that isn't a real decision is a defect too (gh#461): opened once, ended when its pane moves on.
+  try { const c = refreshChoices(screens); if (c.length) console.log(`[choice] ${c.length} waiting on Lannon: ${c.map((x) => x.title).join(", ")}`); logDefects(noteStops("choice", choiceStops(c))); } catch (e) { console.error("choice scan failed:", e); }
+  try { const p = refreshPermissions(screens); if (p.length) console.log(`[permission] ${p.length} waiting on Lannon: ${p.map((x) => x.title).join(", ")}`); logDefects(noteStops("permission", permissionStops(p))); } catch (e) { console.error("permission scan failed:", e); }
   // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
   try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
@@ -233,6 +241,8 @@ async function tick() {
   } catch (e) { console.error("crew beat failed:", e); }
   // Each learned CodeRabbit checklist (gh#398): one GET a repo, and a relearn after a merge.
   try { for (const l of await beatCodeRabbit(ghGet)) console.log(`[coderabbit] ${l}`); } catch (e) { console.error("coderabbit beat failed:", e); }
+  // The defects (gh#461): each root on one GitHub issue, every new stop counted onto it.
+  try { for (const f of fileDefects(ghFileIo())) console.log(`[defect] ${f.count} ${f.created ? "filed as" : "counted onto"} gh#${f.issue}: ${f.sig}`); } catch (e) { console.error("defect filing failed:", e); }
   // After any merge on a project repo, whoever merged (gh#416): Build & Push, the pods on its digest, a prepared Done, the PM's line.
   try { for (const l of await beatMerges(liveMergeIo())) console.log(`[merges] ${l}`); } catch (e) { console.error("merge beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.
