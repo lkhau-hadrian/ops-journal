@@ -1,8 +1,8 @@
 "use client";
 // One running doc on the Docs page (#108): its outline on its left edge, slim, as Google Docs
 // shows one, and the doc, each section the page an agent wrote, in a sandboxed frame with its own
-// styles. Every doc reads as the same five chapters (#124): the column shows all five in order,
-// an empty one too, and the outline lists them with their entries, each a jump with its own
+// styles. Every doc reads as the same five chapters (#124), in order; one with no entries isn't
+// drawn (2 Dec), and the outline lists the rest with their entries, each a jump with its own
 // address. The column is laid out at DOC_W and scaled to the screen, so a section reads the same
 // at 1920 and on an iPad. Lannon edits a section's text in place (every save a new version, the
 // older ones in its history), moves it among its chapter's entries, deletes and brings it back,
@@ -16,7 +16,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
-import { SUMMARY_ID, WAITING_ID, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
+import { SUMMARY_ID, WAITING_ID, drawn, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
@@ -122,7 +122,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   }, [side, !!brief, !!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the brief appears with the doc
 
   const look = lookOf(doc?.look);
-  const chapters = useMemo(() => (doc ? outline(doc, showDeleted) : []), [doc, showDeleted]);
+  const chapters = useMemo(() => (doc ? drawn(outline(doc, showDeleted)) : []), [doc, showDeleted]);
   // A section's band keeps its size on screen however far the column is scaled down (two rows
   // when the column is narrow), so its buttons stay big enough to press. The layout the ink
   // uses is each section's page, below its band: ink is anchored to the page, not the band.
@@ -273,8 +273,8 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   if (!doc) return <div className="dx-empty">Opening…</div>;
   const deptLabel = rail?.names[doc.dept] ?? doc.dept;
   const deleted = doc.sections.filter((s) => s.deleted).length, live = doc.sections.length - deleted;
-  // The outline: the five chapters, numbered, each with its count and its entries indented under it,
-  // one line each (the whole title on hover). A chapter folds; an empty one is lighter; what he's reading is marked.
+  // The outline: the chapters with entries, numbered, each with its count and its entries indented under it,
+  // one line each (the whole title on hover). A chapter folds; what he's reading is marked.
   const outline_ = outlined && (
     <nav className={`dx-outline${panel ? " over" : ""}`} aria-label="Outline">
       <header><b>Outline</b><Fold icon="outline" on label="Fold the outline" onClick={() => setOutlined(false)} /></header>
