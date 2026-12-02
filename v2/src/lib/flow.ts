@@ -16,7 +16,7 @@ import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
 import { summarizePlan, type PlanSummary } from "@/lib/plan";
-import { STARTS_ON } from "@/lib/plan-run";
+import { CAP } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
 import { readCrew, type Worker } from "@/lib/crew";
@@ -450,7 +450,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     const c = readCrew(key);
     // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
     const desk = c.plan?.desk;
-    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, !!c.plan?.ask, STARTS_ON);
+    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, !!c.plan?.ask, "merged", CAP); // one step at a time, each after the last merged (1 Dec)
     // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
     if (desk && (desk.on || desk.line.length)) {
       const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;
@@ -458,10 +458,10 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       fill(rid, "reviewer", mgr.id, mgr.dept, "Reviewer", `${desk.on ? `${desk.on} · reviewing` : "free"}${desk.line.length ? ` · ${desk.line.length} in line (${desk.line.map((x) => x.step).join(", ")})` : ""}`, null,
         on ? { subtask: subOf(on.items[0].key) ?? { key: on.items[0].key, title: on.items[0].key, status: "inprogress" } } : {});
     }
-    // The Builder of each step at work, as a leaf under the task lead, beside the Planner.
-    for (const [sid, sl] of Object.entries(c.plan?.steps ?? {})) {
-      const it = sl.items[0];
-      if (!it || !["building", "changes", "in review"].includes(it.state)) continue;
+    // One Builder card under the task lead: the first step at work in the plan's order (one sub-task at a time, 1 Dec).
+    const atWork = p.steps.map((s) => s.id).filter((sid) => ["building", "changes", "in review"].includes(c.plan?.steps?.[sid]?.items[0]?.state ?? "")).slice(0, 1);
+    for (const sid of atWork) {
+      const sl = c.plan!.steps![sid], it = sl.items[0];
       const bid = sl.seats.builder.id;
       const a = liveOf(bid);
       fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });

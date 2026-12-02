@@ -3,6 +3,7 @@
 // carries its approval; its Builder's `done` restacks before review and never with work in its tree;
 // its PR is held until what it's built on has merged. Scratch HOME and ~/.ops, a fake Jira, a tmux
 // test server, a real git repo with a bare origin.
+// Since 1 Dec a step starts only once the one before has merged, from main; the restack test stays, skipped.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -90,26 +91,39 @@ fs.writeFileSync(f, JSON.stringify({ summary: "S2 builds on S1.", steps: [step("
 raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" });
 ops("plan", "approve", "BIG-1", "--revision", "1", "--because", "Lannon pressed Approve on plan r1");
 
-test("AC-3: S2 starts once S1 is approved, on S1's approved head, before S1 merges", skip, () => {
+test("AC-3 (1 Dec): S1 alone starts; its approval starts nothing, S2 and S3 wait for it to merge", skip, () => {
   let c = crew("BIG-1");
-  assert.deepEqual(Object.keys(c.plan.steps).sort(), ["S1", "S3"], "S2 waits for S1's approval");
+  assert.deepEqual(Object.keys(c.plan.steps), ["S1"], "one at a time: S3 waits on nothing but still waits its turn");
   const s1 = c.plan.steps.S1;
   work(s1.worktree, "src/S1.ts", "s1\n");
   assert.equal(JSON.parse(raw(["agent", "done", "BIG-11", "--report", report("BIG-11", "src/S1.ts")], asSeat("S1", "builder"))).in_review, true);
   const v = JSON.parse(raw(["agent", "review", "BIG-11", "approve", "--notes", "ok", "--criterion", "AC-1 pass: npm test ok"], asSeat("S1", "reviewer")));
   assert.equal(v.approved, true);
   c = crew("BIG-1");
-  const a1 = c.plan.steps.S1.items[0].rounds.at(-1).head;
-  assert.ok(c.plan.steps.S2, "S2 started on S1's approval");
-  const s2 = c.plan.steps.S2;
-  assert.equal(g(s2.worktree, "rev-parse", "HEAD"), a1, "on S1's approved head");
-  assert.equal(s2.base, a1, "its review diff is its own work only");
-  assert.deepEqual(c.plan.stacks.S2.on, [{ step: "S1", head: a1 }]);
-  // S1's PR may open (it's on main's base); S2's is held until S1 merges.
-  assert.match(refused(["agent", "merge", "BIG-12", "--because", "open it"]), /S2 is built on S1, not merged yet: its PR opens against main once that merges/);
+  assert.deepEqual(Object.keys(c.plan.steps), ["S1"], "S1 approved, not merged: nothing else starts");
+  assert.equal(c.plan.stacks, undefined, "nothing stacked on S1's approved head");
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "ops plan next starts nothing either");
 });
 
-test("a Builder mid-edit is never moved: S1 merges, the beat's restack leaves S2's uncommitted work alone; its done moves it, then review", skip, () => {
+test("S1 merges: ops plan next starts S2 alone, from main with S1's squash in it, with nothing to restack", skip, () => {
+  const c0 = crew("BIG-1");
+  const m = squash(c0.plan.steps.S1.branch, c0.plan.steps.S1.worktree);
+  // GitHub said merged: the loop's watcher records it (here by hand, as loop-beat would).
+  const file = path.join(OPS_HOME, "crew", "BIG-1.json");
+  const cj = JSON.parse(fs.readFileSync(file, "utf8")); Object.assign(cj.plan.steps.S1.items[0], { state: "merged", pr: { number: 81, url: "u", merged: new Date().toISOString() } }); fs.writeFileSync(file, JSON.stringify(cj));
+  const r = ops("plan", "next", "BIG-1");
+  assert.deepEqual([r.started, r.restacked], [["S2"], []]);
+  const c = crew("BIG-1");
+  assert.deepEqual(Object.keys(c.plan.steps).sort(), ["S1", "S2"], "S3 waits for S2");
+  const s2 = c.plan.steps.S2;
+  assert.equal(g(s2.worktree, "rev-parse", "HEAD"), m, "from main");
+  assert.equal(s2.base, m);
+  assert.ok(fs.existsSync(path.join(s2.worktree, "src/S1.ts")), "S1's work is on main under it");
+  assert.equal(c.plan.stacks, undefined, "nothing stacked");
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "S2 at work: nothing more");
+});
+
+test("a Builder mid-edit is never moved: S1 merges, the beat's restack leaves S2's uncommitted work alone; its done moves it, then review", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   let c = crew("BIG-1");
   const s2 = c.plan.steps.S2;
   const b1 = work(s2.worktree, "src/S2.ts", "s2 part one\n");
@@ -144,12 +158,15 @@ test("a Builder mid-edit is never moved: S1 merges, the beat's restack leaves S2
   assert.ok(g(l.worktree, "rev-parse", tag), "its old head is kept under a tag");
 });
 
-test("an approved S2 restacked by the beat after S1 merges keeps its approval at the new head, and its PR may then open (refused here only by gh)", skip, () => {
-  // S2 from the last test is in review on main: approve it, then nothing is under it.
+test("S2, started from main after S1 merged, is approved with nothing to restack, and its PR may then open (refused here only by gh)", skip, () => {
+  const s2 = crew("BIG-1").plan.steps.S2;
+  work(s2.worktree, "src/S2.ts", "s2\n");
+  assert.equal(JSON.parse(raw(["agent", "done", "BIG-12", "--report", report("BIG-12", "src/S2.ts")], asSeat("S2", "builder"))).in_review, true);
   const v = JSON.parse(raw(["agent", "review", "BIG-12", "approve", "--notes", "ok", "--criterion", "AC-1 pass: npm test ok"], asSeat("S2", "reviewer")));
   assert.equal(v.approved, true);
   const c = crew("BIG-1");
-  assert.deepEqual(ops("plan", "next", "BIG-1").restacked, [], "nothing to move: S2 is on main");
+  const n = ops("plan", "next", "BIG-1");
+  assert.deepEqual([n.started, n.restacked], [[], []], "nothing to move, and S3 waits for S2 to merge");
   // Its PR is no longer held by the plan: the refusal is gh's (no GitHub in a test), not the plan's.
   const why = refused(["agent", "merge", "BIG-12", "--because", "open it"]);
   assert.doesNotMatch(why, /not merged yet: its PR opens/);

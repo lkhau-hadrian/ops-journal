@@ -2,6 +2,7 @@
 // approved head, is moved onto main when that squash-merges, and its approval carries over when the
 // patches are the same; a re-approved dependency moves it; a conflict or new patches send it back; a
 // Builder's uncommitted work is never moved. Every git move real: a bare origin, linked worktrees.
+// Since 1 Dec a step starts only once the one before has merged, from main; the stacking tests stay, skipped.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -68,26 +69,29 @@ function build(c: Planned, id: string, file: string, text: string) {
   return head;
 }
 
-test("AC-3: a step starts once what it waits on is approved, on that approved head (not merged yet), in its own worktree", () => {
+test("AC-3 (1 Dec): a step waits while what it's on is approved, and starts from main once that squash-merges, stacked on nothing", () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
     const c = crew();
     assert.deepEqual(startSteps(c, p, w.runIo).started, ["S1"], "S2 waits on S1");
-    const a1 = build(c, "S1", "src/s1.ts", "s1\n");
-    assert.equal(stepState(p, { steps: c.plan.steps! }, 3, STARTS_ON).S2.word, "ready · starting");
-    assert.deepEqual(startSteps(c, p, w.runIo).started, ["S2"], "S1 approved: S2 starts");
+    build(c, "S1", "src/s1.ts", "s1\n");
+    assert.deepEqual(startSteps(c, p, w.runIo).started, [], "S1 approved, not merged: S2 still waits");
+    const m = w.squash(c.plan.steps!.S1.branch, c.plan.steps!.S1.worktree);
+    Object.assign(c.plan.steps!.S1.items[0], { state: "merged", pr: { number: 81, url: "u", merged: T0 } });
+    assert.deepEqual(startSteps(c, p, w.runIo).started, ["S2"], "S1 merged: S2 starts");
     const s2 = c.plan.steps!.S2;
-    assert.equal(sh(s2.worktree, "rev-parse", "HEAD"), a1, "on S1's approved head");
-    assert.equal(s2.base, a1, "its review diff starts at S1's head: only its own work");
-    assert.deepEqual(c.plan.stacks!.S2, { base: a1, on: [{ step: "S1", head: a1 }], at: T0 });
-    assert.ok(fs.existsSync(path.join(s2.worktree, "src/s1.ts")), "S1's work is under it");
-    assert.match(c.log.at(-1)!.text, new RegExp(`on S1's approved ${a1.slice(0, 7)} \\(not merged yet; it's moved onto main as they merge\\)\\.$`));
-    assert.match(prHold(p.steps[1], c.plan.steps!)!, /^S2 is built on S1, not merged yet: its PR opens against main once that merges$/);
+    assert.equal(sh(s2.worktree, "rev-parse", "HEAD"), m, "on main, with S1's squash in it");
+    assert.equal(s2.base, m);
+    assert.equal(c.plan.stacks?.S2, undefined, "nothing stacked");
+    assert.ok(fs.existsSync(path.join(s2.worktree, "src/s1.ts")), "S1's work is under it, from main");
+    assert.match(c.log.at(-1)!.text, /from main \(S1 on main\)\.$/);
+    assert.equal(prHold(p.steps[1], c.plan.steps!), null, "its PR can open");
+    assert.deepEqual(restackPlan(c, p, w.git), [], "nothing to restack");
   } finally { w.done(); }
 });
 
-test("two approved dependencies: the step starts on both merged into one commit; ones that conflict leave it stuck, with why", () => {
+test("two approved dependencies: the step starts on both merged into one commit; ones that conflict leave it stuck, with why", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2"), step("S3", ["S1", "S2"])]);
@@ -111,7 +115,7 @@ test("two approved dependencies: the step starts on both merged into one commit;
   } finally { w.done(); }
 });
 
-test("the base squash-merges: the approved step is moved onto main, only its own commits, and its approval carries over at the new head", () => {
+test("the base squash-merges: the approved step is moved onto main, only its own commits, and its approval carries over at the new head", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -141,7 +145,7 @@ test("the base squash-merges: the approved step is moved onto main, only its own
   } finally { w.done(); }
 });
 
-test("a Builder mid-edit is never moved: its uncommitted and untracked work stay as they were, and it's left for its done", () => {
+test("a Builder mid-edit is never moved: its uncommitted and untracked work stay as they were, and it's left for its done", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -175,7 +179,7 @@ test("a Builder mid-edit is never moved: its uncommitted and untracked work stay
   } finally { w.done(); }
 });
 
-test("a re-approved dependency moves the step on top of its new head; an approved step whose patches change goes back to its Builder", () => {
+test("a re-approved dependency moves the step on top of its new head; an approved step whose patches change goes back to its Builder", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -200,7 +204,7 @@ test("a re-approved dependency moves the step on top of its new head; an approve
   } finally { w.done(); }
 });
 
-test("a conflicting restack of an approved step: aborted, the branch unchanged, back to its Builder with the files; the step's PR waits", () => {
+test("a conflicting restack of an approved step: aborted, the branch unchanged, back to its Builder with the files; the step's PR waits", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -225,7 +229,7 @@ test("a conflicting restack of an approved step: aborted, the branch unchanged, 
   } finally { w.done(); }
 });
 
-test("a step with its PR open goes back the way GitHub sends one back (behind main), on the same PR", () => {
+test("a step with its PR open goes back the way GitHub sends one back (behind main), on the same PR", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -246,7 +250,7 @@ test("a step with its PR open goes back the way GitHub sends one back (behind ma
   } finally { w.done(); }
 });
 
-test("offline: nothing moves, and it says so", () => {
+test("offline: nothing moves, and it says so", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -260,7 +264,7 @@ test("offline: nothing moves, and it says so", () => {
   } finally { w.done(); }
 });
 
-test("moved twice (its base re-approved, then merged): every old head stays reachable under its own tag, and S2's work arrives intact", () => {
+test("moved twice (its base re-approved, then merged): every old head stays reachable under its own tag, and S2's work arrives intact", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);
@@ -292,7 +296,7 @@ test("moved twice (its base re-approved, then merged): every old head stays reac
   } finally { w.done(); }
 });
 
-test("a dependency closed as already done counts as on main: the step it was under is moved onto main", () => {
+test("a dependency closed as already done counts as on main: the step it was under is moved onto main", { skip: "stacked steps retired 1 Dec: one sub-task at a time" }, () => {
   const w = world();
   try {
     const p = plan([step("S1"), step("S2", ["S1"])]);

@@ -391,8 +391,8 @@ export type PlanSummary = {
   approvedAt: string | null;
 };
 
-export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false, on: "approved" | "merged" = "approved"): PlanSummary {
-  const boxes = stepState(p, run, DEFAULT_CAP, on);
+export function summarizePlan(p: Plan, run: PlanRun = { steps: {} }, asking = false, on: "approved" | "merged" = "approved", cap = DEFAULT_CAP): PlanSummary {
+  const boxes = stepState(p, run, cap, on);
   return {
     key: p.key, revision: p.revision, status: p.status, written: p.written, summary: p.summary,
     steps: p.steps.map((s) => ({ id: s.id, title: s.title, subtask: s.subtask, depends_on: s.depends_on, box: boxes[s.id] })),
