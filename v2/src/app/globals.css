@@ -846,6 +846,8 @@ main { min-height: calc(100vh - 56px); }
 .fm-c-free { color: var(--ink-2); font-weight: 600; }
 .fm-c-who { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fm-c-loop { margin-top: 3px; font-size: 11px; color: var(--ink-3); }
+.fm-c-lean { margin-top: 3px; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.fm-c-lean.hot { color: var(--ink-2); font-weight: 600; }
 .fm-card.k-worker::before, .fm-card.k-session::before, .fm-card.k-builder::before, .fm-card.k-reviewer::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); }
 .fm-card.k-session { border-style: dashed; }
 .fm-card.s-off:not(.k-you):not(.k-vp) { background: var(--sheet-2); }

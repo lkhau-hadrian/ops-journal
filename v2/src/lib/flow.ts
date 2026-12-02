@@ -25,6 +25,9 @@ import { listReports, readReport, type Report } from "@/lib/chain";
 import { progressOf, ticketProgress, type Progress } from "@/lib/built";
 import { crewPlanOf, floorMerged } from "@/lib/built-read";
 import { readCrew, type Worker } from "@/lib/crew";
+import { readDefects } from "@/lib/defects";
+import { sharePct, shareLine, type Overhead } from "@/lib/lean";
+import { ticketOverhead } from "@/lib/lean-read";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
@@ -94,6 +97,8 @@ export type Seat = {
   pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
   blueprint?: { version: number; at: string; commit: string }; // Mission Control's director: the master blueprint's version, opened at /blueprint (gh#261)
   item?: string; // a Builder's item in plain words (gh#399): "waiting for the Reviewer", "fixing round 2"
+  /** Where a task lead's ticket's item time went (gh#509, lean.ts): "building n% · waiting on MC m% · waiting on people k%". */
+  overhead?: { line: string; pct: Overhead };
   /** A task lead whose ticket has PRs no Mission Control seat made (gh#399): the card's line, every PR for its tooltip, and the PRs. */
   outside?: { word: string; list: string; prs: OutsidePr[] };
 };
@@ -464,6 +469,9 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   }
   // Parked on his word (gh#436): the task lead and its own seats read Parked.
   for (const s of seats.values()) if (s.kind === "manager" && !s.issue) { const pk = readCrew(s.title).plan?.parked; if (pk) s.parked = pk.because; }
+  // Where each ticket's time went (gh#509): building, or waiting on Mission Control or on people, from its crew log, GitHub and the MC stops.
+  const stops = readDefects(), iso = new Date(at).toISOString();
+  for (const s of seats.values()) if (s.kind === "manager" && !s.issue) { const o = ticketOverhead(s.title, onBoard.get(s.title)?.epic || null, stops, iso), line = shareLine(o); if (line) s.overhead = { line, pct: sharePct(o)! }; }
   // A project's worst state: how many of its open tickets are blocked, and how many are
   // waiting on something (late is counted from the board in projectsOf, open tickets only too).
   for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));

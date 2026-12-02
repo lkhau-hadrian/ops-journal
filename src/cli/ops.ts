@@ -2,7 +2,9 @@
 // ops — the terminal face of Mission Control. Runs on plain Node ≥ 22.6 (type
 // stripping), no build step. Skills call this; the app reads the same files.
 // The entry: arguments, the command table, the call. Each family is a module in commands/; helpers in shared, briefs and seats.
+import fs from "node:fs";
 import { type Args, die, refused } from "./shared.ts";
+import { goOnWithout } from "../lib/lean.ts";
 import { cmds as ticket } from "./commands/ticket.ts";
 import { cmds as session } from "./commands/session.ts";
 import { cmds as doc } from "./commands/doc.ts";
@@ -55,7 +57,13 @@ const cmds: Record<string, (a: Args) => void> = {
 // An exit 1 that is a verdict (ops perf over budget, a gate that failed) isn't a refusal.
 if (seatFromEnv()) {
   process.on("uncaughtExceptionMonitor", (e) => { refused.message ??= `crashed: ${e instanceof Error ? e.message : String(e)}`; });
-  process.on("exit", (code) => { if (code === 1 && refused.message) try { noteRefusal(process.argv.slice(2), refused.message); } catch { /* never in the way of the exit */ } });
+  process.on("exit", (code) => {
+    if (code !== 1 || !refused.message) return;
+    try { noteRefusal(process.argv.slice(2), refused.message); } catch { /* never in the way of the exit */ }
+    // A Builder's refused ops agent command says how its work goes on without it (gh#509); written at once, the process is ending.
+    const go = goOnWithout(process.argv.slice(2), seatFromEnv()!, process.env.OPS_BIN || "ops");
+    if (go) try { fs.writeSync(2, `ops: ${go}\n`); } catch { /* stderr gone */ }
+  });
 }
 
 const a = parse(process.argv.slice(2));
