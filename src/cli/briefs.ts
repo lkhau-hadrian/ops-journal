@@ -11,6 +11,8 @@ import { readManager } from "../lib/manager.ts";
 import { sessionsByJiraKey } from "../lib/pm/sessions.ts";
 import { renderPlaybook } from "../lib/playbook.ts";
 import { defectsSection, readDefects } from "../lib/defects.ts";
+import { moves, stopMs, ticketOverhead } from "../lib/lean-read.ts";
+import { shareDetail } from "../lib/lean.ts";
 import { orderOf } from "../../v2/src/lib/order.ts";
 import { hiddenBranches, shownBranches } from "../lib/branches.ts";
 import { readReport, render as renderReport } from "../lib/chain.ts";
@@ -276,7 +278,8 @@ export function chainPicture(level: Lead, scope: string): string {
   const span = (r: { planStart: string; planEnd: string } | null) => (r && (r.planStart || r.planEnd) ? ` · ${r.planStart || "?"} → ${r.planEnd || "?"}` : "");
   if (level === "director" && scope === MC_SCOPE) {
     // The week's defects first (gh#461): every stop for Lannon that wasn't a real decision, by kind and count.
-    L.push(...defectsSection(readDefects()), "", ...mcPicture());
+    const by = moves(), at = new Date().toISOString();
+    L.push(...defectsSection(readDefects(), at, (d) => stopMs(d, by, at)), "", ...mcPicture());
     return L.join("\n");
   }
   if (level === "director") {
@@ -317,10 +320,14 @@ export function chainPicture(level: Lead, scope: string): string {
     L.push(ord.by === "links" ? "Order: from the tickets' Blocks links in Jira." : "Order: by planned date only; no Blocks links between these tickets in Jira yet (propose them to Lannon, then `ops jira order`).", "");
     if (ord.loops.length) L.push(`⚠ These links go in a circle, fix them in Jira: ${ord.loops.join(", ")}`, "");
     const stepOf = (k: string) => ord.steps.get(k);
+    const stops = readDefects(), at = new Date().toISOString();
     for (const r of [...rows].sort((x, y) => (stepOf(x.key)?.step ?? 99) - (stepOf(y.key)?.step ?? 99))) {
       const st = stepOf(r.key);
       const where = st ? `Step ${st.step}${st.waitsOn.length ? ` (after ${st.waitsOn.join(", ")})` : ord.by === "links" ? " (can start now)" : ""} · ` : r.statusCategory === "done" ? "Done · " : "";
       L.push(renderReport(readReport("manager", r.key), `${where}${r.key} · ${r.title} · ${r.status}${bar(r.key)}${r.owner ? ` · ${r.owner}` : ""}${r.planEnd ? ` · due ${r.planEnd}` : ""}`));
+      // Where its time went (gh#509): from the crew log, GitHub's word on its PRs, and the MC stops on record.
+      const time = shareDetail(ticketOverhead(r.key, scope, stops, at));
+      if (time) L.push(`  time: ${time}`);
     }
     L.push("", ...outsideSection(rows.map((r) => r.key), scope));
     L.push("", "## Not pushed (as of the last beat)", "", ...notPushed(rows.map((r) => r.key)));
@@ -569,6 +576,7 @@ export function builderBrief(t: Ticket, key: string, l: Loop, item: Item, note?:
     ...reportLines(t, me, item.key, key),
     `- Finished, tested and committed:  ${me} done ${item.key} --report ~/.ops/drafts/${key}/${item.key}/report.json`,
     "  The report is the same JSON every builder writes (title, outcome, summary, why, changes, checks, before_after screenshots, shots, notes, next); Mission Control refuses one without real screenshots. Then the Reviewer checks your work. If it comes back with notes, they arrive in your inbox and the doorbell rings here: fix them, commit, update the report, run done again.",
+    `- If Mission Control refuses one of your ops commands and the work is committed and tested, don't wait on it:  ${me} push ${item.key}  pushes your branch and opens its PR, and the heartbeat takes it from there (gh#509).`,
     INBOX_LINE(),
     ...(note ? ["", note] : []),
     "",

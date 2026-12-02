@@ -350,6 +350,7 @@ function Card({ s, folded }: { s: Seat; folded: boolean }) {
       {s.kind === "manager" && s.plan && <PlanChip plan={s.plan} />}
       {s.kind === "manager" && s.loop && <div className="fm-c-loop" title={s.loop.onLoop ? "Its build loop: what has shipped, and what waits" : "Its agents, read as a build loop (they still run the old commands)"}>{[`${s.loop.merged} merged`, `${s.loop.closed} closed`, s.loop.queued.length ? `${s.loop.queued.length} queued` : null].filter(Boolean).join(" · ")}</div>}
       {s.kind === "manager" && s.progress && <Built p={s.progress} subs={subs} />}
+      {s.kind === "manager" && s.overhead && <div className={`fm-c-lean${s.overhead.pct.mc >= 30 ? " hot" : ""}`} title="Where its item time went (gh#509): building (Builder and Reviewer at work), waiting on Mission Control (seats down, holds, refused commands, dialogs) or on people (Lannon's word, the PR waiting on CodeRabbit and the PM's merge). From the crew log, GitHub and the MC stops on record.">{s.overhead.line}</div>}
       {s.kind !== "manager" && s.state === "working" && !s.stuck && <div className="fm-c-doing">{s.doing}</div>}
       {s.kind !== "manager" && s.state === "waiting" && s.ask && <div className="fm-c-ask">“{s.ask}”</div>}
     </>

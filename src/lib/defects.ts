@@ -210,8 +210,13 @@ export function ghFileIo(repo = path.resolve(import.meta.dirname, "../..")): Fil
 export const WEEK_MS = 7 * 86_400_000;
 export const weekOf = (all: Defect[], at = now()) => all.filter((d) => Date.parse(at) - Date.parse(d.since) <= WEEK_MS);
 
-/** `ops chain director mc`'s section: the week's defects by kind and count, then by root with its issue. Pure. */
-export function defectsSection(all: Defect[], at = now()): string[] {
+const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`;
+
+/**
+ * `ops chain director mc`'s section: the week's defects by kind and count, then by root with its issue and
+ * the minutes it stopped work (gh#509: `held`, how long one held its item, lean-read.ts stopMs; else its own wait). Pure.
+ */
+export function defectsSection(all: Defect[], at = now(), held: (d: Defect) => number = (d) => d.waited_ms ?? 0): string[] {
   const week = weekOf(all, at);
   const L = [`## Defects this week (gh#461): ${week.length} stop${week.length === 1 ? "" : "s"} for Lannon that weren't real decisions`, ""];
   if (!week.length) return [...L, "(None logged.)"];
@@ -223,10 +228,10 @@ export function defectsSection(all: Defect[], at = now()): string[] {
   }
   const roots = new Map<string, Defect[]>();
   for (const d of week) roots.set(d.sig, [...(roots.get(d.sig) ?? []), d]);
-  L.push("", "By root, most first:");
+  L.push("", `Mission Control stopped work ${minutes(week.reduce((s, d) => s + held(d), 0))} in all this week (a refused command counts until its item next moved). By root, most first:`);
   for (const [sig, ds] of [...roots].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
     const issue = ds.find((d) => d.issue)?.issue;
-    L.push(`- ${ds.length}× ${sig}${issue ? ` · gh#${issue}` : " · not filed yet"} · last ${hm(ds.map((d) => d.since).sort().at(-1)!)}`);
+    L.push(`- ${ds.length}× ${sig}${issue ? ` · gh#${issue}` : " · not filed yet"} · last ${hm(ds.map((d) => d.since).sort().at(-1)!)} · ${minutes(ds.reduce((s, d) => s + held(d), 0))}`);
   }
   return L;
 }

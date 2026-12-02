@@ -14,7 +14,9 @@ import { MAX_WORKERS, addWorker, buildingOnTop, find, findWorker, handOnRefusal,
 import { approved as isApproved, current as loopCurrent, find as loopFind, fromWorkers, render as renderLoop, type Item, type Loop, type SeatRole } from "../../lib/build-loop.ts";
 import * as loop from "../../lib/loop-cli.ts";
 import { parseScore, sheetVerdict } from "../../lib/criteria.ts";
-import { baseOnMain, ensureWorktree, prState, repoSlug, resetToMain } from "../../lib/loop-git.ts";
+import { baseOnMain, ensureWorktree, prState, pushLeased, repoSlug, resetToMain } from "../../lib/loop-git.ts";
+import { leanPush } from "../../lib/lean-push.ts";
+import { parkedOn } from "../../lib/lean-read.ts";
 import { commitPrAssets, loopPrText } from "../../lib/loop-pr.ts";
 import { answerText, askBody, choiceOf, optionLabel } from "../../lib/ask.ts";
 import { addDecision } from "../../lib/decisions.ts";
@@ -190,6 +192,24 @@ export const cmds = {
   //                                                   the task lead: its call on a stuck, blocked or twice-sent-back item
   agent(a) {
     const sub = a._.shift();
+    // ops agent push [<SUB-TASK>] (gh#509): the Builder's committed work goes up when Mission Control refused its hand-in;
+    // only the worktree is read, and the next heartbeat adopts the PR. The push runs here, never as the seat's own git push.
+    if (sub === "push") {
+      const cwd = process.cwd(), ref = (a._[0] ?? process.env.OPS_LAUNCH_SUB ?? "").toUpperCase() || null;
+      const slug = repoSlug(cwd);
+      const r = (() => { try { return leanPush(ref, {
+        git: (...args) => git(cwd, ...args),
+        push: (branch) => pushLeased(cwd, branch, []),
+        openOf: (branch) => openPrOfBranch(cwd, branch),
+        openPr: (branch, title, body) => {
+          if (!slug) throw new Error(`can't tell which GitHub repo ${cwd} pushes to`);
+          const url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", branch, "--title", title, "--body", body], { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n").at(-1)!;
+          return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
+        },
+        parked: (branch) => parkedOn(branch),
+      }); } catch (e) { if (e instanceof loop.Refused) die(e.message); throw e; } })();
+      return out({ ok: true, ...r, note: `${r.already ? "Pushed to its open PR" : "Pushed, and its PR is open"}: ${r.pr.url}. The next heartbeat adopts it on Mission Control's side; CodeRabbit and the PM review and merge. Stay in this window for what GitHub sends back.` });
+    }
     // ── the two-seat loop ──────────────────────────────────────────────────────
     // A ticket on the loop (its crew file has one) takes every command here; the per-agent
     // path below is untouched for tickets whose old agents still hold work.
