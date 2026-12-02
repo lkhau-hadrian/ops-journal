@@ -27,7 +27,7 @@ import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { hiddenBranches } from "../lib/branches.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -267,13 +267,23 @@ function tick() {
 }
 
 const chainAsked = new Map<string, string>();
-tick();
-if (!once) {
-  console.log(`heartbeat: every ${interval}s, and a merge watch every minute`);
-  setInterval(tick, interval * 1000);
-  // Between beats, a merged PR starts its ticket's next item within the minute (Lannon, 2 Dec).
-  setInterval(() => {
-    try { for (const b of beatMerges()) if (b.loop?.merged.length) console.log(`[merge watch ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`); }
-    catch (e) { console.error("merge watch failed:", e); }
-  }, 60_000);
+// A merged PR starts its ticket's next item within the minute (Lannon, 2 Dec).
+const watchMerges = () => {
+  try { for (const b of beatMerges()) if (b.loop?.merged.length) console.log(`[merge watch ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`); }
+  catch (e) { console.error("merge watch failed:", e); }
+};
+if (args.includes("--merges")) {
+  // The merge watch, its own process: a beat runs for minutes and would hold this one's timer back.
+  console.log("merge watch: every 60s");
+  watchMerges();
+  setInterval(() => { if (process.ppid === 1) process.exit(0); watchMerges(); }, 60_000); // gone with the heartbeat that started it
+} else {
+  const watch = once ? null : spawn(process.execPath, ["--no-warnings", import.meta.filename, "--merges"], { stdio: "inherit" });
+  const stop = () => { watch?.kill(); process.exit(0); };
+  process.on("SIGTERM", stop); process.on("SIGINT", stop);
+  tick();
+  if (!once) {
+    console.log(`heartbeat: every ${interval}s`);
+    setInterval(tick, interval * 1000);
+  }
 }
