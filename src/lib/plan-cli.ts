@@ -283,6 +283,9 @@ export function skip(c: Crew, b: { lead: boolean; because?: string }, io: Pick<P
   if (c.loop) refuse(`${c.key} is already on the build loop: there's no plan to skip`);
   const p = io.read();
   if (p?.status === "approved") refuse(`${c.key}'s plan r${p.revision} is approved: it runs from the plan`);
+  // A plan with steps already started is running, whatever the file says (ENTAPPS-293, 1 Dec: a skip took its started steps off the loop).
+  const started = Object.keys(c.plan?.started ?? {});
+  if (started.length) refuse(`${c.key}'s plan is running (${started.join(", ")} started): its steps finish on their own loops; hand out the rest of the sub-tasks with ops agent hand`);
   const at = io.now?.() ?? new Date().toISOString();
   if (c.plan?.planner) { io.close(c.plan.planner.surface); c.plan.planner.surface = null; }
   c.plan = { ...(c.plan ?? { since: at, because: b.because!.trim().slice(0, 400) }), skipped: { at, because: b.because!.trim().slice(0, 400) } };
