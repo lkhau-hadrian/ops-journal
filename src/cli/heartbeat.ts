@@ -15,7 +15,7 @@ import { markTicket } from "../lib/marks.ts";
 import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts";
-import { beatAllCrews } from "../lib/crew-beat.ts";
+import { beatAllCrews, beatMerges } from "../lib/crew-beat.ts";
 import { refreshBoards, snappedToday, snapshotDocs, type BoardTicket } from "../lib/docs.ts";
 import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
@@ -269,6 +269,11 @@ function tick() {
 const chainAsked = new Map<string, string>();
 tick();
 if (!once) {
-  console.log(`heartbeat: every ${interval}s`);
+  console.log(`heartbeat: every ${interval}s, and a merge watch every minute`);
   setInterval(tick, interval * 1000);
+  // Between beats, a merged PR starts its ticket's next item within the minute (Lannon, 2 Dec).
+  setInterval(() => {
+    try { for (const b of beatMerges()) if (b.loop?.merged.length) console.log(`[merge watch ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`); }
+    catch (e) { console.error("merge watch failed:", e); }
+  }, 60_000);
 }

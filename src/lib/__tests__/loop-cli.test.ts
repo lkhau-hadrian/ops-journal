@@ -100,6 +100,7 @@ test("afterMerge (the watcher): merged → reset the free branch → the next it
   assert.deepEqual([r.next?.key, r.next?.state, c.loop.items[0].pr?.merged], ["A-2", "building", "2026-10-27T13:00:00.000Z"]);
   assert.equal(w.open.has("wezterm:2"), false, "the reviewer's window is closed");
   assert.equal(w.open.has("wezterm:1"), true, "the builder's window stays, told about A-2");
+  assert.deepEqual(w.told.at(-1), ["wezterm:1", "builder brief for A-2"], "its open window gets A-2's hand-off at once (ENTAPPS-745, 2 Dec)");
   assert.throws(() => afterMerge(c, "A-1", "x", reset, w.io), /only an open PR merges/);
 });
 
@@ -202,13 +203,23 @@ test("a one-word answer picks the option: typed in full to the Builder, and one 
   assert.equal(decided.length, 1, "answered once: a later word to the Builder is only a message");
 });
 
-test("wake marks the window it went into, so the heartbeat checks the seat answered (gh#114); an open window with no note isn't woken", () => {
-  const c = fresh(); const woke: string[] = [];
+test("wake marks the window it went into, so the heartbeat checks the seat answered (gh#114); an open window with no note hears the item's hand-off (2 Dec)", () => {
+  const c = fresh(); const woke: string[] = [], msgs: (string | undefined)[] = [];
   const w = world({ woke: (s, role) => woke.push(`${role} ${s}`) });
+  const tell = w.io.tell; w.io.tell = (s, text, m) => { msgs.push(m?.kind); return tell(s, text, m); };
   hand(c, "A-1", { lead: false }, w.io);
   assert.deepEqual(woke, ["builder wezterm:1"], "a window opened for the seat");
   wake(c, "builder", c.loop.items[0], w.io);
-  assert.deepEqual(woke, ["builder wezterm:1"], "open already, nothing typed: nothing to check");
+  assert.deepEqual([woke, w.told.at(-1), msgs.at(-1)], [["builder wezterm:1", "builder wezterm:1"], ["wezterm:1", "builder brief for A-1"], "hand-off"], "open already: its brief goes to the seat's inbox, never marked building in silence");
   wake(c, "builder", c.loop.items[0], w.io, "Review: changes needed on A-1.");
-  assert.deepEqual(woke, ["builder wezterm:1", "builder wezterm:1"], "a note typed into its open window");
+  assert.deepEqual([woke.length, w.told.at(-1)![1], msgs.at(-1)], [3, "Review: changes needed on A-1.", undefined], "a note typed into its open window");
+});
+
+test("wake from the heartbeat (no briefs there): an open window's hand-off goes through `ops agent wake`, the seat's window kept", () => {
+  const c = fresh(); const w = world();
+  hand(c, "A-1", { lead: false }, w.io);
+  const viaOps: string[] = [];
+  const beat: Io = { ...w.io, brief: () => "", spawn: (role, _b, title) => { viaOps.push(`${role} ${title}`); return "wezterm:9"; } };
+  assert.equal(wake(c, "builder", c.loop.items[0], beat), "wezterm:1");
+  assert.deepEqual([viaOps, c.loop.seats.builder.surface], [["builder ENTAPPS-221 · builder · A-1"], "wezterm:1"]);
 });

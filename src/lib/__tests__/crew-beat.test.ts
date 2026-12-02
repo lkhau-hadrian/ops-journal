@@ -218,3 +218,22 @@ test("gh#171 on the per-agent path: a worker's question past its --by goes with 
   assert.equal(told.filter((t) => /No answer from Lannon by 5:00am: going with \(a\) Short\./.test(t)).length, 1, "heard once, in his time");
   assert.deepEqual([m.state, m.ask?.id], ["needs-you", "q_w2"], "a must-ask never defaults");
 });
+
+test("the merge watch (2 Dec): only a ticket whose open PR merged or closed is beaten, at once; open PRs cost one look each", async () => {
+  const { beatMerges } = await import("../crew-beat.ts");
+  const { saveCrew } = await import("../crew.ts");
+  const { newLoop } = await import("../build-loop.ts");
+  const withPr = (key: string, n: number) => {
+    const loop = newLoop(key, { repo: "/r", worktree: `/r-${key.toLowerCase()}`, base: "abc" });
+    loop.items.push({ key: `${key}-SUB`, state: "pr-open", queued: "x", updated: "x", rounds: [], pr: { number: n, url: `u${n}` } } as never);
+    saveCrew({ key, workers: [], log: [], loop });
+  };
+  withPr("M-1", 1); withPr("M-2", 2); saveCrew({ key: "M-3", workers: [], log: [] });
+  const asked: number[] = [], beaten: string[] = [];
+  const got = beatMerges({
+    open: new Set(), slug: () => "org/repo",
+    state: (_s, n) => { asked.push(n); return { state: n === 2 ? "merged" : "open", mergedAt: null }; },
+    beat: (c) => { beaten.push(c.key); return { key: c.key, lines: [], told: false, closed: [], loop: { merged: [`${c.key}-SUB`], started: [] } }; },
+  });
+  assert.deepEqual([asked.sort(), beaten, got.map((b) => b.key)], [[1, 2], ["M-2"], ["M-2"]]);
+});

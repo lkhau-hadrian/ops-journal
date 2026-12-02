@@ -95,6 +95,8 @@ export function requireWord(by: { lead: boolean; because?: string }, verb: strin
   if (by.lead && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
 }
 
+/** A seat window's title: the ticket, the role, the item. */
+const title = (c: Crew, role: SeatRole, item: Item) => `${c.key} · ${role} · ${item.key}`;
 /**
  * Wakes a seat on an item. Its open window hears the note. Otherwise the seat's own Claude
  * conversation is reopened (claude --resume): the Builder always resumes, so it keeps the
@@ -107,12 +109,15 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
   const seat = c.loop.seats[role];
   const at = io.now?.() ?? new Date().toISOString();
   if (io.alive(seat.surface)) {
-    if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
-    if (note) io.woke?.(seat.surface!, role);
+    // Nothing to say is the item's hand-off: a seat marked on an item and never told sat idle (ENTAPPS-745, 2 Dec).
+    const say = note ?? io.brief(role, item);
+    if (!say) { io.spawn(role, "", title(c, role, item)); return seat.surface!; } // the beat has no briefs: `ops agent wake` sends it
+    if (!io.tell(seat.surface!, say, msg ?? (note ? undefined : { kind: "hand-off", key: `hand-off:${item.key}:${at}`, seat: seat.id }))) refuse(`couldn't type into the ${role}'s window`);
+    seat.history.push({ item: item.key, at, what: `${role} told to start ${item.key}` });
+    io.woke?.(seat.surface!, role);
     return seat.surface!;
   }
-  const title = `${c.key} · ${role} · ${item.key}`;
-  const resumed = seat.session && io.resume ? io.resume(role, seat.session, title) : null;
+  const resumed = seat.session && io.resume ? io.resume(role, seat.session, title(c, role, item)) : null;
   if (resumed) {
     seat.surface = resumed;
     seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
@@ -121,7 +126,7 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
     return resumed;
   }
   if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
-  const surface = io.spawn(role, io.brief(role, item, note), title);
+  const surface = io.spawn(role, io.brief(role, item, note), title(c, role, item));
   seat.surface = surface;
   seat.history.push({ item: item.key, at, what: `${role} window opened for ${item.key}` });
   io.woke?.(surface, role);

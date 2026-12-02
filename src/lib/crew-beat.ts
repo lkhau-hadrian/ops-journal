@@ -332,6 +332,28 @@ export function reportFailure(c: Crew | null, file: string, e: unknown, io = { e
 }
 
 /** Every crew on this machine, one beat each. One crew's failure is its own: the others still beat (gh#120). */
+/** Every loop of a crew with an item whose PR GitHub hasn't settled yet: the ticket's own, and each plan step's. */
+function openPrLoops(c: Crew): { l: Loop; i: Item }[] {
+  const loops = [...(c.loop ? [c.loop] : []), ...(onPlan(c) ? Object.keys(c.plan.steps ?? {}).map((id) => stepView(c, id).loop) : [])];
+  return loops.flatMap((l) => l.items.filter((i) => i.pr && !i.pr.merged && ["pr-open", "changes", "in review"].includes(i.state)).map((i) => ({ l, i })));
+}
+
+/**
+ * The merge watch (2 Dec): every minute, between the heartbeat's full beats, one gh call per open PR.
+ * A ticket whose PR merged or closed gets its whole beat at once, so its next item starts then, not on the next tick.
+ */
+export function beatMerges(io: { open?: Set<string>; state?: typeof prState; slug?: typeof repoSlug; beat?: typeof beatOne } = {}): Beat[] {
+  const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
+  if (!fs.existsSync(dir)) return [];
+  const state = io.state ?? prState, slugOf = io.slug ?? repoSlug;
+  const due = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((key) => {
+    try { return openPrLoops(readCrew(key)).some(({ l, i }) => { const slug = slugOf(l.worktree); const st = slug ? state(slug, i.pr!.number) : null; return !!st && st.state !== "open"; }); } catch { return false; }
+  });
+  if (!due.length) return [];
+  const open = io.open ?? openSurfaces();
+  return beatAllCrews({ open, beat: (c, o) => (due.includes(c.key) ? (io.beat ?? beatOne)(c, o) : null) });
+}
+
 export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat | null; report?: typeof reportFailure; open?: Set<string> } = {}): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
   if (!fs.existsSync(dir)) return [];

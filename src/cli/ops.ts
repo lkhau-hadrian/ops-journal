@@ -2031,8 +2031,10 @@ const cmds: Record<string, (a: Args) => void> = {
             if (dry) { const b = baseOnMain(l.worktree, l.base); return out({ ok: true, dry: true, pr: true, branch: l.branch, repo: repoSlug(l.worktree), base_on_main: b.ok, state: i.state }); }
             // A stacked step's PR opens against main once what it's built on has merged (§4.4; prBaseRefusal still checks the branch itself).
             if (planStep) { const ps = planStepOf(readPlanFile(x.key), subtask); const hold = ps ? prHold(ps, (x.crew as plan.Planned).plan.steps ?? {}) : null; if (hold) die(hold); }
+            // The review is judged on the head it approved: Mission Control's own screenshots commit doesn't make it stale (2 Dec).
+            const reviewed = io.head?.() ?? null;
             commitPrAssets(l, i);
-            const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), io));
+            const r = run(() => loop.merge(c, subtask, byLead, loopPrText(l, i), { ...io, head: () => reviewed }));
             save();
             return out({ ok: true, already: r.already ?? false, pr: r.pr, branch: l.branch, note: "The branch and worktree stay until GitHub reports the merge; fixes land on the same PR." });
           }
