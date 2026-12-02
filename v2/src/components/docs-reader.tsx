@@ -8,14 +8,13 @@
 // older ones in its history), moves it among its chapter's entries, deletes and brings it back,
 // picks the look its pages wear, draws on it (InkLayer): ink stays where it was drawn, and saves
 // it, or one section, as a PDF with the ink drawn in.
-// It opens on its brief (#150, DocBrief): what needs him, what's new since he last looked, what's
-// at risk, the rest folded. Where the column would be scaled down to small print (the doc beside
+// It opens straight on its first section: no brief above it (Lannon, 2 Dec). Where the column would be scaled down to small print (the doc beside
 // the chat on a laptop) a page with no ink on it is laid out at the pane's own width instead, so it
 // reads at full size; a page with ink keeps the width it was drawn at, and picking up a pen lays
 // every page out at that width again, so ink is always drawn on, and anchored to, the same layout.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Brief, BriefItem, BriefTo, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
+import type { Brief, DocHeights, DocMeta, DocRef, Section } from "@/lib/docs-types";
 import { SUMMARY_ID, WAITING_ID, drawn, openWaiting, outline, pagesOf, type Chapter } from "@/lib/doc-kit";
 import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
@@ -30,7 +29,6 @@ const current = (id: string) => id === SUMMARY_ID || id === WAITING_ID; // the t
 const entries = (c: Chapter) => { const n = c.sections.filter((s) => !s.deleted && !current(s.id)).length; return n ? `${n} entr${n === 1 ? "y" : "ies"}` : c.sections.some((s) => current(s.id)) ? "" : "Nothing here yet"; };
 const UNSEEN = 480; // a section nobody has opened yet: its placeholder's height until its page says how tall it is
 const FLOW_BELOW = 0.8; // a column scaled below this is small print: pages with no ink are laid out at the pane's width
-const SIDE = 380; // the brief's width beside the doc, when the pane has room for both
 const PAGE_W = DOC_W - 2 * BORDER; // a section's page inside its rule: the width ink is drawn at
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -58,8 +56,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
   const [flowH, setFlowH] = useState<Record<string, number>>({}); // a page laid out at the pane's width: its height there, in screen px
   const [brief, setBrief] = useState<Brief | null>(null);
   const [paneW, setPaneW] = useState(0);
-  const [lead, setLead] = useState(0); // the brief above the column, in screen px: every scroll into the column starts below it
-  const briefEl = useRef<HTMLDivElement>(null);
+  const lead = 0; // nothing above the column (no brief since 2 Dec): every scroll into the column starts at its top
   const [scale, setScale] = useState(1);
   const [inView, setInView] = useState({ section: "", chapter: "" }); // what he's reading, marked in the contents
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -111,15 +108,6 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     ro.observe(el);
     return () => ro.disconnect();
   }, [!!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the pane appears once the doc has loaded
-  // A wide pane has room for the brief beside the doc, where it stays in view as he reads.
-  const side = !panel && paneW >= DOC_W * scale + SIDE + 72;
-  useEffect(() => {
-    const el = briefEl.current;
-    if (side || !el) { setLead(0); return; }
-    const ro = new ResizeObserver(() => setLead(el.offsetHeight + 16));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [side, !!brief, !!doc]); // eslint-disable-line react-hooks/exhaustive-deps -- the brief appears with the doc
 
   const look = lookOf(doc?.look);
   const chapters = useMemo(() => (doc ? drawn(outline(doc, showDeleted)) : []), [doc, showDeleted]);
@@ -173,9 +161,6 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     }, 700);
     return () => clearTimeout(t);
   }, [doc, rail, layout, rows, scale, lead, at.dept, at.doc]); // eslint-disable-line react-hooks/exhaustive-deps -- at is a new object on every render of the page above
-  const place = rail?.state.places[keyOf(at)];
-  const leftAt = place?.section && place.section !== SUMMARY_ID ? doc?.sections.find((s) => s.id === place.section && !s.deleted) : undefined;
-  const backTo = () => { const l = leftAt && layout.find((x) => x.id === leftAt.id); if (l && pane.current) pane.current.scrollTo({ top: lead + l.top * scale + (place?.scroll ?? 0), behavior: "smooth" }); };
   // Picking up a pen lays the pages out at the ink's width again (or back): the page he was reading stays where it was on screen.
   const reading = useRef<{ id: string; f: number } | null>(null);
   const wasFlow = useRef<boolean | null>(null);
@@ -234,24 +219,6 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
   }, [layout, rows, scale, band, lead, flows, panel, onPick, router]); // eslint-disable-line react-hooks/exhaustive-deps -- go reads only these
-  // A line of the brief: to its entry or chapter here, or to another doc.
-  const open = (to?: BriefTo) => {
-    if (!to) return;
-    if (to.doc && to.doc !== keyOf(at)) {
-      const [dept, d] = to.doc.split("/");
-      if (panel) onPick?.({ dept, doc: d }); else router.push(`/docs/${to.doc}${to.section ? `#s=${to.section}` : to.chapter ? `#${to.chapter}` : ""}`);
-      return;
-    }
-    go(to.section ? { section: to.section } : { chapter: to.chapter ?? "stand" });
-  };
-  const seenAll = () => post("/api/docs", { action: "state", dept: at.dept, doc: at.doc, seen: true }).then(() => { load(); reloadRail(); }).catch(() => {});
-  // Done (or Undo) on a Needs you line (#163): off the list at once, then the doc and the rail's count from the server.
-  const clear = (i: BriefItem, undo: boolean, note?: string) => {
-    if (!i.clear) return Promise.resolve();
-    const [dept, d] = i.clear.doc.split("/");
-    setBrief((b) => (b ? undo ? { ...b, cleared: b.cleared.filter((x) => x.id !== i.id) } : { ...b, needs: b.needs.filter((x) => x.id !== i.id), cleared: [{ ...i, id: `c:${d}:${i.clear!.what}`, sub: "Done · you, just now", clear: { ...i.clear!, note } }, ...b.cleared] } : b));
-    return post(`/api/docs/${dept}/${d}`, { action: undo ? "undone" : "done", what: i.clear.what, note }).catch((e) => setErr(String(e.message ?? e))).finally(() => { load(); reloadRail(); });
-  };
   const freshHere = useMemo(() => new Map((brief?.fresh ?? []).flatMap((i) => (!i.to?.doc && i.to?.section ? [[i.to.section, i.tone === "new" ? "New" : "Updated"] as const] : []))), [brief]);
   const act = async (body: Record<string, unknown>) => { try { await post(base, body); await load(); reloadRail(); } catch (e) { alert((e as Error).message); } };
   // Up or down among its own chapter's (and project's) entries: the two swap places in the doc's order.
@@ -368,8 +335,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
         {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
         <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
-         <div className={`dx-read${side ? " side" : ""}`}>
-          {brief && !side && <div ref={briefEl} className="dx-brief-top" style={{ width: DOC_W * scale }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} onClear={clear} leftAt={leftAt?.title} onBack={backTo} /></div>}
+         <div className="dx-read">
           <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
             <div className="dx-col" style={{ width: DOC_W, height: total, transform: `scale(${scale})` }}>
               {rows.map((r) => r.kind === "chapter" ? (
@@ -384,7 +350,6 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
               <InkLayer ink={ink} layout={layout} height={total} scale={scale} tool={tool} visible={inkOn} navy={navy} fixed={(id) => !flows(id)} />
             </div>
           </div>
-          {brief && side && <aside className="dx-brief-side" style={{ width: SIDE }}><DocBrief brief={brief} onOpen={open} onSeen={seenAll} onClear={clear} leftAt={leftAt?.title} onBack={backTo} /></aside>}
          </div>
         </div>
       </div>
@@ -487,124 +452,4 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   );
 }
 
-// ---- the brief (#150) -------------------------------------------------------------------------
 
-const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const dueOf = (ymd: string) => { const d = new Date(`${ymd}T12:00:00`); return `${d.getDate()} ${MON[d.getMonth()]}`; };
-const ago = (iso: string) => {
-  const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
-  return m < 60 ? `${Math.max(1, m)} min ago` : m < 24 * 60 ? `${Math.round(m / 60)} h ago` : `${day(iso)}`;
-};
-const daysLeft = (ymd: string) => Math.round((Date.parse(`${ymd}T12:00:00`) - Date.parse(`${new Date().toLocaleDateString("en-CA")}T12:00:00`)) / 86_400_000);
-const dueWord = (ymd: string) => { const n = daysLeft(ymd); return n < 0 ? `${-n} day${n === -1 ? "" : "s"} late` : n === 0 ? "due today" : n === 1 ? "due tomorrow" : `due in ${n} days`; };
-const FIRST = 5; // lines a part shows before "N more"
-
-/**
- * The doc as a leader reads it first: what needs him, what's new since he last looked, what's at
- * risk and when, then everything else folded. One line each; a click opens its detail.
- */
-function DocBrief({ brief: b, onOpen, onSeen, onClear, leftAt, onBack }: { brief: Brief; onOpen: (to?: BriefTo) => void; onSeen: () => void; onClear: (i: BriefItem, undo: boolean, note?: string) => Promise<unknown>; leftAt?: string; onBack: () => void }) {
-  const [more, setMore] = useState<Record<string, boolean>>({});
-  const [rest, setRest] = useKept("mc-docs-brief-rest", false);
-  const [all, setAll] = useKept("mc-docs-brief-tickets", false);
-  const [gone, setGone] = useKept("mc-docs-brief-cleared", false);
-  const list = (key: string, items: BriefItem[], none: string) => {
-    if (!items.length) return <p className="dx-bnone">{none}</p>;
-    const open = more[key] || items.length <= FIRST + 1, shown = open ? items : items.slice(0, FIRST);
-    return (
-      <>
-        <ul className="dx-blist">{shown.map((i) => <Line key={i.id} i={i} onOpen={onOpen} onClear={i.clear ? onClear : undefined} />)}</ul>
-        {!open && <button type="button" className="dx-bmore" onClick={() => setMore((m) => ({ ...m, [key]: true }))}>{items.length - FIRST} more</button>}
-      </>
-    );
-  };
-  const since = b.since ? `since you last looked, ${ago(b.since)}` : "this past week";
-  return (
-    <section className="dx-brief" aria-label="This doc at a glance">
-      {b.outlook?.outlook && (
-        <p className={`dx-bout o-${b.outlook.outlook.replace(" ", "-")}`}>
-          <b>{b.outlook.outlook === "on track" ? "On track" : b.outlook.outlook === "at risk" ? "At risk" : "Blocked"}</b>
-          <span>{b.outlook.by}, {ago(b.outlook.at!)}</span>
-        </p>
-      )}
-      <div className="dx-bpart need">
-        <h2>Needs you <em>{b.needs.length || ""}</em></h2>
-        {list("needs", b.needs, "Nothing is waiting on you.")}
-        {b.cleared.length > 0 && (
-          <details className="dx-bfold dx-bcleared" open={gone} onToggle={(e) => setGone((e.target as HTMLDetailsElement).open)}>
-            <summary>Cleared <em>{b.cleared.length}</em></summary>
-            <ul className="dx-blist">{b.cleared.map((i) => <Cleared key={i.id} i={i} onOpen={onOpen} onUndo={() => onClear(i, true)} />)}</ul>
-          </details>
-        )}
-      </div>
-      <div className="dx-bpart fresh">
-        <h2>New since you last looked <em>{b.fresh.length || ""}</em></h2>
-        <p className="dx-bsince">{b.since ? `Added or rewritten ${since}.` : "Added or rewritten this past week. From your next visit, only what's new since."}{b.fresh.length > 0 && b.since && <> <button type="button" className="dx-blink" onClick={onSeen}>Mark all read</button></>}</p>
-        {list("fresh", b.fresh, "Nothing new.")}
-      </div>
-      <div className="dx-bpart risk">
-        <h2>At risk <em>{b.risks.length || ""}</em></h2>
-        {list("risks", b.risks, "Nothing at risk, and no date in the next week.")}
-      </div>
-      <details className="dx-bfold" open={rest} onToggle={(e) => setRest((e.target as HTMLDetailsElement).open)}>
-        <summary>Everything else{b.others.length ? <em>{b.others.length} waiting on others</em> : null}</summary>
-        {b.others.length > 0 ? <ul className="dx-blist">{b.others.map((i) => <Line key={i.id} i={i} onOpen={onOpen} />)}</ul> : <p className="dx-bnone">Nothing is waiting on anyone else.</p>}
-      </details>
-      {b.tickets.length > 0 && (
-        <details className="dx-bfold" open={all} onToggle={(e) => setAll((e.target as HTMLDetailsElement).open)}>
-          <summary>All tickets <em>{b.tickets.length} open{b.done ? `, ${b.done} done` : ""}</em></summary>
-          <ul className="dx-blist">{b.tickets.map((i) => <Line key={i.id} i={i} onOpen={onOpen} />)}</ul>
-          {b.ticketsAt && <p className="dx-bnone">From the board, read {ago(b.ticketsAt)}. The table is in Where things stand, under All tickets.</p>}
-        </details>
-      )}
-      {leftAt && <button type="button" className="dx-blink dx-bback" onClick={onBack}>Back to where you left off: {leftAt}</button>}
-    </section>
-  );
-}
-
-function Line({ i, onOpen, onClear }: { i: BriefItem; onOpen: (to?: BriefTo) => void; onClear?: (i: BriefItem, undo: boolean, note?: string) => Promise<unknown> }) {
-  const [noting, setNoting] = useState(false);
-  const [note, setNote] = useState("");
-  const tag = i.due ? (daysLeft(i.due) < 0 ? "late" : "due") : i.tone === "new" ? "new" : i.tone === "updated" ? "upd" : i.tone === "blocked" ? "late" : i.tone === "risk" ? "due" : "";
-  const done = () => { setNoting(false); void onClear?.(i, false, note.trim() || undefined); };
-  return (
-    <li className={`${tag ? `t-${tag}` : ""}${onClear ? " dx-bclr" : ""}`}>
-      <button type="button" onClick={() => onOpen(i.to)} title={[i.text, i.sub].filter(Boolean).join(" · ")}>
-        <span className="dx-bt">{i.text}</span>
-        <span className="dx-bs">
-          {i.due && <b>{dueOf(i.due)}, {dueWord(i.due)}</b>}
-          {!i.due && i.tone === "new" && <b>New</b>}
-          {!i.due && i.tone === "updated" && <b>Updated</b>}
-          {i.sub && <span>{i.sub}</span>}
-          {i.when && !i.due && <span>{ago(i.when)}</span>}
-        </span>
-      </button>
-      {onClear && !noting && <button type="button" className="dx-bdone" onClick={() => setNoting(true)} title="Mark done: it leaves Needs you, and whoever said it hears">Done</button>}
-      {onClear && noting && (
-        <form className="dx-bnote" onSubmit={(e) => { e.preventDefault(); done(); }}>
-          <input autoFocus value={note} maxLength={160} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNoting(false); }} placeholder="A note, if any: uploaded" aria-label={`A note on what you did: ${i.text}`} />
-          <button type="submit" className="dx-bdone on">Mark done</button>
-          <button type="button" className="dx-bdone" onClick={() => setNoting(false)}>Cancel</button>
-        </form>
-      )}
-    </li>
-  );
-}
-
-/** A line he marked done: when, his note, Undo, and a word when its owner's report since still says it. */
-function Cleared({ i, onOpen, onUndo }: { i: BriefItem; onOpen: (to?: BriefTo) => void; onUndo: () => void }) {
-  const c = i.clear!;
-  return (
-    <li className="dx-bclr done">
-      <button type="button" onClick={() => onOpen(i.to)} title={[i.text, i.sub, c.note].filter(Boolean).join(" · ")}>
-        <span className="dx-bt">{i.text}</span>
-        <span className="dx-bs">
-          <b>{i.sub}</b>
-          {c.note && <span>“{c.note}”</span>}
-          {c.still && <span className="dx-bstill">still in {c.still}’s report</span>}
-        </span>
-      </button>
-      <button type="button" className="dx-bdone" onClick={onUndo} title="Put it back on Needs you">Undo</button>
-    </li>
-  );
-}
