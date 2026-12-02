@@ -93,7 +93,7 @@ const SETTINGS: string[][] = [
 ];
 const chain = (cmds: string[][]) => cmds.flatMap((c, i) => (i ? [";", ...c] : c));
 
-export type StartOpts = { name: string; cwd: string; command: string[]; env?: Record<string, string>; ticket: string; segment: string; title?: string; seat?: string; cols?: number; rows?: number };
+export type StartOpts = { name: string; cwd: string; command: string[]; env?: Record<string, string>; ticket: string; segment: string; title?: string; cols?: number; rows?: number };
 
 /**
  * Start a seat's session, detached, already carrying its ticket and segment. One tmux call, so
@@ -109,18 +109,16 @@ export function startSession(o: StartOpts): string {
     ["set-option", "-t", `=${o.name}:`, "@mc_ticket", o.ticket],
     ["set-option", "-t", `=${o.name}:`, "@mc_segment", o.segment],
     ["set-option", "-t", `=${o.name}:`, "@mc_title", o.title ?? ""],
-    ["set-option", "-t", `=${o.name}:`, "@mc_seat", o.seat ?? ""], // the seat it is from its first second (gh#413)
   ]));
   if (!r.ok) throw new Error(`tmux wouldn't start ${o.name}: ${r.err.trim()}`);
   return o.name;
 }
 
-/** `seat`: the seat id it was started for (@mc_seat); `command`: what runs in its pane's foreground (claude, zsh…). */
-export type SessionInfo = { name: string; ticket: string; segment: string; title: string; attached: number; cwd: string; created: string; seat: string; command: string };
-const FMT = ["#{session_name}", "#{@mc_ticket}", "#{@mc_segment}", "#{@mc_title}", "#{session_attached}", "#{pane_current_path}", "#{session_created}", "#{@mc_seat}", "#{pane_current_command}"].join("\t");
+export type SessionInfo = { name: string; ticket: string; segment: string; title: string; attached: number; cwd: string; created: string };
+const FMT = ["#{session_name}", "#{@mc_ticket}", "#{@mc_segment}", "#{@mc_title}", "#{session_attached}", "#{pane_current_path}", "#{session_created}"].join("\t");
 const parse = (line: string): SessionInfo => {
-  const [name, ticket, segment, title, attached, cwd, created, seat, command] = line.split("\t");
-  return { name, ticket: ticket ?? "", segment: segment ?? "", title: title ?? "", attached: Number(attached) || 0, cwd: cwd ?? "", created: created ? new Date(Number(created) * 1000).toISOString() : "", seat: seat ?? "", command: command ?? "" };
+  const [name, ticket, segment, title, attached, cwd, created] = line.split("\t");
+  return { name, ticket: ticket ?? "", segment: segment ?? "", title: title ?? "", attached: Number(attached) || 0, cwd: cwd ?? "", created: created ? new Date(Number(created) * 1000).toISOString() : "" };
 };
 
 /** Every Mission Control session on the server: [] when the server isn't running, null when tmux couldn't answer. */
@@ -157,20 +155,6 @@ export function labelSession(name: string, ticket: string, segment: string): boo
   return run(chain([["set-option", "-t", `=${name}:`, "@mc_ticket", ticket], ["set-option", "-t", `=${name}:`, "@mc_segment", segment]])).ok;
 }
 
-/** Put a seat's id on its session (@mc_seat): a session started before gh#413, re-bound by the beat, carries it from then on. */
-export function labelSeat(name: string, seat: string): boolean {
-  return isMcName(name) && run(["set-option", "-t", `=${name}:`, "@mc_seat", seat]).ok;
-}
-
-/**
- * Run a command afresh in a session's own pane, killing what runs there (a seat's Claude that
- * exited to its shell, brought back in the same window: gh#413). The session keeps its name, its
- * labels and the environment it started with, so the seat is the same window it was.
- */
-export function respawn(name: string, cwd: string, command: string[]): boolean {
-  return isMcName(name) && run(["respawn-pane", "-k", "-t", `=${name}:`, "-c", cwd, "--", ...command]).ok;
-}
-
 /** The session a tmux pane (TMUX_PANE, e.g. %3) belongs to on this server, asked of tmux itself. */
 export function sessionOfPane(pane: string): string | null {
   if (!/^%\d+$/.test(pane)) return null;
@@ -195,13 +179,6 @@ export function pasteText(name: string, text: string): boolean {
   const buf = `mc-paste-${process.pid}-${Date.now()}`;
   if (!run(["load-buffer", "-b", buf, "-"], text).ok) return false;
   return run(["paste-buffer", "-p", "-d", "-b", buf, "-t", `=${name}:`]).ok;
-}
-
-/** What runs in the foreground of a session's pane (claude, zsh…), or null when tmux couldn't say. */
-export function paneCommand(name: string): string | null {
-  if (!isMcName(name)) return null;
-  const r = run(["display-message", "-p", "-t", `=${name}:`, "#{pane_current_command}"]);
-  return r.ok ? r.out.trim() : null;
 }
 
 /** Press keys in a session: the exact bytes (Enter is "\r", Esc "\x1b", Down "\x1b[B"), never parsed as tmux key names. */

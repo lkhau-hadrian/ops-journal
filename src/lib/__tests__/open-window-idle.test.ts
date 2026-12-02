@@ -115,7 +115,7 @@ test("the repair starts a new segment from the first turn after idle closed an o
   assert.equal(fs.readFileSync(path.join(process.env.OPS_HOME!, "tickets", `${t.id}.json`), "utf8"), before);
   assert.equal(readEvents().filter((e) => e.type === "ticket.resume").length, 1);
   // The map reads the newest segment: the live PM, counted from its new start.
-  const pm = liveAgents(NOW, new Set([surface])).find((a) => a.name === "Mission Control director")!;
+  const pm = liveAgents(NOW, new Set([surface])).find((a) => a.name === "Mission Control project manager")!;
   assert.equal(pm.id, next.id);
   assert.equal(pm.live, true);
   assert.notEqual(pm.state, "closed");

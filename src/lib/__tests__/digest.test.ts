@@ -158,13 +158,3 @@ test("a line the rules forbid goes back to be rewritten; one the model can't fix
   const bad = { week, rows: [{ ...c.rows[0], done: ["Christen signed off"] }], incidents: [] };
   await assert.rejects(d.digestWeek({ content: bad, doc: false, force: true }), /against the rules[\s\S]*"Christen"/);
 });
-
-test("the week's architecture line (gh#261) goes on the draft page in Mission Control's doc, never on the Teams card", () => {
-  const arch = { head: "Architecture: v3 → v4. 2 files placed.", versions: [{ version: 4, at: "2026-11-18", what: "gh#300: 2 files placed." }] };
-  const html = d.draftPage(content, 1000, "https://jira.example", arch);
-  assert.match(html, /<h2>What changed in the architecture<\/h2><p class="lede">Architecture: v3 → v4\. 2 files placed\./);
-  assert.match(html, /<li><b>v4<\/b> \(2026-11-18\): gh#300: 2 files placed\.<\/li>/);
-  assert.ok(!d.draftPage(content, 1000, "https://jira.example").includes("What changed in the architecture"));
-  assert.ok(!JSON.stringify(d.buildCard(content)).includes("Architecture"));
-  assert.equal(d.architectureOf(d.weekOf("2026-11-19"), path.join(home, "no-repo")), null);
-});

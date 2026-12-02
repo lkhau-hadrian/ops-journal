@@ -8,8 +8,8 @@ import type { Crew } from "../crew.ts";
 import type { Decision } from "../decisions.ts";
 import type { Plan } from "../plan.ts";
 import { beatPlan, type PlanBeatIo } from "../plan-beat.ts";
-import { approve, ask, change, edit, handGate, kickoff, onPlan, propose, Refused, skip, start, tell, type KickoffIo, type Planned, type PlanIo } from "../plan-cli.ts";
-import { assemble, type Kickoff } from "../kickoff.ts";
+import { approve, ask, change, handGate, onPlan, propose, Refused, skip, start, tell, type Planned, type PlanIo } from "../plan-cli.ts";
+import { startSteps } from "../plan-run.ts";
 
 const T0 = "2026-11-25T17:00:00.000Z";
 const later = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -66,12 +66,11 @@ test("AC-5: under the bar, or already running, hand goes through as today", () =
   assert.equal(handGate(skipped, "ENT-11", null, subs), null, "skipped on his word");
 });
 
-test("a planned ticket hands nothing by hand: before approval, a step, or a sub-task not in the plan", () => {
+test("a planned ticket hands nothing by hand: while it's drawn, a step, or a sub-task not in the plan", () => {
   const w = world(), c = planned(w);
-  assert.match(handGate(c, "ENT-11", w.file(), null)!, /^ENT-10 is on a plan: nothing is built until Lannon approves it \(the Planner is drawing it\)/);
-  propose(c, DRAFT, w.io);
-  assert.match(handGate(c, "ENT-11", w.file(), null)!, /\(r1 is proposed\)/);
-  approve(c, 1, Lannon, w.io);
+  assert.match(handGate(c, "ENT-11", w.file(), null)!, /^ENT-10 is on a plan: its steps start once the plan is written \(the Planner is drawing it\)/);
+  propose(c, DRAFT, w.io); // proposed is approved at once (1 Dec)
+  assert.match(handGate(c, "ENT-11", w.file(), null)!, /^ENT-11 is step S1 of ENT-10's plan r1: it starts by itself once everything it waits on is done \(nothing\)/);
   assert.match(handGate(c, "ENT-12", w.file(), null)!, /^ENT-12 is step S2 of ENT-10's plan r1: it starts by itself once everything it waits on is done \(S1\)/);
   assert.match(handGate(c, "ENT-99", w.file(), null)!, /^ENT-99 isn't in ENT-10's plan r1: send a Change/);
 });
@@ -88,7 +87,7 @@ test("AC-1: start opens one Planner and nothing else: no loop, no Builder, an em
   assert.equal(c.plan!.planner!.surface, r.surface);
   assert.equal(c.plan!.planner!.worktree, "/repos/app-ent-10-plan");
   assert.deepEqual([w.file()!.status, w.file()!.revision, w.file()!.steps.length], ["drafting", 0, 0]);
-  assert.match(c.log[0].text, /^Lannon put ENT-10 on a plan: a Planner draws the steps and the design, and nothing is built until Lannon approves it\.$/);
+  assert.match(c.log[0].text, /^Lannon put ENT-10 on a plan: a Planner draws the steps and the design; its steps start as soon as the plan is written\.$/);
 });
 
 test("start needs his word, refuses a ticket on the loop or with old agents, and a second start wakes the same Planner", () => {
@@ -129,24 +128,29 @@ test("a draft naming a sub-task that isn't the ticket's is refused too", () => {
   assert.throws(() => propose(c, { ...DRAFT, steps: [step("S1", [], "ENT-77")] }, w.io), /S1 names ENT-77, which isn't one of this ticket's sub-tasks/);
 });
 
-test("a passing draft is r1, proposed: Lannon hears once in Needs you, the task lead once, warnings kept", () => {
+test("a passing draft is r1 and starts at once: approved with no wait, no waits-on-you ping, the task lead told once, warnings kept", () => {
   const w = world(), c = planned(w);
   const r = propose(c, { ...DRAFT, steps: [...DRAFT.steps.slice(0, 2), step("S3", [], "ENT-13", { changes: ["src/S1.ts"] })] }, w.io);
-  assert.deepEqual([r.plan.revision, r.plan.status], [1, "proposed"]);
+  assert.deepEqual([r.plan.revision, r.plan.status, r.plan.approved!.revision], [1, "approved", 1]);
+  assert.equal(r.plan.approved!.words, "plans start without approval (Lannon, 1 Dec)");
   assert.deepEqual(r.warnings.map((x) => x.rule), ["P-OVERLAP"]);
   assert.deepEqual(w.file()!.warnings!.map((x) => x.rule), ["P-OVERLAP"]);
   assert.equal(w.file()!.refused, undefined);
-  assert.deepEqual(w.pings, ["manager: The plan for ENT-10 waits on you: r1, 3 steps, 2 can start at once, 1 warning"]);
+  assert.deepEqual(w.pings, [], "nothing waits on Lannon");
   assert.equal(w.lead.length, 1);
-  assert.match(w.lead[0], /nothing is built until he approves it/);
-  assert.deepEqual(c.plan.waiting, { on: "approval", since: T0 });
+  assert.match(w.lead[0], /^\[From Mission Control · not Lannon\] ENT-10's plan r1 started: plans need no approval\. Its steps start by themselves/);
+  assert.equal(c.plan.waiting, undefined);
+  assert.ok(c.log.some((e) => /^The Planner wrote ENT-10's plan r1: 3 steps, 2 can start at once, 1 warning\. It starts now; no approval\.$/.test(e.text)));
+  assert.ok(c.log.some((e) => /^ENT-10's plan r1 started \(3 steps\)\./.test(e.text)));
+  assert.ok(!c.log.some((e) => /Lannon approved/.test(e.text)), "never says he approved it");
 });
 
 // ── change and approve ───────────────────────────────────────────────────────
 
-test("AC-4: Change sends his note to the Planner's inbox; the redrawn plan is r2 and replaces r1", () => {
-  const w = world(), c = planned(w);
+test("AC-4: Change on the started plan sends his note to the Planner's inbox; the redrawn plan is r2, replaces r1 and starts too", () => {
+  const w = world({ makeSubtask: () => "ENT-14" }), c = planned(w);
   propose(c, DRAFT, w.io);
+  assert.throws(() => propose(c, DRAFT, w.io), /r1 is approved: a Change from Lannon comes first/);
   const told: [string, string, string][] = [];
   w.io.tell = (s, text, msg) => { told.push([s, text, msg?.kind ?? ""]); return true; };
   change(c, "Saved views are their own step", Lannon, w.io);
@@ -155,49 +159,54 @@ test("AC-4: Change sends his note to the Planner's inbox; the redrawn plan is r2
   assert.equal(told.length, 1);
   assert.equal(told[0][2], "plan-change", "to its inbox, as a plan change");
   assert.match(told[0][1], /^Lannon sent plan r1 back with a change: "Saved views are their own step" — Redraw it/);
-  assert.deepEqual(w.answered, ["manager"], "the approval ping is settled");
+  assert.equal(c.plan.planner!.worktree, "/repos/app-ent-10-plan", "its read-only worktree back");
   assert.throws(() => approve(c, 1, Lannon, w.io), /back with the Planner/);
   const r2 = propose(c, { ...DRAFT, steps: [...DRAFT.steps, step("S4", ["S2"], null)] }, w.io);
-  assert.deepEqual([r2.plan.revision, r2.plan.status, r2.plan.steps.length], [2, "proposed", 4]);
+  assert.deepEqual([r2.plan.revision, r2.plan.status, r2.plan.approved!.revision, r2.plan.steps.length], [2, "approved", 2, 4]);
+  assert.equal(r2.plan.steps.at(-1)!.subtask, "ENT-14", "the missing Jira sub-task made");
   assert.equal(w.file()!.changes.length, 1, "his note stays with the plan");
 });
 
-test("approve: his word on exactly the revision on the map; the Planner's window and worktree go; nothing is built", () => {
+test("propose starts its own revision: the Planner's window and worktree stay; nothing is built; approving it again changes nothing", () => {
   const w = world(), c = planned(w);
   assert.throws(() => approve(c, 1, Lannon, w.io), /still being drawn/);
-  propose(c, DRAFT, w.io);
-  assert.throws(() => approve(c, 1, { lead: false }, w.io), /approves a plan only on Lannon's word/);
-  assert.throws(() => approve(c, 2, Lannon, w.io), /r2 isn't the plan on the map: r1 is/);
   const win = c.plan.planner!.surface!;
-  const p = approve(c, 1, { lead: false, because: "Lannon pressed Approve on plan r1" }, w.io);
-  assert.deepEqual([p.status, p.approved!.revision, p.approved!.words], ["approved", 1, "Lannon pressed Approve on plan r1"]);
-  assert.deepEqual(w.closed, [win]);
-  assert.deepEqual(w.dropped, ["/repos/app-ent-10-plan"]);
-  assert.equal(c.plan.planner!.surface, null);
+  const p = propose(c, DRAFT, w.io).plan;
+  assert.deepEqual([p.status, p.approved!.revision], ["approved", 1]);
+  assert.deepEqual([w.closed, w.dropped], [[], []], "never closed under its own propose");
+  assert.equal(c.plan.planner!.surface, win);
   assert.equal(c.loop, undefined, "no loop, no Builder: steps start with the scheduler");
   assert.equal(c.plan.waiting, undefined);
-  assert.throws(() => approve(c, 1, Lannon, w.io), /already approved/);
+  assert.throws(() => approve(c, 1, { lead: false }, w.io), /approves a plan only on Lannon's word/);
+  const [file, logs, leads] = [w.file(), c.log.length, w.lead.length];
+  assert.deepEqual(approve(c, 1, Lannon, w.io), file, "a second approve of r1 is a no-op");
+  assert.deepEqual([w.file(), c.log.length, w.lead.length], [file, logs, leads]);
+  assert.throws(() => approve(c, 2, Lannon, w.io), /r1 is already approved/);
   assert.throws(() => change(c, "more", { lead: true }, w.io), /changes a running plan only on Lannon's word/); // a running plan changes on his word (piece 4)
 });
 
-test("approve checks the plan again: a sub-task gone from the ticket since it was proposed refuses it", () => {
+test("a plan still proposed from before 1 Dec approves only at its revision, and is checked again: a sub-task gone since refuses it", () => {
   const w = world(), c = planned(w);
   propose(c, DRAFT, w.io);
+  w.io.save({ ...w.file()!, status: "proposed", approved: null }); // as left on disk by the old wait
+  assert.throws(() => approve(c, 2, Lannon, w.io), /r2 isn't the plan on the map: r1 is/);
   w.io.subtasks = () => subs.slice(0, 2);
   assert.throws(() => approve(c, 1, Lannon, w.io), /r1 no longer passes the check: \(1 problem\):\n- S3 names ENT-13, which isn't one of this ticket's sub-tasks/);
+  w.io.subtasks = () => subs;
+  const win = c.plan.planner!.surface!;
+  assert.equal(approve(c, 1, Lannon, w.io).status, "approved");
+  assert.match(c.log.at(-1)!.text, /^ENT-10's plan r1 was approved by Lannon \(3 steps\)\./);
+  assert.deepEqual([w.closed, c.plan.planner!.surface], [[win], null], "by hand, the Planner's window closes");
 });
 
-test("a ticket that is itself a sub-task (ENTAPPS-831, 30 Nov): approve gives its steps its own key, never asks Jira to nest, and the check accepts it", () => {
-  let asked = 0;
-  const w = world({ subtasks: () => [], isSubtask: () => true, makeSubtask: () => { asked++; return null; } }), c = planned(w);
-  const draft = { ...DRAFT, steps: [step("S1", [], null), step("S2", ["S1"], null), step("S3", ["S1"], null)] };
-  propose(c, draft, w.io);
-  approve(c, 1, Lannon, w.io);
-  assert.equal(asked, 0, "Jira isn't asked to nest a sub-task");
-  assert.deepEqual(w.file()!.steps.map((s) => s.subtask), ["ENT-10", "ENT-10", "ENT-10"]);
-  assert.equal(w.file()!.status, "approved");
-  // A later Change re-checks the same steps: the ticket's own key, on several steps, still passes.
-  change(c, "S3 first", Lannon, w.io);
+test("a plan that starts by itself still starts when Jira won't make a sub-task: logged, and that step waits", () => {
+  const w = world({ makeSubtask: () => null }), c = planned(w);
+  const r = propose(c, { ...DRAFT, steps: [...DRAFT.steps, step("S4", [], null)] }, w.io);
+  assert.deepEqual([r.plan.status, r.plan.steps.at(-1)!.subtask], ["approved", null]);
+  assert.ok(c.log.some((e) => /^ENT-10's plan r1 starts without Jira sub-tasks for some steps: Jira wouldn't make the sub-task for S4 .*\. Those steps wait until Jira answers\.$/.test(e.text)));
+  const s = startSteps(c, r.plan, { worktree: (id) => ({ repo: "/r/app", worktree: `/r/app-ent-10-${id.toLowerCase()}`, base: "main0" }), wakeBuilder: () => {}, now: () => T0 });
+  assert.deepEqual(s.started, ["S1"], "S4 has no sub-task: it doesn't start");
+  assert.match(c.plan.stuck!.S4, /S4 has no Jira sub-task/);
 });
 
 test("skip: on his word, the big ticket goes on the loop as today", () => {
@@ -267,19 +276,17 @@ test("beat: a quiet Planner is nudged at 90 minutes and stuck 30 later; Lannon h
   assert.deepEqual(s2.pings, [], "told once for this stretch");
 });
 
-test("beat: a proposed plan is never the Planner's turn and never defaults; it's raised again once a day", () => {
+test("beat: a written plan never sits waiting on Lannon: it's approved, never nudged, and never raised a day later", () => {
   const w = world(), c = planned(w);
   propose(c, DRAFT, w.io);
+  assert.equal(w.file()!.status, "approved", "its steps can start");
   const quiet = beatIo(w, later(200));
   beatPlan(c, quiet.io);
-  assert.deepEqual([quiet.told.length, quiet.pings.length], [0, 0], "no nudge: it waits on Lannon");
+  assert.deepEqual([quiet.told.length, quiet.pings.length], [0, 0], "no nudge: not the Planner's turn");
   const day = beatIo(w, later(24 * 60 + 5));
   beatPlan(c, day.io);
-  assert.deepEqual(day.pings, ["manager: The plan for ENT-10 (r1) has waited on you a day"]);
-  assert.equal(w.file()!.status, "proposed", "still waiting: approval never defaults");
-  const sameDay = beatIo(w, later(24 * 60 + 60));
-  beatPlan(c, sameDay.io);
-  assert.deepEqual(sameDay.pings, []);
+  assert.deepEqual(day.pings, [], "nothing waits on him");
+  assert.equal(c.plan.waiting, undefined);
 });
 
 test("beat: a closed Planner window while drawing is logged and forgotten; the task lead hears new lines once", () => {
@@ -294,137 +301,4 @@ test("beat: a closed Planner window while drawing is logged and forgotten; the t
   assert.match(leadTold[0], /^Plan update for ENT-10/);
   beatPlan(c, beatIo(w, later(6), { lead: () => "tmux:lead", tell: (s, text) => { if (s === "tmux:lead") { leadTold.push(text); return true; } return false; } }).io);
   assert.equal(leadTold.length, 1, "nothing new: nothing told");
-});
-
-// ── an issue's plan (gh#191): no Jira sub-tasks, and approve never asks Jira ─────
-
-test("gh#191: an issue's plan is refused with a sub-task, r1 with none, and approved with no Jira at all", () => {
-  let asked = 0;
-  const w = world({ subtasks: () => { asked++; return null; }, makeSubtask: undefined });
-  const c: Crew = { key: "gh#191", workers: [], log: [] };
-  start(c, Lannon, w.io);
-  const nul = (o: object = {}) => ({ ...DRAFT, steps: DRAFT.steps.map((s) => ({ ...s, subtask: null, ...o })) });
-  assert.throws(() => propose(c as Planned, { ...DRAFT, steps: [{ ...DRAFT.steps[0], subtask: "ENTAPPS-1" }, ...nul().steps.slice(1)] }, w.io),
-    (e: Error) => e instanceof Refused && /S1 names ENTAPPS-1, but an issue's steps have no Jira sub-task/.test(e.message));
-  const r = propose(c as Planned, nul(), w.io);
-  assert.deepEqual([r.plan.revision, r.plan.status], [1, "proposed"]);
-  const p = approve(c as Planned, 1, Lannon, w.io);
-  assert.equal(p.status, "approved");
-  assert.deepEqual(p.steps.map((s) => s.subtask), [null, null, null], "no sub-task was made for any step");
-  assert.ok(asked > 0, "the sub-tasks were asked of the io, which says none");
-  assert.match(c.log.at(-1)!.text, /Its steps are the issue's own/);
-});
-
-// ── who runs it (gh#193) ───────────────────────────────────────────────────────
-
-test("F5: propose keeps the agents the Planner drew; a check after no step is refused with its reason", () => {
-  const w = world(), c = planned(w);
-  const { plan } = propose(c, { ...DRAFT, agents: { cap: 2, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"] }] } }, w.io);
-  assert.deepEqual(plan.agents, { runner: "steps", cap: 2, checks: [{ id: "C1", kind: "verify", after: "S2", brief: "Screens at 1512 and 1920", criteria: ["Only NDAs show"], blocks: true, by: "planner" }] });
-  assert.throws(() => propose(c, { ...DRAFT, agents: { cap: 2, checks: [{ id: "C1", kind: "verify", after: "S9", brief: "b", criteria: ["c"] }] } }, w.io), (e: Error) => e instanceof Refused && /C1 runs after S9, which isn't a step/.test(e.message));
-});
-
-test("193-1: with no switch on, a plan waits on his word, and his word approves it (auto mode's approval: auto-approve.test.ts)", () => {
-  const w = world(), c = planned(w);
-  const { plan } = propose(c, DRAFT, w.io);
-  assert.equal(w.file()!.status, "proposed");
-  const ok = approve(c, plan.revision, Lannon, w.io);
-  assert.equal(ok.status, "approved");
-  assert.equal(ok.approved!.by, undefined, "his own approval, not Auto's");
-});
-
-// ── the kick-off (gh#193 193-4) ────────────────────────────────────────────────
-
-const parts = (): Omit<Kickoff, "hash" | "at" | "by" | "words"> => ({
-  key: "ENT-10",
-  ticket: { key: "ENT-10", title: "Matter-type filter", status: "In Progress", due: "2026-12-01", url: "https://jira/ENT-10", description: "d" },
-  subtasks: subs.map((s) => ({ key: s.key, title: s.key, status: "To Do", open: true, criteria: [] })),
-  pm: { epic: "ENT-1", doc: [{ title: "Matter types", chapter: "decisions", line: "matter types follow Legal's list in fields.ts", at: T0, by: "pm", url: "/docs/legal/ent-1#s=s1" }], standing: null, waiting: [{ what: "ENT-10: which types show first", on: "Legal", from: "doc" }], decisions: [], prs: [], report: [] },
-});
-const kick = (by: Kickoff["by"], words: string, at = T0) => assemble({ ...parts(), at, by, words });
-function kickWorld() {
-  const w = world();
-  let file: Kickoff | null = null;
-  const io: KickoffIo = { ...w.io, readKickoff: () => file, saveKickoff: (k) => { file = JSON.parse(JSON.stringify(k)); }, file: "~/.ops/plans/ENT-10.kickoff.json" };
-  return { ...w, io, kicked: () => file };
-}
-
-test("193-4 AC: from the PM and from the Workshop, one Planner each, the same payload hash, the PM's doc lines in its brief", () => {
-  const a = kickWorld(), b = kickWorld();
-  const ca = fresh(), cb = fresh();
-  assert.deepEqual(kickoff(ca, { lead: true, because: "let's work on it" }, kick("pm", "let's work on it"), a.io), { started: true, also: false, surface: "tmux:p1" });
-  kickoff(cb, { lead: false, because: "Lannon pressed Kick off in the Workshop" }, kick("workshop", "Lannon pressed Kick off in the Workshop", later(5)), b.io);
-  assert.equal(a.kicked()!.hash, b.kicked()!.hash);
-  assert.equal(a.spawned.length, 1);
-  for (const s of ["The kick-off:", "let's work on it", "matter types follow Legal's list in fields.ts", "ENT-10: which types show first (on Legal)", "~/.ops/plans/ENT-10.kickoff.json"]) assert.ok(a.spawned[0].includes(s), s);
-  assert.ok(a.spawned[0].indexOf("The kick-off:") > a.spawned[0].indexOf("planner brief"), "the section rides in the brief");
-  assert.equal(a.file()!.kickoff!.hash, a.kicked()!.hash);
-  assert.match(a.lead.at(-1)!, /the project manager kicked off ENT-10: "let's work on it"/);
-  assert.match(ca.log.at(-1)!.text, /Kick-off for ENT-10 from the project manager: "let's work on it". The Planner opened with the project manager's context: 1 doc line, 1 waiting, 0 decisions, 0 PRs/);
-});
-
-test("193-4 AC: a second kick-off while the Planner draws appends `also` and opens no second Planner", () => {
-  const w = kickWorld(), c = fresh();
-  kickoff(c, { lead: true, because: "let's work on it" }, kick("pm", "let's work on it"), w.io);
-  const r = kickoff(c, { lead: false, because: "and keep the old links working" }, kick("workshop", "and keep the old links working", later(3)), w.io);
-  assert.deepEqual([r.started, r.also], [false, true]);
-  assert.equal(w.spawned.length, 1, "one Planner");
-  assert.deepEqual(w.kicked()!.also, [{ at: later(3), by: "workshop", words: "and keep the old links working" }]);
-  assert.equal(w.kicked()!.words, "let's work on it", "the first kick-off stays as it was sent");
-  assert.match(w.told.at(-1)![1], /Lannon also said, through a second kick-off \(Lannon, from the Workshop\): "and keep the old links working"/);
-  // The Planner's window closed and its conversation gone: a fresh one still opens with the kick-off.
-  w.open.clear();
-  (c as Planned).plan.planner!.session = undefined;
-  kickoff(c, { lead: true, because: "again" }, kick("pm", "again", later(9)), w.io);
-  assert.ok(w.spawned.at(-1)!.includes("matter types follow Legal's list in fields.ts"));
-});
-
-test("193-4: a running plan is refused with the way to change it; his word is required", () => {
-  const w = kickWorld(), c = fresh();
-  kickoff(c, { lead: true, because: "go" }, kick("pm", "go"), w.io);
-  propose(c as Planned, DRAFT, w.io);
-  approve(c as Planned, 1, Lannon, w.io);
-  assert.throws(() => kickoff(c, { lead: true, because: "again" }, kick("pm", "again"), w.io), (e: Error) => e instanceof Refused && /plan r1 is running: send a Change instead \(ops plan change ENT-10/.test(e.message));
-  assert.throws(() => kickoff(fresh(), { lead: true }, kick("pm", ""), kickWorld().io), (e: Error) => e instanceof Refused && /only on Lannon's word/.test(e.message));
-});
-
-// ── his edits before approving (gh#193 193-5) ──────────────────────────────────
-
-const proposed = () => { const w = world(), c = planned(w); propose(c, DRAFT, w.io); return { w, c }; };
-const verifier = (after = "S3", criteria = ["Only NDAs show, at 1512 and 1920"]) => ({ op: "add-check" as const, check: { kind: "verify" as const, after, brief: "Look at the screens", criteria } });
-
-test("193-5 AC: adding a verifier after S3 is r+1 with C1, his note and the edits on its record; it waits on him again", () => {
-  const { w, c } = proposed();
-  const r = edit(c, 1, [verifier(), { op: "cap", cap: 2 }], "verify the screens first", Lannon, w.io);
-  assert.deepEqual([r.plan.revision, r.plan.status], [2, "proposed"]);
-  assert.deepEqual(r.plan.agents, { runner: "steps", cap: 2, checks: [{ id: "C1", kind: "verify", after: "S3", brief: "Look at the screens", criteria: ["Only NDAs show, at 1512 and 1920"], blocks: true, by: "lannon" }] });
-  assert.deepEqual(r.plan.changes.at(-1), { at: T0, revision: 1, note: "verify the screens first", by: "lannon-edit", edits: [verifier(), { op: "cap", cap: 2 }] });
-  assert.equal(c.plan.waiting?.on, "approval");
-  assert.match(c.log.at(-1)!.text, /edited ENT-10's plan r1 into r2: added C1, a verifier after S3; Builders at once 3 → 2/);
-  assert.match(w.told.at(-1)![1], /^Lannon edited plan r1 into r2 himself: added C1, a verifier after S3; Builders at once 3 → 2 \("verify the screens first"\)/);
-});
-
-test("193-5 AC: a dependency that makes a cycle is refused with the cycle named; a check with no criteria is refused; nothing is saved", () => {
-  const { w, c } = proposed();
-  assert.throws(() => edit(c, 1, [{ op: "depends", step: "S1", depends_on: ["S2"] }], "", Lannon, w.io), (e: Error) => e instanceof Refused && /^the edit is refused \(1 problem\):\n- the steps go round in a circle: S1 → S2 → S1$/.test(e.message));
-  assert.throws(() => edit(c, 1, [verifier("S3", [" "])], "", Lannon, w.io), (e: Error) => e instanceof Refused && /C1 has no criteria: say what it passes on/.test(e.message));
-  assert.throws(() => edit(c, 1, [{ op: "remove-check", id: "C9" }], "", Lannon, w.io), (e: Error) => e instanceof Refused && /there's no check C9 to remove/.test(e.message));
-  assert.equal(w.file()!.revision, 1, "every refusal leaves r1 as it was");
-});
-
-test("193-5 AC: Approve then approves exactly that revision: the one he edited is gone from under it", () => {
-  const { w, c } = proposed();
-  edit(c, 1, [verifier()], "", Lannon, w.io);
-  assert.throws(() => approve(c, 1, Lannon, w.io), (e: Error) => e instanceof Refused && /r1 isn't the plan on the map: r2 is/.test(e.message));
-  const a = approve(c, 2, Lannon, w.io);
-  assert.deepEqual([a.status, a.revision, a.agents?.checks.map((x) => x.id)], ["approved", 2, ["C1"]]);
-});
-
-test("193-5: only on the revision he sees, only while it's proposed, only on his word", () => {
-  const { w, c } = proposed();
-  assert.throws(() => edit(c, 2, [verifier()], "", Lannon, w.io), (e: Error) => e instanceof Refused && /r1 is on the map now: look at it, then edit r1/.test(e.message));
-  assert.throws(() => edit(c, 1, [verifier()], "", { lead: true }, w.io), (e: Error) => e instanceof Refused && /only on Lannon's word/.test(e.message));
-  assert.throws(() => edit(c, 1, [], "", Lannon, w.io), (e: Error) => e instanceof Refused && /no edits/.test(e.message));
-  change(c, "redraw it", Lannon, w.io);
-  assert.throws(() => edit(c, 1, [verifier()], "", Lannon, w.io), (e: Error) => e instanceof Refused && /the Planner is redrawing r1: edit r2 when it comes/.test(e.message));
 });

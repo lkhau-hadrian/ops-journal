@@ -12,8 +12,6 @@ import { appendSection, listDocs, readDoc, sectionHtml, type BoardLine, type Doc
 import { SUMMARY_ID, chapterOf, chip, esc, kitPage } from "./doc-kit.ts";
 import { jiraConfig, jiraSearch } from "./jira.ts";
 import { extractJson } from "./claude.ts";
-import { weekLine } from "./blueprint.ts";
-import { readBlueprint } from "./blueprint-read.ts";
 
 export const digestsRoot = () => process.env.OPS_DIGESTS ?? path.join(OPS_HOME, "digests", "teams");
 const TZ = "America/Los_Angeles";
@@ -353,13 +351,7 @@ document.getElementById("card").appendChild(c.render());
 }
 
 /** The draft as a page in Mission Control's doc, to read and annotate before it goes out. */
-/** What changed in Mission Control's architecture in the week (gh#261, Q2): the blueprint's versions dated in it; null when none was, or no blueprint. */
-export type Architecture = ReturnType<typeof weekLine>;
-export function architectureOf(w: Week, repo = path.resolve(import.meta.dirname, "..", "..")): Architecture {
-  try { return weekLine(readBlueprint(repo), w.fri, w.thu); } catch { return null; }
-}
-
-export function draftPage(c: Content, size: number, jiraBase = JIRA, arch: Architecture = null): string {
+export function draftPage(c: Content, size: number, jiraBase = JIRA): string {
   const link = (s: string) => esc(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(ENTAPPS-\d+)/g, (k) => `<a href="${jiraBase}/browse/${k}">${k}</a>`);
   const list = (title: string, items: string[]) => (items.length ? `<h3>${esc(title)}</h3><div class="plain"><ul>${items.map((i) => `<li>${link(i)}</li>`).join("")}</ul></div>` : "");
   const rows = c.rows.map((p) => `<section><h2>${esc(p.name)} ${chip(p.status)}</h2><p class="lede">${esc(p.owners)}</p>${p.quiet ? `<p class="none">${NO_CHANGE}.</p>`
@@ -369,7 +361,7 @@ export function draftPage(c: Content, size: number, jiraBase = JIRA, arch: Archi
     title: `Weekly cadence update: ${c.week.label}`, eyebrow: "Mission Control · Meetings and notes · draft",
     lede: "The ENTAPPS Weekly Cadence Update as ops digest week wrote it from the running docs and Jira. Not posted: it goes to Teams only on Lannon's go.",
     facts: [["Week", c.week.label], ["Rows", `${c.rows.length} projects and incidents`], ["Teams size", `${size.toLocaleString("en-US")} of ${TEAMS_LIMIT.toLocaleString("en-US")} bytes`]],
-    body: rows + inc + (arch ? `<section><h2>What changed in the architecture</h2><p class="lede">${esc(arch.head)} Mission Control's blueprint, on this page only: it isn't on the Teams card.</p><div class="plain"><ul>${arch.versions.map((v) => `<li><b>v${v.version}</b> (${esc(v.at)}): ${esc(v.what)}</li>`).join("")}</ul></div></section>` : ""), foot: ["Written by ops digest week", "Facts from the running docs and Jira; words by the model, keys and dates checked"],
+    body: rows + inc, foot: ["Written by ops digest week", "Facts from the running docs and Jira; words by the model, keys and dates checked"],
   });
 }
 
@@ -427,7 +419,7 @@ async function rowByRules(r: Row, rules: Rules, ask: Ask, w: Week, known: Set<st
     decided: kept(fixed.slice(nd + nf)) };
 }
 
-export type WeekResult = { week: Week; size: number; limit: number; room: number; rows: { name: string; status: string; quiet: boolean }[]; incidents: number; files: Record<string, string>; doc?: string; architecture: string | null; warnings: string[] };
+export type WeekResult = { week: Week; size: number; limit: number; room: number; rows: { name: string; status: string; quiet: boolean }[]; incidents: number; files: Record<string, string>; doc?: string; warnings: string[] };
 
 export async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
@@ -462,7 +454,7 @@ export async function writeContent(w: Week, ask: Ask, rules: Rules, opts: { rows
  * draft to Mission Control's doc. Refuses a card over Teams' size (the content is still written,
  * to trim and build again with --content) and an existing week's card without `force`.
  */
-export async function digestWeek(opts: { week?: string; ask?: Ask; content?: Content; force?: boolean; doc?: boolean; out?: string; rows?: RowSpec[]; search?: typeof jiraSearch; rules?: Rules; architecture?: Architecture }): Promise<WeekResult> {
+export async function digestWeek(opts: { week?: string; ask?: Ask; content?: Content; force?: boolean; doc?: boolean; out?: string; rows?: RowSpec[]; search?: typeof jiraSearch; rules?: Rules }): Promise<WeekResult> {
   const out = opts.out ?? digestsRoot();
   const w = opts.content?.week ?? weekOf(opts.week);
   const files = { card: path.join(out, `card-${w.key}.json`), post: path.join(out, `post-${w.key}.json`), preview: path.join(out, `preview-${w.key}.html`), content: path.join(out, `content-${w.key}.json`) };
@@ -494,10 +486,9 @@ export async function digestWeek(opts: { week?: string; ask?: Ask; content?: Con
   writeJson(files.post, { type: "message", attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", content: card }] });
   writeFileAtomic(files.preview, previewHtml(card, w));
   let doc: string | undefined;
-  const arch = opts.architecture !== undefined ? opts.architecture : architectureOf(w);
   if (opts.doc !== false) {
-    const r = appendSection("mc", { title: `Weekly cadence update: ${w.label}`, html: draftPage(content, size, base, arch), chapter: "notes", living: true, by: "ops digest week", line: `Draft of the ENTAPPS Weekly Cadence Update for ${w.label}, not posted` });
+    const r = appendSection("mc", { title: `Weekly cadence update: ${w.label}`, html: draftPage(content, size, base), chapter: "notes", living: true, by: "ops digest week", line: `Draft of the ENTAPPS Weekly Cadence Update for ${w.label}, not posted` });
     doc = `${r.doc.dept}/${r.doc.id}#s=${r.section.id} (v${r.section.versions.at(-1)!.n})`;
   }
-  return { week: w, size, limit: TEAMS_LIMIT, room: TEAMS_LIMIT - size, rows: content.rows.map((r) => ({ name: r.name, status: r.status, quiet: !!r.quiet })), incidents: content.incidents.length, files, doc, architecture: arch?.head ?? null, warnings };
+  return { week: w, size, limit: TEAMS_LIMIT, room: TEAMS_LIMIT - size, rows: content.rows.map((r) => ({ name: r.name, status: r.status, quiet: !!r.quiet })), incidents: content.incidents.length, files, doc, warnings };
 }

@@ -132,7 +132,7 @@ export type PR = {
 export type ChangeEvent = {
   id: string;
   ts: string;
-  kind: "start" | "stop" | "close" | "reopen" | "commit" | "pr.open" | "pr.merged" | "pr.closed" | "ci.pass" | "ci.fail" | "entry" | "docs" | "seat" | "move";
+  kind: "start" | "stop" | "close" | "reopen" | "commit" | "pr.open" | "pr.merged" | "pr.closed" | "ci.pass" | "ci.fail" | "entry" | "docs" | "seat";
   text: string;
   ref?: string; // sha, PR number, entry id, file path
   url?: string;
@@ -197,7 +197,7 @@ export type Ticket = {
 
 export type OpsEvent = {
   ts: string;
-  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.resume" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add" | "session.message" | "session.interrupt" | "window.close" | "request.start" | "request.ask" | "request.answer" | "request.done" | "lead.start";
+  type: "ticket.create" | "ticket.start" | "ticket.stop" | "ticket.close" | "ticket.reopen" | "ticket.resume" | "ticket.move" | "project.create" | "project.repoint" | "journal.append" | "artifact.add" | "session.message" | "session.interrupt" | "window.close" | "request.start" | "request.ask" | "request.answer" | "request.done";
   ticket_id?: string;
   project_id?: string;
   data?: Record<string, unknown>;

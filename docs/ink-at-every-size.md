@@ -65,10 +65,7 @@ A **block** is the smallest piece of a page that a mark can belong to:
   part, a scoreboard row, a PR row (§8).
 
 An element is skipped when it is empty, zero-sized, or covers more than 80% of the page's height
-(a wrapper). The body is never a block. What's inside a folded `<details>` is no block until it's
-opened; its `<summary>` line is (gh#213: the browser still gives folded rows a box, below the page's
-end). So a mark on the summary's folded "All tickets" table counts as not shown here while it's
-folded, and lands on its row when he opens it.
+(a wrapper). The body is never a block.
 
 ### 2.1 The block finder
 
@@ -109,18 +106,14 @@ Three messages join the helper's existing ones (`h`, `goto`, `jump`, `html`):
 | Direction | Message | When |
 |---|---|---|
 | frame → reader | `{ t: "blocks", w, n, list: BlockBox[] }`, where `w` is the frame's width and `n` the version shown | after load and fonts (with the first `h`), then after every resize, once things settle (120 ms) |
-| reader → frame → reader | `{ t: "words", id, x1, x2, y, under? }` → `{ t: "words", id, k, r: [a, b], w: "the covered words", rect, lh }`, or `{ t: "words", id }` for none | at pen-up, for a mark drawn over text (§3.2); `under` for a pen mark, which may sit just below its line |
-| reader → frame → reader | `{ t: "rects", list: [{ id, k, r, w }] }` → `{ t: "rects", list: [{ id, rects: Box[], r? }] }` | whenever `blocks` arrives, for that page's text-anchored marks. `k` is the block's key **as found now** (§5.1); `r` comes back when an edit moved the words |
+| reader → frame → reader | `{ t: "words", id, x1, x2, y }` → `{ t: "words", id, k, r: [a, b], w: "the covered words", rect, lh }` | at pen-up, for a mark drawn over text (§3.2) |
+| reader → frame → reader | `{ t: "rects", list: [{ id, k, r }] }` → `{ t: "rects", list: [{ id, rects: Box[] }] }` | whenever `blocks` arrives, for that page's text-anchored marks |
 
 - **`r` is a range of characters** in the block's collapsed text. It is not lowercased, so
-  offsets map back to text nodes exactly. A block's text parts words at element boundaries
-  where no space is written (between table cells, a card's heading and its paragraph), so a row
-  reads "ENTAPPS-292 My Legal Requests", not "ENTAPPS-292My Legal Requests".
+  offsets map back to text nodes exactly.
 - **The covered words come from the browser's caret-from-point** (`caretRangeFromPoint`, or
-  `caretPositionFromPoint`), probed at the stroke's two ends and widened to whole words. The
-  browser gives the nearest caret however far away, so words count only when their box is under
-  the stroke itself. A pen mark in the top 30% of a line, or under no words, is probed half a
-  line higher too (an underline of the line above).
+  `caretPositionFromPoint`), probed at the stroke's two ends and widened to whole words. A stroke
+  that sits just under a line (an underline) is probed half a line higher.
 - **Each page's list is capped** at 2,000 blocks.
 - **The reader takes `blocks` and `rects` only from that section's own frame**
   (`e.source === frame.contentWindow`). A page is agent-written and untrusted. The worst it could
@@ -213,9 +206,8 @@ with old marks is opened, at either size:
    an off-screen frame at `PAGE_W` (`position: fixed; left: -20000px; visibility: hidden`). It
    loads that version of the page the way it was shown then:
    `/s/<sid>?v=<v>&as=<read|written>`. The `as` parameter is new; the route only chooses
-   `forReading` or `withKit` with it, and stored HTML is untouched. Measured (`&m=1`), the summary's
-   folded tickets are open: ink can only have been drawn on rows he could see, and the table is at
-   the summary's end, so opening it moves nothing above it. That frame reports `blocks` (and `rects`).
+   `forReading` or `withKit` with it, and stored HTML is untouched. That frame reports `blocks`
+   (and `rects`).
 3. **Each mark is anchored as if it had just been drawn there,** by the rules in §3.2, using its
    own section-space geometry against those blocks.
 4. **The converted marks are saved** in one ordinary ink save, logged as `changed`. Their ids are
@@ -289,11 +281,7 @@ Let **B** be the block's box when drawn, **B′** its box now, and **ref** the m
     - **a highlighter is redrawn as a band over each line's piece of the words**: same colour, same
       0.38 opacity, rounded ends. A highlight stays on its words, which a hand-drawn stroke can't
       do across a line break;
-    - **a flat pen line** (a strike-through or an underline, half a line tall or less) is drawn the
-      same way, a line over each piece, at the pen's width, so every word it struck stays struck
-      (changed in gh#212, after a strike drawn in the middle panel lost half its words in full view);
-    - **any other pen mark on words** (a ring, a scribble) is placed on the first piece, its x
-      squeezed to that piece's width;
+    - **a pen mark** is placed on the first piece, its x squeezed to that piece's width;
   - in full view, at the width it was drawn, R′ = R and the stroke is drawn exactly as he made it.
 - **An arrow** places each end by its own block and redraws the curve between them.
 

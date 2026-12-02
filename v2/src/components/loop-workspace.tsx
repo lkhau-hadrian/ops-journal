@@ -11,7 +11,7 @@
 // Client component: it reads the loop through the API and imports only types and the pure
 // helpers from build-loop (never store, crew or harvest).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { approved as isApproved, stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
+import { stageOf, staleReview, type Item, type ItemState, type Loop, type LoopSummary, type SeatRole, type SeatState } from "@/lib/build-loop";
 import { sheetVerdict } from "@/lib/criteria";
 import { dialogLine } from "@/lib/quiet";
 import { Conversation } from "./conversation";
@@ -35,7 +35,7 @@ const COLS: { id: string; label: string; of: (s: ItemState) => boolean }[] = [
   { id: "pr", label: "PR open", of: (s) => s === "pr-open" },
   { id: "merged", label: "Merged", of: (s) => s === "merged" || s === "closed" },
 ];
-const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", ended: "session ended", off: "off" };
+const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", off: "off" };
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const ago = (iso: string | null | undefined, now: number) => { if (!iso) return ""; const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 /** Who is on an item at its stage: the Builder while it's built or fixed, the Reviewer while it's reviewed. */
@@ -69,7 +69,7 @@ export function LoopWorkspace({ dept, ticketKey, subtasks }: { dept: string; tic
   const dialog = loop.items.find((i) => i.dialog)?.dialog;
   return (
     <div className="ws">
-      <section className="ws-grid @container" aria-label="The build loop" data-keep-scroll="tc-loop">
+      <section className="ws-grid @container" aria-label="The build loop">
         <header className="ws-head">
           <div className="ws-seats">
             {(["builder", "reviewer"] as const).map((role) => {
@@ -168,13 +168,13 @@ function Facts({ loop, tags }: { loop: Loop; tags: Workspace["tags"] }) {
 
 /** One item: its PR and checks, its review rounds, its report, and the actions that fit its state. */
 function ItemPanel({ ticketKey, item, title, checks, summary, head, onDone }: { ticketKey: string; item: Item; title: string; checks: "success" | "failure" | "pending" | null; summary: LoopSummary; head?: string | null; onDone: () => void }) {
-  const approved = isApproved(item);
+  const approved = item.state === "in review" && item.rounds.at(-1)?.verdict === "approved";
   const inLoop = !["merged", "closed"].includes(item.state);
   return (
     <section className="ws-panel">
       <h4>{item.key}</h4>
       <h3>{title || item.key}</h3>
-      <p className="ws-state">{item.state}{item.stale ? " (stale: pushed past the approved head)" : ""}{item.because ? <span className="quiet"> · queued on “{item.because}”</span> : null}</p>
+      <p className="ws-state">{item.state}{item.because ? <span className="quiet"> · queued on “{item.because}”</span> : null}</p>
       {item.question && <p className="ws-ask"><b>Asking you:</b> {item.question}</p>}
       {item.ask && !item.legacy && <AskOptions ask={item.ask} ticketKey={ticketKey} subtask={item.key} onDone={onDone} />}
       {item.pr && (

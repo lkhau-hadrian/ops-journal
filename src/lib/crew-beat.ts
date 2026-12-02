@@ -9,20 +9,14 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { findTranscript, transcriptTurns } from "./harvest.ts";
 import { sessionsByJiraKey } from "./pm/sessions.ts";
-import { OPS_HOME, listProjects, listTickets, liveSeatSurface, now } from "./store.ts";
-import { crewSeats, liveSeatPane, reconcileLive } from "./seat-panes.ts";
-import { listSessions } from "./tmux.ts";
-import { closeSurface, endedSurfaces, liveSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
-import { keyOf, post, seatOf, tellSeat, unread, windowOf, type Msg } from "./inbox.ts";
-import { leadDown } from "./lead-down.ts";
-import { noteNotRunning } from "./defects.ts";
+import { listProjects, listTickets, now } from "./store.ts";
+import { closeSurface, openSurfaces, promptLine, promptOn, readWindow, screenOf, typeIntoPane, windowDialog } from "./surface.ts";
+import { keyOf, post, seatOf, tellSeat, type Msg } from "./inbox.ts";
 import { ACTIVE, isDone, log, readCrew, saveCrew, set, type Crew, type Worker } from "./crew.ts";
 import type { Segment } from "./types.ts";
 import { beatLoop, type LoopBeat } from "./loop-beat.ts";
 import { current, type Item, type Loop } from "./build-loop.ts";
-import { baseOnMain, openPrOnGithub, prState, pushedPast, pushLeased, pushRead, repoSlug, resetToMain, removeWorktree, touchedSince } from "./loop-git.ts";
-import { commitPrAssets, loopPrText } from "./loop-pr.ts";
-import { pmMerges } from "./approvals.ts";
+import { prState, repoSlug, resetToMain, removeWorktree } from "./loop-git.ts";
 import { autoMergeOn, prFacts, squashMerge, unlabel } from "./review-labels.ts";
 import { closePane, execOps } from "./loop-io.ts";
 import { prsIn } from "./prs.ts";
@@ -30,23 +24,12 @@ import { addPing, markSeenWhere } from "./pings.ts";
 import { deptOfProject } from "./departments.ts";
 import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { addDecision, type Decision } from "./decisions.ts";
-import { architectureDue } from "./architecture-read.ts";
 import { beatPlan } from "./plan-beat.ts";
-import { beatChecks, dueChecks } from "./plan-check.ts";
-import { gatePing } from "./auto-held.ts";
-import { liftHeld, onPlan, type Planned } from "./plan-cli.ts";
-import { readNorthStar } from "./northstar-store.ts";
+import { onPlan, type Planned } from "./plan-cli.ts";
 import { readPlanFile } from "./plan-store.ts";
-import { isIssueKey } from "./plan.ts";
-import { prsByBranch } from "./plan-issue.ts";
-import { dueSteps, stepOf as planStepOf, stepView } from "./plan-run.ts";
+import { dueSteps, stepView } from "./plan-run.ts";
 import { deskBeat, inLine } from "./plan-desk.ts";
-import { prHold, restackDue } from "./plan-stack.ts";
-import { prWaitHold } from "./pr-wait.ts";
-import { releaseMerged } from "./claims.ts";
-import { followRead, mergedSince, pushRebased, tryRebase } from "./follow-git.ts";
-import { holdLine, holdRebase, pushOn, releaseRebase } from "./rebase-board.ts";
-import { nameClashes } from "./name-clash.ts";
+import { restackDue } from "./plan-stack.ts";
 
 const DIR_STATES: Worker["state"][] = ["working", "changes"]; // states where progress is worth a line
 
@@ -131,7 +114,7 @@ function sessionName(key: string, ticketId: string, segmentId: string): string {
 
 /** The ticket's live manager window, if one is open. */
 function managerWindow(key: string): string | null {
-  const open = liveSurfaces();
+  const open = openSurfaces();
   for (const t of listTickets()) {
     const s = t.segments.find((x) => x.role === "manager" && x.ended_at === null && x.jira_key === key && x.surface_id && open.has(x.surface_id));
     if (s) return s.surface_id;
@@ -266,10 +249,6 @@ function deptOfKey(key: string): string | null {
   return deptOfProject(name)?.id ?? null;
 }
 
-/** The tmux sessions at a shell now, read once per beat process when a loop seat's window is found shut. */
-let endedAt: { at: number; set: Set<string> } | null = null;
-const ended = () => { if (!endedAt || Date.now() - endedAt.at > 30_000) endedAt = { at: Date.now(), set: endedSurfaces() }; return endedAt.set; };
-
 /** The loop's beat for one ticket, with the real world wired in: GitHub, git, the seats' windows, the task lead. `step` names a planned ticket's step (gh#174). */
 function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string, waitingReview?: boolean): LoopBeat {
   const l = c.loop;
@@ -278,35 +257,16 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
     ...(step ? { quietLead: true } : {}),
     // The seats' windows are opened by `ops agent` (the CLI owns the briefs); the beat only needs to
     // tell, close and check them. Waking the Builder on the next item goes through the CLI too.
-    // A wake that failed (ok: false, gh#443: its window exited, or closed again) opened nothing the beat can count on.
-    spawn: (role) => { const r: { ok?: unknown; surface?: string } = execOps(["agent", "wake", current(l)?.key ?? l.items[0]?.key ?? "", role]); return r.ok === false ? "" : r.surface ?? ""; },
+    spawn: (role) => execOps(["agent", "wake", current(l)?.key ?? l.items[0]?.key ?? "", role]).surface ?? "",
     // To the seat's inbox (inbox.ts). A nudge rings at once and counts as told only if the
     // doorbell was typed, so a window at a dialog still adds up to stuck (quiet.ts).
     tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: msg?.kind === "nudge" || msg?.kind === "github" ? `${c.key}${step ? ` ${step}` : ""} builder` : `${c.key} task lead`, via: "the heartbeat" }, msg?.kind === "nudge" ? { ring: "must" } : {}),
     alive: (s) => !!s && open.has(s),
-    liveSeat: (id, worktree) => (worktree ? liveSeatPane({ id, worktree }) : null) ?? liveSeatSurface(id, open),
-    ended: (s) => ended().has(s),
-    // A step in line for the one Reviewer waits on the desk, not on a Reviewer that isn't running.
-    unread: (role) => { const s = seatOf({ seat: l.seats[role].id }); return !s || (role === "reviewer" && waitingReview) ? [] : unread(s); },
-    defect: (role, m, sub) => { noteNotRunning({ seat: l.seats[role].id, title: `${c.key}${step ? ` ${step}` : ""} ${role === "builder" ? "Builder" : "Reviewer"}`, key: sub, msg: m }); },
     close: (s) => { if (s) closePane(s, open); },
     brief: () => "",
-    // Where the PM merges (gh#425): an approved item's PR is opened here, through merge()'s checks, and a reviewed fix is pushed to a PR
-    // the beat adopts. Elsewhere autoPr is off and merge() is never called from the beat, so openPr stays a seat's on Lannon's word.
-    autoPr: pmMerges(slug),
-    openPr: (title, body) => openPrOnGithub(l.worktree, l.branch, title, body, path.join(OPS_HOME, "briefs", `pr-${c.key}-${Date.now().toString(36)}.md`)),
-    prText: (i) => { commitPrAssets(l, i); return loopPrText(l, i); },
-    prHold: () => { if (!step) return null; const s = planStepOf(readPlanFile(c.key), current(l)?.key ?? ""); return (s ? prHold(s, c.plan?.steps ?? {}) : null) ?? prWaitHold(c, step, prState); },
-    baseOnMain: () => baseOnMain(l.worktree, l.base),
-    nameClash: () => { try { return nameClashes(l.worktree, "HEAD", "origin/main"); } catch { return null; } },
-    head: () => { try { return execFileSync("git", ["-C", l.worktree, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; } },
-    touchedSince: (from) => touchedSince(l.worktree, from),
-    pushFix: (o) => {
-      const sha = pushLeased(l.worktree, l.branch, o?.known ?? []);
-      if (slug && o?.pr) unlabel(slug, o.pr, "changes-requested");
-      return sha;
-    },
-    ping: (p) => { gatePing(c.key, p, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: q.subtask, title: q.title, body: q.body }), { mustAsk: !!l.items.find((i) => i.key === p.subtask)?.ask?.mustAsk }); },
+    openPr: () => { throw new Error("the beat never opens a PR"); },
+    baseOnMain: () => ({ ok: true, basedOn: null }),
+    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: p.subtask, title: p.title, body: p.body }),
     nudge: () => { /* the beat tells the task lead itself, below */ },
     prState: (n) => (slug ? prState(slug, n) : null),
     prsNaming: () => (slug ? prsIn(slug) : null),
@@ -321,22 +281,6 @@ function beatLoopFor(c: Crew & { loop: Loop }, open: Set<string>, step?: string,
       return r;
     },
     progress: (item, since) => loopProgress(c, item, since),
-    pushRead: () => { try { return pushRead(l.worktree, l.branch); } catch { return null; } },
-    // A head pushed past the approved one by hand (gh#446): fetched, the worktree fast-forwarded when clean.
-    pushedPast: (reviewed, since) => { try { return pushedPast(l.worktree, l.branch, reviewed, since); } catch { return null; } },
-    ...(step ? { step } : {}),
-    // When main moves (gh#415): a stacked step still on another is its plan's to restack.
-    stacked: !!step && !!c.plan?.stacks?.[step]?.on.length,
-    follow: {
-      read: () => { try { return followRead(l.worktree, l.branch); } catch { return null; } },
-      rebase: (from, main) => tryRebase(l.worktree, l.branch, from, main),
-      clash: (from, main) => { try { return nameClashes(l.worktree, from, main); } catch { return []; } },
-      mergedSince: (from, main, files) => mergedSince(l.worktree, from, main, files),
-      push: (from, to) => { try { return pushRebased(l.worktree, l.branch, from, to); } catch { return false; } },
-      on: pushOn(slug),
-      hold: (i, files) => { const by = holdRebase({ repo: l.repo, key: c.key, ...(step ? { step } : {}), sub: i.key, pr: i.pr!.number, files }); return by ? holdLine(files, by) : null; },
-      release: (i) => { if (i.pr) releaseRebase(l.repo, i.pr.number); },
-    },
     // A step waiting in line for the one Reviewer (plan-desk.ts) is waiting on the desk, not quiet: its Reviewer's clock reads now.
     lastActive: (role) => (role === "reviewer" && waitingReview ? new Date().toISOString() : seatLastActive(c, role)),
     showing: (s) => {
@@ -391,40 +335,23 @@ export function reportFailure(c: Crew | null, file: string, e: unknown, io = { e
 export function beatAllCrews(io: { beat?: (c: Crew, open: Set<string>) => Beat | null; report?: typeof reportFailure; open?: Set<string> } = {}): Beat[] {
   const dir = `${process.env.OPS_HOME ?? `${process.env.HOME}/.ops`}/crew`;
   if (!fs.existsSync(dir)) return [];
-  // Live means Claude is in it: a pane at the shell its Claude exited to counts as closed (gh#413).
-  const open = io.open ?? liveSurfaces();
-  const sessions = io.open ? null : listSessions(); // tmux asked once for every crew's seats; a test's own `open` skips it
+  const open = io.open ?? openSurfaces();
   const out: Beat[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
     let c: Crew | null = null;
     try {
       c = readCrew(f.slice(0, -5));
-      // Each seat's record against tmux first (gh#413): one that lost its live window is re-bound to it, so the beat below tells it.
-      const seen = sessions ? reconcileLive(crewSeats(c), sessions) : null;
-      for (const l of seen ?? []) { console.log(`[seats ${c.key}] ${l.text}`); if (l.kind === "rebound") log(c, `${l.text}.`); }
-      if (seen?.some((l) => l.kind === "rebound")) saveCrew(c, { fileWins: true }); // kept even when the beat below has nothing to save
       const r = (io.beat ?? beatOne)(c, open);
       if (r) out.push(r);
-      // A merge releases the claims its sub-task or PR held on the epic (gh#400).
-      if (r?.loop?.merged.length) releaseMerged(mergedPrs(readCrew(c.key), r.loop.merged), now());
     } catch (e) { (io.report ?? reportFailure)(c, f.slice(0, -5), e); }
   }
   return out;
 }
 
-/** The merged sub-tasks with their PRs, from the loop's items and each plan step's (gh#400: what releases a claim). */
-export function mergedPrs(c: Crew, keys: string[]): { key: string; pr?: number }[] {
-  const items = [...(c.loop?.items ?? []), ...Object.values(c.plan?.steps ?? {}).flatMap((l) => l.items)];
-  return keys.map((k) => ({ key: k, pr: items.find((i) => i.key.toUpperCase() === k.toUpperCase())?.pr?.number }));
-}
-
 /** One crew's beat with the real world wired in, saved; null when there was nothing to do. */
 /** A planned ticket's beat (gh#174), before its steps run: the Planner's clocks, its question's default, the approval raised daily. */
-function beatPlanFor(c: Planned, open: Set<string>): Beat & { next?: boolean } {
+function beatPlanFor(c: Planned, open: Set<string>): Beat {
   const seat = c.plan.planner;
-  // An issue's step at work (gh#221): its repo's PRs, once a beat, so its merge is seen.
-  const at = Object.values(c.plan.issue ?? {}).find((x) => x.pr?.merged === undefined && !x.pr?.closed);
-  const slug = isIssueKey(c.key) && at ? repoSlug(at.worktree) : "", prs = slug ? prsIn(slug) : null;
   const r = beatPlan(c, {
     read: () => readPlanFile(c.key),
     alive: (s) => !!s && open.has(s),
@@ -434,74 +361,19 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat & { next?: boolean } {
       const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
       return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
     },
-    ping: (p) => { gatePing(c.key, p, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: q.title, body: q.body }), { mustAsk: !!c.plan.ask?.mustAsk }); },
+    ping: (p) => addPing({ kind: p.kind, key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: p.title, body: p.body }),
     decide: (d) => { addDecision({ ...d, key: c.key }); },
     answered: (kind) => { markSeenWhere({ key: c.key, subtask: "plan", kind }); },
     lead: () => managerWindow(c.key),
-    ...(prs ? { prOf: prsByBranch(prs) } : {}),
   });
-  return { key: c.key, lines: r.lines, told: r.told, closed: [], ...(r.next ? { next: true } : {}) };
+  return { key: c.key, lines: r.lines, told: r.told, closed: [] };
 }
 
-/** Which beat a crew takes: its plan's steps, the loop and its Planner side by side (drafting from the loop, gh#331), the loop alone, or the old per-agent crew. */
-export function beatRoute(c: Crew): "plan" | "drafting" | "loop" | "crew" {
-  if (onPlan(c) && !c.loop) return "plan";
-  if (c.loop && c.workers.some((w) => ACTIVE.includes(w.state))) return "crew"; // an old agent still holds work: as the loop's beat refuses it
-  if (c.loop) return onPlan(c) && c.plan.fromLoop ? "drafting" : "loop";
-  return "crew";
-}
-
-/**
- * Drafting from the loop (gh#331, §6.3): the loop's own beat (its PR, its quiet, its review by label)
- * and the Planner's clocks, both, so the running item goes on while the plan is drawn.
- */
-export function beatDrafting(c: Planned & { loop: Loop }, beats: { loop: (c: Planned & { loop: Loop }) => LoopBeat; plan: (c: Planned) => Beat }): Beat {
-  const l = beats.loop(c), p = beats.plan(c);
-  return { key: c.key, lines: [...l.lines, ...p.lines], told: l.told || p.told, closed: [], loop: { merged: l.merged, started: l.started } };
-}
-
-/** The task lead not running (gh#442, lead-down.ts): its newest conversation is resumed through ops, watched 30 s (gh#443). */
-function leadBeatFor(c: Crew, open: Set<string>) {
-  const seat = seatOf({ role: "manager", key: c.key });
-  if (!seat) return;
-  const was = JSON.stringify([c.leadDown ?? null, c.log.length]);
-  const segs = listTickets().flatMap((t) => t.segments.filter((g) => g.role === "manager" && g.jira_key?.toUpperCase() === c.key.toUpperCase()).map((g) => ({ t, g })));
-  const last = segs.filter((x) => x.g.session_id).sort((a, b) => b.g.started_at.localeCompare(a.g.started_at))[0];
-  const ticket = last?.t ?? listTickets().find((t) => t.aliases.some((a) => a.toUpperCase() === c.key.toUpperCase()));
-  leadDown(c, {
-    unread: () => unread(seat),
-    defect: (m) => { noteNotRunning({ seat: `mgr:${c.key}`, title: `${c.key} task lead`, key: c.key, msg: m }); },
-    // A pane of its conversation still open though its segment ended (idle expiry) is live too: ops resume would only bring it forward.
-    live: () => windowOf(seat, open) ?? segs.find((x) => x.g.surface_id && open.has(x.g.surface_id))?.g.surface_id ?? null,
-    open: () => ticket?.status === "open",
-    wake: () => {
-      if (!last) return { why: "it has no saved conversation on this machine to resume" };
-      const r: { ok?: unknown; surface?: string; why?: string } = execOps(["resume", last.t.id, last.g.id, "--watch"]);
-      return r.ok === true ? { surface: r.surface ?? "" } : { why: r.why ?? `ops resume ${last.t.id} ${last.g.id} failed` };
-    },
-    ping: (p) => { gatePing(c.key, { kind: "stuck" as const, subtask: "task-lead", ...p }, (q) => addPing({ kind: q.kind, key: c.key, dept: deptOfKey(c.key), subtask: q.subtask, title: q.title, body: q.body })); },
-  });
-  if (JSON.stringify([c.leadDown ?? null, c.log.length]) !== was) saveCrew(c, { fileWins: true });
-}
-
-/** One crew's beat, then its task lead's (gh#442), whatever its route. */
 function beatOne(c: Crew, open: Set<string>): Beat | null {
-  const r = beatRoutes(c, open);
-  leadBeatFor(c, open);
-  return r;
-}
-
-function beatRoutes(c: Crew, open: Set<string>): Beat | null {
-  const route = beatRoute(c);
-  if (route === "drafting") {
-    const r = beatDrafting(c as Planned & { loop: Loop }, { loop: (x) => beatLoopFor(x, open), plan: (x) => beatPlanFor(x, open) });
-    saveCrew(c, { fileWins: true });
-    return r;
-  }
   // A ticket on a plan with no loop (gh#174): each started step's own loop beats (the watcher: its
   // merge, its quiet, its review by label), then the Planner's clocks and the task lead's one update,
   // then the scheduler, which starts the next step once one has merged (through ops, which owns briefs).
-  if (route === "plan" && onPlan(c)) {
+  if (onPlan(c) && !c.loop) {
     const merged: string[] = [];
     for (const id of Object.keys(c.plan.steps ?? {})) {
       const r = beatLoopFor(stepView(c, id), open, id, inLine(c, id));
@@ -510,33 +382,15 @@ function beatRoutes(c: Crew, open: Set<string>): Beat | null {
     // The one Reviewer: a desk whose step left review (settled on GitHub, closed) frees; the next in line is woken through ops.
     deskBeat(c, { close: (s) => { if (s) closePane(s, open); }, alive: (s) => !!s && open.has(s) }); // ops does the waking, below
     const r = beatPlanFor(c, open);
-    // The checks he added (gh#193 193-6): a closed window, quiet, the task lead's triage, then Lannon.
-    beatChecks(c, {
-      alive: (s) => !!s && open.has(s),
-      tell: (s, text, msg) => tellSeat(typeIntoPane, s, text, msg, { seat: `${c.key} check`, via: "the heartbeat" }, { ring: "must" }),
-      lastActive: (seat) => {
-        const g = listTickets().flatMap((t) => t.segments).filter((x) => x.seat_id === seat).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-        const ref = g?.session_ref ?? (g?.session_id ? findTranscript(g.session_id) : null);
-        return ref && fs.existsSync(ref) ? new Date(fs.statSync(ref).mtimeMs).toISOString() : null;
-      },
-      lead: (text, k) => { const lead = seatOf({ role: "manager", key: c.key }); if (lead) post(lead, { kind: "triage", key: k, text }); },
-      ping: (p) => { gatePing(c.key, { kind: "stuck", ...p }, (q) => addPing({ kind: "stuck", key: c.key, dept: deptOfKey(c.key), subtask: "plan", title: q.title, body: q.body })); },
-    });
     saveCrew(c, { fileWins: true });
     const p = readPlanFile(c.key);
-    // A north-star part Lannon approved frees the steps that waited on it (gh#327).
-    if (c.plan.north?.waits.some((w) => !w.refused) && liftHeld(c, readNorthStar(c.plan.north.epic))) saveCrew(c, { fileWins: true });
     // Only call ops when a stacked step's base moved, a step may start, or the Reviewer may move on (it runs git, makes worktrees, opens windows).
     const restackDueNow = Object.keys(c.plan.stacks ?? {}).some((id) => restackDue(c.plan.stacks![id], c.plan.steps ?? {}));
-    // An issue's next step: only once the one at work has merged (plan-beat.ts said so).
-    if (p && (isIssueKey(c.key) ? r.next : restackDueNow || dueSteps(c, p).length || dueChecks(p, c.plan).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
-    // The last change set merged (gh#358): the Architecture section, once, to the completion report and the epic's PM.
-    // gh down or offline: asked again next beat. The repo gone, or none named: recorded as failed once, then never asked.
-    if (p && architectureDue(c, p)) execOps(["architecture", c.key, "--send"]);
-    return { key: r.key, lines: r.lines, told: r.told, closed: r.closed, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
+    if (p && (restackDueNow || dueSteps(c, p).length || (!c.plan.desk?.on && c.plan.desk?.line.length))) execOps(["plan", "next", c.key]);
+    return { ...r, ...(merged.length ? { loop: { merged, started: [] } } : {}) };
   }
   // A ticket on the loop: its own beat (the watcher), unless an old agent still holds work.
-  if (route === "loop") {
+  if (c.loop && !c.workers.some((w) => ACTIVE.includes(w.state))) {
     // The beat runs on this read: GitHub, git and the windows, seconds of it, outside any lock.
     // The save then takes the lock only to read the file again and apply what the beat changed,
     // so an agent's `ops agent done` saved meanwhile stands (and wins where both changed a value).

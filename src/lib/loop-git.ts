@@ -5,7 +5,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loopBranch, stepBranch } from "./build-loop.ts";
-import type { PushRead } from "./unpushed.ts";
 
 export const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
@@ -38,30 +37,9 @@ export function ensureWorktree(top: string, key: string, step?: string, from?: s
   return { branch, worktree, base: !exists ? base : from && (() => { try { git(worktree, "merge-base", "--is-ancestor", from, "HEAD"); return true; } catch { return false; } })() ? base : mergeBase(worktree), made: true };
 }
 
-/**
- * A check's worktree (gh#193 193-6): ~/repos/<repo>-<key>-c<n>, detached at the step's approved head,
- * moved to the new head when it runs again. Its brief says read only; nothing here commits.
- */
-export function checkWorktree(top: string, key: string, check: string, head: string): string {
-  const wt = loopWorktree(top, key, check);
-  if (fs.existsSync(wt)) git(wt, "checkout", "--quiet", "--detach", head);
-  else git(top, "worktree", "add", "--detach", wt, head);
-  return wt;
-}
-
 /** Where the branch forked from main: the review diff starts here. */
 export function mergeBase(worktree: string): string {
   try { return git(worktree, "merge-base", "origin/main", "HEAD"); } catch { return git(worktree, "rev-parse", "HEAD"); }
-}
-
-/** Every file the commits after `from` touch, up to HEAD; null when `from` isn't under HEAD or a merge commit is in between. */
-export function touchedSince(worktree: string, from: string): string[] | null {
-  try {
-    git(worktree, "merge-base", "--is-ancestor", from, "HEAD");
-    if (git(worktree, "rev-list", "--merges", `${from}..HEAD`)) return null;
-    // --no-renames: a file moved into the folder shows its old path too.
-    return git(worktree, "log", "--format=", "--name-only", "--no-renames", `${from}..HEAD`).split("\n").filter(Boolean);
-  } catch { return null; }
 }
 
 /**
@@ -119,63 +97,6 @@ export function resetToMain(worktree: string, key: string, sub: string, merged: 
  */
 export function pushBranch(worktree: string, branch: string) {
   execFileSync("git", ["-C", worktree, "push", "--force-with-lease", "-u", "origin", branch], { stdio: "ignore", timeout: 120_000 });
-}
-
-/**
- * Pushes an approved fix to its open PR (gh#425): origin's branch is fetched, then replaced with
- * --force-with-lease on the head just seen, so a branch the Builder rebased goes up. Refused, with
- * nothing pushed, when origin is at a head this worktree doesn't have and Mission Control never pushed
- * or saw on the PR (`known`): someone else's commit, which the push would overwrite. Returns HEAD.
- */
-export function pushLeased(worktree: string, branch: string, known: string[]): string {
-  const remote = `refs/remotes/origin/${branch}`, ok = (...a: string[]) => { try { git(worktree, ...a); return true; } catch { return false; } };
-  const seen = ok("fetch", "--quiet", "origin", `+refs/heads/${branch}:${remote}`) ? git(worktree, "rev-parse", remote) : null;
-  const head = git(worktree, "rev-parse", "HEAD");
-  if (seen && seen !== head && !ok("merge-base", "--is-ancestor", seen, head) && !known.some((k) => k.length >= 7 && seen.startsWith(k)))
-    throw new Error(`origin's ${branch} is at ${seen.slice(0, 7)}, which this worktree doesn't have and Mission Control didn't push: nothing was pushed, so that commit isn't overwritten`);
-  git(worktree, "push", "--quiet", `--force-with-lease=${branch}:${seen ?? ""}`, "-u", "origin", `HEAD:refs/heads/${branch}`);
-  return head;
-}
-
-/** Pushes the branch (--force-with-lease) and opens its PR against main with gh; the body goes through a file. Throws with git's or gh's last words. */
-export function openPrOnGithub(worktree: string, branch: string, title: string, body: string, bodyFile: string): { number: number; url: string } {
-  const slug = repoSlug(worktree);
-  if (!slug) throw new Error(`can't tell which GitHub repo ${worktree} pushes to`);
-  try { pushBranch(worktree, branch); } catch (e) { throw new Error(`couldn't push ${branch}: ${(e as Error).message}`); }
-  fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
-  fs.writeFileSync(bodyFile, body);
-  let url = "";
-  try { url = execFileSync("gh", ["pr", "create", "--repo", slug, "--base", "main", "--head", branch, "--title", title, "--body-file", bodyFile], { encoding: "utf8", timeout: 120_000 }).trim().split("\n").at(-1)!; }
-  catch (e) { throw new Error(`pushed ${branch}, but gh pr create failed: ${((e as { stderr?: string }).stderr ?? String(e)).slice(-300)}`); }
-  return { number: Number(url.match(/\/pull\/(\d+)/)?.[1] ?? 0), url };
-}
-
-/** Where a worktree stands against its branch on origin (gh#414): read only, no fetch, no index lock. Null when origin has no such branch here. */
-export function pushRead(worktree: string, branch: string): PushRead | null {
-  const remote = `refs/remotes/origin/${branch}`;
-  try { git(worktree, "rev-parse", "--verify", "--quiet", remote); } catch { return null; }
-  const times = git(worktree, "log", "--reverse", "--format=%cI", `${remote}..HEAD`).split("\n").filter(Boolean);
-  const dirty = git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all").split("\n").filter(Boolean).length;
-  // The reflog's newest entry is when origin's branch last moved here: our push, or a fetch that saw one.
-  const moved = (() => { try { return /@\{(.+)\}$/.exec(git(worktree, "log", "-g", "-n1", "--date=iso-strict", "--format=%gd", remote))?.[1] ?? null; } catch { return null; } })();
-  return { head: git(worktree, "rev-parse", "HEAD"), ahead: times.length, oldest: times[0] ? new Date(times[0]).toISOString() : null, dirty, lastPush: moved ? new Date(moved).toISOString() : null };
-}
-
-/**
- * Origin's head of `branch` once it moved past `reviewed` outside Mission Control (gh#446): a commit on top
- * of it, or a head rewritten after `since` (the round's time; older is a last item's leftovers). Fetches the
- * branch first. `caught`: the worktree is at that head now (fast-forwarded when clean). Null when it hasn't moved, or git can't say.
- */
-export function pushedPast(worktree: string, branch: string, reviewed: string, since: string): { head: string; caught: boolean } | null {
-  const remote = `refs/remotes/origin/${branch}`, ok = (...a: string[]) => { try { git(worktree, ...a); return true; } catch { return false; } };
-  if (!ok("fetch", "--quiet", "origin", `+refs/heads/${branch}:${remote}`)) return null; // not on origin, or offline
-  const head = git(worktree, "rev-parse", remote);
-  if (head === reviewed) return null;
-  const past = ok("merge-base", "--is-ancestor", reviewed, head) || (!ok("merge-base", "--is-ancestor", head, reviewed) && Date.parse(git(worktree, "log", "-1", "--format=%cI", head)) > Date.parse(since));
-  if (!past) return null;
-  const at = git(worktree, "rev-parse", "HEAD"), clean = !git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all");
-  const caught = at === head || (clean && ok("merge-base", "--is-ancestor", at, head) && ok("merge", "--ff-only", "--quiet", head));
-  return { head, caught };
 }
 
 export const repoSlug = (worktree: string) => { try { return git(worktree, "remote", "get-url", "origin").replace(/^.*github\.com[:/]/, "").replace(/\.git$/, ""); } catch { return ""; } };

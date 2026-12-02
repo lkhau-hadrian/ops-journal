@@ -267,7 +267,7 @@ test("an in-review item with no PR meets a merged [ENT-1] PR: ENT-1 merged by it
   assert.deepEqual([c.loop.items[0].state, c.loop.items[0].pr], ["merged", { number: 95, url: "https://github.com/o/r/pull/95", merged: "2026-10-27T13:40:00Z" }]);
   assert.equal(c.loop.items[1].state, "building");
   assert.deepEqual(w.events.filter((e) => e.startsWith("reset")), ["reset ENT-1 merged=true held=null"]);
-  assert.match(c.log.map((e) => e.text).join("\n"), /adopted: PR #95 \(agent\/ent-1\) was opened outside Mission Control and is merged on GitHub[\s\S]*PR #95 for ENT-1 merged[\s\S]*ENT-2 is next on the branch/);
+  assert.match(c.log.map((e) => e.text).join("\n"), /PR #95 \(agent\/ent-1\) names ENT-1 and is merged on GitHub, though the loop never opened it[\s\S]*PR #95 for ENT-1 merged[\s\S]*ENT-2 is next on the branch/);
 });
 
 test("an open PR found that way: the item is pr-open on it, logged once; GitHub's word on it is then asked like any PR", () => {
@@ -278,7 +278,7 @@ test("an open PR found that way: the item is pr-open on it, logged once; GitHub'
   beatLoop(c, w.io);
   assert.deepEqual([c.loop.items[0].state, c.loop.items[0].pr?.number, c.loop.items[1].state], ["pr-open", 96, "queued"]);
   beatLoop(c, { ...w.io, at: "2026-10-27T14:10:00.000Z" });
-  assert.equal(c.log.filter((e) => e.text.startsWith("adopted: PR #96")).length, 1, "logged once");
+  assert.equal(c.log.filter((e) => e.text.includes("though the loop never opened it")).length, 1, "logged once");
   assert.equal(asked, 1, "the repo's list isn't read again once the item has its PR");
   w.prs[96] = { state: "closed", mergedAt: null };
   beatLoop(c, { ...w.io, at: "2026-10-27T14:20:00.000Z" });

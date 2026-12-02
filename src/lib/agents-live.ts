@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { readCrew, type Worker } from "./crew.ts";
 import { findTranscript } from "./harvest.ts";
 import { listTickets, saveTicket } from "./store.ts";
-import { endedSurfaces, isPaneSurface, openSurfaces, promptOn, screenOf } from "./surface.ts";
+import { isPaneSurface, openSurfaces, promptOn, screenOf } from "./surface.ts";
 import { deptOf } from "./departments.ts";
 import { hint } from "./chat-status.ts";
 import type { Segment, Ticket } from "./types.ts";
@@ -22,8 +22,7 @@ export type LiveAgent = {
   name: string; // "VP" · "Legal director" · "ENTAPPS-292 project manager" · "ENTAPPS-99 task lead" · "Agent 3"
   scope: string; // "all" · "legal" · "ENTAPPS-99" · "ENTAPPS-143"
   parent: string | null; // the Jira key a worker's manager owns
-  live: boolean; // its window is open, with its Claude in it
-  ended?: boolean; // its window is open but its Claude exited to the shell: "Session ended" (gh#413)
+  live: boolean; // its window is open
   busy: boolean; // wrote to its transcript in the last 90s
   state: "working" | "waiting" | "idle" | "closed"; // waiting = it ended its turn on a real question for you
   stuck: string | null; // why it can't go on by itself: "Logged out", "Echo loop", "API error", "Waiting at the trust-this-folder question"
@@ -42,7 +41,7 @@ export type LiveAgent = {
 const BUSY_MS = 90_000;
 const DEPT_NAME: Record<string, string> = new Proxy({}, { get: (_, id) => (typeof id === "string" && id ? deptOf(id).name : undefined) });
 
-type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; lastLive: string | null; wroteAt: string | null; pending: string[]; errorAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
+type Tail = { doing: string; lastSaid: string; lastText: string; lastAt: string | null; lastLive: string | null; errorAt: string | null; waiting: boolean; apiError: string | null; echoes: number; recent: LiveAgent["recent"]; m: Omit<LiveAgent["metrics"], "minutes"> };
 const cache = new Map<string, { size: number; mtime: number; tail: Tail }>();
 
 /** One pass over a transcript, from `from`: its last state and its totals. Cached by size. */
@@ -50,21 +49,17 @@ function readTail(file: string, from: string): Tail {
   const st = fs.statSync(file);
   const c = cache.get(file + from);
   if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.tail;
-  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, lastLive: null, wroteAt: null, pending: [], errorAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
+  const t: Tail = { doing: "", lastSaid: "", lastText: "", lastAt: null, lastLive: null, errorAt: null, waiting: false, apiError: null, echoes: 0, recent: [], m: { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 } };
   const seen = new Set<string>();
   for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
     if (!raw) continue;
     let j: { type?: string; timestamp?: string; isSidechain?: boolean; isApiErrorMessage?: boolean; requestId?: string; message?: { stop_reason?: string; usage?: Record<string, number>; content?: unknown } };
     try { j = JSON.parse(raw); } catch { continue; }
-    if (!j.timestamp || j.timestamp < from) continue;
-    t.wroteAt = j.timestamp; // any write at all, a subagent's or a tool's result too: the seat isn't hung (revive.ts)
-    if (j.isSidechain) continue;
+    if (!j.timestamp || j.timestamp < from || j.isSidechain) continue;
     const content = j.message?.content;
     if (j.type === "user") {
       const text = typeof content === "string" ? content : Array.isArray(content) ? (content as { type?: string; text?: string }[]).filter((p) => p.type === "text").map((p) => p.text).join(" ") : "";
       const isResult = Array.isArray(content) && (content as { type?: string }[]).some((p) => p.type === "tool_result");
-      if (isResult) { const done = new Set((content as { type?: string; tool_use_id?: string }[]).map((p) => p.tool_use_id)); t.pending = t.pending.filter((id) => !done.has(id)); }
-      else if (text.trim()) t.pending = []; // a new message: whatever ran before it has ended
       if (!isResult && text.trim() && !text.startsWith("<")) { t.doing = "Reading your message"; t.waiting = false; t.lastAt = j.timestamp; t.recent.unshift({ ts: j.timestamp, what: `Told: ${text.replace(/\s+/g, " ").slice(0, 90)}` }); }
       continue;
     }
@@ -82,9 +77,8 @@ function readTail(file: string, from: string): Tail {
       t.m.tokensOut += u.output_tokens ?? 0;
       t.m.tokensIn += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     }
-    for (const p of content as { type?: string; id?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
+    for (const p of content as { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
       if (p.type === "tool_use" && p.name) {
-        if (p.id) t.pending.push(p.id);
         t.m.tools++;
         if (p.name === "Edit" || p.name === "Write") t.m.edits++;
         t.doing = hint(p.name, p.input); t.waiting = false;
@@ -103,13 +97,12 @@ function readTail(file: string, from: string): Tail {
 
 /** A seat's transcript as the woken-seat check reads it (revive.ts): its newest real turn (an API
  *  error is none), the API error its last turn ended on, when it last wrote, and whether it ended
- *  its turn on a question for Lannon. wroteAt and toolOpen (gh#199): its last write of any kind,
- *  and whether a tool it called has no result yet (a long test run, not a hang). */
-export function transcriptLife(file: string, from: string): { lastLive: string | null; lastAt: string | null; wroteAt: string | null; toolOpen: boolean; apiError: string | null; waitingOnLannon: boolean } | null {
+ *  its turn on a question for Lannon. */
+export function transcriptLife(file: string, from: string): { lastLive: string | null; lastAt: string | null; apiError: string | null; waitingOnLannon: boolean } | null {
   if (!fs.existsSync(file)) return null;
   const t = readTail(file, from);
   const failed = !!t.errorAt && t.errorAt > (t.lastLive ?? "");
-  return { lastLive: t.lastLive, lastAt: t.lastAt, wroteAt: t.wroteAt, toolOpen: t.pending.length > 0, apiError: failed ? t.apiError : null, waitingOnLannon: t.waiting && !t.apiError && !!askIn(t.lastText) };
+  return { lastLive: t.lastLive, lastAt: t.lastAt, apiError: failed ? t.apiError : null, waitingOnLannon: t.waiting && !t.apiError && !!askIn(t.lastText) };
 }
 
 /**
@@ -145,7 +138,7 @@ function kindOf(g: Segment, w: Worker | undefined): AgentKind | null {
 }
 
 /** Every agent session: open ones, plus each agent's last session if it closed today. */
-export function liveAgents(at = Date.now(), open = openSurfaces(), ended = endedSurfaces()): LiveAgent[] {
+export function liveAgents(at = Date.now(), open = openSurfaces()): LiveAgent[] {
   const workers = new Map<string, { w: Worker; key: string }>();
   const crews = new Map<string, Worker[]>();
   const out: LiveAgent[] = [];
@@ -171,8 +164,7 @@ export function liveAgents(at = Date.now(), open = openSurfaces(), ended = ended
   for (const { t, g } of newest.values()) {
     const ag = g.worker_id ? workers.get(g.worker_id) : undefined;
     const kind = kindOf(g, ag?.w)!;
-    const shut = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id) && ended.has(g.surface_id);
-    const live = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id) && !shut;
+    const live = g.ended_at === null && isPaneSurface(g.surface_id) && open.has(g.surface_id);
     if (!live && (g.ended_at ?? g.started_at) < today) continue;
     if (!g.session_ref && g.session_id) { const ref = findTranscript(g.session_id); if (ref) { g.session_ref = ref; saveTicket(t); } }
     const same = g.session_id ? t.segments.filter((x) => x.session_id === g.session_id) : [g];
@@ -189,15 +181,15 @@ export function liveAgents(at = Date.now(), open = openSurfaces(), ended = ended
     const stuck = !live ? null : prompt ? prompt.prompt : tail?.apiError ? (/login|403|401|unauthori/i.test(tail.apiError) ? "Logged out" : `API error: ${tail.apiError}`) : (tail?.echoes ?? 0) >= 3 ? "Echo loop" : null;
     const key = ag?.key ?? g.jira_key ?? null;
     const alias = g.jira_subtask ?? g.jira_key ?? t.aliases[0] ?? t.id;
-    const name = kind === "session" ? (g.seat_id ? g.seat_id.slice(5).replace(/:/g, " · ") : `${alias} session`) : kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control director" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
+    const name = kind === "session" ? (g.seat_id ? g.seat_id.slice(5).replace(/:/g, " · ") : `${alias} session`) : kind === "vp" ? "VP" : kind === "director" && g.chain_scope === "mc" ? "Mission Control project manager" : kind === "director" ? `${DEPT_NAME[g.chain_scope ?? ""] ?? g.chain_scope} director` : kind === "pm" ? `${g.chain_scope} project manager` : kind === "manager" ? `${key} task lead` : ag!.w.name;
     out.push({
       id: g.id, ticketId: t.id, kind, name,
       scope: kind === "session" ? alias : kind === "vp" ? "all" : kind === "director" || kind === "pm" ? g.chain_scope ?? "" : kind === "manager" ? key ?? t.id : ag!.w.subtask,
       parent: kind === "worker" || kind === "reviewer" ? key : null,
-      live, busy, ...(shut ? { ended: true } : {}),
+      live, busy,
       state: !live ? "closed" : busy ? "working" : ask ? "waiting" : "idle",
       stuck, ask, prompt,
-      doing: shut ? "Session ended" : !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
+      doing: !live ? `Closed${g.ended_at ? ` · ${g.ended_at.slice(11, 16)}` : ""}` : stuck ? stuck : busy ? tail!.doing : ask ? "Waiting for you" : tail?.waiting ? "Idle" : tail?.doing ? `Quiet · last: ${tail.doing}` : "Starting up",
       lastSaid: tail?.lastSaid ?? "", lastAt: tail?.lastAt ?? null, started: from,
       metrics: { ...(tail?.m ?? { turns: 0, tools: 0, tokensOut: 0, tokensIn: 0, edits: 0 }), minutes: Math.round(((live ? at : Date.parse(g.ended_at ?? from)) - Date.parse(from)) / 60_000) },
       recent: tail?.recent ?? [],

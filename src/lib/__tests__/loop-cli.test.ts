@@ -1,13 +1,9 @@
 // `ops agent` on the two-seat loop: each command's effect on the loop, its seats and the log,
 // with the windows, GitHub and the inbox stood in for.
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import { afterMerge, ask, close, done, hand, hasLoop, merge, Refused, review, tell, wake, type Io } from "../loop-cli.ts";
 import { newLoop, type Loop } from "../build-loop.ts";
-import { git, touchedSince } from "../loop-git.ts";
 import { parseContract } from "../criteria.ts";
 import type { Crew } from "../crew.ts";
 import { parseAsk, type Ask } from "../ask.ts";
@@ -80,37 +76,6 @@ test("merge opens the PR against main and keeps the worktree: the item is pr-ope
   assert.deepEqual(merge(c, "A-1", lead, { title: "x", body: "y" }, w.io).already, true);
   assert.equal(w.prs.length, 1);
   assert.match(c.log.at(-1)!.text, /opened PR #91 for A-1 .* The branch and worktree stay until it merges/);
-});
-
-test("merge after its own screenshot commit (ENTAPPS-1065, 30 Nov): the approval holds only while every commit since it touches the item's docs/pr-assets folder", () => {
-  // Real git in a temp repo: each case approves at A, then makes its commits, then merges.
-  const cases: { name: string; commits: string[][]; stale: boolean }[] = [
-    { name: "no commits since the approval", commits: [], stale: false },
-    { name: "one commit adding only the item's screenshot", commits: [["docs/pr-assets/entapps-1065/x.png"]], stale: false },
-    { name: "the screenshot commit, then one touching another file", commits: [["docs/pr-assets/entapps-1065/x.png"], ["src/app.ts"]], stale: true },
-    { name: "one commit with the screenshot and another file", commits: [["docs/pr-assets/entapps-1065/x.png", "src/app.ts"]], stale: true },
-    { name: "a screenshot under another item's folder", commits: [["docs/pr-assets/entapps-1066/x.png"]], stale: true },
-    { name: "a folder that only starts with the item's key", commits: [["docs/pr-assets/entapps-10650/x.png"]], stale: true },
-  ];
-  for (const k of cases) {
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "loop-cli-stale-"));
-    let n = 0;
-    const commit = (files: string[]) => {
-      for (const f of files) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), `${f} ${++n}\n`); }
-      git(repo, "add", "-A"); git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", files.join(" "));
-    };
-    git(repo, "init", "-q", "-b", "main"); commit(["src/app.ts", "README.md"]);
-    const c = fresh();
-    const w = world({ head: () => git(repo, "rev-parse", "HEAD"), touchedSince: (from) => touchedSince(repo, from) });
-    hand(c, "ENTAPPS-1065", { lead: false }, w.io);
-    done(c, "ENTAPPS-1065", { summary: "s", tests: "t", report: "/r", outcome: "shipped" }, w.io);
-    review(c, "ENTAPPS-1065", "approve", "ok", w.io);
-    for (const files of k.commits) commit(files);
-    const go = () => merge(c, "ENTAPPS-1065", lead, { title: "t", body: "b" }, w.io);
-    if (k.stale) assert.throws(go, /the verdict is stale/, k.name);
-    else assert.equal(go().item.state, "pr-open", k.name);
-    fs.rmSync(repo, { recursive: true, force: true });
-  }
 });
 
 test("merge refuses a branch based on an unmerged PR, naming it; the item stays approved", () => {

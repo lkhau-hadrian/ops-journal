@@ -88,9 +88,6 @@ const NOT_ASSIGNABLE = new Set(["basil@hadrian.co", "joseph@hadrian.co", "kris.e
 const NOT_ON_SCREEN = "Jira won't accept it: the field isn't on this ticket's edit screen";
 const MAX_COMMENT = 30_000;
 
-/** A sub-task as the lower deck reads it (gh#328): its real start and end, and the three dates Jira keeps on it. */
-export type SubDates = { key: string; url: string; title: string; status: string; open: boolean; start: string | null; end: string | null; target: { start: string | null; end: string | null }; due: string | null };
-
 /** A request the tracker refuses before calling Jira. kind picks the HTTP answer. */
 export class Refused extends Error {
   kind: "plan" | "move" | "update" | "create" | "comment" | "child" | "transition";
@@ -264,15 +261,9 @@ export class Service {
   /** A board ticket, or a sub-task whose parent is one. A key Jira doesn't know is simply not ours. */
   async onBoardOrChild(key: string): Promise<boolean> {
     if (await this.onBoard(key)) return true;
-    const parent = await this.parentOf(key);
-    return parent ? this.onBoard(parent) : false;
-  }
-
-  /** A sub-task's parent key (Jira's parent field); null for a ticket with none, or a key Jira doesn't know. */
-  async parentOf(key: string): Promise<string | null> {
     let is: Issue;
-    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) return null; throw e; }
-    return is.fields.parent?.key ?? null;
+    try { is = await this.jira.get(key, ["parent"]); } catch (e) { if (e instanceof JiraError && e.status === 404) return false; throw e; }
+    return is.fields.parent ? this.onBoard(is.fields.parent.key) : false;
   }
 
   // ── plan ──────────────────────────────────────────────────────────────────
@@ -281,11 +272,9 @@ export class Service {
    * Writes a planned span to Jira: start → Target start, end → Target end and
    * Due date (kept equal so boards that show either agree). Without the target
    * fields both dates go on a Planned line in the description. A date Jira won't
-   * accept is listed in skipped, not an error. `due: false` (a roadmap's Approve,
-   * gh#195) leaves Due date alone: it's someone's ask, not our plan.
+   * accept is listed in skipped, not an error.
    */
-  async setPlan(key: string, p: { start: string; end: string }, opt: { due?: boolean } = {}): Promise<PlanResult> {
-    const due = opt.due !== false;
+  async setPlan(key: string, p: { start: string; end: string }): Promise<PlanResult> {
     if (!isDate(p.start) || !isDate(p.end) || p.end < p.start) throw new Refused("plan");
     const t = (await this.board()).tasks.find((x) => x.key === key);
     if (!t || t.statusCategory === "done") throw new Refused("plan");
@@ -294,56 +283,15 @@ export class Service {
     const fields: Record<string, unknown> = {};
     if (editable[this.ids.targetStart]) fields[this.ids.targetStart] = p.start;
     if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = p.end;
-    if (due && editable.duedate) fields.duedate = p.end;
+    if (editable.duedate) fields.duedate = p.end;
     if ((!editable[this.ids.targetStart] || !editable[this.ids.targetEnd]) && editable.description) {
       const is = await this.jira.get(key, ["description"]);
       fields.description = withPlanLine(is.fields.description ?? "", p.start, p.end);
-      res.line = true;
     }
     if (editable[this.ids.targetStart] || editable.description) res.saved.push("start"); else res.skipped!.start = NOT_ON_SCREEN;
-    if (editable[this.ids.targetEnd] || (due && editable.duedate) || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
+    if (editable[this.ids.targetEnd] || editable.duedate || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
     if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
     this.invalidate();
-    if (!Object.keys(res.skipped!).length) delete res.skipped;
-    return res;
-  }
-
-  /** A board ticket's sub-tasks in Jira's rank, each with its Target start, Target end and Due date as Jira has them (gh#328's lower deck). */
-  async subtasks(key: string): Promise<{ task: Task; subs: SubDates[] }> {
-    if (!(await this.onBoard(key))) throw new Refused("child");
-    const is = await this.jira.get(key, [...this.fields(), "subtasks"]);
-    const keys = is.fields.subtasks.map((s) => s.key);
-    const kids = keys.length ? await this.jira.search(`key in (${keys.join(",")}) ORDER BY Rank ASC`, ["summary", "status", "created", "updated", "resolutiondate", "duedate", "issuetype", "labels", this.ids.targetStart, this.ids.targetEnd]) : [];
-    const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : null);
-    return { task: this.task(is), subs: kids.map((k) => {
-      const t = this.task({ ...k, fields: { ...k.fields, subtasks: k.fields.subtasks ?? [] } });
-      return { key: k.key, url: this.jira.browseURL(k.key), title: k.fields.summary, status: k.fields.status.name, open: t.statusCategory !== "done", start: t.actualStart || null, end: t.actualEnd || null,
-        target: { start: day(customString(k.fields, this.ids.targetStart)), end: day(customString(k.fields, this.ids.targetEnd)) }, due: day(k.fields.duedate) };
-    }) };
-  }
-
-  /**
-   * A plan's dates on one sub-task (gh#328, its Approve): Target start and Target end, or the Planned
-   * line when its screen has no target fields. Never Due date: that's Legal's ask. Only a sub-task
-   * whose parent is on the board, and not done.
-   */
-  async setSubtaskPlan(key: string, p: { start: string; end: string }): Promise<PlanResult> {
-    if (!isDate(p.start) || !isDate(p.end) || p.end < p.start) throw new Refused("plan");
-    if (!(await this.onBoardOrChild(key))) throw new Refused("plan");
-    const is = await this.jira.get(key, ["status", "description"]);
-    if (categoryOf(is.fields.status.statusCategory.key) === "done") throw new Refused("plan");
-    const editable = await this.jira.editableFields(key);
-    const res: PlanResult = { saved: [], skipped: {} };
-    const fields: Record<string, unknown> = {};
-    if (editable[this.ids.targetStart]) fields[this.ids.targetStart] = p.start;
-    if (editable[this.ids.targetEnd]) fields[this.ids.targetEnd] = p.end;
-    if ((!editable[this.ids.targetStart] || !editable[this.ids.targetEnd]) && editable.description) {
-      fields.description = withPlanLine(is.fields.description ?? "", p.start, p.end);
-      res.line = true;
-    }
-    if (editable[this.ids.targetStart] || editable.description) res.saved.push("start"); else res.skipped!.start = NOT_ON_SCREEN;
-    if (editable[this.ids.targetEnd] || editable.description) res.saved.push("end"); else res.skipped!.end = NOT_ON_SCREEN;
-    if (Object.keys(fields).length) await this.jira.updateFields(key, fields);
     if (!Object.keys(res.skipped!).length) delete res.skipped;
     return res;
   }

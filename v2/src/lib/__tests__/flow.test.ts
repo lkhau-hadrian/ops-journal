@@ -2,8 +2,8 @@
 // travel, how a message routes along the tree, and the default org-chart layout.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PLAN_SEAT, parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
-import { layout, route, type Pt } from "../flow-layout.ts";
+import { parseCrewLine, parseLeadRead, parseLeadTurn, projId } from "../flow-parse.ts";
+import { layout, route } from "../flow-layout.ts";
 
 const names: Record<string, string> = { "Agent 1": "w_a", "Agent 2": "w_b" };
 const byName = (n: string) => names[n];
@@ -212,7 +212,8 @@ test("every ticket with crew records draws exactly two leaves (Builder, Reviewer
 test("a builder↔reviewer message is one edge between the two leaves, not a trip through the task lead", () => {
   const t: Record<string, string | null> = { you: null, vp: "you", "dir:legal": "vp", "mgr:K": "dir:legal", "seat:K:builder": "mgr:K", "seat:K:reviewer": "mgr:K" };
   const p = (id: string) => t[id] ?? null;
-  // the route is two hops through their task lead, and the pulse rides both wires (gh#380 drew away the Builder ↔ Reviewer stub)
+  // the map draws the sibling hop on the short wire: the pulse's path still names both ends and their parent,
+  // but the wire between two seats (linkPath: isSeat both) is one straight segment; the route itself is two hops
   assert.deepEqual(route("seat:K:builder", "seat:K:reviewer", p), ["seat:K:builder", "mgr:K", "seat:K:reviewer"]);
   assert.deepEqual(route("mgr:K", "seat:K:builder", p), ["mgr:K", "seat:K:builder"], "lead → seat is its own wire");
 });
@@ -229,42 +230,6 @@ test("layout: the two seats sit in one row under their task lead, Builder left o
   assert.ok(b.x < r.x, "Builder left of Reviewer");
   assert.ok(b.y > m.y, "under the task lead");
   assert.ok(Math.abs((b.x + r.x) / 2 - m.x) < 1, "centred under it");
-});
-
-test("layout: a task lead's leaves wrap into a block, at most 3 across, 4 as 2×2, centred, none overlapping (gh#377)", () => {
-  const rowsOf = (n: number) => (n <= 3 ? [n] : n === 4 ? [2, 2] : Array.from({ length: Math.ceil(n / 3) }, (_, r) => Math.min(3, n - r * 3)));
-  for (let n = 1; n <= 8; n++) {
-    const leaves = Array.from({ length: n }, (_, i) => ({ id: `seat:K:S${i + 1}:builder`, kind: "builder", parent: "mgr:K", dept: "legal" }));
-    const seats = [
-      { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
-      { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" }, { id: "mgr:K", kind: "manager", parent: "dir:legal", dept: "legal" },
-      { id: "mgr:L", kind: "manager", parent: "dir:legal", dept: "legal" }, ...leaves,
-    ];
-    const at = layout(seats), m = at.get("mgr:K")!, ps = leaves.map((l) => at.get(l.id)!);
-    const rows = [...new Set(ps.map((p) => p.y))].sort((a, b) => a - b).map((y) => ps.filter((p) => p.y === y).length);
-    assert.deepEqual(rows, rowsOf(n), `${n} leaves: rows of ${rowsOf(n).join(" + ")}`);
-    assert.ok(Math.max(...rows) <= 3, `${n} leaves: never more than 3 across`);
-    // left to right, top to bottom, in step order
-    ps.forEach((p, i) => { if (i % rows[0]) { assert.equal(p.y, ps[i - 1].y); assert.ok(p.x > ps[i - 1].x); } });
-    const W = 216, H = 86, box = (p: Pt) => ({ l: p.x - W / 2, r: p.x + W / 2, t: p.y - H / 2, b: p.y + H / 2 });
-    const all = [...ps, m, at.get("mgr:L")!].map(box);
-    all.forEach((a, i) => all.slice(i + 1).forEach((b) => assert.ok(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, `${n} leaves: no two cards overlap`)));
-    const bs = ps.map(box), mid = (Math.min(...bs.map((b) => b.l)) + Math.max(...bs.map((b) => b.r))) / 2;
-    assert.ok(Math.abs(mid - m.x) < 1, `${n} leaves: the block is centred under its task lead`);
-    assert.ok(Math.min(...bs.map((b) => b.t)) > m.y + 126 / 2, `${n} leaves: the block sits below its task lead`);
-  }
-});
-
-test("layout: leaves run Planner, Builders (running first, then by step), Reviewer, then your sessions", () => {
-  const L = (id: string, kind: string, live?: boolean) => ({ id, kind, parent: "mgr:K", dept: "legal", ...(live === undefined ? {} : { live }) });
-  const seats = [
-    { id: "you", kind: "you", parent: null, dept: null }, { id: "vp", kind: "vp", parent: "you", dept: null },
-    { id: "dir:legal", kind: "director", parent: "vp", dept: "legal" }, { id: "mgr:K", kind: "manager", parent: "dir:legal", dept: "legal" },
-    L("sess:K", "session", true), L("seat:K:reviewer", "reviewer", true), L("seat:K:S1:builder", "builder", false), L("seat:K:S2:builder", "builder", false),
-    L("seat:K:S7:builder", "builder", true), L("seat:K:S3:builder", "builder", true), L("seat:K:planner", "planner", true),
-  ];
-  const at = layout(seats), order = seats.slice(4).map((s) => s.id).sort((a, b) => at.get(a)!.y - at.get(b)!.y || at.get(a)!.x - at.get(b)!.x);
-  assert.deepEqual(order, ["seat:K:planner", "seat:K:S3:builder", "seat:K:S7:builder", "seat:K:S1:builder", "seat:K:S2:builder", "seat:K:reviewer", "sess:K"]);
 });
 
 // ── the loop's log lines as messages along the ring ───────────────────────────
@@ -393,40 +358,4 @@ test("no links in the project: planned dates decide, and it says so", () => {
   assert.equal(o.by, "dates");
   assert.deepEqual(["289", "339", "340", "341", "X"].map((k) => o.steps.get(k)!.step), [1, 2, 3, 4, 5], "an undated ticket goes last");
   assert.equal(stepWords(o.steps.get("340")!, o.by), "Step 3 · by planned date");
-});
-
-test("gh#191: a Planner or step seat is its own leaf, on an issue's plan as on a Jira ticket's", () => {
-  for (const id of ["seat:ENTAPPS-221:planner", "seat:ENTAPPS-221:S2:reviewer", "seat:gh#191:planner", "seat:gh#191:S2:builder"]) assert.ok(PLAN_SEAT.test(id), id);
-  for (const id of ["seat:gh#191:builder", "seat:gh#191:S0:builder", "mgr:gh#191"]) assert.ok(!PLAN_SEAT.test(id), id);
-});
-
-test("gh#220: a Planner's leaf says what it's doing, an issue's as a Jira ticket's", async () => {
-  const { plannerTask, planRunOf } = await import("../flow-parse.ts");
-  assert.equal(plannerTask({ status: "drafting", revision: 0 }, false), "reading and drawing");
-  assert.equal(plannerTask({ status: "drafting", revision: 0 }, true), "asking you");
-  assert.equal(plannerTask({ status: "proposed", revision: 2 }, false), "r2 proposed · waits on you");
-  assert.equal(plannerTask({ status: "changes", revision: 2 }, false), "redrawing after your change to r2");
-  assert.equal(plannerTask({ status: "drafting", revision: 2 }, false), "redrawing r3");
-  assert.deepEqual(planRunOf(undefined), { steps: {}, stuck: undefined });
-  assert.deepEqual(planRunOf({ since: "t", because: "b", desk: { on: "S1", since: "t", line: [{ step: "S2", at: "t" }] } }).desk, { on: "S1", line: [{ step: "S2", at: "t" }] });
-});
-
-// Plan to verify (gh#207): readFlow sets a seat's verify from toVerify(readPlanFile(key)), on the task
-// lead and on a gh#N issue leaf, and a Gantt row joins it through its seat. Checked on those parts.
-test("plan to verify: a proposed plan marks its task lead, issue leaf and Gantt row; approving clears all of them", async () => {
-  const { toVerify } = await import("../../../../src/lib/plan.ts");
-  const { rowVerify } = await import("../flow-parse.ts");
-  for (const [key, seat] of [["ENTAPPS-536", "mgr:ENTAPPS-536"], ["gh#220", "issue:220"]] as const) {
-    const plan = { key, revision: 1, status: "proposed" as const, written: "2026-11-29T09:00:00Z", changes: [] };
-    const seats = new Map<string, { verify?: ReturnType<typeof toVerify> & object }>([[seat, { verify: toVerify(plan) ?? undefined }]]);
-    assert.equal(seats.get(seat)!.verify?.revision, 1, key);
-    assert.equal(seats.get(seat)!.verify?.words, "Plan to verify");
-    assert.equal(rowVerify({ seat }, seats)?.revision, 1, `${key}: its Gantt row has the mark`);
-    // Approved: the next read has neither, and nothing was kept anywhere.
-    const after = new Map([[seat, { verify: toVerify({ ...plan, status: "approved" }) ?? undefined }]]);
-    assert.equal(after.get(seat)!.verify, undefined, key);
-    assert.equal(rowVerify({ seat }, after), null, `${key}: its Gantt row is clear`);
-    for (const status of ["drafting", "changes"] as const) assert.equal(toVerify({ ...plan, status }), null, `${key} ${status}`);
-  }
-  assert.equal(rowVerify({ seat: null }, new Map()), null, "a row with no task lead");
 });

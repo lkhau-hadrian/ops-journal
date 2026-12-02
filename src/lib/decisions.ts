@@ -21,9 +21,6 @@ export type Decision = {
   by: "Lannon" | "default";
   from: string; // who asked
   changes?: string;
-  words?: string; // his words as his PM carried them (ops floor, gh#419)
-  floor?: string; // which ops floor action carried them
-  seat?: string; // the seat they went to
 };
 
 const DIR = () => path.join(OPS_HOME, "decisions");

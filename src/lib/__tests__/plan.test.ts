@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newLoop, type Item, type ItemState, type Loop } from "../build-loop.ts";
-import { checkPlan, findCycle, nextSteps, planLine, readPlan, refusal, stepState, summarizePlan, tailDepth, toVerify, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
+import { checkPlan, findCycle, nextSteps, planLine, readPlan, refusal, stepState, summarizePlan, tailDepth, waitsOn, type Plan, type PlanRun, type PlanStep } from "../plan.ts";
 
 const step = (id: string, depends_on: string[] = [], o: Partial<PlanStep> = {}): PlanStep =>
   ({ id, title: `Step ${id}`, subtask: null, changes: [`src/${id.toLowerCase()}.ts`], depends_on, criteria: [`npm test: ${id} passes`], size: { est: "S", loc: 100 }, ...o });
@@ -240,41 +240,4 @@ test("the map's line for a plan: drawing, proposed with how many start at once, 
   assert.equal(line({ status: "approved" }, run), "plan r1 approved · 1 building · 1 of 3 approved");
   const s = summarizePlan({ ...base, revision: 1, status: "approved", steps: ps, warnings: [{ rule: "P-SIZE", level: "warn", text: "x" }] } as Plan, run);
   assert.deepEqual([s.warnings, s.refused, s.steps.map((x) => x.box.state)], [1, 0, ["approved", "ready", "building"]]);
-});
-
-test("AC-2: the red dot shows while a revision is proposed, in his words after his own edit, and clears on Approve or Change", () => {
-  const p = { status: "proposed" as Plan["status"], revision: 2, written: "2026-11-28T21:40:00Z", changes: [] as Plan["changes"] };
-  assert.deepEqual(toVerify(p), { revision: 2, since: "2026-11-28T21:40:00Z", words: "Plan to verify" });
-  assert.equal(toVerify({ ...p, revision: 3, changes: [{ at: "x", revision: 2, note: "a verifier after S2", by: "lannon-edit", edits: [] }] })!.words, "Your r3 · approve to start");
-  for (const status of ["approved", "changes", "drafting"] as const) assert.equal(toVerify({ ...p, status }), null);
-  assert.equal(toVerify(null), null);
-});
-
-// ── a plan's key can be one of Mission Control's own issues (gh#191) ────────────
-
-test("gh#191: an issue's key is gh#N in one form; Jira keys stay as they are", async () => {
-  const { isIssueKey, planKeyOf } = await import("../plan.ts");
-  assert.deepEqual(["gh#191", "GH#191", " Gh#7 "].map(planKeyOf), ["gh#191", "gh#191", "gh#7"]);
-  assert.equal(planKeyOf("entapps-221"), "ENTAPPS-221");
-  assert.ok(isIssueKey("gh#191") && isIssueKey("GH#191"));
-  // Jira-shaped names are Jira's: never an issue key.
-  assert.ok(!isIssueKey("GH-191") && !isIssueKey("MC-191") && !isIssueKey("gh#0") && !isIssueKey("gh#") && !isIssueKey("ENTAPPS-221"));
-});
-
-test("gh#191: an issue's plan names no Jira sub-task: every step's subtask is null", () => {
-  const ps = [step("S1", [], { subtask: "ENTAPPS-1" }), step("S2", ["S1"])];
-  assert.deepEqual(texts(checkPlan(raw(ps), { issue: true }), "P-SUBTASK"), ["S1 names ENTAPPS-1, but an issue's steps have no Jira sub-task: its subtask is null"]);
-  assert.deepEqual(checkPlan(raw([step("S1"), step("S2", ["S1"])]), { issue: true }), []);
-  assert.deepEqual(rules(checkPlan(raw(ps))), [], "a Jira ticket's plan may name its sub-task, as today");
-});
-
-test("gh#220: an issue's number from its key, and which issues are big enough to plan first", async () => {
-  const { bigIssue, issueOf } = await import("../plan.ts");
-  assert.deepEqual([issueOf("gh#191"), issueOf("GH#7"), issueOf("ENTAPPS-191"), issueOf("GH-191")], [191, 7, null, null]);
-  assert.equal(bigIssue("## What to build\n…\n\n## Build in pieces\nThis is big.", []), true);
-  assert.equal(bigIssue("### build in pieces", []), true);
-  assert.equal(bigIssue("We could build in pieces later.", []), false, "a heading, not a mention");
-  assert.equal(bigIssue("Small fix.", ["bug", "Plan"]), true);
-  assert.equal(bigIssue("Small fix.", ["planning"]), false);
-  assert.equal(bigIssue(null, []), false);
 });

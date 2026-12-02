@@ -4,7 +4,6 @@
 // sub-task's map, its report, how the worker did it. Re-reads every 10 seconds.
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { approveRowOf } from "@/lib/approve-id";
 
 export type Ping = {
   id: string; ts: string; kind: "complete" | "question" | "stuck" | "manager"; key: string; dept: string | null;
@@ -13,10 +12,9 @@ export type Ping = {
 const ICON: Record<Ping["kind"], string> = { complete: "✓", question: "?", stuck: "!", manager: "◆" };
 const BASE = "Mission Control";
 
-// A plan waiting on you, or a must-ask, opens its row on /approve (gh#404), never a terminal. Another
-// question is for you to answer the agent, on its sub-task. Everything else (a sub-task finished, the
-// manager flagging something) opens the manager's chat, to talk through next.
-export const pingHref = (p: Ping) => approveRowOf(p) ?? `/t/${p.dept ?? "legal"}/${p.key}${p.kind === "question" && p.subtask ? `?sub=${p.subtask}` : "?manager"}`;
+// A question is for you to answer the agent, on its sub-task. Everything else (a sub-task
+// finished, the manager flagging something) opens the manager's chat, to talk through next.
+export const pingHref = (p: Ping) => `/t/${p.dept ?? "legal"}/${p.key}${p.kind === "question" && p.subtask ? `?sub=${p.subtask}` : "?manager"}`;
 
 export function usePings() {
   const [data, setData] = useState<{ pings: Ping[]; unseen: number }>({ pings: [], unseen: 0 });

@@ -38,14 +38,6 @@ export type ReportMeta = {
 };
 
 export const REPORTS = path.join(OPS_HOME, "reports");
-
-/** A sub-task's reports, and the id of one saying it's done (shipped or already done), or null: what Done waits on. */
-export function doneReportOf(sub: string, dir = REPORTS): { ids: string[]; done: string | null } {
-  const d = path.join(dir, sub);
-  const ids = fs.existsSync(d) ? fs.readdirSync(d).filter((id) => fs.existsSync(path.join(d, id, "report.json"))) : [];
-  const done = ids.find((id) => { try { return ["shipped", "already-done"].includes(JSON.parse(fs.readFileSync(path.join(d, id, "report.json"), "utf8")).input.outcome); } catch { return false; } });
-  return { ids, done: done ?? null };
-}
 const OUTCOME: Record<ReportInput["outcome"], { label: string; tone: string }> = {
   shipped: { label: "Done", tone: "ok" },
   "already-done": { label: "Already done", tone: "ok" },

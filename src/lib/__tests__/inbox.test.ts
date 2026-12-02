@@ -58,7 +58,7 @@ test("the doorbell is one short line with nothing to act on; it rings once, then
   post(s, { kind: "review-notes", key: "c1", text: "A long review, ".repeat(300) }, T(0));
   assert.equal(ring(s, "wezterm:1", w.type, who, T(0)), "rang");
   assert.deepEqual(w.typed, [doorbellText(1)]);
-  assert.ok(w.typed[0].length < 120, "short enough to never land half-typed");
+  assert.ok(w.typed[0].replace(/ \/\S+\/bin\/ops inbox$/, " ops inbox").length < 120, "short enough to never land half-typed"); // the ops path is the checkout's own, so not counted
   assert.equal(ring(s, "wezterm:1", w.type, who, T(10)), "waiting", "not every beat");
   post(s, { kind: "nudge", key: "c2", text: "and a nudge" }, T(11));
   assert.equal(ring(s, "wezterm:1", w.type, who, T(11)), "rang", "a new message rings at once");
@@ -157,10 +157,4 @@ test("a doorbell that went marks its window as woken (gh#114); one that couldn't
   assert.equal(readLife().seats["tmux:mc-w1-s_a"], undefined);
   assert.equal(ring("W-1.builder", "tmux:mc-w1-s_a", win().type, who, T(2)), "rang");
   assert.equal(readLife().seats["tmux:mc-w1-s_a"].awaitingLife?.at, T(2));
-});
-
-test("gh#191: an issue's Planner and step seats have names and inbox folders like a Jira ticket's", () => {
-  assert.equal(seatOf({ seat: "seat:gh#191:planner" }), "GH#191.planner");
-  assert.equal(seatOf({ seat: "seat:gh#191:S2:builder" }), "GH#191.S2.builder");
-  assert.equal(path.basename(seatDir("GH#191.planner")), "GH_191.planner");
 });

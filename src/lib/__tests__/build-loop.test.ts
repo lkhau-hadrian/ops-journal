@@ -113,22 +113,3 @@ test("old crew files read as the two seats' history: one item per sub-task, roun
   assert.equal(l.seats.builder.history[0].agent, "w_Agent1");
   assert.equal(fromWorkers("ENTAPPS-72", []).items.length, 0, "an empty crew file is an empty loop");
 });
-
-test("an approval GitHub sent back since no longer holds (ENTAPPS-746 S1, 30 Nov): the resubmission waits on the Reviewer", async () => {
-  const { approved, sentBackSince } = await import("../build-loop.ts");
-  const i = { key: "X-1", state: "in review", rounds: [{ n: 1, at: "2026-11-30T21:45:00.000Z", verdict: "approved" }], github: [] as { at: string; key: string; kind: string; text: string }[] } as unknown as Parameters<typeof approved>[0];
-  assert.equal(approved(i), true);
-  i.github!.push({ at: "2026-11-30T23:53:54.000Z", key: "review:213:1", kind: "review", text: "coderabbitai requested changes" } as never);
-  assert.equal(sentBackSince(i), true);
-  assert.equal(approved(i), false, "the Builder's resubmission is in review, not approved");
-  i.rounds.push({ n: 2, at: "2026-12-01T00:10:00.000Z", verdict: "approved" } as never);
-  assert.equal(approved(i), true, "the Reviewer's new round approves it again");
-});
-
-test("done on an open PR after its approval opens a new round; the old approval no longer holds (ENTAPPS-839 on #219)", async () => {
-  const { done, approved } = await import("../build-loop.ts");
-  const l = { branch: "b", worktree: "/w", repo: "/r", base: "a", items: [{ key: "E-1", state: "pr-open", rounds: [{ n: 1, at: "2026-12-01T18:47:00.000Z", verdict: "approved" }], pr: { number: 219, url: "u" } }] } as never;
-  const i = done(l, "E-1", { summary: "fixes CodeRabbit's 2 Minors" }, "2026-12-01T21:50:00.000Z");
-  assert.equal(i.state, "in review");
-  assert.equal(approved(i), false, "the Reviewer looks at the fix");
-});

@@ -1,30 +1,21 @@
 import { NextResponse } from "next/server";
 import { isChapter, unfoldBoard } from "@/lib/doc-kit";
-import { docStamp } from "@/lib/doc-stamp";
 import { groundOf, lookOf, LOOKS, type Look } from "@/lib/doc-skin";
-import { liveStamp } from "@/lib/plan-live";
-import { acceptSuggestion, addSection, clearWaiting, deleteSection, dismissSuggestion, docBrief, drawnOn, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
+import { addSection, clearWaiting, deleteSection, docBrief, editSection, readDoc, readHeights, readInk, readState, reorderSections, sectionHtml, restoreVersion, saveHeights, setDoc, sinceOf, type DocHeights } from "@/lib/docs";
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ dept: string; doc: string }> };
 
 // GET → one doc: its sections (deleted ones too, flagged), its ink, each section's last measured
-// height, and its brief (#150): what needs him, what's new since he last looked, what's at risk;
-// and for each section with a live picture, a token that changes when its plan moves (#192).
-// and for ink from before blocks, the page each mark was drawn on (drawnOn, gh#213), to convert it.
-export async function GET(req: Request, ctx: Ctx) {
+// height, and its brief (#150): what needs him, what's new since he last looked, what's at risk.
+export async function GET(_req: Request, ctx: Ctx) {
   const { dept, doc } = await ctx.params;
-  // ?stamp=1 → only the doc's stamp (#205): the reader's 4 s poll, read from doc.json and the ink file.
-  if (new URL(req.url).searchParams.has("stamp")) {
-    const st = (() => { try { return docStamp(dept, doc); } catch { return null; } })();
-    return st ? NextResponse.json(st, { headers: { "Cache-Control": "no-store" } }) : NextResponse.json({ error: "no such doc" }, { status: 404 });
-  }
   const m = (() => { try { return readDoc(dept, doc); } catch { return null; } })();
   if (!m) return NextResponse.json({ error: "no such doc" }, { status: 404 });
   // A navy doc: which sections can go navy (the rest stay light), so the ink on them shows light.
   const look = lookOf(m.look);
   const navy = look === "hadrian-navy" ? m.sections.filter((s) => groundOf(look, sectionHtml(dept, doc, s.id) ?? "") === "navy").map((s) => s.id) : [];
   const brief = docBrief(dept, doc, sinceOf(readState(), { dept, doc }));
-  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc), brief, live: liveStamp(dept, doc), drawnOn: drawnOn(dept, doc) }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ doc: m, ink: readInk(dept, doc), navy, heights: readHeights(dept, doc), brief }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST, Lannon's edits. Every text change is a new version; nothing an agent wrote is lost.
@@ -44,8 +35,6 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ ok: true, section: addSection(dept, doc, { title: b.title, html: b.html, chapter: b.chapter, note: typeof b.note === "string" ? b.note.slice(0, 200) : undefined }) });
     }
     if (b.action === "edit" && typeof b.html === "string") return NextResponse.json({ ok: true, section: editSection(dept, doc, sec, stripHelper(b.html)) });
-    // A write-up's suggested update (gh#228): Accept puts it in as his version; Dismiss drops it for good.
-    if ((b.action === "accept" || b.action === "dismiss") && typeof b.part === "string") return NextResponse.json({ ok: true, section: (b.action === "accept" ? acceptSuggestion : dismissSuggestion)(dept, doc, sec, b.part) });
     if (b.action === "restore" && typeof b.version === "number") return NextResponse.json({ ok: true, section: restoreVersion(dept, doc, sec, b.version) });
     if (b.action === "delete" || b.action === "undelete") return NextResponse.json({ ok: true, section: deleteSection(dept, doc, sec, b.action === "undelete") });
     if (b.action === "reorder" && Array.isArray(b.ids)) return NextResponse.json({ ok: true, ids: reorderSections(dept, doc, b.ids.filter((x): x is string => typeof x === "string")) });

@@ -7,33 +7,28 @@
 //   hand   → the item queues; the builder starts it at once if the branch is free
 //   done   → in review; the reviewer seat wakes with the report
 //   (hand reads the sub-task's acceptance criteria and do-not-touch, criteria.ts; it warns when there are none)
-//   review → scored against each criterion; approve is refused while one fails (JR-4). approved (the task lead opens the PR, or the heartbeat does where the PM
-//            merges, gh#425; on a PR already open, sent back or opened by hand, the fix is pushed to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
+//   review → scored against each criterion; approve is refused while one fails (JR-4). approved (the task lead opens the PR, or, on a PR GitHub sent back, the fix is pushed
+//            to it at once: Lannon's go-ahead, 10 Nov) or changes (the same builder wakes with the notes)
 //   merge  → push --force-with-lease, PR against main, item pr-open; the worktree STAYS. Only
 //            the watcher (crew-beat) marks merged, resets the branch, and starts the next item.
 //   close  → nothing to merge; the branch frees and the next item starts
 //   wake   → a seat's window again, same branch, same worktree, with what it did so far
 //   triage → the task lead's call on a stuck, blocked or twice-sent-back item (triage.ts): rewrite,
 //            rerun, split, false-alarm or escalate, each with a cause; Lannon hears only on escalate
-import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type Seat, type SeatRole } from "./build-loop.ts";
+import { approved as isApproved, current, done as doneItem, enqueue, find, HOLDS_BRANCH, IN_LOOP, openPr, prBaseRefusal, queued, repushed, review as reviewItem, SENT_BACK, staleReview, startNext, type Item, type Loop, type SeatRole } from "./build-loop.ts";
 import { sheetRefusal, touched, type Contract, type Score } from "./criteria.ts";
 import { log, type Crew } from "./crew.ts";
 import type { Msg } from "./inbox.ts";
 import { answerText, askBody, choiceOf, optionLabel, type Ask } from "./ask.ts";
 import type { Decision } from "./decisions.ts";
-import { clashLine, clashNote, clashRefusal, type Clash } from "./name-clash.ts";
 import { criterionOf, intoOf, RAISED_WORD, reworkQuestion, triageLate, triageRefusal, triageText, TRIAGE_MIN, type Cause, type Outcome, type Raised, type Triage, type TriageInput } from "./triage.ts";
 
 /** The outside world, as the commands need it. */
 export type Io = {
   /** Opens a Claude window for a seat with its brief; returns the surface (wezterm:<pane>). */
   spawn: (role: SeatRole, brief: string, title: string) => string;
-  /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone, or its transcript isn't where a resume from the seat's folder looks (gh#443). */
+  /** Reopens the seat's own Claude conversation (claude --resume <session>) in a new window; null if that session is gone. */
   resume?: (role: SeatRole, session: string, title: string) => string | null;
-  /** A conversation a resume from the seat's folder can't reach (gh#443): where its transcript is (null: nowhere on this machine) and its last report; null when the folder reaches it. */
-  lastReport?: (session: string) => { file: string | null; text: string | null } | null;
-  /** Watches a window just opened for up to 30 s: null when it held (its Claude came up, or is still starting), else why it didn't (gh#443). */
-  holds?: (surface: string) => string | null;
   /** Tells a seat's open window; false if it's gone. With a Msg, the words go to the seat's
    *  inbox file and the window only gets the doorbell (inbox.ts); without, they're typed. */
   tell: (surface: string, text: string, msg?: Msg) => boolean;
@@ -44,16 +39,10 @@ export type Io = {
   brief: (role: SeatRole, item: Item, note?: string) => string;
   /** Pushes the branch (--force-with-lease) and opens the PR against main; returns the PR. */
   openPr: (title: string, body: string) => { number: number; url: string };
-  /** Pushes the branch to its open PR, leased on origin's head (loop-git.ts pushLeased: `known` are heads Mission Control pushed or saw there), and takes Lannon's changes-requested label off (that round is answered); returns the head pushed, or throws why not. */
-  pushFix?: (o?: { known: string[]; pr: number }) => string;
-  /** The PR open on GitHub for the branch, whether or not the item has it on record (gh#425); null when there's none or gh can't say. */
-  branchPr?: () => { number: number; url: string } | null;
-  /** The PM merges this repo (not in merge-is-his.json, not Mission Control's own): the heartbeat opens an approved item's PR itself (gh#425). */
-  autoPr?: boolean;
+  /** Pushes the branch (--force-with-lease) to its open PR and takes Lannon's changes-requested label off (that round is answered); returns the head pushed. */
+  pushFix?: () => string;
   /** Whether the branch's base is on main, and what it sits on when not. */
   baseOnMain: () => { ok: boolean; basedOn: { branch: string; pr?: number } | null };
-  /** The names the branch declares new that main already has (name-clash.ts, gh#415); null when it can't be read. */
-  nameClash?: () => Clash[] | null;
   /** A line for Lannon's inbox. */
   ping: (p: { kind: "question" | "complete" | "stuck"; subtask: string; title: string; body?: string }) => void;
   /** Tells the task lead something happened. */
@@ -62,8 +51,6 @@ export type Io = {
   contract?: (subtask: string) => Contract | null;
   /** The branch's HEAD now: the commit a review is of. */
   head?: () => string | null;
-  /** Every file the commits after `from` touch, up to HEAD, so staleReview can let the item's own screenshots through; null if it can't be told. */
-  touchedSince?: (from: string) => string[] | null;
   /** The files the branch changes against its base, for do-not-touch. */
   changedFiles?: () => string[];
   /** Appends a line to the ticket's decision log (decisions.ts). */
@@ -82,29 +69,8 @@ export type Io = {
   ops?: string;
   /** A wake went into this window: the heartbeat checks the seat answers (life.ts, gh#114). */
   woke?: (surface: string, role: SeatRole) => void;
-  /** The open window this seat is live in: its tmux pane in its worktree (gh#413), else a running segment's with its seat_id; or null. */
-  liveSeat?: (seatId: string, worktree?: string) => string | null;
-  /** Waits for a window just opened or resumed to have its Claude's input box up (gh#413); false when it never came. */
-  ready?: (surface: string) => boolean;
-  /** Whether a window is open with its Claude exited to the shell: a session ended, not a window closed (gh#413). */
-  ended?: (surface: string) => boolean;
-  /** A seat whose Claude exited to its shell, resumed there on its own conversation and its input box up (gh#413): the surface, or null. */
-  revive?: (role: SeatRole) => string | null;
   now?: () => string;
 };
-
-/**
- * A seat whose record lost its window while the window lives on (ENTAPPS-746, gh#408: a beat saw the
- * new tmux session a second before it was up and cleared it) takes it back from its running session.
- * True when the seat has an open window now.
- */
-export function reclaim(seat: Seat, io: Pick<Io, "alive" | "liveSeat">): boolean {
-  if (io.alive(seat.surface)) return true;
-  const live = io.liveSeat?.(seat.id, seat.worktree) ?? null;
-  if (!live || !io.alive(live)) return false;
-  seat.surface = live;
-  return true;
-}
 
 /**
  * What a Builder or Reviewer window can never run (Trailboss TE-19: executors never push, review,
@@ -122,13 +88,11 @@ export const SEAT_DENY: string[] = [
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
-/** Who acted: the task lead on his word, Mission Control on the playbook (`auto`, gh#425), else Lannon. */
-type By = { lead: boolean; because?: string; auto?: string };
-const who = (by: By) => (by.auto ? `Mission Control (${by.auto})` : by.lead ? `The task lead, on Lannon's word ("${(by.because ?? "").slice(0, 120)}"),` : "Lannon");
+const who = (by: { lead: boolean; because?: string }) => (by.lead ? `The task lead, on Lannon's word ("${(by.because ?? "").slice(0, 120)}"),` : "Lannon");
 
 /** The task lead acts only on Lannon's word: --because carries it. */
-export function requireWord(by: By, verb: string) {
-  if (by.lead && !by.auto && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
+export function requireWord(by: { lead: boolean; because?: string }, verb: string) {
+  if (by.lead && !by.because?.trim()) refuse(`the task lead ${verb} only on Lannon's word: pass --because "<what he said>"`);
 }
 
 /**
@@ -136,18 +100,14 @@ export function requireWord(by: By, verb: string) {
  * conversation is reopened (claude --resume): the Builder always resumes, so it keeps the
  * branch and the earlier items in mind instead of starting cold, the failure the loop fixes.
  * Only the very first wake, or a session that no longer exists, spawns fresh with the brief;
- * the note is typed in after. A session whose transcript a resume from the seat's folder can't
- * reach (a step moved, gh#443) spawns fresh too, its last report in the brief, and says so in the log. The Reviewer is fresh per item on purpose: afterMerge closes
+ * the note is typed in after. The Reviewer is fresh per item on purpose: afterMerge closes
  * it and clears its session, so each item's review is a real second look. Returns the surface.
  */
 export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: Io, note?: string, msg?: Msg): string {
   const seat = c.loop.seats[role];
   const at = io.now?.() ?? new Date().toISOString();
-  // A window still starting (a wake a moment ago) is waited for before it's typed into (ENTAPPS-293, gh#413);
-  // with a Msg the words go to its inbox either way, and the doorbell rings once it's up.
-  const told = (surface: string) => { if (!note) return true; const up = io.ready?.(surface) ?? true; return (up || !!msg) && io.tell(surface, note, msg); };
-  if (reclaim(seat, io)) {
-    if (!told(seat.surface!)) refuse(`couldn't type into the ${role}'s window (${seat.surface}): its Claude isn't at its input box`);
+  if (io.alive(seat.surface)) {
+    if (note && !io.tell(seat.surface!, note, msg)) refuse(`couldn't type into the ${role}'s window`);
     if (note) io.woke?.(seat.surface!, role);
     return seat.surface!;
   }
@@ -156,34 +116,16 @@ export function wake(c: Crew & { loop: Loop }, role: SeatRole, item: Item, io: I
   if (resumed) {
     seat.surface = resumed;
     seat.history.push({ item: item.key, at, what: `${role} resumed its conversation for ${item.key}` });
-    if (!told(resumed)) refuse(`couldn't type into the ${role}'s window (${resumed}): it opened, but its Claude didn't reach its input box`);
+    if (note && !io.tell(resumed, note, msg)) refuse(`couldn't type into the ${role}'s window`);
     io.woke?.(resumed, role);
     return resumed;
   }
-  // That conversation can't come back here: the next bind sets the new one, which starts from its last report when there is one.
-  const lost = seat.session, was = lost ? io.lastReport?.(lost) ?? null : null;
-  const carry = lost && was?.file && was.text ? `Your earlier conversation (${lost.slice(0, 8)}) couldn't be resumed from this folder; its transcript is ${was.file}. Its last report, to carry on from:\n\n${was.text}` : null;
-  if (lost) seat.session = undefined;
-  const surface = io.spawn(role, io.brief(role, item, [note, carry].filter(Boolean).join("\n\n") || undefined), title);
+  if (seat.session) seat.session = undefined; // that conversation is gone: the next bind sets the new one
+  const surface = io.spawn(role, io.brief(role, item, note), title);
   seat.surface = surface;
   seat.history.push({ item: item.key, at, what: `${role} window opened for ${item.key}` });
-  if (lost && was && surface) log(c, `The ${role}'s conversation ${lost.slice(0, 8)} ${was.file ? `can't be resumed from its window's folder (its transcript is ${was.file})` : "has no transcript on this machine"}: a new window opened for ${item.key} with its brief${carry ? " and that conversation's last report" : ""}.`, null, item.key);
   io.woke?.(surface, role);
   return surface;
-}
-
-/**
- * After a wake (gh#443): a window that exits within 30 s of opening is a failed wake, never ok.
- * The seat lets go of it and the log says why; null when it held, or the wake only told an open window.
- */
-export function wakeFailed(c: Crew & { loop: Loop }, role: SeatRole, item: Item, surface: string, opened: boolean, io: Pick<Io, "holds">): string | null {
-  if (!opened || !surface) return null; // told an open window, or waits in line for the Reviewer (plan-desk.ts)
-  const why = io.holds?.(surface) ?? null;
-  if (!why) return null;
-  const seat = c.loop.seats[role];
-  if (seat.surface === surface) seat.surface = null;
-  log(c, `The ${role}'s wake for ${item.key} failed: ${why}.`, null, item.key);
-  return why;
 }
 
 /**
@@ -198,10 +140,7 @@ export function freeBranch(c: Crew & { loop: Loop }, item: Item, merged: boolean
   if (item.legacy) return { next: null };
   const r = reset(item.key, merged); // the branch is free now: back to main before anything starts
   if (r.tag) log(c, `${merged ? "Leftovers on the branch" : `${item.key}'s commits`} were kept under tag ${r.tag}.`, null, item.key);
-  // Kicked off onto a plan from the loop (gh#331): the plan orders what's queued, so nothing new starts here while it's drawn.
-  const held = !!c.plan?.fromLoop && !c.plan.skipped;
-  if (held && queued(l).length) log(c, `${queued(l).map((x) => x.key).join(", ")} wait${queued(l).length === 1 ? "s" : ""} for the plan being drawn: it orders ${queued(l).length === 1 ? "it" : "them"} now.`, null, item.key);
-  const next = held ? null : startNext(l, at);
+  const next = startNext(l, at);
   if (next) { log(c, `${next.key} is next on the branch, from main.`, null, next.key); wake(c, "builder", next, io); }
   io.close(l.seats.reviewer.surface);
   l.seats.reviewer.surface = null; l.seats.reviewer.session = undefined;
@@ -265,8 +204,7 @@ export function done(c: Crew & { loop: Loop }, subtask: string, what: { summary:
 export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "approve" | "changes", notes: string, io: Io, scores: Score[] = []): Item {
   if (!notes.trim()) refuse('give your reasons: --notes "…"');
   const pre = find(c.loop, subtask);
-  // The CodeRabbit checklist the Reviewer's brief carried (gh#398) is scored like the criteria; an item whose brief carried none needs no CR marks.
-  const cs = [...(pre?.contract?.criteria ?? []), ...(pre?.checklist?.criteria ?? [])];
+  const cs = pre?.contract?.criteria ?? [];
   const why = sheetRefusal(cs, scores, verdict === "approve", cs.some((x) => x.kind === "dnt") ? touched(io.changedFiles?.() ?? [], cs) : []);
   if (why) refuse(why);
   const head = io.head?.() ?? undefined;
@@ -284,46 +222,17 @@ export function review(c: Crew & { loop: Loop }, subtask: string, verdict: "appr
   }
   const lannons = scores.filter((x) => x.verdict === "n/a").map((x) => `${x.id}: ${x.note}`);
   log(c, `The reviewer approved ${subtask}${scores.length ? ` (${scores.filter((x) => x.verdict === "pass").length} pass, ${lannons.length} n/a)` : ""}: ${notes.slice(0, 240)}`, null, subtask);
-  // A fix to a PR that's already open (GitHub sent it back, or one opened by hand on the branch, gh#425):
-  // pushed to it now, no new word from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
-  const onRecord = i.pr && !i.pr.merged ? i.pr : null;
-  const pr = onRecord ?? io.branchPr?.() ?? null;
-  if (pr) {
-    if (!onRecord) log(c, `PR #${pr.number} is open on ${c.loop.branch} (${pr.url}) though ${subtask} never had it on record: the reviewed fix goes to it.`, null, subtask);
-    pushApproved(c, i, pr, io);
+  if (i.pr && !i.pr.merged) {
+    // A fix to a PR that's already open (GitHub sent it back): pushed to it now, no new word
+    // from Lannon. Pushing is allowed; merging never is (his answer on #79, 10 Nov).
+    const sha = io.pushFix ? io.pushFix() : refuse(`can't push to PR #${i.pr.number} from here`);
+    repushed(c.loop, subtask, sha);
+    log(c, `Mission Control pushed the reviewed fix to PR #${i.pr.number} at ${sha.slice(0, 7)}. Lannon merges.`, null, subtask);
+    io.nudge(`${subtask}'s fix is pushed to PR #${i.pr.number} (${i.pr.url}). Tell Lannon it's ready for another look.`, subtask);
     return i;
   }
-  const crit = lannons.length ? ` Criteria the Reviewer couldn't check, for him: ${lannons.join("; ")}.` : "";
-  io.nudge(io.autoPr ? `${subtask} is approved by the reviewer. The PM merges this repo, so Mission Control opens its PR on the next heartbeat.${crit}` : `${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.${crit}`, subtask);
+  io.nudge(`${subtask} is approved by the reviewer. Tell Lannon, with the options: open a pull request, or close it as already done.${lannons.length ? ` Criteria the Reviewer couldn't check, for him: ${lannons.join("; ")}.` : ""}`, subtask);
   return i;
-}
-
-/** The heads Mission Control pushed or GitHub showed on the item's PR: a push over one of them overwrites nobody's work (pushLeased). */
-export const knownHeads = (i: Item) => [i.pushed?.sha, i.follow?.from, i.follow?.to, i.stale?.head, ...(i.github ?? []).map((g) => g.sha)].filter((x): x is string => !!x);
-
-/**
- * An approved fix onto its open PR (gh#425): pushed (leased on origin's head, so a Builder's rebase goes
- * up), the item pr-open again. Refused (someone else's head on origin, or git couldn't push): nothing
- * moves, the log says why and the task lead hears once per head. True when it was pushed.
- */
-export function pushApproved(c: Crew & { loop: Loop }, i: Item, pr: { number: number; url: string }, io: Io, at = io.now?.() ?? new Date().toISOString()): boolean {
-  let sha: string;
-  try { sha = io.pushFix ? io.pushFix({ known: knownHeads(i), pr: pr.number }) : refuse("this command can't push"); }
-  catch (e) {
-    const head = io.head?.() ?? i.rounds.at(-1)?.head ?? "", why = (e as Error).message.split("\n")[0].slice(0, 300);
-    if (i.pushRefused?.head === head) return false;
-    i.pushRefused = { head, at, why };
-    log(c, `${i.key}'s reviewed fix wasn't pushed to PR #${pr.number}: ${why}.`, null, i.key);
-    const text = `[From Mission Control · not Lannon] ${i.key}'s reviewed fix${head ? ` (${head.slice(0, 7)})` : ""} couldn't be pushed to PR #${pr.number} (${pr.url}): ${why}. See that it reaches the PR; tell Lannon in one line only if it needs him.`;
-    if (!io.toLead?.(text, `push-refused:${i.key}:${head}`)) io.nudge(text, i.key);
-    return false;
-  }
-  if (!i.pr) i.pr = { number: pr.number, url: pr.url };
-  repushed(c.loop, i.key, sha, at);
-  i.pushRefused = undefined;
-  log(c, `Mission Control pushed the reviewed fix to PR #${pr.number} at ${sha.slice(0, 7)}. ${io.autoPr ? "The PM merges." : "Lannon merges."}`, null, i.key);
-  io.nudge(`${i.key}'s fix is pushed to PR #${pr.number} (${pr.url}). ${io.autoPr ? "It's ready for the PM's look." : "Tell Lannon it's ready for another look."}`, i.key);
-  return true;
 }
 
 /**
@@ -331,27 +240,20 @@ export function pushApproved(c: Crew & { loop: Loop }, i: Item, pr: { number: nu
  * last item's pre-squash commits) and open the PR against main. The item is pr-open and the
  * worktree STAYS: review fixes land on the same PR. Only the watcher marks it merged.
  */
-export function merge(c: Crew & { loop: Loop }, subtask: string, by: By & { namesOk?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
+export function merge(c: Crew & { loop: Loop }, subtask: string, by: { lead: boolean; because?: string }, pr: { title: string; body: string }, io: Io): { item: Item; pr: { number: number; url: string }; already?: true } {
   requireWord(by, "opens a pull request");
   const l = c.loop;
   const i = find(l, subtask) ?? refuse(`${subtask} isn't in the loop`);
   if (i.state === "pr-open" && i.pr) return { item: i, pr: i.pr, already: true };
   if (i.pr && !i.pr.merged) refuse(`${subtask}'s PR #${i.pr.number} is already open and GitHub sent it back (${i.state}); its fix is pushed to that PR when the Reviewer approves it`);
   if (!isApproved(i)) refuse(`${subtask} is ${i.state}${i.rounds.at(-1) ? ` (last review: ${i.rounds.at(-1)!.verdict})` : ""}; open its PR after the review approves it`);
-  const head = io.head?.(), at = i.rounds.at(-1)?.head;
-  if (staleReview(i, head, at && head && at !== head ? io.touchedSince?.(at) : null)) refuse(`the review approved ${i.rounds.at(-1)!.head!.slice(0, 7)}, but the branch is at ${head!.slice(0, 7)} now: the verdict is stale. The Builder runs done again, and the Reviewer looks at the new commits`);
+  const head = io.head?.();
+  if (staleReview(i, head)) refuse(`the review approved ${i.rounds.at(-1)!.head!.slice(0, 7)}, but the branch is at ${head!.slice(0, 7)} now: the verdict is stale. The Builder runs done again, and the Reviewer looks at the new commits`);
   const base = io.baseOnMain();
   const why = prBaseRefusal(base.ok, base.basedOn);
   if (why) refuse(why);
-  // A name main already has (gh#415, #210's RowDocument): caught here, before the push and gh pr create.
-  // Go's won't compile, so the PR waits for a rename; TypeScript's compile, so they're said and it opens.
-  const clash = io.nameClash?.() ?? [], breaks = clash.filter((x) => x.breaks), said = clash.filter((x) => !x.breaks);
-  if (breaks.length && !by.namesOk?.trim()) refuse(`PR not opened: ${clashRefusal(breaks)} If it's meant (a build tag, a generated file), pass --names-ok "<why>".`);
-  if (breaks.length) log(c, `${who(by)} opened ${subtask}'s PR past the name check: ${breaks.map(clashLine).join("; ")}. Because: ${by.namesOk}`, null, subtask);
-  if (said.length) log(c, `${subtask}'s branch exports ${said.length === 1 ? "a TypeScript name" : "TypeScript names"} that main also started exporting while it was open: ${clashNote(said)}. It compiles; the Reviewer or Lannon may want only one.`, null, subtask);
   const opened = io.openPr(pr.title, pr.body);
   openPr(l, subtask, opened);
-  const sha = io.head?.(); if (sha) i.pushed = { at: io.now?.() ?? new Date().toISOString(), sha }; // the head the PR opened at: a lease's known head (gh#425)
   log(c, `${who(by)} opened PR #${opened.number} for ${subtask} (${opened.url}). The branch and worktree stay until it merges.`, null, subtask);
   io.ping({ kind: "complete", subtask, title: `${subtask} · PR #${opened.number} open`, body: i.summary?.slice(0, 400) });
   return { item: i, pr: opened };
@@ -393,15 +295,7 @@ export function tell(c: Crew & { loop: Loop }, role: SeatRole, text: string, io:
   const open = role === "builder" ? cur?.ask : undefined;
   const choice = open ? choiceOf(text, open.options) : null;
   const typed = open && choice !== null ? answerText(open, choice) : text;
-  if (!reclaim(seat, io)) {
-    // Its Claude exited to the shell (ENTAPPS-214 S1, 30 Nov): resumed in that window first, then told.
-    const back = io.revive?.(role) ?? null;
-    if (!back) refuse(`the ${role}'s window is closed; wake it first`);
-    seat.surface = back;
-    log(c, `The ${role}'s session had ended; it was resumed in its own window (${back}) before Lannon's words went in.`, null, cur?.key);
-  }
-  // Open but not typed: words already sitting in its input box block a paste (surface.ts typeAndSubmit).
-  if (!io.tell(seat.surface!, typed)) refuse(`the ${role}'s window (${seat.surface}) is open but couldn't be typed into: its input box may hold unsent words. Ask Lannon to send or clear them there; your words wait in ops unsent until then`);
+  if (!io.alive(seat.surface) || !io.tell(seat.surface!, typed)) refuse(`the ${role}'s window is closed; wake it first`);
   if (open) io.decide?.(settled(cur!.key, open, choice, text, "Lannon"));
   if (role === "builder" && cur?.question) { cur.question = undefined; cur.ask = undefined; }
   log(c, `Lannon told the ${role}: "${typed.slice(0, 200)}"`, null, cur?.key);

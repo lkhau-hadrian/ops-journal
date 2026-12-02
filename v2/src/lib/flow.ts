@@ -12,48 +12,30 @@
 import fs from "node:fs";
 import path from "node:path";
 import { liveAgents, type LiveAgent } from "@/lib/agents-live";
-import { autoAllowed } from "@/lib/auto";
 import { onRing, type LoopSummary, type SeatView } from "@/lib/build-loop";
-import { unpushedLine } from "@/lib/unpushed";
 import type { Ask } from "@/lib/ask";
 import { readLoops } from "@/lib/loop-read";
-import { planKeyOf, summarizePlan, toVerify, type PlanSummary, type Verify } from "@/lib/plan";
-import { checkWord } from "@/lib/plan-agents";
+import { summarizePlan, type PlanSummary } from "@/lib/plan";
 import { STARTS_ON } from "@/lib/plan-run";
 import { readPlanFile } from "@/lib/plan-store";
 import { listReports, readReport, type Report } from "@/lib/chain";
-import { progressOf, ticketProgress, type Progress } from "@/lib/built";
-import { crewPlanOf, floorMerged } from "@/lib/built-read";
 import { readCrew, type Worker } from "@/lib/crew";
-import { readDefects } from "@/lib/defects";
-import { sharePct, shareLine, type Overhead } from "@/lib/lean";
-import { ticketOverhead } from "@/lib/lean-read";
 import { sessionsByJiraKey } from "@/lib/pm/sessions";
 import { service } from "@/lib/pm/service";
 import { OPS_HOME, listTickets } from "@/lib/store";
 import { MC_REPO, openIssues, type GhIssue } from "@/lib/gh-issues";
 import { readPrs, type Pr } from "@/lib/prs";
-import { movedToday, outsideList, outsideWord, type OutsidePr } from "@/lib/outside";
-import { outsideByTicket } from "@/lib/outside-read";
-import { issueSummary, prsByBranch } from "@/lib/plan-issue";
-import { roadmapToVerify } from "@/lib/roadmap";
-import { leadsOf, readNow } from "@/lib/now-read";
-import { readRoadmapFile, readRoadmapRevision } from "@/lib/roadmap-store";
-import { northStarToVerify } from "@/lib/northstar";
-import { readNorthStarFile } from "@/lib/northstar-store";
 import type { Segment, Ticket as McTicket } from "@/lib/types";
 import { MC, deptName as nameOfDept } from "./depts";
 import { liveDepts } from "./depts-live";
-import { blockedIn, nowLeadKey, parkedOf, projectsOf, reportsTo, roadmapSteps, treeParent } from "./flow-projects";
+import { blockedIn, projectsOf, reportsTo, treeParent } from "./flow-projects";
 import { orderOf } from "./order";
 import { subtasksOf, type Subtask } from "./subtasks";
-import { mcTree, type McEpic, type SubState } from "./mc-epics";
-import { itemWord } from "./status-dot";
 import { readInbox } from "./inbox";
 import { kept } from "./shared";
-import { YOU, VP, PLAN_SEAT, chainSeatOf, planRunOf, plannerTask, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
+import { YOU, VP, chainSeatOf, dirId, mgrId, projId, parseCrewLine, parseLeadRead, parseLeadTurn, parseLoopLine, type Dir, type Kind } from "./flow-parse";
 
-export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "check" | "worker" | "session" | "issue";
+export type SeatKind = "you" | "vp" | "director" | "project" | "manager" | "planner" | "builder" | "reviewer" | "worker" | "session" | "issue";
 export type Seat = {
   id: string;
   kind: SeatKind;
@@ -71,36 +53,20 @@ export type Seat = {
   report: Pick<Report, "health" | "headline" | "needsLannon" | "next" | "blocked" | "at" | "by"> | null;
   ticket?: Ticket;
   subtasks?: Subtask[]; // a manager's sub-tasks, in Jira's order
-  /** A task lead's bar (gh#491, built.ts): its sub-tasks built (merged on the floor or GitHub) and Done in Jira, else its plan's steps. */
-  progress?: Progress | null;
   subtask?: { key: string; title: string; status: Subtask["status"] } | null; // the one an agent or session holds
   workerState?: Worker["state"];
   window?: string | null; // wezterm:<pane>, when it has one
   chat?: { ticketId: string; segmentId: string }; // the conversation to open for it
   project?: Project; // a project seat: its epic and what's under it
-  /** A task lead's place in its project's order: its approved roadmap's (gh#451), else Jira Blocks links, else planned dates. */
-  order?: { step: number; by: "roadmap" | "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
-  /** Its project's Now ticket (gh#451, now-line.ts): on top of its project and read Now, whether or not its window is open. */
-  now?: { step: string; waits: string };
-  /** Parked on his word (gh#436): the task lead and its seats read Parked, his words on hover. */
-  parked?: string;
+  /** A task lead's place in its project's order (Jira Blocks links, else planned dates). */
+  order?: { step: number; by: "links" | "dates"; waitsOn: string[]; unblocks: string[]; ready: boolean };
   loop?: LoopSummary; // a task lead with crew records: its loop in one line (merged · closed · queued), the ring in its workspace
   plan?: PlanSummary; // a big ticket's plan (gh#174): on its task lead and its Planner, the step strip and the boxes' states
-  verify?: Verify; // its plan waits on Lannon's approval (gh#207): the task lead and the issue leaf, from the plan file only
-  auto?: boolean; // auto mode is switched on for its ticket (gh#193 193-7)
   seat?: SeatView; // a Builder or Reviewer leaf: its state from window + session, its item, who fills it
   question?: { ask: Ask; key: string; subtask: string; agent?: string }; // the Builder's open question with its options (ask.ts); agent on the old path
-  /** A Mission Control task lead (or epic project): its GitHub issue, its ~/.ops ticket when one exists, and its Builder's state (null: no session yet). */
-  issue?: GhIssue & { ticket: string | null; builder?: SubState | null };
-  epic?: McEpic; // a Mission Control epic's project (gh#248): GitHub's counts, its open sub-issues, what the fold hides
+  issue?: GhIssue & { ticket: string | null }; // a Mission Control leaf: its GitHub issue, and its ~/.ops ticket when one exists
   /** Its open pull request (the newest, when it has several), from gh (lib/prs.ts): a task lead's ticket's, or an issue's. */
   pr?: Pick<Pr, "repo" | "number" | "url" | "ci" | "review" | "draft" | "waits" | "size">;
-  blueprint?: { version: number; at: string; commit: string }; // Mission Control's director: the master blueprint's version, opened at /blueprint (gh#261)
-  item?: string; // a Builder's item in plain words (gh#399): "waiting for the Reviewer", "fixing round 2"
-  /** Where a task lead's ticket's item time went (gh#509, lean.ts): "building n% · waiting on MC m% · waiting on people k%". */
-  overhead?: { line: string; pct: Overhead };
-  /** A task lead whose ticket has PRs no Mission Control seat made (gh#399): the card's line, every PR for its tooltip, and the PRs. */
-  outside?: { word: string; list: string; prs: OutsidePr[] };
 };
 export type { Project } from "./flow-projects";
 import type { Project } from "./flow-projects";
@@ -108,27 +74,17 @@ import type { Project } from "./flow-projects";
 export type Ticket = { key: string; title: string; status: string; done: boolean; due: string | null; url: string; theme: string; owner: string;
   planStart: string | null; planEnd: string | null; actualStart: string | null; actualEnd: string | null; lateDays: number; scheduled: boolean };
 /** One row of a department's Gantt, as the side panel draws it: the ticket, its bar, who owns it, how late. */
-export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: Progress };
+export type GanttRow = { key: string; title: string; owner: string; status: string; done: boolean; start: string | null; end: string | null; lateDays: number; seat: string | null; project: string; subtasks: { done: number; total: number } };
 export type DeptGantt = { dept: string; from: string; to: string; today: string; rows: GanttRow[] };
 export type Message = { id: string; ts: string; from: string; to: string; dir: Dir; kind: Kind; text: string };
 export type Flow = { at: string; since: string; seats: Seat[]; messages: Message[]; inbox: number; gantts: DeptGantt[]; depts: { id: string; name: string; color: string }[];
   /** Mission Control's own branch (its GitHub issues): when gh last answered, and why not when it couldn't. */
-  mc: { at: number; error: string | null };
-  /** The header's tooltip (gh#399): task leads running in Mission Control, and tickets that moved outside it today (Pacific). */
-  floor: { leads: number; outsideToday: number } };
+  mc: { at: number; error: string | null } };
 
 export { MC };
 export const issueId = (n: number) => `issue:${n}`;
 
 const JIRA = /^[A-Z][A-Z0-9]+-\d+$/;
-
-/** An epic's roadmap as last approved: the current one when it's approved, else the approved revision it replaces; null with none. */
-function approvedMap(epic: string) {
-  const r = readRoadmapFile(epic);
-  if (!r) return null;
-  if (r.status === "approved") return r;
-  return r.approved ? readRoadmapRevision(epic, r.approved.revision) : null;
-}
 
 // ── transcripts, read incrementally ──────────────────────────────────────────
 // A lead's message to a seat comes out as `rawFrom` ids that may need resolving (your
@@ -238,7 +194,7 @@ export function barOf(t: Ticket, at = Date.now()): { start: string; end: string 
 /** A department's Gantt for the side panel: every open ticket (and what finished in the
  *  last two weeks), in due-date order, with its bar, owner, lateness and sub-task count.
  *  The window runs from a week before the earliest bar to a week after the latest. */
-export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept]), built: Set<string> = new Set()): DeptGantt {
+export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, Subtask[]>, at = Date.now(), projects = projectsOf(board, [dept])): DeptGantt {
   const today = new Date(at).toISOString().slice(0, 10);
 
   const rows: GanttRow[] = [];
@@ -247,7 +203,7 @@ export function deptGantt(dept: string, board: BoardTicket[], subs: Map<string, 
     if (t.done) continue; // open work only: done tickets stay in Jira and on each department's Gantt
     const b = barOf(t, at);
     const st = (subs.get(t.key) ?? []).filter((x) => !x.requirement);
-    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: progressOf(st.map((x) => ({ key: x.key, done: x.status === "done" })), built) });
+    rows.push({ key: t.key, title: t.title, owner: t.owner, status: t.status, done: t.done, start: b?.start ?? null, end: b?.end ?? null, lateDays: t.lateDays, seat: mgrId(t.key), project: treeParent(dept, t.epic, projects), subtasks: { done: st.filter((x) => x.status === "done").length, total: st.length } });
   }
   // Open first, soonest due first; then undated; then recently done.
   rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.end ?? "9").localeCompare(y.end ?? "9") || (x.start ?? "9").localeCompare(y.start ?? "9"));
@@ -269,9 +225,8 @@ const JIRA_MS = 5000;
 // anything waiting go first, so a chat opened mid-build isn't held for the whole of it (gh#89).
 const breathe = () => new Promise<void>((f) => setImmediate(f));
 
-/** The whole org and its messages since `since` (ISO). `openEpics`: the Mission Control epics
- *  unfolded on the map (gh#248); every other epic draws only its running sub-issues. */
-export async function readFlow(since: string, at = Date.now(), openEpics: Set<number> = new Set()): Promise<Flow> {
+/** The whole org and its messages since `since` (ISO). */
+export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   const tickets = listTickets();
   // Every department on the board right now, listed or found by its title tag: one branch each.
   // Jira's part (the departments, their boards, the sub-tasks below) is the last answer at
@@ -301,7 +256,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     for (const g of t.segments) {
       const key = g.jira_key ?? alias;
       // A planned ticket's Planner or step seat (gh#174): its own leaf, never one of your sessions.
-      let seat: string | null = chainSeatOf(g, key) ?? (g.seat_id && PLAN_SEAT.test(g.seat_id) ? g.seat_id : null);
+      let seat: string | null = chainSeatOf(g, key) ?? (g.seat_id && /^seat:[^:]+:(planner|S[1-9]\d*:(builder|reviewer))$/.test(g.seat_id) ? g.seat_id : null);
       if (!seat && key) {
         const label = sessLabel.get(g.session_id ?? "") ?? sessLabel.get(g.id);
         if (!label) continue;
@@ -382,10 +337,6 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   }
 
   await breathe();
-  // Every PR gh has given the app (open, and merged in the last 30 days), once: a Builder's PR's lane, and the work built outside the floor.
-  const allPrs = readPrs(MC_REPO, at).prs;
-  const prByUrl = new Map(allPrs.map((p) => [p.url, p]));
-  const prWaits = (url: string) => prByUrl.get(url)?.waits.on ?? null;
   // Seats.
   const seats = new Map<string, Seat>();
   const add = (s: Seat) => { if (!seats.has(s.id)) seats.set(s.id, s); return seats.get(s.id)!; };
@@ -418,9 +369,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
   // session, chat and report (a segment with role "pm" and the epic as its chain_scope), and
   // the project's managers report through it (parentOf above).
   for (const p of projects) {
-    // Its PM's light while the epic's north star waits on Lannon (gh#326).
-    const nv = p.project.epic ? northStarToVerify(readNorthStarFile(p.project.epic)) : null;
-    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project, ...(nv ? { verify: nv } : {}) });
+    fill(p.id, "project", dirId(p.dept), p.dept, p.title, p.task, p.project.epic ? readReport("pm", p.project.epic) : null, { project: p.project });
   }
 
   // Task leads: every open ticket on a board (with or without a task lead), plus any ticket
@@ -433,45 +382,24 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
   ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await kept(`flow:subs:${[...keys].sort().join(",")}`, JIRA_MS, () => subtasksOf([...keys]));
-  // What's built (gh#491): merged on a loop, a plan, its epic's master plan or GitHub; Jira's Done counts after it.
-  const built = floorMerged([...keys], allPrs, [...keys].map((k) => onBoard.get(k)?.epic ?? ""));
   for (const key of keys) {
     const t = onBoard.get(key);
     const r = readReport("manager", key);
     const dept = t?.dept ?? deptOf.get(key) ?? null;
-    const mine = (subs.get(key) ?? []).filter((x) => !x.requirement).map((x) => ({ key: x.key, done: x.status === "done" }));
     fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
-      { ...(t ? { ticket: t } : {}), subtasks: (subs.get(key) ?? []).map((x) => (x.status !== "done" && built.has(x.key) ? { ...x, built: true } : x)), progress: ticketProgress(mine, built, crewPlanOf(key)) });
+      { ...(t ? { ticket: t } : {}), subtasks: subs.get(key) ?? [] });
   }
   // The order each project's tickets are done in: Jira's Blocks links between them, else their
   // planned dates. Every task lead gets its step; "No project" has no order.
-  const nowLeads = leadsOf();
   for (const p of projects) {
     if (!p.project.epic) continue;
-    // The Now line (gh#451): its ticket working right now and what's next, from the floor, the same words as its pages.
-    const rows = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic).map((t) => ({ key: t.key, title: t.title, statusCategory: t.done ? "done" : "indeterminate", blockedBy: t.blockedBy }));
-    p.project.now = readNow(p.project.epic, rows, (k) => `/t/${p.dept}/${k}`, nowLeads);
     const mine = board.filter((t) => t.dept === p.dept && t.epic === p.project.epic && !t.isEpic && !t.done);
     // Jira's own planned dates only: an unscheduled ticket's placeholder end (today) is not a plan.
     const o = orderOf(mine.map((t) => ({ key: t.key, blockedBy: t.blockedBy, planStart: t.planStart, planEnd: t.planEnd, done: t.done })));
     p.project.orderBy = o.by;
     p.project.loops = o.loops;
     for (const [key, st] of o.steps) { const lead = seats.get(mgrId(key)); if (lead) lead.order = { step: st.step, by: o.by, waitsOn: st.waitsOn, unblocks: st.unblocks, ready: st.ready }; }
-    // With an approved roadmap, the badge is its order (gh#451): one ticket at a time, each after the one before; a ticket it hasn't placed has none.
-    const map = approvedMap(p.project.epic);
-    if (map) {
-      const steps = roadmapSteps(map.rows.map((r) => planKeyOf(r.key)), new Set(mine.map((t) => t.key)));
-      for (const t of mine) { const lead = seats.get(mgrId(t.key)); if (lead) { const st = steps.get(t.key); if (st) lead.order = st; else delete lead.order; } }
-    }
-    // Its Now ticket reads Now (gh#451); a sub-task ticket's plan in flight lights the board key it works under.
-    const nw = p.project.now.now, lk = nowLeadKey(nw, (k) => seats.has(mgrId(k)));
-    if (nw && lk) seats.get(mgrId(lk))!.now = { step: nw.step, waits: nw.waits };
   }
-  // Parked on his word (gh#436): the task lead and its own seats read Parked.
-  for (const s of seats.values()) if (s.kind === "manager" && !s.issue) { const pk = readCrew(s.title).plan?.parked; if (pk) s.parked = pk.because; }
-  // Where each ticket's time went (gh#509): building, or waiting on Mission Control or on people, from its crew log, GitHub and the MC stops.
-  const stops = readDefects(), iso = new Date(at).toISOString();
-  for (const s of seats.values()) if (s.kind === "manager" && !s.issue) { const o = ticketOverhead(s.title, onBoard.get(s.title)?.epic || null, stops, iso), line = shareLine(o); if (line) s.overhead = { line, pct: sharePct(o)! }; }
   // A project's worst state: how many of its open tickets are blocked, and how many are
   // waiting on something (late is counted from the board in projectsOf, open tickets only too).
   for (const s of seats.values()) if (s.kind === "project" && s.project) Object.assign(s.project, blockedIn(s.id, seats.values()));
@@ -501,15 +429,11 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       const onIt = cur?.key ?? v.item ?? null;
       const stageWord = cur?.stage ? { build: "Build", review: "Review", fix: "Fix", pr: "PR" }[cur.stage] : null;
       const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
-      // Work its PR doesn't have yet (gh#414): "fix committed, not pushed (40 min)", on the Builder's card.
-      const pushWord = role === "builder" && ringItem && ringItem.key === onIt ? unpushedLine(ringItem.unpushed, at) : null;
-      // The Builder's item in plain words (gh#399): what it waits on, never "Review" under NOT RUNNING.
-      const item = role === "builder" && cur && cur.key === onIt ? itemWord(cur.state, cur.round, cur.pr ? prWaits(cur.pr.url) : null) : undefined;
-      const task = onIt ? `${onIt} · ${role === "builder" ? item ?? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}${pushWord ? ` · ${pushWord}` : ""}` : summary.onLoop ? "free" : "nothing in flight";
+      const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
       const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
       add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
         stuck: v.state === "dead-auth" ? "Logged out" : null, ask: role === "builder" ? ringItem?.question ?? null : null, doing: v.lastSaid, lastSaid: v.lastSaid, report: null, chat: v.chat ?? undefined, seat: v,
-        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}), ...(item ? { item } : {}) });
+        subtask: onIt ? subOf(onIt) ?? { key: onIt, title: onIt, status: "todo" } : null, ...(role === "builder" && question ? { question } : {}) });
     }
   }
 
@@ -522,9 +446,7 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     const c = readCrew(key);
     // Each started step's loop gives its box its state; a step waits for what it depends on to merge (piece 4).
     const desk = c.plan?.desk;
-    mgr.plan = summarizePlan(p, planRunOf(c.plan), !!c.plan?.ask, STARTS_ON);
-    const v = toVerify(p); if (v) mgr.verify = v;
-    if (c.auto?.on && autoAllowed(key)) mgr.auto = true;
+    mgr.plan = summarizePlan(p, { steps: c.plan?.steps ?? {}, stuck: c.plan?.stuck, ...(desk ? { desk: { on: desk.on, line: desk.line } } : {}) }, !!c.plan?.ask, STARTS_ON);
     // The one Reviewer (plan-desk.ts), as a leaf: the step it's on and who waits in line.
     if (desk && (desk.on || desk.line.length)) {
       const on = desk.on ? c.plan?.steps?.[desk.on] : undefined;
@@ -538,20 +460,13 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
       if (!it || !["building", "changes", "in review"].includes(it.state)) continue;
       const bid = sl.seats.builder.id;
       const a = liveOf(bid);
-      const pushWord = unpushedLine(it.unpushed, at);
-      const item = itemWord(it.state, it.rounds.length, it.pr ? prWaits(it.pr.url) : null);
-      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${item}${pushWord ? ` · ${pushWord}` : ""}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, item, ...(a ? {} : { live: false, state: "off" as const }) });
-    }
-    // Each check he added while it runs (gh#193 193-6): a leaf under the task lead, beside the step Builders.
-    for (const [cid, run] of Object.entries(c.plan?.checks ?? {})) {
-      if (run.state !== "running") continue;
-      const ch = p.agents?.checks.find((x) => x.id === cid), live = liveOf(run.seat.id);
-      fill(run.seat.id, "check", mgr.id, mgr.dept, `${cid} · ${checkWord(ch?.kind ?? "check")}`, `after ${ch?.after ?? "?"} · on ${run.head.slice(0, 7)}`, null, live ? {} : { live: false, state: "off" as const });
+      fill(bid, "builder", mgr.id, mgr.dept, `Builder · ${sid}`, `${it.key} · ${it.state === "in review" ? "in review" : it.state === "changes" ? "fixing" : "building"}`, null, { subtask: subOf(it.key) ?? { key: it.key, title: it.key, status: "inprogress" }, ...(a ? {} : { live: false, state: "off" as const }) });
     }
     const id = `seat:${key}:planner`;
     const a = liveOf(id);
     if (p.status === "approved" && !a?.live) continue;
-    fill(id, "planner", mgr.id, mgr.dept, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: mgr.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
+    const task = p.status === "proposed" ? `r${p.revision} proposed · waits on you` : p.status === "changes" ? `redrawing after your change to r${p.revision}` : c.plan?.ask ? "asking you" : p.revision ? `redrawing r${p.revision + 1}` : "reading and drawing";
+    fill(id, "planner", mgr.id, mgr.dept, "Planner", task, null, { plan: mgr.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
   }
 
   // Your own sessions: the ones the chain messaged, or running.
@@ -573,127 +488,48 @@ export async function readFlow(since: string, at = Date.now(), openEpics: Set<nu
     .map((m) => ({ id: `${m.ts}|${m.from}|${m.to}|${m.kind}|${m.text.slice(0, 40)}`, ts: m.ts, from: m.from, to: m.to, dir: m.dir, kind: m.kind, text: m.text.replace(/\s+/g, " ").trim().slice(0, 600) }));
   await breathe();
   const inbox = readInbox((k) => deptOf.get(k) ?? null, at, (k) => onBoard.get(k)?.title ?? null, undefined, agents).length;
-  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects, built));
+  const gantts = DEPTS.filter((d) => d.source).map((d) => deptGantt(d.id, board, subs, at, projects));
 
-  // Mission Control's own branch, shaped exactly like a department (gh#248): its director, then a
-  // project per epic issue (an issue with sub-issues; its PM seat is proj:gh#N, so `ops lead pm
-  // gh#N` lights it the way a Jira epic's does) and "Issues with no epic"; a task lead per issue
-  // under its project, folded to the running ones until Lannon opens the epic; and each issue's
-  // session (ops launch gh#N) as that task lead's Builder. Not in Jira, so no Gantt and no
-  // director report yet. The issues are gh's; an issue's ticket in ~/.ops (alias gh#N) is what
-  // its session binds to.
+  // Mission Control's own branch, beside the departments: its GitHub issues, one leaf each.
+  // Not in Jira, so no director reports for it; the branch head is a group, the leaves are
+  // the work. A leaf whose issue has a ticket in ~/.ops (alias gh#N) carries that ticket's
+  // latest session, so its chat opens from the map like a task lead's.
   const gh = openIssues(at);
   if (gh.issues.length) {
+    // Its head is Mission Control's project manager (ops lead mc): a lead like a director,
+    // in the director's slot, so its window, chat and state come the same way.
+    fill(dirId(MC.id), "director", VP, MC.id, `${MC.name} project manager`, `${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null);
     const mcTickets = tickets.filter((t) => t.status === "open");
-    const sessOf = (i: GhIssue) => {
+    for (const i of gh.issues) {
       const t = mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.context.resources.some((r) => r.includes(`/issues/${i.number}`)))
         ?? mcTickets.find((x) => x.aliases.some((a) => a.toLowerCase() === `gh#${i.number}`) && x.project_id && x.context.resources.length === 0);
       // Its window open now (any of its sessions, a plain launched one too: gh#194), else its newest session.
-      // Its own sessions only: not a lead's, nor its Planner's or a step's seat (gh#220).
-      const segs = t?.segments.filter((g) => !g.role && !(g.seat_id && PLAN_SEAT.test(g.seat_id))).sort((x, y) => y.started_at.localeCompare(x.started_at)) ?? [];
-      const last = segs.find((g) => agentBySeg.get(g.id)?.live) ?? segs[0];
-      return { t, last, live: last ? agentBySeg.get(last.id) : undefined };
-    };
-    const sess = new Map(gh.issues.map((i) => [i.number, sessOf(i)]));
-    // An issue on a plan (gh#220): its plan, its steps (gh#221: one at a time, each box from its PR as gh has it now), and
-    // whether its Planner is drawn (the plan is drawn or waits on you).
-    const prsBy = prsByBranch(readPrs(MC_REPO, at).prs);
-    const planOf = new Map(gh.issues.flatMap((i) => {
-      const key = `gh#${i.number}`, p = planned.has(key) ? readPlanFile(key) : null;
-      if (!p) return [];
-      const c = readCrew(key);
-      return [[i.number, { p, c, sum: issueSummary(p, c.plan, !!c.plan?.ask, prsBy) }] as const];
-    }));
-    const plannerUp = (n: number) => { const x = planOf.get(n); return !!x && (x.p.status !== "approved" || !!liveOf(`seat:gh#${n}:planner`)?.live); };
-    // The steps at work: each one's Builder is a leaf beside the Planner.
-    const stepsAt = (n: number) => { const x = planOf.get(n); return x ? Object.entries(x.c.plan?.issue ?? {}).flatMap(([sid, r]) => { const box = x.sum.steps.find((y) => y.id === sid)?.box; return box && ["building", "approved"].includes(box.state) ? [{ sid, r, box }] : []; }) : []; };
-    // Running, for the fold: its Builder's window is open, its Planner is up, or a step's Builder is at work.
-    const subState = (n: number): { state: SubState; live: boolean } => { const a = sess.get(n)?.live; return { state: a?.live && a.stuck ? "stuck" : stateOf(a), live: !!a?.live || plannerUp(n) || stepsAt(n).some((x) => !!liveOf(`seat:gh#${n}:${x.sid}:builder`)?.live) }; };
-    const tree = mcTree(gh.issues, subState, openEpics);
-    const head = dirId(MC.id);
-    const bp = blueprintVersion();
-    fill(head, "director", VP, MC.id, `${MC.name} director`, `${tree.epics.length} epic${tree.epics.length === 1 ? "" : "s"} · ${gh.issues.length} open issue${gh.issues.length === 1 ? "" : "s"} on GitHub`, null, bp ? { blueprint: bp } : {});
-    // An issue in the task lead's slot, and its session as the Builder under it (a Legal ticket's Builder card).
-    const lead = (i: GhIssue, parent: string) => {
-      const { t, last, live } = sess.get(i.number)!;
-      const id = issueId(i.number), st = subState(i.number);
-      const tl = add({ id, kind: "manager", parent, dept: MC.id, title: `#${i.number}`, task: i.title, live: false, state: "off", stuck: null, ask: null, doing: "", lastSaid: "", report: null,
-        issue: { ...i, ticket: t?.id ?? null, builder: last ? st.state : null } });
-      // Its plan on the task lead, as a Legal task lead carries one (gh#220, #221), what's left to verify (gh#207), and beside
-      // the Builder its Planner and each step at work's Builder.
-      const x = planOf.get(i.number), key = `gh#${i.number}`;
-      if (x) {
-        const { p, c } = x;
-        tl.plan = x.sum;
-        const v = toVerify(p); if (v) tl.verify = v;
-        for (const { sid, r, box } of stepsAt(i.number)) {
-          const bid = `seat:${key}:${sid}:builder`, a = liveOf(bid);
-          fill(bid, "builder", id, MC.id, `Builder · ${sid}`, `${sid} · ${box.word}`, null, { item: box.word, ...(a ? {} : { live: false, state: "off" as const }), ...(r.done ? { lastSaid: r.done.summary } : {}) });
-        }
-        if (plannerUp(i.number)) fill(`seat:${key}:planner`, "planner", id, MC.id, "Planner", plannerTask(p, !!c.plan?.ask), null, { plan: tl.plan, ...(c.plan?.ask ? { ask: c.plan.ask.question } : {}) });
-      }
-      if (!t || !last) return;
-      const chat = { ticketId: t.id, segmentId: last.id };
-      const seat: SeatView = { role: "builder", state: !live?.live ? "off" : live.stuck === "Logged out" ? "dead-auth" : live.state === "working" ? "live" : live.state === "waiting" ? "waiting" : "idle",
-        item: `#${i.number}`, lastSaid: live?.lastSaid ?? "", since: last.started_at, session: last.session_id ?? null, chat };
-      add({ id: `seat:gh#${i.number}:builder`, kind: "builder", parent: id, dept: MC.id, title: "Builder", task: `#${i.number} · ${!live?.live ? "last session" : st.state === "working" ? "building" : st.state === "waiting" ? "asking you" : st.state === "stuck" ? "stuck" : "session open"}`,
-        live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, canAnswer: !!(live?.live && live.prompt?.answer), ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "",
-        report: null, chat, seat, subtask: { key: `#${i.number}`, title: i.title, status: "inprogress" } });
-    };
-    for (const e of tree.epics) {
-      const subs = e.subs.map((i) => ({ number: i.number, title: i.title, url: i.url, ...subState(i.number) }));
-      // Done is GitHub's closed count; the total is GitHub's too, never fewer than the open ones listed.
-      const epic: McEpic = { number: e.issue.number, url: e.issue.url, done: e.issue.subs.done, total: Math.max(e.issue.subs.total, e.issue.subs.done + subs.length),
-        working: subs.filter((x) => x.state === "working").length, subs, hidden: subs.length - e.shown.length, open: openEpics.has(e.issue.number) };
-      const pid = projId(MC.id, `gh#${e.issue.number}`);
-      // Its PM's light while its roadmap waits on Lannon (gh#260), as a task lead's plan lights it.
-      const rv = roadmapToVerify(readRoadmapFile(`gh#${e.issue.number}`));
-      fill(pid, "project", head, MC.id, e.issue.title, `gh#${e.issue.number}`, readReport("pm", `gh#${e.issue.number}`), { epic, issue: { ...e.issue, ticket: null }, ...(rv ? { verify: rv } : {}) });
-      for (const i of e.shown) lead(i, pid);
+      const segs = t?.segments.slice().sort((x, y) => y.started_at.localeCompare(x.started_at)) ?? [];
+      const on = segs.find((g) => agentBySeg.get(g.id)?.live);
+      const last = on ?? segs[0];
+      const live = last ? agentBySeg.get(last.id) : undefined;
+      add({ id: issueId(i.number), kind: "issue", parent: dirId(MC.id), dept: MC.id, title: `#${i.number}`, task: i.title,
+        live: !!live?.live, state: stateOf(live), stuck: live?.live ? live.stuck : null, ask: live?.live ? live.ask : null, doing: live?.live ? live.doing : "", lastSaid: live?.lastSaid ?? "", report: null,
+        chat: t && last ? { ticketId: t.id, segmentId: last.id } : undefined, issue: { ...i, ticket: t?.id ?? null } });
     }
-    // "Issues with no epic", a department's "No project": always drawn, folded like any project.
-    const none = projId(MC.id, null);
-    fill(none, "project", head, MC.id, "Issues with no epic", "Issues with no epic", null,
-      { project: { epic: null, url: null, planStart: null, planEnd: null, open: tree.loose.length, late: 0, blocked: 0, waiting: 0, lateDays: 0, owners: tree.loose.map((i) => i.assignee) } });
-    for (const i of tree.loose) lead(i, none);
   }
   // Every leaf's open PR, from open to merge (#77): a task lead's by its Jira key, an issue's by gh#N.
   // A PR names the ticket or one of its sub-tasks in its title, and its branch is often the
   // ticket's own (agent/entapps-407 for [ENTAPPS-475], a 407 sub-task): any of those finds it.
   const prOf = new Map<string, Pr>();
-  for (const p of allPrs) {
+  for (const p of readPrs(MC_REPO, at).prs) {
     if (p.state !== "open") continue;
     const branchKey = p.branch.match(/([a-z][a-z0-9]+-\d+)/i)?.[1]?.toUpperCase();
     for (const k of [p.ticket, branchKey]) if (k && !prOf.has(k)) prOf.set(k, p);
   }
   for (const s of seats.values()) {
-    const p = s.issue ? prOf.get(`gh#${s.issue.number}`)
-      : s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean) : undefined;
+    const p = s.kind === "manager" ? [s.title, ...(s.subtasks ?? []).map((x) => x.key)].map((k) => prOf.get(k)).find(Boolean)
+      : s.kind === "issue" && s.issue ? prOf.get(`gh#${s.issue.number}`) : undefined;
     if (p) s.pr = { repo: p.repo, number: p.number, url: p.url, ci: p.ci, review: p.review, draft: p.draft, waits: p.waits, size: p.size };
   }
-  for (const s of seats.values()) if (s.kind !== "manager" && !s.parked) { const pk = parkedOf(s, (id) => seats.get(id)); if (pk) s.parked = pk; }
-  // Work built outside the floor (gh#399): a Jira task lead's PRs, by its key or a sub-task's, that no seat of its made.
-  const leads = [...seats.values()].filter((s) => s.kind === "manager" && !s.issue);
-  const outside = outsideByTicket(leads.map((s) => s.title), allPrs, (k) => (seats.get(mgrId(k))?.subtasks ?? []).map((x) => x.key), tickets);
-  for (const s of leads) {
-    const o = outside.get(s.title);
-    if (o) s.outside = { word: outsideWord(o)!, list: outsideList(o), prs: o };
-  }
-  const floor = { leads: leads.filter((s) => s.live).length, outsideToday: [...outside.values()].filter((o) => movedToday(o, at)).length };
   return { at: new Date(at).toISOString(), since, seats: [...seats.values()], messages, inbox, gantts,
     depts: [...DEPTS.map((d) => ({ id: d.id, name: d.name, color: d.color })), ...(gh.issues.length ? [{ id: MC.id, name: MC.name, color: MC.color }] : [])],
-    mc: { at: gh.at, error: gh.error }, floor };
+    mc: { at: gh.at, error: gh.error } };
 }
 
 export const deptName = (id: string | null) => (id ? nameOfDept(id) : "");
-
-/** The master blueprint's version in this checkout (gh#261), read again only when the file changes; null when there's none. */
-let bpSeen: { at: number; v: Seat["blueprint"] | null } | null = null;
-function blueprintVersion(): Seat["blueprint"] | null {
-  const f = path.join(MC_REPO, "docs", "blueprint", "blueprint.json");
-  try {
-    const at = fs.statSync(f).mtimeMs;
-    if (bpSeen?.at !== at) { const b = JSON.parse(fs.readFileSync(f, "utf8")) as { version?: number; history?: { at?: string }[]; read_from?: { commit?: string } }; bpSeen = { at, v: typeof b.version === "number" ? { version: b.version, at: b.history?.at(-1)?.at ?? "", commit: b.read_from?.commit ?? "" } : null }; }
-    return bpSeen.v;
-  } catch { return null; }
-}

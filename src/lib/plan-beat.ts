@@ -7,8 +7,7 @@ import { defaultDue, defaultText, optionLabel } from "./ask.ts";
 import { log } from "./crew.ts";
 import type { Decision } from "./decisions.ts";
 import { seatOf, type Msg } from "./inbox.ts";
-import { isIssueKey, type Plan } from "./plan.ts";
-import { issueNext, noteMerges, type PrOf } from "./plan-issue.ts";
+import type { Plan } from "./plan.ts";
 import { applyDefault, type Planned } from "./plan-cli.ts";
 import { quietStep, waitStep } from "./quiet.ts";
 
@@ -24,13 +23,10 @@ export type PlanBeatIo = {
   answered?: (kind: "question" | "manager") => void;
   /** The ticket's live task lead window, if any. */
   lead: () => string | null;
-  /** An issue's step PRs, by branch (gh#221): their merges are noted here, so the next step can start. */
-  prOf?: PrOf;
   at?: string;
 };
 
-/** `next`: an issue's next step may start now (its caller runs ops plan next). */
-export type PlanBeat = { key: string; lines: string[]; told: boolean; next?: boolean };
+export type PlanBeat = { key: string; lines: string[]; told: boolean };
 const hm = (iso: string) => new Date(iso).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 export function beatPlan(c: Planned, io: PlanBeatIo): PlanBeat {
@@ -93,8 +89,5 @@ export function beatPlan(c: Planned, io: PlanBeatIo): PlanBeat {
     told = io.tell(win, text, { kind: "plan-update", key: `plan-update:${c.key}:${newest}`, seat: seatOf({ role: "manager", key: c.key }) });
     if (told) c.told = newest;
   }
-  // 6. An issue's steps (gh#221): each one's PR from GitHub; once the step at work has merged, the next may start.
-  let next = false;
-  if (p?.status === "approved" && isIssueKey(c.key) && io.prOf) { noteMerges(c, io.prOf); next = issueNext(p, c) !== null; }
-  return { key: c.key, lines: c.log.slice(before).map((e) => e.text), told, ...(next ? { next } : {}) };
+  return { key: c.key, lines: c.log.slice(before).map((e) => e.text), told };
 }

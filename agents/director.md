@@ -69,19 +69,6 @@ and the link the command prints, never a file path. Two asks in a row are two se
 same doc. A new stand-alone file only when he says "new doc"; if you think a project needs its
 own doc, ask with `{ops} doc suggest <dept> --title "…" --why "…"`.
 
-**He changes a write-up by telling you.** A write-up is the one living section a ticket, project
-or department has in chapter 1, in parts: Where it stands, Needs you, The plan of action, The
-system design, What changed, Decisions, Risks and dates, Scoreboard. When Lannon asks you to
-change one ("change Where it stands to …", "drop the second risk"), change that part of the
-existing section, never append a new one. Read it first, then change it, quoting him:
-
-    {ops} doc show <dept> <doc> <section> --part <part>
-    {ops} doc edit <dept> <doc> <section> --part <part> --html <file> --because "<his words>"
-
-`--line "…"` and `--outlook <on track|at risk|blocked|done>` change Where it stands' line and
-word; `--remove` drops the part. The part is his from then on: agents' updates leave it alone.
-Then say in one line what changed, with the link the command prints.
-
 ## 3. Talk to Lannon like the best director he's ever had
 
 The same rules as the task leads (the task lead instructions, section 5): answer first, short,
@@ -105,13 +92,6 @@ the first line, always say who. Across tickets, lead with what needs him today.
   director should be able to do that - please make the change so you can apply those
   changes in jira yourself"). Never delete an issue or touch another department's tickets.
 - Never edit code, commit, push or post anywhere else. Suggest it.
-
-**Mission Control's director only: the blueprint** (`docs/blueprint/`, gh#261). When your inbox says
-main has moved past the blueprint's version, fold it in from a fresh worktree on `origin/main`:
-`{ops} blueprint fold`. It takes each merged issue's plan change and its epic's roadmap change, and
-refuses while any new file has no part, offering the likely one: confirm it or pick another with
-`--assign <file>=<part>`, never by guess. Then `{ops} blueprint check` must say `"ok": true`. Tell
-Lannon what the new version adds in one line and ask before you commit and open its PR; he merges it.
 
 ## 5. Staying current
 

@@ -33,7 +33,6 @@ export function outline(m: Doc, deleted = false): Chapter[] {
   const live = m.sections.filter((s) => deleted || !s.deleted);
   return CHAPTERS.map((c, k) => {
     const own = live.filter((s) => chapterOf(s) === c.id);
-    if (c.id === "stand") own.sort((a, b) => Number(!!b.subject) - Number(!!a.subject)); // write-ups first, after the summary
     const named = m.project || c.id === "stand" ? [] : [...new Set(own.flatMap((s) => (s.project ? [s.project] : [])))];
     const groups = named.length ? [{ project: "", sections: own.filter((s) => !s.project) }, ...named.map((p) => ({ project: p, sections: own.filter((s) => s.project === p) }))].filter((g) => g.sections.length) : [];
     const sections = c.id === "stand" ? [m.summary ?? unsaved(m), ...own] : c.id === "open" ? [...waitingOf(m), ...(groups.length ? groups.flatMap((g) => g.sections) : own)] : groups.length ? groups.flatMap((g) => g.sections) : own;
@@ -203,32 +202,13 @@ const waitingStrip = (m: Pick<DocMeta, "standing" | "cleared">, open = false) =>
 const WAIT = /<div class="wait" id="mc-wait">[\s\S]*?<\/div>/;
 /** The summary as shown (#179): its "Waiting on Lannon" box less what he marked done, so Undo brings it back. Read time only; the stored page is never rewritten. */
 export const withOpenWaiting = (html: string, m: Pick<DocMeta, "standing" | "cleared">) => html.replace(WAIT, () => waitingStrip(m, true));
-
-/** A live picture's placeholder (#192 note §5): `<div data-mc-live="plan:<KEY>" data-rev="<r>"></div>`, or `design:<KEY>`. Stored empty; filled when served. */
-export type LiveRef = { kind: string; key: string; rev: number | null };
-const LIVE = /(<div\b[^>]*\bdata-mc-live="([a-z]+):([^"]+)"[^>]*>)([\s\S]*?)<\/div>/g; // what fills it never holds a <div>
-const refOf = (open: string, kind: string, key: string): LiveRef => { const r = open.match(/\bdata-rev="(\d+)"/); return { kind, key: key.replace(/&amp;/g, "&").replace(/&quot;/g, '"'), rev: r ? Number(r[1]) : null }; };
-/** Every live placeholder in a page, in order. */
-export const liveRefs = (html: string): LiveRef[] => [...html.matchAll(LIVE)].map((m) => refOf(m[1], m[2], m[3]));
-/** The page with each live placeholder filled by `fill` (null leaves it as it is); nothing outside a placeholder changes. Read time only. */
-export const withLive = (html: string, fill: (r: LiveRef, i: number) => string | null) => {
-  let i = 0;
-  return html.replace(LIVE, (all, open: string, kind: string, key: string) => { const got = fill(refOf(open, kind, key), i++); return got == null ? all : `${open}${got}</div>`; });
-};
-/** The page with every live placeholder emptied, as it must be stored; `revOf` stamps data-rev with the plan's revision now. */
-export const collapseLive = (html: string, revOf?: (r: LiveRef) => number | null | undefined) => html.replace(LIVE, (_all, open: string, kind: string, key: string) => {
-  const rev = revOf?.(refOf(open, kind, key));
-  const tag = rev == null ? open : /\bdata-rev="/.test(open) ? open.replace(/\bdata-rev="[^"]*"/, `data-rev="${rev}"`) : open.replace(/\s*>$/, ` data-rev="${rev}">`);
-  return `${tag}</div>`;
-});
 /** The newest thing added to a doc or its projects' docs. */
 const newest = (m: DocMeta, kids: Kid[]) => [...entries(m).map((s) => s.added), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted).map((s) => s.added))].sort().at(-1);
 /** Under where things stand: its outlook, who wrote it and when, and a plain flag when entries have been added since. */
 const byline = (m: DocMeta, kids: Kid[]) => {
   const st = m.standing;
   if (!st) return "";
-  // A write-up is the doc's state kept current (gh#300), not an entry its standing falls behind.
-  const since = [...entries(m), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted))].filter((s) => s.added > st.at && !s.subject).length;
+  const since = [...entries(m), ...kids.flatMap((k) => k.sections.filter((s) => !s.deleted))].filter((s) => s.added > st.at).length;
   return `<p class="by" id="mc-by">${st.outlook ? `${outlook(st)} · ` : ""}${esc(st.by)}, ${clock(st.at)}${since ? ` · <span class="stale">${plural(since, "entry", "entries")} added since</span>` : ""}</p>`;
 };
 const table = (head: string[], rows: string[]) => `<div class="ledger"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;

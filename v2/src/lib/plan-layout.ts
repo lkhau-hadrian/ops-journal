@@ -6,19 +6,15 @@
 export type LPt = { x: number; y: number };
 export type LBox = { id: string; x: number; y: number; w: number; h: number; col: number; row: number };
 /** A wire: its SVG path, its ends, and (on the design) whether it runs back against the columns. */
-export type LEdge = { from: string; to: string; d: string; back?: boolean; label?: string; at?: LPt; anchor?: "start" | "end" };
+export type LEdge = { from: string; to: string; d: string; back?: boolean; label?: string; at?: LPt };
 export type Laid = { boxes: LBox[]; edges: LEdge[]; w: number; h: number };
 
 export const STEP_BOX = { w: 164, h: 64 }, PART_BOX = { w: 136, h: 42 };
-/** A change set's box (gh#344) grows this much for each sub-task it lists. */
-export const STEP_LINE = 13;
-/** The sub-task lines a step's box lists: a change set's keys, one each; none for a step with one sub-task or none. */
-export const stepLines = (s: { subtask?: string | null; subtasks?: string[] }): string[] => (s.subtasks && s.subtasks.length > 1 ? s.subtasks : []);
 const GAP_X = 56, GAP_Y = 18, PAD = 12;
 /** Box size and spacing: the full picture's by default; the map card's strip passes its own (tiny boxes, tight gaps). */
-export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number; maxRows?: number; pull?: boolean }; // pull: a source sits just before what it feeds
+export type Spacing = { w: number; h: number; gapX?: number; gapY?: number; pad?: number; wrap?: number };
 
-type Node = { id: string; after: string[]; h?: number }; // after: the nodes it comes after (a step's depends_on; a link's from); h: its own height, else the box's
+type Node = { id: string; after: string[] }; // after: the nodes it comes after (a step's depends_on; a link's from)
 
 /** Which edges close a cycle (a part that reads one that writes back to it): found by a walk forward from each node in input order, left out of the columns and drawn as return arcs. */
 function backEdges(nodes: Node[]): Set<string> {
@@ -53,11 +49,6 @@ function place(nodes: Node[], box: Spacing): { boxes: LBox[]; back: Set<string> 
     return c;
   };
   nodes.forEach((n) => colOf(n.id));
-  // pull (a north star, gh#326): a node that comes after nothing moves right, to the column before the first node it feeds, so its wire doesn't run behind the boxes between.
-  if (box.pull) for (const n of nodes) {
-    const feeds = nodes.filter((m) => after.get(m.id)!.includes(n.id)).map((m) => col.get(m.id)!);
-    if (!after.get(n.id)!.length && feeds.length) col.set(n.id, Math.max(col.get(n.id)!, Math.min(...feeds) - 1));
-  }
   const order = new Map(nodes.map((n, i) => [n.id, i]));
   const cols: string[][] = [];
   for (const n of nodes) (cols[col.get(n.id)!] ??= []).push(n.id);
@@ -67,30 +58,18 @@ function place(nodes: Node[], box: Spacing): { boxes: LBox[]; back: Set<string> 
     const sorted = ci === 0 ? c : [...c].sort((a, b) => key(a) - key(b) || order.get(a)! - order.get(b)!);
     sorted.forEach((id, r) => row.set(id, r));
   });
-  // A column taller than `maxRows` (many tickets that wait on nothing, gh#195's roadmap tree) splits into columns side by side.
-  if (box.maxRows && cols.some((c) => c.length > box.maxRows!)) {
-    const split: string[][] = [];
-    for (const c of cols) { const byRow = [...c].sort((a, b) => row.get(a)! - row.get(b)!); for (let i = 0; i < byRow.length; i += box.maxRows) split.push(byRow.slice(i, i + box.maxRows)); }
-    cols.length = 0;
-    split.forEach((c, ci) => { cols.push(c); c.forEach((id, r) => { col.set(id, ci); row.set(id, r); }); });
-  }
   // A long chain wraps (`wrap` columns a band) so a narrow panel keeps the text readable: band b holds
   // columns b*wrap … b*wrap+wrap-1, under the band before it; each band is as tall as its tallest column.
   const wrap = box.wrap && box.wrap > 0 ? box.wrap : Math.max(1, cols.length); // no wrap: one band of every column
   const bands = Math.ceil(cols.length / wrap) || 1;
-  // Heights in pixels, so a taller box (a change set's) pushes down the ones under it; all one height reads as rows did.
-  const hOf = new Map(nodes.map((n) => [n.id, n.h ?? box.h]));
-  const byRow = cols.map((c) => [...(c ?? [])].sort((a, b) => row.get(a)! - row.get(b)!));
-  const colPx = byRow.map((c) => c.reduce((a, id) => a + hOf.get(id)! + gy, 0));
-  const bandPx = Array.from({ length: bands }, (_, bi) => Math.max(box.h + gy, ...colPx.slice(bi * wrap, bi * wrap + wrap)));
-  const bandTop = bandPx.map((_, bi) => pad + bandPx.slice(0, bi).reduce((a, t) => a + t + gy * 2, 0));
+  const bandTall = Array.from({ length: bands }, (_, bi) => Math.max(1, ...cols.slice(bi * wrap, bi * wrap + wrap).map((c) => c?.length ?? 0)));
+  const bandTop = bandTall.map((_, bi) => pad + bandTall.slice(0, bi).reduce((a, t) => a + t * (box.h + gy) + gy * 2, 0));
   const boxes = nodes.map((n) => {
-    const c = col.get(n.id)!, r = row.get(n.id)!;
+    const c = col.get(n.id)!, r = row.get(n.id)!, inCol = cols[c].length;
     const bi = Math.floor(c / wrap), ci = c % wrap;
     // A short column sits centred on its band's tallest one, so a fan-out reads as a fan.
-    const top = bandTop[bi] + (bandPx[bi] - colPx[c]) / 2;
-    const above = byRow[c].slice(0, byRow[c].indexOf(n.id)).reduce((a, id) => a + hOf.get(id)! + gy, 0);
-    return { id: n.id, x: pad + ci * (box.w + gx), y: top + above, w: box.w, h: hOf.get(n.id)!, col: c, row: r };
+    const top = bandTop[bi] + ((bandTall[bi] - inCol) * (box.h + gy)) / 2;
+    return { id: n.id, x: pad + ci * (box.w + gx), y: top + r * (box.h + gy), w: box.w, h: box.h, col: c, row: r };
   });
   return { boxes, back };
 }
@@ -106,9 +85,8 @@ const under = (a: LBox, b: LBox, drop: number) => { const y = Math.max(a.y + a.h
 const size = (boxes: LBox[], extra = 0, pad = PAD) => ({ w: Math.max(0, ...boxes.map((b) => b.x + b.w)) + pad, h: Math.max(0, ...boxes.map((b) => b.y + b.h)) + pad + extra });
 
 /** The step graph: each step a box, an arrow from each step it waits on. A cycle never reaches here (the check refuses it); if one did, it's drawn as a return arc rather than looped on. */
-/** `lines`: a change set's sub-task lines (stepLines), its box a line taller for each. */
-export function layoutSteps(steps: { id: string; depends_on: string[]; lines?: number }[], box: Spacing = STEP_BOX): Laid {
-  const { boxes, back } = place(steps.map((s) => ({ id: s.id, after: s.depends_on, ...(s.lines ? { h: box.h + s.lines * STEP_LINE } : {}) })), box);
+export function layoutSteps(steps: { id: string; depends_on: string[] }[], box: Spacing = STEP_BOX): Laid {
+  const { boxes, back } = place(steps.map((s) => ({ id: s.id, after: s.depends_on })), box);
   const at = new Map(boxes.map((b) => [b.id, b]));
   const edges: LEdge[] = [];
   let drop = 18;
@@ -125,10 +103,10 @@ export function layoutSteps(steps: { id: string; depends_on: string[]; lines?: n
 }
 
 /** The design's parts and links: columns by links (from → to), cycles as dashed return arcs, each link labelled at its middle. */
-export function layoutDesign(parts: { id: string }[], links: { from: string; to: string; label?: string }[], wrap?: number, box: { w: number; h: number; pull?: boolean } = PART_BOX): Laid {
+export function layoutDesign(parts: { id: string }[], links: { from: string; to: string; label?: string }[], wrap?: number): Laid {
   const into = new Map(parts.map((p) => [p.id, [] as string[]]));
   for (const l of links) into.get(l.to)?.push(l.from);
-  const { boxes, back } = place(parts.map((p) => ({ id: p.id, after: into.get(p.id)! })), { ...box, gapX: 96, gapY: 26, ...(wrap ? { wrap } : {}) });
+  const { boxes, back } = place(parts.map((p) => ({ id: p.id, after: into.get(p.id)! })), { ...PART_BOX, gapX: 96, gapY: 26, ...(wrap ? { wrap } : {}) });
   const at = new Map(boxes.map((b) => [b.id, b]));
   const edges: LEdge[] = [];
   let drop = 18;
@@ -190,117 +168,4 @@ export function layoutMachine(m: { start: string; states: string[]; moves: { fro
     }
   }
   return { states, moves, w: Math.max(0, ...states.map((b) => b.x + b.w)) + PAD, h: lowest + PAD };
-}
-
-// ── the Workshop's agent graph (gh#193 §3.2) ──────────────────────────────────
-
-/** The template's boxes (docs/ticket-workshop-wireframes.html): a page's, the middle panel's, and the kick-off's two. */
-export const AGENT_BOX = { lr: { w: 156, h: 58 }, tb: { w: 160, h: 58 }, kick: { w: 196, h: 58 } } as const;
-
-/** One wire, as the template bends it: across when the boxes sit side by side, else down; a return runs 12px off its pair. `q`: its four points, for placing its label. */
-function agentWire(a: LBox, b: LBox, back: boolean, tb: boolean): Pick<LEdge, "d" | "at" | "anchor"> & { q: LPt[]; across: boolean } {
-  const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 }, off = back ? 12 : 0;
-  if (tb ? Math.abs(bc.y - ac.y) < 20 : Math.abs(bc.x - ac.x) > Math.abs(bc.y - ac.y)) {
-    const s = Math.sign(bc.x - ac.x) || 1, p1 = { x: ac.x + (s * a.w) / 2, y: ac.y + off }, p2 = { x: bc.x - (s * b.w) / 2, y: bc.y + off }, m = (p2.x - p1.x) / 2;
-    return { d: `M${p1.x},${p1.y} C${p1.x + m},${p1.y} ${p2.x - m},${p2.y} ${p2.x},${p2.y}`, at: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 + (back ? 16 : 0) - 4 }, q: [p1, { x: p1.x + m, y: p1.y }, { x: p2.x - m, y: p2.y }, p2], across: true };
-  }
-  const s = Math.sign(bc.y - ac.y) || 1, p1 = { x: ac.x + off, y: ac.y + (s * a.h) / 2 }, p2 = { x: bc.x + off, y: bc.y - (s * b.h) / 2 }, m = (p2.y - p1.y) / 2;
-  // A wire past a row (a check back to its lane) is labelled near its end, in the gap between rows, clear of the box it passes.
-  const t = Math.abs(p2.y - p1.y) > 150 ? 0.75 : 0.5;
-  return { d: `M${p1.x},${p1.y} C${p1.x},${p1.y + m} ${p2.x},${p2.y - m} ${p2.x},${p2.y}`, at: { x: p1.x + (p2.x - p1.x) * t + (back ? 6 : -6), y: p1.y + (p2.y - p1.y) * t }, anchor: back ? "start" : "end", q: [p1, { x: p1.x, y: p1.y + m }, { x: p2.x, y: p2.y - m }, p2], across: false };
-}
-
-const bez = (q: LPt[], t: number): LPt => { const u = 1 - t, k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return { x: k.reduce((a, c, i) => a + c * q[i].x, 0), y: k.reduce((a, c, i) => a + c * q[i].y, 0) }; };
-const hits = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
-/**
- * Each label on its own wire, clear of every box and every label placed before it (gh#356): the
- * template's place when it's clear, else the first clear one along the wire, beside it on either side.
- */
-function placeLabels(edges: (LEdge & { q: LPt[]; across: boolean })[], boxes: LBox[], W: number, H: number): LEdge[] {
-  const taken: { x: number; y: number; w: number; h: number }[] = [];
-  const clear = (e: Pick<LEdge, "label" | "at" | "anchor">) => { const r = labelBox(e)!; return r.x >= 0 && r.x + r.w <= W && r.y >= 0 && r.y + r.h <= H && !boxes.some((b) => hits(r, b)) && !taken.some((t) => hits(r, t)) ? r : null; };
-  return edges.map(({ q, across, ...e }) => {
-    if (!e.label || !e.at) return e;
-    const tries: Pick<LEdge, "at" | "anchor">[] = [{ at: e.at, anchor: e.anchor }];
-    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.15, 0.85]) {
-      const p = bez(q, t);
-      tries.push(...(across ? [{ at: { x: p.x, y: p.y - 4 } }, { at: { x: p.x, y: p.y + 12 } }] : [{ at: { x: p.x - 6, y: p.y + 4 }, anchor: "end" as const }, { at: { x: p.x + 6, y: p.y + 4 }, anchor: "start" as const }]));
-    }
-    for (const c of tries) { const r = clear({ label: e.label, ...c }); if (r) { taken.push(r); return { ...e, at: c.at, anchor: c.anchor }; } }
-    return e; // nowhere clear: the template's place (the layout test says so)
-  });
-}
-
-/**
- * The agents where the template puts them. A page ("lr"), in four columns: the Planner over the task
- * lead, the Builder lanes, the Reviewer, then the checks over You (a check before a step under the task
- * lead). The middle panel ("tb"), in rows: the task lead and the Planner, the lanes, the Reviewer, then
- * the checks and You. "kick" is the kick-off's two boxes side by side. A label that repeats into the same
- * box (each lane's "diff of the step") is drawn once.
- */
-export function layoutAgents(nodes: { id: string; kind: string; at?: "before" | "end" }[], edges: { from: string; to: string; label: string; back?: boolean }[], dir: "lr" | "tb" | "kick"): Laid {
-  const { w, h } = AGENT_BOX[dir];
-  const of = (k: string) => nodes.filter((n) => n.kind === k);
-  const lanes = of("lane"), checks = of("check"), before = checks.filter((c) => c.at === "before"), after = checks.filter((c) => c.at !== "before"), rv = of("reviewer").length > 0;
-  const pos = new Map<string, LPt>();
-  if (dir === "kick") { pos.set("lead", { x: 8, y: 26 }); pos.set("planner", { x: 316, y: 26 }); }
-  else if (dir === "lr") {
-    // The template's four columns, spread to 860 (gh#356): "diff of the step" fits between the lanes and the Reviewer, and
-    // "kick-off payload" left of its wire, each clear of every box.
-    const X = [28, 258, 516, 696], mid = 176, gap = lanes.length > 2 ? 110 : 134;
-    pos.set("planner", { x: X[0], y: 14 }); pos.set("lead", { x: X[0], y: 150 });
-    lanes.forEach((n, i) => pos.set(n.id, { x: X[1], y: mid - h / 2 + (i - (lanes.length - 1) / 2) * gap }));
-    pos.set("reviewer", { x: X[2], y: mid - h / 2 });
-    before.forEach((n, i) => pos.set(n.id, { x: X[0], y: 230 + i * 70 }));
-    after.forEach((n, i) => pos.set(n.id, { x: X[3], y: 24 + i * 70 }));
-    pos.set("you", { x: X[3], y: Math.max(232, 24 + after.length * 70 + 8) });
-  } else {
-    const X = [20, 184, 348], row = h + 60;
-    pos.set("lead", { x: X[0], y: 10 }); pos.set("planner", { x: X[2], y: 10 });
-    const lx = lanes.length === 1 ? [X[1]] : lanes.length === 2 ? [X[0], X[2]] : X;
-    lanes.forEach((n, i) => pos.set(n.id, { x: lx[i % 3], y: 118 + Math.floor(i / 3) * row }));
-    pos.set("reviewer", { x: X[1], y: 236 });
-    // The last rows: checks from the left, You at the right of the first.
-    const top = rv ? 366 : 236, slots = [X[0], X[1]];
-    [...before, ...after].forEach((n, i) => { const r = i < 2 ? 0 : Math.floor((i - 2) / 3) + 1, x = i < 2 ? slots[i] : X[(i - 2) % 3]; pos.set(n.id, { x, y: top + r * (h + 40) }); });
-    pos.set("you", { x: X[2], y: top });
-  }
-  const boxes: LBox[] = nodes.filter((n) => pos.has(n.id)).map((n, i) => ({ id: n.id, ...pos.get(n.id)!, w, h, col: 0, row: i }));
-  const at = new Map(boxes.map((b) => [b.id, b]));
-  const said = new Set<string>(), out: (LEdge & { q: LPt[]; across: boolean })[] = [];
-  for (const e of edges) {
-    const a = at.get(e.from), b = at.get(e.to);
-    if (!a || !b || a === b) continue;
-    const label = e.label && !said.has(`${e.label}>${e.to}`) ? (said.add(`${e.label}>${e.to}`), e.label) : undefined;
-    out.push({ from: e.from, to: e.to, ...agentWire(a, b, !!e.back, dir === "tb"), ...(e.back ? { back: true } : {}), ...(label ? { label } : {}) });
-  }
-  const W = dir === "kick" ? 520 : dir === "lr" ? 860 : 528, H = Math.max(0, ...boxes.map((b) => b.y + b.h)) + (dir === "tb" ? 16 : 10);
-  return { boxes, edges: placeLabels(out, boxes, W, H), w: W, h: H };
-}
-
-/** Boxes at their own places (a C4 level, gh#373), wired and labelled as the template's agent graph is: across or down, each label clear of every box and label. */
-export function layoutPlaced(boxes: LBox[], edges: { from: string; to: string; label?: string; back?: boolean }[], W: number, H: number): Laid {
-  const at = new Map(boxes.map((b) => [b.id, b])), out: (LEdge & { q: LPt[]; across: boolean })[] = [];
-  for (const e of edges) {
-    const a = at.get(e.from), b = at.get(e.to);
-    if (a && b && a !== b) out.push({ from: e.from, to: e.to, ...agentWire(a, b, !!e.back, false), ...(e.back ? { back: true } : {}), ...(e.label ? { label: e.label } : {}) });
-  }
-  return { boxes, edges: placeLabels(out, boxes, W, H), w: W, h: H };
-}
-
-/** The template's boxes in columns by their links (sources left, as layoutDesign puts them), wired by layoutPlaced; of a pair both ways, the second is the return. */
-export function layoutColumns(nodes: { id: string }[], edges: { from: string; to: string; label?: string }[], box: Spacing = { ...AGENT_BOX.lr, gapX: 150, gapY: 44, pad: 20 }): Laid {
-  const into = new Map(nodes.map((n) => [n.id, [] as string[]]));
-  for (const e of edges) into.get(e.to)?.push(e.from);
-  const { boxes } = place(nodes.map((n) => ({ id: n.id, after: into.get(n.id)! })), box);
-  const pad = box.pad ?? PAD, W = Math.max(0, ...boxes.map((b) => b.x + b.w)) + pad, H = Math.max(0, ...boxes.map((b) => b.y + b.h)) + pad;
-  return layoutPlaced(boxes, edges.map((e, i) => ({ ...e, back: edges.slice(0, i).some((x) => x.from === e.to && x.to === e.from) })), W, H);
-}
-
-/** The box a wire's label takes on the canvas (.bp-wl, 10px italic): 5.8 a character (the browser measures 5.2 to 5.65), its halo round it. The layout test holds every label clear of the others and of every box. */
-export function labelBox(e: Pick<LEdge, "label" | "at" | "anchor">): { x: number; y: number; w: number; h: number } | null {
-  if (!e.label || !e.at) return null;
-  const w = e.label.length * 5.8 + 4, x = e.anchor === "end" ? e.at.x - w + 2 : e.anchor === "start" ? e.at.x - 2 : e.at.x - w / 2;
-  return { x, y: e.at.y - 10, w, h: 13 };
 }
