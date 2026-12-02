@@ -475,7 +475,10 @@ function oldName(was: string, now: string) {
 
 /** The role of the session running this command, from the launch env (task lead/pm/director/vp). */
 function currentSessionRole(): string | null {
-  return process.env.OPS_ROLE || null;
+  if (process.env.OPS_ROLE) return process.env.OPS_ROLE;
+  // A lead window opened without OPS_ROLE (the VP, 1 Dec): the role its own segment records.
+  const id = process.env.OPS_SEGMENT_ID;
+  return id ? listTickets().flatMap((t) => t.segments).find((g) => g.id === id)?.role ?? null : null;
 }
 
 /**
