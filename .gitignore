@@ -46,6 +46,3 @@ next-env.d.ts
 # Playwright
 /test-results/
 /playwright-report/
-
-# seeded-fixture apps the tests run (check-evidence.test.ts)
-/.fixtures/

@@ -14,12 +14,8 @@ export const CHAPTERS = Object.freeze([
 ] as const);
 export type ChapterId = (typeof CHAPTERS)[number]["id"];
 
-/** New text for a part of a write-up that is his (gh#228): the part's word, line and blocks, its text for a preview, who wrote it and when. */
-export type Suggestion = { part: string; status?: string; line?: string; html?: string; text: string; hash: string; at: string; by: string };
-/** Who last changed a write-up part's text (gh#227): "lannon", "lannon-word" (a seat on his word), a seat, or "facts". `hash` is its visible text's fingerprint. */
-export type PartOwner = { hash: string; by: string };
-/** One saved text of a section. Every save is kept; restoring one adds a new version. A write-up's version says who owns each part. */
-export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number; parts?: Record<string, PartOwner>; /** Thursday snapshots it stands for (gh#229): "as of Thu 26 Nov". A version unchanged for two weeks holds two. */ tags?: string[] };
+/** One saved text of a section. Every save is kept; restoring one adds a new version. */
+export type SectionVersion = { n: number; at: string; by: string; note?: string; bytes: number };
 
 export type Section = {
   id: string;
@@ -36,12 +32,6 @@ export type Section = {
   key?: string;
   /** One line on what it says, for the summary's timeline. */
   line?: string;
-  /** A write-up (gh#227): whom it is about, "ticket:<KEY>", "project:<EPIC>" or "dept:<id>". One living section per subject, in chapter stand. */
-  subject?: string;
-  /** A write-up's suggested updates (gh#228): an agent's or the facts' new text for a part that is Lannon's, one per part, the newest kept. Accept or Dismiss is his. */
-  suggested?: Suggestion[];
-  /** The text he dismissed, by part (its hash), so the same suggestion isn't made again. */
-  dismissed?: Record<string, string>;
   versions: SectionVersion[];
   /** Lannon deleted it: hidden from the doc, kept on disk with every version. */
   deleted?: string;
@@ -130,8 +120,6 @@ export type DocSuggestion = { id: string; dept: string; project?: string; title:
 export type DocRef = { dept: string; doc: string };
 /** How tall each section's page is in the reader (doc units) at version `n`: a doc lays out before its frames load. */
 export type DocHeights = Record<string, { h: number; n: number }>;
-/** A mark not yet hooked on a block (gh#213), on one section: the version of the page it was drawn on, and how that page was shown then. */
-export type DrawnOn = { id: string; s: string; v: number; as: "read" | "written" };
 /** Where he left a doc: the section in view and how far down the page. */
 export type DocPlace = { section?: string; scroll: number; at: string };
 /** His visits to a doc (#150): `at` his last look, `prev` the visit before this one, which "new since you last looked" counts from. */

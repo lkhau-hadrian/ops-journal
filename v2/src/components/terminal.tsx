@@ -25,9 +25,6 @@ import type { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { GIVE_UP, LINK_RE, afterClose, backoff, osc52Text, shortPath, stateWord, viewId, webLink } from "@v2/lib/term-pane";
 import { refuseShots, typedPaths } from "@/lib/shot-rules";
-import { StatusDot } from "./status-dot";
-import { dotWord, prReady, type PrLike, type SeatState } from "@v2/lib/status-dot";
-import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
 
 type Target =
   | { kind: "tmux"; name: string; ticketId: string; segmentId: string; cwd: string; title: string; port: number; token: string }
@@ -37,7 +34,6 @@ type Target =
   | { kind: "none"; why: string };
 type Phase = "reading" | "connecting" | "live" | "retrying" | "stopped" | "busy" | "taken" | "ended" | "wezterm" | "mismatch" | "none";
 
-const takeHanded = (name: string) => take<{ live: boolean }>(name, location.pathname); // `take` is a local in the pane's effect
 const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const css = (el: Element, v: string, fallback: string) => getComputedStyle(el).getPropertyValue(v).trim() || fallback;
 
@@ -53,14 +49,12 @@ function themeFor(el: HTMLElement, seat: string) {
 export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, onClose, onPlan }: {
   label: string; ticketId: string; segmentId: string; color?: string | null;
   /** The seat as the map reads it, for the header's live state. */
-  seat?: { state: SeatState; stuck: string | null; pr?: PrLike | null } | null;
+  seat?: { state: string; stuck: string | null } | null;
   onChat: () => void; onClose: () => void;
-  /** The Workshop tab: back to the ticket's plan or kick-off in the drawer (gh#174, gh#353). */
+  /** Back to the plan in the drawer, on a planned ticket's seat (gh#174). */
   onPlan?: () => void;
 }) {
-  // An update's reload (#210) handed over a live pane: it starts on "Reconnecting…", not "Finding…".
-  const [handed] = useState(() => (typeof window === "undefined" ? null : takeHanded(`term:${ticketId}/${segmentId}`)));
-  const [phase, setPhase] = useState<Phase>(handed?.live ? "retrying" : "reading");
+  const [phase, setPhase] = useState<Phase>("reading");
   const [target, setTarget] = useState<Target | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
@@ -80,14 +74,6 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
   useEffect(() => {
     let alive = true, x: XTerm | null = null, fit: FitAddon | null = null, sock: WebSocket | null = null, timer = 0, tries = 0, take = false, reopening = 0;
     let cleanup = () => {};
-    // An update's reload (#210): the line drops as the page goes, and the new server takes a moment to
-    // know the session again. So the pane says "Reconnecting…" throughout, never "ended": the page
-    // going ignores its own line closing, and the page after it keeps looking for a while.
-    const keepAs = `term:${ticketId}/${segmentId}`;
-    let leaving = false;
-    const bye = () => { leaving = true; if (sock) keep(keepAs, location.pathname, { live: true }); };
-    window.addEventListener(BEFORE_RELOAD, bye);
-    if (handed?.live) reopening = Date.now() + 30_000;
 
     // Ask the app what this seat's terminal is, then open it if it's a live session.
     const look = async () => {
@@ -133,7 +119,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         if (m.t === "hello") { tries = 0; setPhase("live"); setNote(""); x?.focus(); }
       };
       me.onclose = (e) => {
-        if (sock !== me || !alive || leaving) return; // closed by us, or by the page going
+        if (sock !== me || !alive) return; // closed by us
         sock = null;
         const next = afterClose(e.code);
         if (next !== "again") { setPhase(next); return; }
@@ -211,14 +197,13 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
     })();
     return () => {
       alive = false;
-      window.removeEventListener(BEFORE_RELOAD, bye);
       window.clearTimeout(timer);
       const s = sock; sock = null; s?.close(1000, "pane closed"); // detaches: the session runs on
       kick.current = () => {};
       attach.current = () => {};
       cleanup();
     };
-  }, [ticketId, segmentId, seatColor, handed]);
+  }, [ticketId, segmentId, seatColor]);
 
   const retry = () => kick.current();
   const takeIt = () => kick.current({ take: true });
@@ -249,7 +234,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
           <div className="trm-k">
             <span className="trm-dot" aria-hidden="true" />
             <b className="trm-name">{label}</b>
-            {st && <span className={`trm-st ${st.cls}`} title={seat?.stuck ?? undefined}><StatusDot state={seat?.state} stuck={seat?.stuck} ready={prReady(seat?.pr)} />{dotWord(seat?.state, seat?.stuck, prReady(seat?.pr))}</span>}
+            {st && <span className={`trm-st ${st.cls}`}>{st.word}</span>}
             {phase === "retrying" && <span className="trm-st retry">Reconnecting…</span>}
             {said && <span className={`trm-said${said.ok ? "" : " no"}`} role="status">{said.ok ? said.text : said.head ?? "Not attached"}</span>}
           </div>
@@ -260,7 +245,7 @@ export function TerminalPane({ label, ticketId, segmentId, color, seat, onChat, 
         <div className="trm-h-r">
           {live && <button type="button" className="trm-wez" disabled={!!busy} onClick={() => void act("window")} title="Attach a WezTerm window to this same session; closing it only detaches">{busy === "window" ? "Opening…" : "Open in WezTerm ↗"}</button>}
           <div className="trm-seg" role="group" aria-label="View">
-            {onPlan && <button type="button" onClick={onPlan}>Workshop</button>}
+            {onPlan && <button type="button" onClick={onPlan}>Plan</button>}
             <button type="button" onClick={onChat}>Chat</button>
             <button type="button" className="on" aria-pressed="true">Terminal</button>
           </div>

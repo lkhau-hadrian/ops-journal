@@ -126,10 +126,10 @@ export function prsIn(slug: string): Pr[] | null {
   try { return parsePrs(execFileSync("gh", ["pr", "list", "--repo", slug, "--state", "all", "--limit", "100", "--json", "number,title,url,headRefName,baseRefName,isDraft,state,createdAt,updatedAt,mergedAt"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 8 << 20 }), slug, false); } catch { return null; }
 }
 
-/** The PR that names `key` (ticketOf), or is on `branch` (gh#446), and was created once the item started: a merged one first, then open, then closed. */
-export function prFor(prs: Pr[], key: string | null, since: string, branch?: string): Pr | null {
+/** The PR that names `key` (ticketOf) and was created once the item started: a merged one first, then open, then closed. */
+export function prFor(prs: Pr[], key: string, since: string): Pr | null {
   const rank = { merged: 0, open: 1, closed: 2 };
-  return prs.filter((p) => ((!!key && p.ticket === key.toUpperCase()) || (!!branch && p.branch === branch)) && Date.parse(p.created) >= Date.parse(since))
+  return prs.filter((p) => p.ticket === key.toUpperCase() && Date.parse(p.created) >= Date.parse(since))
     .sort((a, b) => rank[a.state] - rank[b.state] || b.created.localeCompare(a.created))[0] ?? null;
 }
 
@@ -204,9 +204,6 @@ export function readHistory(url: string, now = Date.now()): History | null {
   return e?.h ?? null;
 }
 
-/** A PR's history from this process's cache only, starting no gh read: the timeline's pool (pool-read.ts) never calls GitHub. */
-export const cachedHistory = (url: string): History | null => gh.__mcHistory?.get(url)?.h ?? null;
-
 // ── the repos, and the background read ───────────────────────────────────────
 
 const TTL_MS = 2 * 60_000;
@@ -228,12 +225,6 @@ export function readPrs(ownRepo: string, now = Date.now()): { prs: Pr[]; at: num
   const c = (g.__mcPrs ??= { at: 0, prs: [], busy: false, errors: [], repos: null });
   if (!c.busy && now - c.at > TTL_MS) refresh(c, ownRepo);
   return { prs: c.prs, at: c.at, errors: c.errors };
-}
-
-/** The last answer only, starting no gh read: what the heartbeat's write-up refresh reads (gh#300). `at` 0: gh hasn't answered yet. */
-export function peekPrs(): { prs: Pr[]; at: number; errors: string[] } {
-  const c = g.__mcPrs;
-  return { prs: c?.prs ?? [], at: c?.at ?? 0, errors: c?.errors ?? [] };
 }
 
 export const MERGED_DAYS = 30;

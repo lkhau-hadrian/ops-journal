@@ -16,33 +16,17 @@ import { savePastedImages } from "../lib/attachments.ts";
 import { IDLE_MINUTES } from "../lib/bind.ts";
 import { expireIdle, expireVanished, reopenIdleClosed } from "../lib/segment.ts";
 import { beatAllCrews } from "../lib/crew-beat.ts";
-import { refreshBoards, snappedToday, snapshotDocs, tagThursday, type BoardTicket } from "../lib/docs.ts";
-import { livePeers, peersText } from "../lib/peers.ts";
-import { keepFromBoard, readRoadmapFile, roadmapKeys } from "../lib/roadmap-store.ts";
-import { beatWriteups, cacheReaders, type CachedPrs } from "../lib/writeup-beat.ts";
-import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, liveTaskLeads, tellWindow } from "../lib/chain-beat.ts";
+import { refreshBoards, snappedToday, snapshotDocs, type BoardTicket } from "../lib/docs.ts";
+import { DEPTS as CHAIN_DEPTS, beatChain, chainWindows, tellWindow } from "../lib/chain-beat.ts";
 import { nameWindows, windowScreens } from "../lib/windows.ts";
-import { flagUnsent, openUnsent, refreshUnsent } from "../lib/unsent.ts";
-import { refreshChoices } from "../lib/choice.ts";
-import { refreshPermissions } from "../lib/permission.ts";
-import { choiceStops, fileDefects, ghFileIo, noteStops, permissionStops, type Defect } from "../lib/defects.ts";
+import { openUnsent, refreshUnsent } from "../lib/unsent.ts";
 import { settleUndelivered } from "../lib/undelivered.ts";
-import { post as postInbox, ringAll, seatOf as inboxSeat } from "../lib/inbox.ts";
-import { blueprintNews } from "../lib/blueprint-read.ts";
+import { ringAll } from "../lib/inbox.ts";
 import { reviveBeat } from "../lib/revive-beat.ts";
-import { beatFloors, type EpicKickoff, type FloorWord } from "../lib/kickoff-epic.ts";
-import { readFloorWords } from "../lib/hot-parts.ts";
-import { beatJumpsLive } from "./jumps.ts";
-import { sleptFrom } from "../lib/revive.ts";
 import { openSurfaces, typeIntoPane } from "../lib/surface.ts";
 import { beatRequests } from "../lib/requests.ts";
 import { directorChildren, listReports, rollup, type Level } from "../lib/chain.ts";
 import { hiddenBranches } from "../lib/branches.ts";
-import { saveBoardCache } from "../lib/board-cache.ts";
-import { beatCodeRabbit, ghGet } from "../lib/coderabbit.ts";
-import { beatMerges, liveMergeIo } from "../lib/merge-watch.ts";
-import { appPrs, outsideLines } from "../lib/outside-read.ts";
-import { beatPmTells } from "../lib/pm-tell.ts";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -59,12 +43,6 @@ function usageDelta(total: Usage, prev: Usage | null): Partial<Usage> {
     cache_creation_input_tokens: total.cache_creation_input_tokens - prev.cache_creation_input_tokens,
     cache_read_input_tokens: total.cache_read_input_tokens - prev.cache_read_input_tokens, turns: total.turns - prev.turns,
   };
-}
-
-/** A scan's defects, in the beat's log. */
-function logDefects(r: { opened: Defect[]; ended: Defect[] }) {
-  for (const d of r.opened) console.log(`[defect] ${d.kind}: ${d.title} stopped on ${d.command ?? "a tool"}`);
-  for (const d of r.ended) console.log(`[defect] ${d.kind} cleared after ${Math.round((d.waited_ms ?? 0) / 60_000)} min: ${d.title}`);
 }
 
 // Anything flat on the ticket (a story the skill forgot to mark, a where-we-are the model returned plain) gets its marks now.
@@ -196,7 +174,7 @@ Test before you answer: read the headline and waiting_on aloud. If they would no
 
 const namedWindows = new Map<string, string>(); // surface → the seat name it was last given
 
-async function tick() {
+function tick() {
   // Ingestion first: new GitHub issues assigned to me become tickets before the beat.
   try { for (const r of pullAll()) if (r.created.length) console.log(`[pull] ${r.project}: +${r.created.join(", ")}`); } catch (e) { console.error("pull failed:", e); }
   // Then retire whatever went quiet, dated to its last real activity, so a forgotten
@@ -213,20 +191,8 @@ async function tick() {
   } catch (e) { console.error("idle expiry failed:", e); }
   // Every agent window wears its seat's name (VP, Legal director, ENTAPPS-99 manager,
   // Agent 3 · on ENTAPPS-143), so the windows on screen can be told apart.
-  // Every seat's pane, read once for every scan (gh#412): text sitting unsent in its input box (an
-  // inbox line each, and its task lead told once after two minutes, never sent), and a choice menu
-  // it's stopped at (a Needs you row with its options: choice.ts), and a permission prompt it's
-  // stopped at (a Needs you row naming the command: permission.ts, gh#417).
-  let screens: ReturnType<typeof windowScreens> = [];
-  try { screens = windowScreens(); } catch (e) { console.error("window read failed:", e); }
-  try {
-    const u = openUnsent(refreshUnsent(screens));
-    if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`);
-    for (const f of flagUnsent((key, text, msgKey) => { const lead = inboxSeat({ role: "manager", key }); if (!lead) return false; postInbox(lead, { kind: "unsent", key: msgKey, text }); return true; })) console.log(`[unsent] ${f.key} task lead told: ${f.title}`);
-  } catch (e) { console.error("unsent scan failed:", e); }
-  // Each one that isn't a real decision is a defect too (gh#461): opened once, ended when its pane moves on.
-  try { const c = refreshChoices(screens); if (c.length) console.log(`[choice] ${c.length} waiting on Lannon: ${c.map((x) => x.title).join(", ")}`); logDefects(noteStops("choice", choiceStops(c))); } catch (e) { console.error("choice scan failed:", e); }
-  try { const p = refreshPermissions(screens); if (p.length) console.log(`[permission] ${p.length} waiting on Lannon: ${p.map((x) => x.title).join(", ")}`); logDefects(noteStops("permission", permissionStops(p))); } catch (e) { console.error("permission scan failed:", e); }
+  // Text sitting unsent in any window's input box: an inbox line each (unsent.ts).
+  try { const u = openUnsent(refreshUnsent(windowScreens())); if (u.length) console.log(`[unsent] ${u.length}: ${u.map((x) => x.title).join(", ")}`); } catch (e) { console.error("unsent scan failed:", e); }
   // Receipts for messages that arrived after all (queued mid-turn, or read before the box cleared).
   try { const n = settleUndelivered(); if (n) console.log(`[delivery] ${n} arrived after all`); } catch (e) { console.error("delivery settle failed:", e); }
   try { const n = nameWindows(undefined, namedWindows); if (n.length) console.log(`[windows] named ${n.length}`); } catch (e) { console.error("window naming failed:", e); }
@@ -239,12 +205,6 @@ async function tick() {
       if (b.loop?.merged.length) console.log(`[loop ${b.key}] merged: ${b.loop.merged.join(", ")}${b.loop.started.length ? ` · started: ${b.loop.started.join(", ")}` : ""}`);
     }
   } catch (e) { console.error("crew beat failed:", e); }
-  // Each learned CodeRabbit checklist (gh#398): one GET a repo, and a relearn after a merge.
-  try { for (const l of await beatCodeRabbit(ghGet)) console.log(`[coderabbit] ${l}`); } catch (e) { console.error("coderabbit beat failed:", e); }
-  // The defects (gh#461): each root on one GitHub issue, every new stop counted onto it.
-  try { for (const f of fileDefects(ghFileIo())) console.log(`[defect] ${f.count} ${f.created ? "filed as" : "counted onto"} gh#${f.issue}: ${f.sig}`); } catch (e) { console.error("defect filing failed:", e); }
-  // After any merge on a project repo, whoever merged (gh#416): Build & Push, the pods on its digest, a prepared Done, the PM's line.
-  try { for (const l of await beatMerges(liveMergeIo())) console.log(`[merges] ${l}`); } catch (e) { console.error("merge beat failed:", e); }
   // The reporting chain: managers → directors → the VP, each on its cadence.
   try {
     // Each department's board, once a tick: its tickets (epics are projects, not tickets) and
@@ -258,7 +218,6 @@ async function tick() {
           const b = JSON.parse(raw) as { tasks: BoardTicket[]; epics?: BoardTicket[] };
           rowsOf.set(dept, [...b.tasks, ...(b.epics ?? []).filter((e) => !b.tasks.some((t) => t.key === e.key))]);
           boards.set(dept, b.tasks.filter((t) => !t.isEpic).map((t) => ({ key: t.key, epic: t.epic ?? "" })));
-          try { saveBoardCache(dept, rowsOf.get(dept)!, { from: "http://localhost:3010", every: interval }); } catch (e) { console.error(`[board] ${dept}: cache not written:`, e); } // ops reads it (gh#320)
         } catch { boards.set(dept, []); }
       }
       return boards.get(dept)!;
@@ -275,13 +234,8 @@ async function tick() {
     const windows = chainWindows();
     const ops = path.join(import.meta.dirname, "../../bin/ops");
     const hidden = hiddenBranches();
-    const peers = (epic: string) => { const x = livePeers(path.join(import.meta.dirname, "..", "..")); return peersText(x.plans, x.holds, x.waits, epic).join("\n"); };
-    // Built outside the floor (gh#399): the app's PR list as it is, read once a tick, for a director's or the VP's roll-up.
-    const floorPrs = appPrs("http://localhost:3010");
-    const outside = (level: "director" | "vp", scope: string) => !floorPrs ? [] : outsideLines(level === "vp" ? depts.filter((d) => !hidden.includes(d)).flatMap(deptKeys) : deptKeys(scope), floorPrs);
-    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden, peers, outside, leads: liveTaskLeads() }, ops);
+    const c = beatChain({ deptKeys, epicOf, depts, window: windows, tell: tellWindow, asked: chainAsked, hidden }, ops);
     if (c.asked.length) console.log(`[chain] asked for reports: ${c.asked.join(", ")}`);
-    if (c.nudged.length) console.log(`[chain] stale, nudged: ${c.nudged.join(", ")}`);
     if (c.rolled.length) console.log(`[chain] rolled up: ${c.rolled.join(", ")}`);
     // Lannon's requests ("VP, where are we?"): each one steps down and back up the chain.
     const roll = (level: Exclude<Level, "manager">, scope: string) => level === "vp" ? rollup("vp", "all", listReports("director").filter((r) => !hidden.includes(r.scope)))
@@ -292,57 +246,16 @@ async function tick() {
       if (q.answered.length) console.log(`[request ${q.id}] answered: ${q.answered.join(", ")}`);
       if (q.done) console.log(`[request ${q.id}] done`);
     }
-    // The tell, flagged (gh#399): a PM seat that sends Agent-tool builders or writes code itself, to its director's inbox once a day.
-    try {
-      const pms = [...new Map(listTickets().flatMap((t) => t.segments).filter((g) => g.role === "pm" && g.chain_scope && g.session_ref).map((g) => [g.session_ref!, { epic: g.chain_scope!, ref: g.session_ref! }])).values()];
-      const deptOfEpic = (epic: string) => /^gh#\d+$/i.test(epic) ? "mc" : depts.find((d) => { boardOf(d); return (rowsOf.get(d) ?? []).some((t) => t.key === epic) || boardOf(d).some((t) => t.epic === epic); }) ?? null;
-      for (const l of beatPmTells({ pms, deptOf: deptOfEpic, post: (seat, m) => { postInbox(seat, m); return true; } })) console.log(`[pm-tell] ${l}`);
-    } catch (e) { console.error("pm tell beat failed:", e); }
     // The running docs keep Jira's facts current from the boards read above (#133): a doc is written only when a fact changed.
     try {
       for (const d of depts) { boardOf(d); const changed = refreshBoards(d, rowsOf.get(d) ?? []); if (changed.length) console.log(`[docs] board facts: ${changed.join(", ")}`); }
     } catch (e) { console.error("docs board refresh failed:", e); }
-    // The PM's Workshop keeps each epic's done tickets past the board's 90 days (gh#195 §6.1): written only when one turns done or reopens.
-    try {
-      for (const epic of roadmapKeys()) {
-        const dept = readRoadmapFile(epic)?.dept;
-        if (!dept || dept === "mc") continue; // a gh#N epic: GitHub keeps its closed issues, and ops roadmap keeps them as it reads (gh#317)
-        boardOf(dept);
-        const rows = (rowsOf.get(dept) ?? []).filter((t) => t.epic === epic && !t.isEpic) as unknown as Parameters<typeof keepFromBoard>[1];
-        if (rows.length && keepFromBoard(epic, rows, new Date().toISOString())) console.log(`[roadmap] ${epic}: done tickets kept`);
-      }
-    } catch (e) { console.error("roadmap keep failed:", e); }
-    // Every living write-up keeps itself current (gh#300): its facts from the boards above and the app's PR list as it already is, no gh call of its own.
-    try {
-      let prs: CachedPrs | null = null;
-      try { prs = JSON.parse(execFileSync("curl", ["-sS", "-m", "30", "http://localhost:3010/api/prs?cached=1"], { encoding: "utf8", maxBuffer: 64 << 20 })) as CachedPrs; } catch { /* the app is down: PR facts keep what they had */ }
-      const lines = await beatWriteups(await cacheReaders(depts, rowsOf, prs), { answered: (d) => !depts.includes(d) || rowsOf.has(d) });
-      for (const l of lines) if (l.did === "made" || l.did === "refreshed" || l.did === "skipped") console.log(`[writeup] ${l.dept}/${l.doc} ${l.subject}: ${l.did}${l.version ? ` v${l.version}` : ""}${l.parts?.length ? ` (${l.parts.join(", ")})` : ""}${l.why ? ` · ${l.why}` : ""}`);
-    } catch (e) { console.error("write-up refresh failed:", e); }
   } catch (e) { console.error("chain beat failed:", e); }
-  // Jumps (gh#422): one that merged frees what waited on it before the floor runs, so the next starts this beat.
-  try { for (const l of beatJumpsLive()) console.log(`[jump] ${l}`); } catch (e) { console.error("jump beat failed:", e); }
-  // The floor (gh#397): each epic Lannon kicked off is run again on his kept word, after the boards above are cached, so a
-  // project's next ticket starts once the one before it merges. ops kickoff --epic <EPIC> --stop ends it.
-  try {
-    const ops = path.join(import.meta.dirname, "../../bin/ops");
-    const run = async (w: FloorWord) => JSON.parse(execFileSync(ops, ["kickoff", "--epic", w.epic, "--because", w.because, "--by", w.by, "--beat"], { encoding: "utf8", timeout: 300_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] })) as EpicKickoff;
-    for (const l of await beatFloors(readFloorWords(), run)) console.log(`[floor] ${l}`);
-  } catch (e) { console.error("floor beat failed:", e); }
-  // The blueprint (gh#261): when main has moved past its version, the Mission Control Director hears it once per commit.
-  try {
-    const repo = path.join(import.meta.dirname, "..", "..");
-    execFileSync("git", ["-C", repo, "fetch", "--quiet", "origin", "main"], { timeout: 30_000, stdio: "ignore" });
-    const n = blueprintNews(repo);
-    if (n && postInbox("director.mc", { kind: "blueprint", key: `blueprint:${n.sha}`, text: n.line }).fresh) console.log(`[blueprint] ${n.line}`);
-  } catch (e) { console.error("blueprint news failed:", e); }
   // Once a day, a copy of the whole docs folder, the newest 14 kept (#137).
-  // After Thursday's triage, each write-up's version as of then is tagged by name (gh#229): last week one click away.
-  try { for (const t of tagThursday()) console.log(`[docs] ${t.tag}: ${t.doc}#s=${t.section} v${t.n}`); } catch (e) { console.error("thursday tags failed:", e); }
   try { if (!snappedToday()) { const sn = snapshotDocs(); console.log(`[docs] snapshot: ${sn.files} files → ${sn.path}${sn.dropped.length ? ` (dropped ${sn.dropped.join(", ")})` : ""}`); } } catch (e) { console.error("docs snapshot failed:", e); }
   // Every live seat that can't reach the model, or was woken and never answered (revive.ts, gh#114):
   // a carry-on typed, or Lannon told. Before the doorbells, so the ones rung below are judged next beat.
-  revive();
+  try { for (const l of reviveBeat(openSurfaces())) console.log(`[revive] ${l}`); } catch (e) { console.error("revive check failed:", e); }
   // Last: every seat with unread inbox files hears its one-line doorbell (inbox.ts), once when
   // they arrive and again while they sit unread.
   try {
@@ -353,23 +266,9 @@ async function tick() {
   for (const t of list) { try { beatAll(getTicket(t.id)!); } catch (e) { console.error(`[${t.id}] beat failed:`, e); } }
 }
 
-// The machine slept (gh#199): this process's clock stood still while the wall clock ran on, and the
-// beat's own timer waits out the rest of its interval after waking. A look every minute sees the
-// jump, and the first one after it checks every live seat then, not at the next beat.
-let clock = { wall: Date.now(), mono: performance.now() };
-function revive() {
-  const n = { wall: Date.now(), mono: performance.now() };
-  const woke = sleptFrom(clock, n);
-  clock = n;
-  try { for (const l of reviveBeat(openSurfaces(), now(), woke)) console.log(`[revive] ${l}`); } catch (e) { console.error("revive check failed:", e); }
-}
-
 const chainAsked = new Map<string, string>();
-let ticking = false; // a beat still reading when the next is due: the next one waits for the one after
-const beatOnce = async () => { if (ticking) return; ticking = true; try { await tick(); } catch (e) { console.error("beat failed:", e); } finally { ticking = false; } };
-void beatOnce();
+tick();
 if (!once) {
   console.log(`heartbeat: every ${interval}s`);
-  setInterval(beatOnce, interval * 1000);
-  setInterval(() => { if (sleptFrom(clock, { wall: Date.now(), mono: performance.now() })) revive(); }, 60_000);
+  setInterval(tick, interval * 1000);
 }

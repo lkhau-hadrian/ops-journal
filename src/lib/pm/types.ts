@@ -69,8 +69,6 @@ export interface Board {
 export interface PlanResult {
   saved: ('start' | 'end')[];
   skipped?: Partial<Record<'start' | 'end', string>>;
-  /** The dates went on the description's Planned line: a target field isn't on the edit screen. */
-  line?: true;
 }
 
 export interface Person {

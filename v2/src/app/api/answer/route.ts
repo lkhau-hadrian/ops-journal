@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { isIssueKey, planKeyOf } from "@/lib/plan";
 export const dynamic = "force-dynamic";
 
 const run = promisify(execFile);
@@ -17,8 +16,8 @@ export async function POST(req: Request) {
   if (process.env.OPS_PREVIEW === "1") return NextResponse.json({ error: "Preview: actions are off" }, { status: 403 });
   if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return NextResponse.json({ error: "send application/json" }, { status: 415 });
   const b = (await req.json().catch(() => null)) as { key?: string; subtask?: string; agent?: string; planner?: boolean; question?: string; choice?: number } | null;
-  const key = planKeyOf(String(b?.key ?? "")), sub = String(b?.subtask ?? "").toUpperCase(), q = String(b?.question ?? ""), n = Number(b?.choice);
-  if (!(KEY.test(key) || (b?.planner === true && isIssueKey(key))) || !/^q_[a-z0-9]+$/.test(q) || !Number.isInteger(n) || n < 0 || n > 25) return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const key = String(b?.key ?? "").toUpperCase(), sub = String(b?.subtask ?? "").toUpperCase(), q = String(b?.question ?? ""), n = Number(b?.choice);
+  if (!KEY.test(key) || !/^q_[a-z0-9]+$/.test(q) || !Number.isInteger(n) || n < 0 || n > 25) return NextResponse.json({ error: "bad request" }, { status: 400 });
   const letter = String.fromCharCode(97 + n);
   // The Planner's question (gh#174): `ops plan tell`, the same way.
   if (b?.planner === true) {

@@ -15,9 +15,6 @@ const OPS_HOME = path.join(HOME, ".ops"), BIN = path.join(HOME, "bin"), TM = pat
 const OPS = path.join(import.meta.dirname, "..", "ops.ts");
 const REPO = path.join(HOME, "app");
 for (const d of [BIN, OPS_HOME, TM, path.join(HOME, "repos")]) fs.mkdirSync(d, { recursive: true });
-// The Planner's context file for each planned ticket here (gh#291): no step's Builder starts without it.
-const CONTEXT = "## Files that matter\n- src/app.ts\n\n## Conventions\n- Pure helpers\n\n## How to run the checks\n- npm test\n\n## What's decided\n- Filters are AND\n";
-for (const k of ["BIG-1"]) { fs.mkdirSync(path.join(OPS_HOME, "drafts", k), { recursive: true }); fs.writeFileSync(path.join(OPS_HOME, "drafts", k, "context.md"), CONTEXT); }
 const fake = (name: string, body: string) => { fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(BIN, name), 0o755); };
 const sub = (k: string, name: string, done = false) => `{"key":"${k}","fields":{"summary":"${name}","status":{"name":"${done ? "Done" : "To Do"}","statusCategory":{"key":"${done ? "done" : "new"}"}}}}`;
 // BIG-1 has three open sub-tasks; SMALL-1 two. A sub-task resolves to its parent.

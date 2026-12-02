@@ -208,22 +208,6 @@ test("plan: writes the Planned line when the targets are locked", async () => {
   assert.equal(j.updates["ENTAPPS-77"].description, "Planned: 2026-10-14 → 2026-10-30\n\nInclude Steps 11-19");
 });
 
-test("plan: due false (a roadmap's Approve, gh#195) writes the targets and never Due date", async () => {
-  const j = open(); j.editable = { duedate: true, [IDS.targetStart]: true, [IDS.targetEnd]: true };
-  const res = await svc(j).setPlan("ENTAPPS-77", { start: "2026-10-14", end: "2026-10-30" }, { due: false });
-  assert.deepEqual(j.updates["ENTAPPS-77"], { [IDS.targetStart]: "2026-10-14", [IDS.targetEnd]: "2026-10-30" });
-  assert.deepEqual(res, { saved: ["start", "end"] });
-  // targets locked: the Planned line, still no Due date, and the result says the line took it
-  const k = open(); k.editable = { duedate: true, description: true };
-  const line = await svc(k).setPlan("ENTAPPS-77", { start: "2026-10-14", end: "2026-10-30" }, { due: false });
-  assert.equal("duedate" in k.updates["ENTAPPS-77"], false);
-  assert.deepEqual(line, { saved: ["start", "end"], line: true });
-  // only Due date on the screen: nothing to write, and the end is said to be skipped
-  const m = open();
-  const none = await svc(m).setPlan("ENTAPPS-77", { start: "2026-10-14", end: "2026-10-30" }, { due: false });
-  assert.deepEqual([m.updates["ENTAPPS-77"], none.saved, !!none.skipped?.end], [undefined, [], true]);
-});
-
 test("plan: refuses bad dates, done tickets and tickets off the board, before calling Jira", async () => {
   for (const [key, p] of [["ENTAPPS-77", { start: "2026-10-30", end: "2026-10-14" }], ["ENTAPPS-77", { start: "soon", end: "2026-10-14" }], ["ENTAPPS-82", { start: "2026-10-14", end: "2026-10-30" }], ["HR-1", { start: "2026-10-14", end: "2026-10-30" }]] as const) {
     const j = open();

@@ -4,14 +4,12 @@
 // read, edited and drawn on exactly as on /docs. "Add to doc" from the chat lands here: a
 // preview of the new section first, with the chapter it will go in (pre-picked, his to change),
 // then Add, Edit first or Cancel. Nothing goes in without Add.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { CHAPTERS, type ChapterId, type DocRef } from "@/lib/docs-types";
 import { lookOf, withSkin, type Look } from "@/lib/doc-skin";
 import { docFor, pickChapter, sectionFrom, titleFrom } from "@v2/lib/doc-add";
 import { type Rail } from "./docs-tab";
 import { DocReader } from "./docs-reader";
-import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
-import { PreviewFrame } from "./preview-frame";
 
 export type DocDraft = { text: string; images?: string[]; from: string };
 
@@ -21,15 +19,7 @@ export const DocPanel = memo(function DocPanel({ dept, epic, draft, onDraftDone,
   const [rail, setRail] = useState<Rail | null>(null);
   // What he picked in the panel's picker, for the seat it was picked on: a new seat picked on the
   // map moves the panel to its doc, and the picker can override until then.
-  // An update's reload (#210) hands it over, so the same doc is open after it.
-  const [picked, setPicked] = useState<{ seat: string; doc: DocRef } | null>(() => (typeof window === "undefined" ? null : take("doc-panel", location.pathname)));
-  const kept = useRef(picked);
-  useEffect(() => { kept.current = picked; }, [picked]);
-  useEffect(() => {
-    const save = () => { if (kept.current) keep("doc-panel", location.pathname, kept.current); };
-    window.addEventListener(BEFORE_RELOAD, save);
-    return () => window.removeEventListener(BEFORE_RELOAD, save);
-  }, []);
+  const [picked, setPicked] = useState<{ seat: string; doc: DocRef } | null>(null);
   const seat = `${dept ?? ""}/${epic ?? ""}`;
   const chosen = picked?.seat === seat ? picked.doc : null;
   const setChosen = useCallback((doc: DocRef | null) => setPicked(doc ? { seat, doc } : null), [seat]);
@@ -107,7 +97,7 @@ function AddPreview({ at, title: docTitle, look, draft, onDone }: { at: DocRef; 
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} aria-label="Section text" />
         </div>
       )}
-      <div className="dx-add-prev"><span className="dx-add-new">New section</span><PreviewFrame title="Preview" html={withSkin(html, look)} /></div>
+      <div className="dx-add-prev"><span className="dx-add-new">New section</span><iframe title="Preview" srcDoc={withSkin(html, look)} sandbox="" /></div>
       {err && <p className="dx-add-err">Not added: {err}</p>}
       <footer>
         <button type="button" className="dx-primary" disabled={busy || !title.trim() || !text.trim()} onClick={add}>{busy ? "Adding…" : "Add"}</button>

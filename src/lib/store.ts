@@ -165,10 +165,6 @@ export function createTicket(input: {
 export function runningSegments(t: Ticket) {
   return t.segments.filter((s) => s.ended_at === null);
 }
-/** The open window a running session on a loop seat holds (its segment's seat_id), newest first: a seat that lost its record takes it back (gh#408). */
-export function liveSeatSurface(seatId: string, open: Set<string>, tickets = listTickets()): string | null {
-  return tickets.flatMap(runningSegments).filter((g) => g.seat_id === seatId && !!g.surface_id && open.has(g.surface_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.surface_id ?? null;
-}
 /** The most recently started live session, for callers that show one (the badge, focus). */
 export function runningSegment(t: Ticket) {
   return runningSegments(t).sort((a, b) => b.started_at.localeCompare(a.started_at))[0] ?? null;

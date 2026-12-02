@@ -35,28 +35,13 @@ g("add", "."); g("commit", "-qm", "one");
 fs.writeFileSync(path.join(REPO, ".git", "info", "exclude"), "v2/.releases/\nv2/BROKEN\nv2/NOSTART\n");
 
 const free = () => new Promise<number>((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => ok(p)); }); });
-// No seat env: these runs are Lannon's own terminal (or the header's POST), even when the suite runs in a seat.
-const env = (port: number) => ({ ...process.env, HOME, OPS_HOME, MC_PORT: String(port), MC_NEXT_BIN: FAKE, MC_APP_REPO: REPO, OPS_SEAT: "", OPS_ROLE: "", OPS_WORKER: "" });
+const env = (port: number) => ({ ...process.env, HOME, OPS_HOME, MC_PORT: String(port), MC_NEXT_BIN: FAKE, MC_APP_REPO: REPO });
 const ask = (port: number, p = "/api/app") => new Promise<{ release: string; path: string } | null>((ok) => {
   http.get({ host: "127.0.0.1", port, path: p, agent: false }, (r) => { let b = ""; r.on("data", (c) => (b += c)); r.on("end", () => { try { ok(JSON.parse(b)); } catch { ok(null); } }); }).on("error", () => ok(null));
 });
 const until = async (f: () => Promise<boolean>, ms = 20_000) => { const t = Date.now() + ms; while (Date.now() < t) { if (await f()) return; await new Promise((r) => setTimeout(r, 150)); } throw new Error("timed out"); };
 // This repo's real `ops` and app-serve, pointed at the scratch checkout (MC_APP_REPO).
-const opsAs = (port: number, as: Record<string, string>, ...a: string[]) => spawnSync(process.execPath, ["--no-warnings", path.join(SRC, "cli", "ops.ts"), ...a], { env: { ...env(port), ...as }, encoding: "utf8", timeout: 60_000 });
-const ops = (port: number, ...a: string[]) => opsAs(port, {}, ...a);
-const doctorLine = (port: number) => ops(port, "doctor").stdout.split("\n").find((l) => l.includes(`:${port} `)) ?? "";
-
-test("a seat can't update the app without Lannon's words (gh#211)", async () => {
-  const port = await free();
-  for (const as of [{ OPS_ROLE: "pm" }, { OPS_SEAT: "seat:ENTAPPS-1:builder" }, { OPS_WORKER: "w_1" }] as Record<string, string>[]) {
-    const r = opsAs(port, as, "app", "update", "--quiet");
-    assert.equal(r.status, 1, JSON.stringify(as));
-    assert.match(r.stderr, /only on Lannon's word: pass --because/);
-  }
-  assert.equal(opsAs(port, { OPS_ROLE: "pm" }, "app", "update", "--because", "  ").status, 1, "blank words aren't his word");
-  assert.ok(!fs.existsSync(path.join(APP, "update.json")), "a refused update never claims the build");
-  assert.match(doctorLine(port), new RegExp(`^· :${port} is not a release`), "doctor says so when nothing answers");
-});
+const ops = (port: number, ...a: string[]) => spawnSync(process.execPath, ["--no-warnings", path.join(SRC, "cli", "ops.ts"), ...a], { env: env(port), encoding: "utf8", timeout: 60_000 });
 
 test("serve a build, update to a new one, refuse a broken build and a version that won't start", { timeout: 120_000 }, async () => {
   const port = await free();
@@ -105,14 +90,6 @@ test("serve a build, update to a new one, refuse a broken build and a version th
     assert.match(dead.stderr, /stopped as it started/);
     fs.rmSync(path.join(REPO, "v2", "NOSTART"));
     assert.equal((await ask(port))!.release, second, "the version that wouldn't start never took the port");
-
-    // A seat with his words updates, and the update records them; doctor names the release.
-    const asked = opsAs(port, { OPS_ROLE: "pm" }, "app", "update", "--quiet", "--because", "Lannon: update the app");
-    assert.equal(asked.status, 0, asked.stderr);
-    const third = JSON.parse(asked.stdout).serving;
-    assert.equal((await ask(port))!.release, third);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(APP, "update.json"), "utf8")).from, `pm, on Lannon's word: "Lannon: update the app"`);
-    assert.match(doctorLine(port), new RegExp(`^✓ :${port} is release ${third}`));
   } finally {
     front.kill("SIGTERM");
     await new Promise((r) => front.once("exit", r));

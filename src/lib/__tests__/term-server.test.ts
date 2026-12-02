@@ -80,7 +80,7 @@ test("the door: loopback only, our Host, a local page's Origin, this boot's toke
 
 // ── which terminal (pure) ─────────────────────────────────────────────────────────────────
 const tk = (segments: Segment[]) => ({ id: "12", segments } as unknown as NonNullable<ReturnType<typeof getTicket>>);
-const info = (name: string, ticket: string, segment: string) => ({ name, ticket, segment, title: "", attached: 0, cwd: "/w", created: "", seat: "", command: "claude" });
+const info = (name: string, ticket: string, segment: string) => ({ name, ticket, segment, title: "", attached: 0, cwd: "/w", created: "" });
 test("the record decides: its session, only when that session names the seat back", () => {
   const io = (m: Record<string, ReturnType<typeof info> | null>) => ({ info: (n: string) => m[n] ?? null, wezOpen: () => false });
   const t = tk([seg("s_ab", "tmux:mc-12-s_ab")]);

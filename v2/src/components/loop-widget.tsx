@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { STAGES, type LoopSummary, type SeatState, type Stage } from "@/lib/build-loop";
 
-const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", ended: "session ended", off: "off" };
+const SEAT_WORD: Record<SeatState, string> = { live: "working", waiting: "asking you", idle: "idle", "dead-auth": "logged out", off: "off" };
 // The ring's four stations on a 56px square: top, right, bottom, left.
 const RING = 64, R = 20, CX = RING / 2, CY = RING / 2;
 const AT: Record<Stage, { x: number; y: number }> = { build: { x: CX, y: CY - R }, review: { x: CX + R, y: CY }, fix: { x: CX, y: CY + R }, pr: { x: CX - R, y: CY } };

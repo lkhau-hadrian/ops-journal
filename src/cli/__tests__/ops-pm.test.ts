@@ -24,7 +24,6 @@ test("ops launch <EPIC> --pm --dry: an office ticket for the epic, a brief from 
   assert.match(brief, /ops report pm ENTAPPS-292 --json/, "its report command names its epic");
   assert.match(brief, /ops chain pm ENTAPPS-292/, "its daily read names its epic");
   assert.match(brief, /which ticket each live piece of work belongs to/, "its first standing duty");
-  assert.match(brief, /kickoff --epic ENTAPPS-292 --because "<his words, quoted>"`/, "its epic's kick-off names its epic (gh#347)");
   assert.match(brief, /Your project now:/);
   assert.match(brief, /board on :3010 is down/, "with no board reachable, the brief says so instead of listing tickets");
   assert.doesNotMatch(brief, /\{epic\}|\{ops\}|\{dept\}/, "every placeholder filled");

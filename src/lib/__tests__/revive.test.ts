@@ -11,7 +11,6 @@ process.env.OPS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ops-revive-"));
 const { CARRY_ON, RING_TEXT, SIGNED_OUT, lifeStep, reviveAll, troubleOn } = await import("../revive.ts");
 const { expectLife, readLife } = await import("../life.ts");
 const { transcriptLife } = await import("../agents-live.ts");
-const { promptOn } = await import("../surface.ts");
 import type { Seat, TxLife } from "../revive.ts";
 import type { LifeFile } from "../life.ts";
 
@@ -75,7 +74,7 @@ test("Please run /login: one carry-on, then one Needs you line shared by every s
   const out = tx(-30, { apiError: "Please run /login · API Error: 403 Forbidden", lastAt: T(-29) });
   const seats = (n: number): Seat[] => Array.from({ length: n }, (_, i) => ({ surface: `tmux:mc-30${i}-s_a`, name: `Seat ${i}`, screen: SIGNIN, tx: out }));
   const did: string[] = [];
-  const io = { type: (s: Seat, t: string) => { did.push(`type ${s.name}: ${t}`); return true; }, ring: () => true, restart: () => ({ ok: true }), unstick: () => true, ping: (s: Seat, t: string) => { did.push(`ping ${s.name}: ${t}`); }, signedOut: (l: Seat[]) => { did.push(`signed out: ${l.map((s) => s.name).join(", ")}`); }, note: () => {} };
+  const io = { type: (s: Seat, t: string) => { did.push(`type ${s.name}: ${t}`); return true; }, ring: () => true, ping: (s: Seat, t: string) => { did.push(`ping ${s.name}: ${t}`); }, signedOut: (l: Seat[]) => { did.push(`signed out: ${l.map((s) => s.name).join(", ")}`); }, note: () => {} };
   let f: LifeFile = { seats: {} };
   f = reviveAll(f, seats(2), io, T(0)).file;
   assert.deepEqual(did, [`type Seat 0: ${CARRY_ON}`, `type Seat 1: ${CARRY_ON}`]);
@@ -119,13 +118,11 @@ test("woken straight into an API error: Lannon hears in the same beat, and the c
 test("never while the seat is working, at a dialog, or waiting on Lannon", () => {
   const w = { awaitingLife: { at: T(0), surface: "tmux:x" } };
   const err = { apiError: "Connection lost mid-response.", lastAt: T(-29) };
-  const held = (r: ReturnType<typeof lifeStep>) => r.acts.map((a) => (a.act === "held" ? `held: ${a.why}` : a.act));
-  // Nothing typed or pinged; on an API error it says once why it held back (gh#297).
-  assert.deepEqual(held(lifeStep(w, BUSY, tx(-30, err), T(20))), ['held: its screen looks busy (a spinner or "esc to interrupt")'], "busy: its spinner is on screen");
+  assert.deepEqual(lifeStep(w, BUSY, tx(-30, err), T(20)).acts, [], "busy: its spinner is on screen");
   assert.deepEqual(lifeStep(w, QUIET, tx(-30, { lastAt: T(19.5) }), T(20)).acts, [], "busy: it wrote seconds ago");
-  assert.deepEqual(held(lifeStep(w, DIALOG, tx(-30, err), T(20))), [`held: a ${promptOn(DIALOG)!.kind} dialog is open`], "at a permission dialog");
+  assert.deepEqual(lifeStep(w, DIALOG, tx(-30, err), T(20)).acts, [], "at a permission dialog");
   assert.deepEqual(lifeStep(w, idle("⏺ Which one should I build first?\n  1. The map\n  2. The list"), tx(-30, { waitingOnLannon: true }), T(20)).acts, [], "its last turn is a question for Lannon");
-  assert.deepEqual(held(lifeStep(w, `${DROPPED.replace("❯ ", "❯ half a draft Lannon is typing")}`, tx(-30, err), T(20))), ["held: there's text in its input box"], "text in the box: nothing is typed over it");
+  assert.deepEqual(lifeStep(w, `${DROPPED.replace("❯ ", "❯ half a draft Lannon is typing")}`, tx(-30, err), T(20)).acts, [], "text in the box: nothing is typed over it");
   assert.deepEqual(lifeStep(w, null, tx(-30, err), T(20)).acts, [], "a pane that couldn't be read");
 });
 
@@ -139,7 +136,7 @@ test("only Claude's own error line counts: a reply that talks about API errors d
 
 test("the beat: each try is logged on the seat, a window that closed drops out, and the ring reuses the doorbell", () => {
   const notes: string[] = [], typed: string[] = [];
-  const io = { type: (_s: Seat, t: string) => { typed.push(t); return true; }, ring: (s: Seat) => { typed.push(`ring ${s.name}`); return true; }, restart: () => ({ ok: true }), unstick: () => true, ping: () => {}, signedOut: () => {}, note: (_s: Seat, t: string) => { notes.push(t); } };
+  const io = { type: (_s: Seat, t: string) => { typed.push(t); return true; }, ring: (s: Seat) => { typed.push(`ring ${s.name}`); return true; }, ping: () => {}, signedOut: () => {}, note: (_s: Seat, t: string) => { notes.push(t); } };
   const seat: Seat = { surface: "tmux:mc-305-s_z", name: "gh#174 Builder", screen: DROPPED, tx: tx(-30, { apiError: "Connection lost mid-response.", lastAt: T(-29) }) };
   const f = reviveAll({ seats: { "tmux:gone": { awaitingLife: { at: T(-60), surface: "tmux:gone" } } } }, [seat], io, T(0)).file;
   assert.match(notes[0], /gh#174 Builder's last turn ended on an API error: Mission Control typed a carry-on \(try 1 of 2\)/);
@@ -164,21 +161,4 @@ test("the transcript: an API error after the last real turn is the seat's error;
   fs.appendFileSync(f, "\n" + line(T(9), "Carrying on: the second piece."));
   const b = transcriptLife(f, T(-60))!;
   assert.equal(b.lastLive, T(9)); assert.equal(b.apiError, null);
-});
-
-test("an API error it holds back on is said once a reason, in the beat and on the seat's ticket; once it can act, it does (gh#297)", () => {
-  const err = { apiError: "Connection lost mid-response.", lastAt: T(-29) };
-  const a = lifeStep(undefined, BUSY, tx(-30, err), T(0));
-  assert.deepEqual([a.acts.map((x) => x.act), a.life.held?.why], [["held"], 'its screen looks busy (a spinner or "esc to interrupt")']);
-  assert.deepEqual(lifeStep(a.life, BUSY, tx(-30, err), T(10)).acts, [], "the same reason next beat: said once");
-  const b = lifeStep(a.life, DIALOG, tx(-30, err), T(20));
-  assert.deepEqual(b.acts.map((x) => x.act), ["held"], "a new reason is said");
-  const c = lifeStep(b.life, DROPPED, tx(-30, err), T(30));
-  assert.deepEqual([c.acts.map((x) => x.act), c.life.held], [["carry-on"], undefined], "idle at its box now: the carry-on, and the hold is over");
-  assert.deepEqual(lifeStep(undefined, BUSY, tx(-30), T(0)).acts, [], "busy with no API error: nothing to say");
-  const notes: string[] = [];
-  const io = { type: () => true, ring: () => true, restart: () => ({ ok: true }), unstick: () => true, ping: () => {}, signedOut: () => {}, note: (_: Seat, t: string) => notes.push(t) };
-  const r = reviveAll({ seats: {} } as LifeFile, [{ surface: "tmux:mc-317-s_x", name: "gh#223 session", screen: BUSY, tx: tx(-30, err) }], io, T(0));
-  assert.deepEqual(r.done, ['gh#223 session: API error, held back (its screen looks busy (a spinner or "esc to interrupt"))']);
-  assert.match(notes[0], /^gh#223 session's last turn ended on an API error, but Mission Control didn't type a carry-on: its screen looks busy/);
 });

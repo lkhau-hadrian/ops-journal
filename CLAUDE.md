@@ -27,7 +27,6 @@ If `ops doctor` reports a missing tool, fix that first: Node ≥ 22.6, git, `gh 
 ## Rules that hold in this repo
 
 - Never `git commit` unless the user says so. The user reviews every diff in GitHub Desktop first.
-- The live app on :3010 updates only on Lannon's word. Never `launchctl kickstart` it after a merge: restart only the heartbeat (`com.opsjournal.mc-v2-heartbeat`). He updates from the header's chip; `ops app update` runs only when he asks, and from a seat (`OPS_SEAT`, `OPS_ROLE`, `OPS_WORKER`) it needs `--because "<his words>"`.
 - Facts come from git, gh, and transcripts. The model writes narrative only (journal entries, where-we-are, glossary proposals).
 - Client components must not import `src/lib/store.ts`, `harvest.ts`, or `repo.ts` (they use `node:fs`); pure helpers live in `src/lib/loop.ts` and `format.ts`.
 - `node:sqlite` and other node modules only in route handlers and server files.
@@ -53,6 +52,4 @@ agents/task-lead.md   the task lead's standing instructions (was manager.md): ev
 v2/                   Mission Control V2 (gh#69), its own Next app on :3010 (cd v2 && npm run dev).
                       Home = Legal Gantt, a tab per department, /t/<dept>/<KEY> = one ticket's life cycle.
                       Reuses src/lib and src/components/pm through @/ (repo root is its Turbopack root).
-v2/src/lib/blueprint.ts  the blueprint look (gh#272): every diagram's and Workshop's bp-* styles, built once;
-                      components/blueprint.tsx has the shared SVG defs. Use these, never a diagram's own styles.
 ```

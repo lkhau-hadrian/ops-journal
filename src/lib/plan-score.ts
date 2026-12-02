@@ -16,8 +16,6 @@ import { firstDone, rowOf, type Flag, type Row } from "./scoreboard.ts";
 
 /** A carried-over approval: Mission Control's round on a restacked head (plan-restack.ts carry). */
 export const carriedRound = (r: Item["rounds"][number]) => r.verdict === "approved" && /^Restacked by Mission Control after /.test(r.notes ?? "");
-/** A send-back from a check he added (plan-check.ts, gh#193 193-6): the check's round, never the Reviewer's. */
-export const checkRound = (r: Item["rounds"][number]) => r.verdict === "changes" && /^Check C\d+ \(/.test(r.notes ?? "");
 /** A send-back Mission Control made itself (a restack whose patches changed or conflicted). */
 export const restackSendBack = (r: Item["rounds"][number]) => r.verdict === "changes" && /^Mission Control: /.test(r.notes ?? "");
 
@@ -30,8 +28,6 @@ export type StepRow = Row & {
   inLine: number | null;
   restacks: number;
   carried: number;
-  /** The checks after it that failed it, all rounds (counted apart from the Reviewer's send-backs). */
-  checkRounds: number;
   /** Not started yet: no loop, so nothing measured. */
   notStarted: boolean;
 };
@@ -43,8 +39,6 @@ export type PlanScore = {
   started: number;
   merged: number;
   sentBack: number;
-  /** Fails from the checks he added, all steps together. */
-  checkRounds: number;
   restacks: number;
   carried: number;
   /** Lines over the Planner's estimates, all steps together; null when none measured. */
@@ -54,16 +48,15 @@ export type PlanScore = {
 
 /** A step's retro row from the Reviewer's own rounds: Mission Control's restack rounds (a carried approval, a send-back after a move) aren't the Reviewer's. */
 const stepRow = (i: Item, h: History | null, log: { ts: string; text: string }[]): Row =>
-  rowOf({ ...i, rounds: i.rounds.filter((r) => !carriedRound(r) && !restackSendBack(r) && !checkRound(r)) }, h, firstDone(log, i.key));
+  rowOf({ ...i, rounds: i.rounds.filter((r) => !carriedRound(r) && !restackSendBack(r)) }, h, firstDone(log, i.key));
 
 /** Every step of the plan in plan order: started ones with their numbers, the rest marked not started. */
-export function planScore(p: Plan, crew: Pick<PlanCrew, "steps" | "stacks" | "deskWaits" | "checks">, log: { ts: string; text: string }[], history: (url: string) => History | null): PlanScore {
+export function planScore(p: Plan, crew: Pick<PlanCrew, "steps" | "stacks" | "deskWaits">, log: { ts: string; text: string }[], history: (url: string) => History | null): PlanScore {
   const rows: StepRow[] = p.steps.map((s) => {
     const i = crew.steps?.[s.id]?.items[0];
     const st = crew.stacks?.[s.id];
     const restacks = st?.restacks?.length ?? 0, carried = i?.rounds.filter(carriedRound).length ?? 0;
-    const checkRounds = (p.agents?.checks ?? []).filter((c) => c.after === s.id).reduce((n, c) => n + (crew.checks?.[c.id]?.rounds.filter((r) => r.verdict === "fail").length ?? 0), 0);
-    const base = { step: s.id, title: s.title, estimate: { est: s.size.est, loc: s.size.loc ?? null, off: null as number | null }, restacks, carried, checkRounds };
+    const base = { step: s.id, title: s.title, estimate: { est: s.size.est, loc: s.size.loc ?? null, off: null as number | null }, restacks, carried };
     if (!i) {
       const none: Row = { key: s.subtask ?? s.id, state: "queued", pr: null, sentBack: 0, yours: null, ci: null, size: null, hours: { building: null, review: null, lannon: null, ready: null, merge: null }, flags: [], causes: [] };
       return { ...none, ...base, inLine: null, notStarted: true };
@@ -80,7 +73,6 @@ export function planScore(p: Plan, crew: Pick<PlanCrew, "steps" | "stacks" | "de
     started: live.length,
     merged: live.filter((r) => r.state === "merged").length,
     sentBack: live.reduce((n, r) => n + r.sentBack, 0),
-    checkRounds: rows.reduce((n, r) => n + r.checkRounds, 0),
     restacks: live.reduce((n, r) => n + r.restacks, 0),
     carried: live.reduce((n, r) => n + r.carried, 0),
     overEstimate: offs.length ? offs.filter((x) => x > 0).reduce((a, b) => a + b, 0) : null,
@@ -94,7 +86,6 @@ export function planScoreLine(s: PlanScore): string {
   return [
     `${s.started} of ${s.rows.length} steps started, ${s.merged} merged`,
     `${plural(s.sentBack, "send-back")} by the Reviewer`,
-    ...(s.checkRounds ? [`${plural(s.checkRounds, "fail")} from the checks`] : []),
     `${plural(s.restacks, "restack")}${s.restacks ? `, ${s.carried} carried the approval over` : ""}`,
     ...(s.overEstimate !== null ? [`${s.overEstimate} lines over the Planner's estimates`] : []),
   ].join(" · ");

@@ -14,8 +14,6 @@ import { mergeTail } from "@v2/lib/chat-slice";
 import { seenIn, type ChatStatus } from "@/lib/chat-status";
 import { PlanCard } from "./plan-view";
 import { BEFORE_RELOAD, keep, take } from "@v2/lib/view-keep";
-import { StatusDot } from "./status-dot";
-import { chatDot, dotWord, prReady, type PrLike, type SeatState } from "@v2/lib/status-dot";
 
 type Turn = { id: string; ts: string; role: "user" | "assistant"; text: string; summary: string | null; tools: string[]; images?: string[] };
 type Session = { ticket: { id: string; title: string }; live: boolean; started: string; ended: string | null; cwd: string | null; branch: string | null; noTranscript: boolean; count: number; journal: { ts: string; headline: string; body: string }[]; window: boolean; role: string | null };
@@ -135,7 +133,7 @@ const StatusLine = memo(function StatusLine({ live, pending, focus }: { live: Li
       {live.typed && <div className="cvs-st-row warn"><span className="cvs-st-dot" /><span><b>Not delivered yet</b> · &ldquo;{live.typed.length > 90 ? `${live.typed.slice(0, 90)}…` : live.typed}&rdquo; is sitting in its input box, typed but not submitted. Press Enter in its terminal, or clear it there.</span><button type="button" onClick={focus}>↗ Go to its terminal</button></div>}
       {live.undelivered.map((u) => <div key={u.id} className="cvs-st-row warn"><span className="cvs-st-dot" /><span><b>Not delivered yet</b> · &ldquo;{u.text.length > 90 ? `${u.text.slice(0, 90)}…` : u.text}&rdquo;: {u.why}. Send it again from Needs you.</span></div>)}
       <div className="cvs-st-row main">
-        <StatusDot dot={chatDot(live.state)} />
+        <span className="cvs-st-dot" />
         <span className="cvs-st-l">{live.label}{live.state === "quiet" && live.doing ? ` · ${live.doing}` : timer}</span>
         {turn}
         {live.state === "stuck" && <button type="button" onClick={focus}>↗ Answer in its terminal</button>}
@@ -206,13 +204,11 @@ const Composer = forwardRef<ComposerApi, { placeholder: string; busy: boolean; m
 // onReport: open a delivery report over the map when a reply links one.
 // toDoc: a running doc is open beside the chat (#108): "Add to doc" on the box and on each reply.
 // onTerminal: the seat's live terminal can show in this slot instead (gh#152): Chat / Terminal.
-export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc, onTerminal, plan, onPlan, seat }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void; onTerminal?: () => void;
+export function Conversation({ label, ticketId, segmentId, station, onClose, keys, onKey, onReport, color, toDoc, onTerminal, plan, onPlan }: { label: string; ticketId: string; segmentId: string; station?: string; onClose: () => void; keys?: Map<string, string>; onKey?: (key: string) => boolean; onReport?: (url: string) => void; color?: string | null; toDoc?: (text: string, images: string[], from: string) => void; onTerminal?: () => void;
   /** A big ticket's plan (gh#174): drawn under the latest reply, where "Shall I begin?" sits, with Approve and Change; an approved one folds to its line. */
   plan?: { key: string; approved: boolean; onToast?: (t: string) => void };
-  /** The Workshop tab: back to the ticket's plan or kick-off in the drawer (gh#174, gh#353). */
-  onPlan?: () => void;
-  /** The seat as the map reads it (gh#200): its LED and word in the header, in place of "live". */
-  seat?: { state: SeatState; stuck: string | null; pr?: PrLike | null } | null }) {
+  /** Back to the plan in the drawer (gh#174), on a planned ticket's seat. */
+  onPlan?: () => void }) {
   const [s, setS] = useState<Session | null>(null);
   // One page or more of the conversation, oldest first; more = there's older still to load.
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -365,12 +361,12 @@ export function Conversation({ label, ticketId, segmentId, station, onClose, key
       {dropping && <div className="cvs-drop" aria-hidden><span>Drop to add to your message</span></div>}
       <header className="cvs-h">
         <div className="cvs-h-l">
-          <div className="cvs-k">Terminal session · <span className="mono">{label}</span>{seat ? <span className={`cvs-seat${seat.stuck ? " stuck" : ""}`} title={seat.stuck ?? undefined}><StatusDot state={seat.state} stuck={seat.stuck} ready={prReady(seat.pr)} />{dotWord(seat.state, seat.stuck, prReady(seat.pr))}</span> : s?.live && <span className="cvs-live">live</span>}</div>
+          <div className="cvs-k">Terminal session · <span className="mono">{label}</span>{s?.live && <span className="cvs-live">live</span>}</div>
           <h3 className={info ? "open" : ""} title={info ? undefined : station ?? s?.ticket.title ?? ""}>{station ?? s?.ticket.title ?? ""}</h3>
           {info && s && <div className="cvs-m">{time(s.started)}{s.ended ? ` – ${time(s.ended)}` : ""} · {s.cwd?.split("/").pop() ?? "?"}{s.branch ? ` · ${s.branch}` : ""} · {s.count} message{s.count === 1 ? "" : "s"}</div>}
         </div>
         <div className="cvs-h-r">
-          {(onTerminal || onPlan) && <div className="cvs-seg" role="group" aria-label="View">{onPlan && <button type="button" onClick={onPlan}>Workshop</button>}<button type="button" className="on" aria-pressed="true">Chat</button>{onTerminal && <button type="button" onClick={onTerminal}>Terminal</button>}</div>}
+          {(onTerminal || onPlan) && <div className="cvs-seg" role="group" aria-label="View">{onPlan && <button type="button" onClick={onPlan}>Plan</button>}<button type="button" className="on" aria-pressed="true">Chat</button>{onTerminal && <button type="button" onClick={onTerminal}>Terminal</button>}</div>}
           {talk && !onTerminal && <button type="button" className="cvs-term" onClick={focus} title="Bring its terminal window to the front">↗ Go to its terminal</button>}
           <button type="button" className="cvs-x" onClick={onClose} aria-label="Close">×</button>
         </div>
