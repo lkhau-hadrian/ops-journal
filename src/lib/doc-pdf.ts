@@ -16,7 +16,7 @@ import { DEPARTMENTS } from "./departments.ts";
 import { DOC_W, HEX, STICKY, arrowCurve, linePath, strokeOutline, type Ink } from "./doc-ink.ts";
 import { LIBRARY_ROOT } from "./library.ts";
 import { lookOf, withSkin } from "./doc-skin.ts";
-import { SUMMARY_ID, esc, forReading, outline, pagesOf, withKit, withOpenWaiting, type Chapter } from "./doc-kit.ts";
+import { SUMMARY_ID, drawn, esc, forReading, outline, pagesOf, withKit, withOpenWaiting, type Chapter } from "./doc-kit.ts";
 
 /** A section's rule in the reader, in doc units: ink is anchored to the page, x from the rule's outer edge. */
 export const BORDER = 1;
@@ -161,7 +161,7 @@ function ribbon(m: Parameters<typeof outline>[0], items: Item[], whole: boolean)
   const page = (i: number, divider: boolean) => { if (divider) pieces.push({ kind: "divider", item: i, h: DIV_H, divider: true }); pieces.push({ kind: "page", item: i, h: items[i].h, gaps: items[i].gaps }); return pieces.length - (divider ? 2 : 1); };
   if (!whole) { items.forEach((_, i) => page(i, i > 0)); return { pieces, lines }; }
   let contents = -1;
-  for (const c of outline(m)) {
+  for (const c of drawn(outline(m))) {
     const first = c.id === "stand";
     if (!first) pieces.push({ kind: "chapter", c, h: CH_H, divider: true });
     lines.push({ kind: "chapter", n: c.n, text: c.title, to: first ? 0 : pieces.length - 1 });

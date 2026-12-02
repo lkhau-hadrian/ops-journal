@@ -40,6 +40,8 @@ export function outline(m: Doc, deleted = false): Chapter[] {
     return { id: c.id, n: k + 1, title: c.title, sections, groups };
   });
 }
+/** The chapters drawn: only those with an entry, renumbered (Lannon, 2 Dec: no empty headings). */
+export const drawn = (cs: Chapter[]): Chapter[] => cs.filter((c) => c.sections.length).map((c, k) => ({ ...c, n: k + 1 }));
 /** A doc's pages in reading order: chapter by chapter, the summary first. */
 export const pagesOf = (m: Doc, deleted = false): Section[] => outline(m, deleted).flatMap((c) => c.sections);
 
