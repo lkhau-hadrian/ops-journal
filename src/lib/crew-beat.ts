@@ -370,15 +370,17 @@ function beatPlanFor(c: Planned, open: Set<string>): Beat {
 }
 
 function beatOne(c: Crew, open: Set<string>): Beat | null {
-  // A ticket on a plan with no loop (gh#174): each started step's own loop beats (the watcher: its
+  // A ticket on a plan (gh#174): each started step's own loop beats (the watcher: its
   // merge, its quiet, its review by label), then the Planner's clocks and the task lead's one update,
   // then the scheduler, which starts the next step once one has merged (through ops, which owns briefs).
-  if (onPlan(c) && !c.loop) {
+  if (onPlan(c)) {
     const merged: string[] = [];
     for (const id of Object.keys(c.plan.steps ?? {})) {
       const r = beatLoopFor(stepView(c, id), open, id, inLine(c, id));
       merged.push(...r.merged);
     }
+    // An old ticket loop beside the plan (293, 1 Dec) beats too, or the plan's steps never would.
+    if (c.loop) merged.push(...beatLoopFor(c as Crew & { loop: Loop }, open).merged);
     // The one Reviewer: a desk whose step left review (settled on GitHub, closed) frees; the next in line is woken through ops.
     deskBeat(c, { close: (s) => { if (s) closePane(s, open); }, alive: (s) => !!s && open.has(s) }); // ops does the waking, below
     const r = beatPlanFor(c, open);

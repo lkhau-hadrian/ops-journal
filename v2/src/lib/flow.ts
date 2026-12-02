@@ -433,6 +433,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
       const onIt = cur?.key ?? v.item ?? null;
       const stageWord = cur?.stage ? { build: "Build", review: "Review", fix: "Fix", pr: "PR" }[cur.stage] : null;
       const reviewWord = cur ? (cur.state === "in review" ? "reviewing" : cur.lastVerdict === "changes" ? `sent back · r${cur.round}` : cur.lastVerdict === "approved" ? "approved" : "not yet reviewed") : null;
+      // Only seats at work are drawn: a free seat with no window is no card (1 Dec).
+      if (!onIt && v.state === "off") continue;
       const task = onIt ? `${onIt} · ${role === "builder" ? stageWord ?? cur?.state ?? "" : reviewWord ?? ""}` : summary.onLoop ? "free" : "nothing in flight";
       const state: Seat["state"] = v.state === "live" ? "working" : v.state === "waiting" ? "waiting" : v.state === "idle" ? "idle" : "off";
       add({ id, kind: role, parent: mgr.id, dept: mgr.dept, title: v.agent ?? (role === "builder" ? "Builder" : "Reviewer"), task, live: v.state !== "off", state,
@@ -476,7 +478,7 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   // Your own sessions: the ones the chain messaged, or running.
   for (const [seat, s] of sessSeat) {
     const running = (segsOf.get(seat) ?? []).some(({ g }) => g.ended_at === null);
-    if (!spoke.has(seat) && !running) continue;
+    if (!running) continue; // your sessions only while they run (1 Dec)
     const mgr = mgrId(s.key);
     if (!seats.has(mgr)) continue;
     fill(seat, "session", mgr, seats.get(mgr)!.dept, s.label, `Your session${s.sub ? ` on ${s.sub}` : ""}`, null, { subtask: s.sub ? subOf(s.sub) : null });
