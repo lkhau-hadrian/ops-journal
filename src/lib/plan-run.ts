@@ -26,7 +26,7 @@ export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
 
 /** Steps at work at once: three (the design's default). One Reviewer serves them all, in turn. */
-export const CAP = 3;
+export const CAP = 1; // one sub-task at a time (Lannon, 1 Dec): it builds, is reviewed, its PR merges, then the next starts
 /** A step starts once what it waits on is approved by the Reviewer (Q1 (a)), stacked on that work (plan-stack.ts). */
 export const STARTS_ON = "approved" as const;
 
@@ -100,9 +100,12 @@ export function contractOf(s: PlanStep, at: string): Contract {
  */
 /** Parked on Lannon's word before the 1 Dec restore (crew plan.parked): nothing new starts until it's un-parked. */
 const parkedPlan = (c: Planned) => !!(c.plan as { parked?: unknown }).parked;
+/** A step started and not merged yet (or closed): while one is, the next waits (Lannon, 1 Dec: "just attack one subtask at a time"). */
+const oneInFlight = (c: Planned) => Object.values(c.plan.steps ?? {}).some((l) => { const i = l.items[0]; return !!i && i.state !== "merged" && i.state !== "closed"; });
 
 export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started: StepId[]; ready: StepId[] } {
   if (p.status !== "approved" || parkedPlan(c)) return { started: [], ready: [] };
+  if (oneInFlight(c)) return { started: [], ready: [] };
   const at = io.now?.() ?? new Date().toISOString();
   c.plan.steps ??= {};
   c.plan.started ??= {};
@@ -144,7 +147,7 @@ export function startSteps(c: Planned, p: Plan, io: RunIo, cap = CAP): { started
 }
 
 /** What the scheduler would start now, without starting anything (the beat asks before it runs ops plan next). */
-export const dueSteps = (c: Planned, p: Plan, cap = CAP, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !parkedPlan(c) ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, on).start : []);
+export const dueSteps = (c: Planned, p: Plan, cap = CAP, on: "approved" | "merged" = STARTS_ON): StepId[] => (p.status === "approved" && !parkedPlan(c) && !oneInFlight(c) ? nextSteps(p, { steps: c.plan.steps ?? {}, stuck: c.plan.stuck }, cap, on).start : []);
 
 /** The steps that have started, as they were when they did: what a Change can't rewrite. */
 export const startedSteps = (c: Planned): PlanStep[] => Object.values(c.plan.started ?? {}).map((x) => x.step);

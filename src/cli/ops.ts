@@ -1933,7 +1933,9 @@ const cmds: Record<string, (a: Args) => void> = {
         if (why) die(why);
       }
       // A planned ticket's sub-task (gh#174): the same commands, on that step's own loop (plan-run.ts stepView).
-      const planStep = x && x.subtask && plan.onPlan(x.crew) && !x.crew.loop ? (() => {
+      // A ticket with an old loop and a plan (293): a sub-task not on that loop is a plan step's.
+      const onOldLoop = !!(x?.subtask && x.crew.loop && loopFind(x.crew.loop, x.subtask));
+      const planStep = x && x.subtask && plan.onPlan(x.crew) && !onOldLoop ? (() => {
         const st = planStepOf(readPlanFile(x.key), x.subtask!);
         return st && x.crew.plan?.steps?.[st.id] ? st.id : null;
       })() : null;

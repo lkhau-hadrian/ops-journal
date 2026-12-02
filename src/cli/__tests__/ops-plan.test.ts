@@ -1,7 +1,7 @@
 // gh#174 piece 2 end to end, through the real `ops`: a big ticket refuses `hand` and starts with
 // a Planner and nothing else; a bad draft is refused with its reasons and saves nothing; a good one
-// is r1 and starts at once (no approval, 1 Dec); Change reaches the Planner and r2 replaces r1 and
-// starts too; approve again is a no-op; a small ticket's hand makes today's loop. Scratch HOME and ~/.ops,
+// is r1 and starts at once (no approval, 1 Dec); Change reaches the Planner and r2 replaces r1, its
+// steps one at a time (1 Dec); approve again is a no-op; a small ticket's hand makes today's loop. Scratch HOME and ~/.ops,
 // a fake Jira (curl), a fake tmux, a real git repo.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -115,7 +115,7 @@ test("a good draft is r1 and starts at once: approved, S1 started, nothing waits
   assert.deepEqual(Object.keys(crew("BIG-1").plan.steps), ["S1"], "S2 and S3 wait for S1");
 });
 
-test("AC-4: Change on the started r1 goes to the Planner's inbox, and the redrawn r2 replaces r1 (r1 kept beside it) and starts too", skip, () => {
+test("AC-4: Change on the started r1 goes to the Planner's inbox, and the redrawn r2 replaces r1 (r1 kept beside it); its new S4 waits its turn behind S1", skip, () => {
   assert.match(refused(["plan", "change", "BIG-1", "more"], { OPS_SEAT: "seat:BIG-1:planner" }), /a seat can't/);
   const r = ops("plan", "change", "BIG-1", "Saved views first, then the list", "--because", "Lannon sent a change");
   assert.deepEqual([r.status, r.revision], ["changes", 1]);
@@ -125,12 +125,12 @@ test("AC-4: Change on the started r1 goes to the Planner's inbox, and the redraw
   assert.ok(!pings().some((x) => /waits on you/.test(x.title)), "nothing waits on Lannon");
   const f = draft({ ...GOOD, steps: [step("S1", [], "BIG-11"), step("S2", ["S1"], "BIG-13"), step("S3", ["S2"], "BIG-12"), step("S4", [], null)] });
   const r2 = JSON.parse(raw(["plan", "propose", "BIG-1", "--file", f], { OPS_SEAT: "seat:BIG-1:planner" }));
-  assert.deepEqual([r2.revision, r2.status, r2.started], [2, "approved", ["S4"]], "S1 keeps going; S4 waits on nothing and starts");
+  assert.deepEqual([r2.revision, r2.status, r2.started], [2, "approved", []], "S1 keeps going; S4 waits on nothing but starts only once S1 has merged");
   assert.equal(planFile().steps[1].subtask, "BIG-13", "the redrawn plan is the one on file");
   assert.equal(JSON.parse(fs.readFileSync(path.join(OPS_HOME, "plans", "BIG-1.r1.json"), "utf8")).revision, 1, "r1 kept as history");
 });
 
-test("approve is Lannon's and changes nothing on the running r2; r2 made the missing Jira sub-task and every step that can start started, each from main", skip, () => {
+test("approve is Lannon's and changes nothing on the running r2; r2 made the missing Jira sub-task and S1 alone is at work, from main", skip, () => {
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--by", "task-lead", "--because", "he said yes"]), /the task lead never approves one/);
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "2", "--because", "he said yes"], { OPS_ROLE: "manager" }), /the task lead never approves one/, "nor from its window without --by");
   assert.match(refused(["plan", "approve", "BIG-1", "--revision", "1", "--because", "Lannon pressed Approve on plan r1"]), /BIG-1's plan r2 is already approved/);
@@ -148,9 +148,7 @@ test("approve is Lannon's and changes nothing on the running r2; r2 made the mis
   assert.ok(fs.existsSync(c.plan.planner.worktree), "and its worktree with it");
   // S1 started: its own loop, branch and worktree from main, one Builder.
   const s1 = c.plan.steps.S1;
-  assert.deepEqual(Object.keys(c.plan.steps).sort(), ["S1", "S4"], "two at once, S2 and S3 wait for S1 to merge");
-  assert.ok(c.plan.steps.S4.worktree.endsWith("/repos/app-big-1-s4") && fs.existsSync(c.plan.steps.S4.worktree), "each its own worktree");
-  assert.deepEqual(c.plan.steps.S4.items.map((i: { key: string; state: string }) => [i.key, i.state]), [["BIG-20", "building"]], "S4's sub-task is the one Jira made");
+  assert.deepEqual(Object.keys(c.plan.steps), ["S1"], "one at a time: S2, S3 and S4 wait for S1 to merge");
   assert.equal(s1.branch, "agent/big-1-s1");
   assert.ok(s1.worktree.endsWith("/repos/app-big-1-s1") && fs.existsSync(s1.worktree));
   assert.equal(execFileSync("git", ["-C", s1.worktree, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(), "agent/big-1-s1");
@@ -167,13 +165,13 @@ test("approve is Lannon's and changes nothing on the running r2; r2 made the mis
   assert.match(refused(["agent", "done", "BIG-13", "--report", "/x"]), /BIG-13 isn't a step that has started on BIG-1's plan/);
   const lst = ops("agent", "list", "BIG-11");
   assert.equal(lst.loop.branch, "agent/big-1-s1", "ops agent on a step's sub-task reads that step's loop");
-  // Nothing else can start: S2 and S3 wait for S1 to merge.
+  // Nothing else can start: S1 is at work.
   assert.deepEqual(ops("plan", "next", "BIG-1").started, []);
 });
 
-test("one Reviewer for both steps: S1's done opens it, S4's done waits in line, S1's verdict moves it to S4", skip, () => {
+test("one step through the Reviewer: S1's done opens it, its approval starts nothing, its merge starts the next step alone", skip, () => {
   const c0 = crew("BIG-1");
-  // Each Builder has committed and written its report, as done requires.
+  // The Builder has committed and written its report, as done requires.
   const ready = (id: string, sub: string) => {
     const wt = c0.plan.steps[id].worktree;
     fs.writeFileSync(path.join(wt, `${id}.txt`), "work\n");
@@ -188,23 +186,24 @@ test("one Reviewer for both steps: S1's done opens it, S4's done waits in line, 
   const asSeat = (id: string, role: string) => ({ OPS_SEAT: `seat:BIG-1:${id}:${role}`, OPS_LAUNCH_JIRA: "BIG-1" });
   const d1 = JSON.parse(raw(["agent", "done", "BIG-11", "--report", ready("S1", "BIG-11")], asSeat("S1", "builder")));
   assert.equal(d1.in_review, true, d1.note ?? JSON.stringify(d1));
-  const d4 = JSON.parse(raw(["agent", "done", "BIG-20", "--report", ready("S4", "BIG-20")], asSeat("S4", "builder")));
-  assert.equal(d4.in_review, true);
   let c = crew("BIG-1");
   assert.equal(c.plan.desk.on, "S1", "the Reviewer is on S1");
-  assert.deepEqual(c.plan.desk.line.map((x: { step: string }) => x.step), ["S4"], "S4 waits in line");
+  assert.deepEqual(c.plan.desk.line, [], "no one in line: S1 is the only step");
   assert.ok(c.plan.steps.S1.seats.reviewer.surface, "S1's Reviewer window is open");
-  assert.equal(c.plan.steps.S4.seats.reviewer.surface, null, "no second Reviewer window");
-  // S1's verdict: the Reviewer moves to S4; S1's Builder window closes (approved: its slot is free).
+  // S1's verdict: its Reviewer and Builder windows close, and nothing new starts on an approval.
   const v = JSON.parse(raw(["agent", "review", "BIG-11", "approve", "--notes", "checked it", "--criterion", "AC-1 pass: npm test ok"], asSeat("S1", "reviewer")));
   assert.equal(v.approved, true);
   c = crew("BIG-1");
-  assert.equal(c.plan.desk.on, "S4", "the Reviewer moved to S4");
-  assert.deepEqual(c.plan.desk.line, []);
+  assert.equal(c.plan.desk.on, null, "the Reviewer is free");
   assert.equal(c.plan.steps.S1.seats.reviewer.surface, null, "S1's Reviewer window closed");
-  assert.ok(c.plan.steps.S4.seats.reviewer.surface, "S4's Reviewer window opened");
-  assert.equal(c.plan.steps.S1.seats.builder.surface, null, "S1's Builder window closed: approved, slot free");
-  assert.ok(c.log.some((e: { text: string }) => e.text === "The Reviewer moves to S4, next in line."));
+  assert.equal(c.plan.steps.S1.seats.builder.surface, null, "S1's Builder window closed: approved");
+  assert.deepEqual(Object.keys(c.plan.steps), ["S1"], "approved, not merged: the next waits");
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "ops plan next starts nothing either");
+  // GitHub said merged: the loop's watcher records it (here by hand, as loop-beat would).
+  const file = path.join(OPS_HOME, "crew", "BIG-1.json");
+  const cj = JSON.parse(fs.readFileSync(file, "utf8")); Object.assign(cj.plan.steps.S1.items[0], { state: "merged", pr: { number: 81, url: "u", merged: new Date().toISOString() } }); fs.writeFileSync(file, JSON.stringify(cj));
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, ["S2"], "S1 merged: S2 starts alone (the longer path); S4 waits its turn");
+  assert.deepEqual(ops("plan", "next", "BIG-1").started, [], "S2 at work: nothing more");
 });
 
 test("Change on the running plan: S1 keeps going, the Planner is told it's started, nothing new starts", skip, () => {
@@ -212,8 +211,8 @@ test("Change on the running plan: S1 keeps going, the Planner is told it's start
   assert.equal(r.status, "changes");
   // Its window is still open, so the change lands in its inbox.
   const msg = plannerInbox().find((x) => /kind: plan-change/.test(x) && /plan r2 back/.test(x)) ?? assert.fail("no plan-change in the Planner's inbox");
-  // S2 stacked on S1 once S1 was approved (piece 6), so three have started.
-  assert.match(msg, /Lannon sent plan r2 back with a change: "Drop the saved views step" — S1 \(BIG-11\), S4 \(BIG-20\), S2 \(BIG-13\) have already started: keep each exactly as it is in your draft/);
+  // S2 started once S1 merged, so two have started.
+  assert.match(msg, /Lannon sent plan r2 back with a change: "Drop the saved views step" — S1 \(BIG-11\), S2 \(BIG-13\) have already started: keep each exactly as it is in your draft/);
   assert.ok(crew("BIG-1").plan.planner.surface, "its window is still open");
   assert.ok(fs.existsSync(crew("BIG-1").plan.planner.worktree), "the Planner has its read-only worktree");
   const rewrite = draft({ ...GOOD, steps: [{ ...step("S1", [], "BIG-11"), criteria: ["something else"] }, step("S2", ["S1"], "BIG-13"), step("S4", [], "BIG-20")] });

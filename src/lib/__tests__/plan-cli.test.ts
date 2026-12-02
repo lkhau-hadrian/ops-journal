@@ -201,9 +201,14 @@ test("a plan that starts by itself still starts when Jira won't make a sub-task:
   const r = propose(c, { ...DRAFT, steps: [...DRAFT.steps, step("S4", [], null)] }, w.io);
   assert.deepEqual([r.plan.status, r.plan.steps.at(-1)!.subtask], ["approved", null]);
   assert.ok(c.log.some((e) => /^ENT-10's plan r1 starts without Jira sub-tasks for some steps: Jira wouldn't make the sub-task for S4 .*\. Those steps wait until Jira answers\.$/.test(e.text)));
-  const s = startSteps(c, r.plan, { worktree: (id) => ({ repo: "/r/app", worktree: `/r/app-ent-10-${id.toLowerCase()}`, base: "main0" }), wakeBuilder: () => {}, now: () => T0 });
-  assert.deepEqual(s.started, ["S1"], "S4 has no sub-task: it doesn't start");
+  const io = { worktree: (id: string) => ({ repo: "/r/app", worktree: `/r/app-ent-10-${id.toLowerCase()}`, base: "main0" }), wakeBuilder: () => {}, now: () => T0 };
+  const merged = (id: string) => Object.assign(c.plan.steps![id].items[0], { state: "merged", pr: { number: 1, url: "u", merged: T0 } });
+  assert.deepEqual(startSteps(c, r.plan, io).started, ["S1"]);
+  merged("S1"); assert.deepEqual(startSteps(c, r.plan, io).started, ["S2"], "one at a time, each once the one before has merged");
+  merged("S2"); assert.deepEqual(startSteps(c, r.plan, io).started, ["S3"]);
+  merged("S3"); assert.deepEqual(startSteps(c, r.plan, io).started, [], "S4's turn, but it has no sub-task: it doesn't start");
   assert.match(c.plan.stuck!.S4, /S4 has no Jira sub-task/);
+  assert.deepEqual(startSteps(c, r.plan, io).started, [], "stuck, it isn't tried again");
 });
 
 test("skip: on his word, the big ticket goes on the loop as today", () => {

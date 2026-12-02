@@ -79,22 +79,22 @@ test("nothing starts twice, nothing starts past the cap, and nothing before appr
 });
 
 test("with no way to stack (no stackBase), a step waits for what it's on to merge and starts from main", () => {
-  const c = crew(), { io: io0, woken } = runIo();
-  const io: RunIo = io0;
+  const c = crew(), { io, woken } = runIo();
   const p = approvedPlan(G);
-  const startSteps1 = (cc: Planned, pp: Plan, ii: RunIo) => startSteps(cc, pp, ii, 1);
-  startSteps1(c, p, io);
+  startSteps(c, p, io, 1);
   const i = c.plan.steps!.S1.items[0];
   Object.assign(i, { state: "in review", rounds: [{ n: 1, at: T0, verdict: "approved" }] });
-  assert.deepEqual(startSteps1(c, p, io).started, ["S4"], "S1 approved frees the slot; S2 and S3 wait for its merge, S4 waits on nothing");
+  assert.deepEqual(startSteps(c, p, io, 1).started, [], "S1 approved but not merged: one at a time, nothing else starts, not even S4");
+  assert.deepEqual(dueSteps(c, p, 1), []);
   assert.equal(stepState(p, { steps: c.plan.steps! }, 1, "merged").S2.word, "waits for S1 to merge", "with no way to stack, it waits for the merge");
-  Object.assign(c.plan.steps!.S4.items[0], { state: "merged", pr: { number: 9, url: "u", merged: T0 } });
   Object.assign(i, { state: "merged", pr: { number: 8, url: "u", merged: T0 } });
-  assert.deepEqual(startSteps1(c, p, io).started, ["S2"], "S1 merged: S2 starts (one at a time), S3 next");
-  assert.deepEqual(woken, ["S1", "S4", "S2"]);
+  assert.deepEqual(startSteps(c, p, io, 1).started, ["S2"], "S1 merged: S2 starts from main, alone");
   Object.assign(c.plan.steps!.S2.items[0], { state: "merged", pr: { number: 10, url: "u", merged: T0 } });
-  assert.deepEqual(startSteps1(c, p, io).started, ["S3"]);
-  Object.assign(c.plan.steps!.S3.items[0], { state: "closed" });
+  assert.deepEqual(startSteps(c, p, io, 1).started, ["S3"]);
+  Object.assign(c.plan.steps!.S3.items[0], { state: "merged", pr: { number: 11, url: "u", merged: T0 } });
+  assert.deepEqual(startSteps(c, p, io, 1).started, ["S4"]);
+  assert.deepEqual(woken, ["S1", "S2", "S3", "S4"]);
+  Object.assign(c.plan.steps!.S4.items[0], { state: "closed" });
   assert.ok(planDone(c, p), "every step merged or closed as already done");
 });
 
