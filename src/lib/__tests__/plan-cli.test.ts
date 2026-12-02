@@ -49,11 +49,8 @@ const planned = (w: ReturnType<typeof world>) => { const c = fresh(); start(c, L
 
 // ── the bar ──────────────────────────────────────────────────────────────────
 
-test("the bar: a ticket with 3 or more open sub-tasks and nothing started is refused at hand, with the way to plan it", () => {
-  const why = handGate(fresh(), "ENT-11", null, subs)!;
-  assert.match(why, /^ENT-10 is big \(3 open sub-tasks\): it starts with a Planner/);
-  assert.match(why, /ops plan start ENT-10 --by task-lead --because "<his words>"/);
-  assert.match(why, /ops plan skip ENT-10/);
+test("no plan by default (Lannon, 1 Dec): a ticket with 3 or more open sub-tasks is handed out by its task lead, no Planner first", () => {
+  assert.equal(handGate(fresh(), "ENT-11", null, subs), null);
 });
 
 test("AC-5: under the bar, or already running, hand goes through as today", () => {
