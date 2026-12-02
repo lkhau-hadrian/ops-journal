@@ -382,8 +382,12 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
     ...[...segsOf.keys()].filter((s) => s.startsWith("mgr:") && (liveOf(s)?.live || spoke.has(s))).map((s) => s.slice(4)),
   ].filter((k) => !onBoard.get(k)?.isEpic && !onBoard.get(k)?.done));
   const subs = await kept(`flow:subs:${[...keys].sort().join(",")}`, JIRA_MS, () => subtasksOf([...keys]));
+  // A sub-task is never its own card (Lannon, 1 Dec): its work, seats and messages are its ticket's, under that ticket's department.
+  const ticketOfSub = new Map<string, string>();
+  for (const [p, list] of subs) if (onBoard.get(p)) for (const x of list) ticketOfSub.set(x.key.toUpperCase(), p);
   for (const key of keys) {
     const t = onBoard.get(key);
+    if (!t && ticketOfSub.has(key.toUpperCase())) continue;
     const r = readReport("manager", key);
     const dept = t?.dept ?? deptOf.get(key) ?? null;
     fill(mgrId(key), "manager", dept ? treeParent(dept, t?.epic ?? "", projects) : VP, dept, key, t?.title ?? r?.headline ?? key, r,
@@ -481,6 +485,8 @@ export async function readFlow(since: string, at = Date.now()): Promise<Flow> {
   // Messages between seats that are on the map, oldest first. A resumed conversation copies
   // its history into the new transcript, so the same turn can be read twice: keep one.
   const once = new Set<string>();
+  const toParent = (id: string) => (id.startsWith("mgr:") && ticketOfSub.has(id.slice(4).toUpperCase()) ? mgrId(ticketOfSub.get(id.slice(4).toUpperCase())!) : id);
+  for (const m of raws) { m.from = toParent(m.from); m.to = toParent(m.to); }
   const messages: Message[] = raws
     .filter((m) => seats.has(m.from) && seats.has(m.to) && m.from !== m.to)
     .sort((a, b) => a.ts.localeCompare(b.ts))
