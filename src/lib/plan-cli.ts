@@ -82,9 +82,9 @@ export function handGate(c: Crew, subtask: string, plan: Plan | null, subs: { ke
     return s ? `${subtask} is step ${s.id} of ${c.key}'s plan r${plan.revision}: it starts by itself once everything it waits on is done (${s.depends_on.length ? s.depends_on.join(", ") : "nothing"}). Nothing is handed by hand on a planned ticket`
       : `${subtask} isn't in ${c.key}'s plan r${plan.revision}: send a Change to the Planner to add it (ops plan change ${c.key} "<note>")`;
   }
-  const open = (subs ?? []).filter((x) => x.open).length;
-  if (open < BIG_AT) return null;
-  return `${c.key} is big (${open} open sub-tasks): it starts with a Planner, who draws the steps and the design for Lannon to approve before anything is built. On his word: ops plan start ${c.key} --by task-lead --because "<his words>". If he says it needs no plan: ops plan skip ${c.key} --because "<his words>"`;
+  // No plan by default (Lannon, 1 Dec): a ticket of any size is handed out by its task lead; a plan only when he asks for one.
+  void subs; void BIG_AT;
+  return null;
 }
 
 /** Opens the Planner's window: its open one hears the note; else its own conversation resumes; else a fresh one with its brief. */

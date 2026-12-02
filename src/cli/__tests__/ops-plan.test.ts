@@ -63,12 +63,7 @@ ops("project", "create", "app", "--repo", REPO);
 ops("create", "The big story", "--project", "app", "--alias", "BIG-1");
 ops("create", "The small story", "--project", "app", "--alias", "SMALL-1");
 
-test("AC-1: hand on a big ticket is refused with the way to plan it; nothing is made", skip, () => {
-  const why = refused(["agent", "hand", "BIG-11", "--by", "task-lead", "--because", "go"]);
-  assert.match(why, /^ops: BIG-1 is big \(3 open sub-tasks\): it starts with a Planner/);
-  assert.equal(crew("BIG-1"), null, "no crew file, no loop");
-  assert.deepEqual(sessions(), [], "no window");
-});
+// No plan by default (1 Dec): handing a big ticket out is plan-cli.test.ts's "the bar"; this flow covers a plan Lannon asked for.
 
 test("AC-1: ops plan start opens the Planner and nothing else, in a read-only worktree off main", skip, () => {
   assert.match(refused(["plan", "start", "BIG-1", "--by", "task-lead"]), /starts a Planner only on Lannon's word/);
