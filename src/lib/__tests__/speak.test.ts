@@ -18,6 +18,6 @@ test("nothing worth saying is nothing", () => {
 test("a long paragraph is cut after sentences, each piece under the limit", () => {
   const s = "This sentence is about sixty characters long, give or take. ".repeat(25);
   const p = pieces(s);
-  assert.ok(p.length > 1 && p.every((x) => x.length <= 600 && /\.$/.test(x)), JSON.stringify(p.map((x) => x.length)));
+  assert.ok(p.length > 1 && p.every((x) => x.length <= 240 && /\.$/.test(x)), JSON.stringify(p.map((x) => x.length)));
   assert.equal(p.join(" "), speakable(s));
 });

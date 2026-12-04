@@ -405,7 +405,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   }, [base, s.id]);
 
   return (
-    <section id={s.id} className={`dx-sec${cover ? " cover" : ""}${s.deleted ? " del" : ""}${editing ? " editing" : ""}`} style={{ top }}>
+    <section id={s.id} data-title={cover ? "Where things stand" : s.title} className={`dx-sec${cover ? " cover" : ""}${s.deleted ? " del" : ""}${editing ? " editing" : ""}`} style={{ top }}>
       <div className="dx-sec-h" style={{ height: band }}>
        <div className={`dx-sec-hi${bandPx > 36 ? " two" : ""}`} style={{ width: (DOC_W - 2 * BORDER) * scale, height: bandPx, transform: `scale(${1 / scale})` }}>
         <div className="dx-sec-t">

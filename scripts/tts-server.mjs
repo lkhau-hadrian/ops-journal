@@ -25,9 +25,43 @@ const load = () => (loading ??= KokoroTTS.from_pretrained(MODEL, { dtype: "q8", 
   .then((t) => { tts = t; console.log(`tts: ${MODEL} ready`); return t; })
   .catch((e) => { failed = String(e?.message ?? e); console.error(`tts: load failed: ${failed}`); loading = null; throw e; }));
 
-// One synthesis at a time: the CPU is shared with everything else on the Mac.
-let chain = Promise.resolve();
-const serial = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
+// One synthesis at a time (the CPU is shared with everything else on the Mac), the piece being
+// waited for first: "now" before "ahead". A piece whose page stopped asking (Stop, a new voice) is
+// never made, so the next section doesn't wait behind the last one's leftovers (4 Dec).
+const PRIO = { now: 0, ahead: 1 };
+const queue = []; // { file, text, voice, prio, gone(), waiters: [{ ok, no }] }
+let busy = false;
+function make(file, text, voice, prio, gone) {
+  return new Promise((ok, no) => {
+    const same = queue.find((j) => j.file === file);
+    if (same) { same.waiters.push({ ok, no }); same.prio = Math.min(same.prio, prio); same.gones.push(gone); return; }
+    queue.push({ file, text, voice, prio, gones: [gone], waiters: [{ ok, no }], at: queue.length ? queue.at(-1).at + 1 : 0 });
+    void work();
+  });
+}
+async function work() {
+  if (busy) return;
+  busy = true;
+  try {
+    while (queue.length) {
+      await new Promise((r) => setImmediate(r)); // let new requests and closed ones in before choosing: the piece being waited for goes first
+      queue.sort((a, b) => a.prio - b.prio || a.at - b.at);
+      const j = queue.shift();
+      if (j.gones.every((g) => g())) { j.waiters.forEach((w) => w.no(new Error("nobody is waiting"))); continue; }
+      try {
+        if (!fs.existsSync(j.file)) {
+          const t = tts ?? (await load());
+          if (!t.voices[j.voice]) throw new Error(`no voice ${j.voice}`);
+          const audio = await t.generate(j.text, { voice: j.voice, speed: 1 }); // speed is the player's: one file serves every speed
+          const tmp = `${j.file}.${process.pid}.tmp`;
+          await audio.save(tmp);
+          fs.renameSync(tmp, j.file);
+        }
+        j.waiters.forEach((w) => w.ok());
+      } catch (e) { j.waiters.forEach((w) => w.no(e)); }
+    }
+  } finally { busy = false; }
+}
 
 const keyOf = (voice, text) => createHash("sha1").update(`${MODEL}\n${voice}\n${text}`).digest("hex");
 const body = (req) => new Promise((ok, no) => { let b = ""; req.on("data", (c) => { b += c; if (b.length > 64_000) no(new Error("too long")); }); req.on("end", () => ok(b)); req.on("error", no); });
@@ -41,20 +75,14 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: !!tts, loading: !tts && !!loading, failed, voices });
     }
     if (req.method === "POST" && req.url === "/speak") {
-      const { text, voice = "af_heart" } = JSON.parse(await body(req));
+      const { text, voice = "af_heart", prio = "now" } = JSON.parse(await body(req));
       const say = String(text ?? "").trim().slice(0, 2000);
       if (!say) return json(res, 400, { error: "nothing to say" });
       const file = path.join(CACHE, `${keyOf(voice, say)}.wav`);
       if (!fs.existsSync(file)) {
-        await serial(async () => {
-          if (fs.existsSync(file)) return;
-          const t = tts ?? (await load());
-          if (!t.voices[voice]) throw new Error(`no voice ${voice}`);
-          const audio = await t.generate(say, { voice, speed: 1 }); // speed is the player's: one file serves every speed
-          const tmp = `${file}.${process.pid}.tmp`;
-          await audio.save(tmp);
-          fs.renameSync(tmp, file);
-        });
+        let gone = false;
+        res.on("close", () => { gone = !res.writableFinished; });
+        await make(file, say, voice, PRIO[prio] ?? 0, () => gone);
       }
       const wav = fs.readFileSync(file);
       res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "private, max-age=86400" });

@@ -6,7 +6,7 @@ import path from "node:path";
 export const dynamic = "force-dynamic";
 
 // Read aloud (Lannon, 3 Dec): the doc reader's voice. GET → whether Kokoro is up, and its voices;
-// POST { text, voice } → one paragraph as a WAV. The voice runs in its own process
+// POST { text, voice, prio } → one piece as a WAV ("now": being waited for; "ahead": made in advance). The voice runs in its own process
 // (scripts/tts-server.mjs) on 127.0.0.1, started here on first use; 503 means the reader
 // falls back to the browser's own speech.
 const PORT = Number(process.env.MC_TTS_PORT || 3019);
@@ -51,11 +51,11 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const { text, voice } = (await req.json().catch(() => ({}))) as { text?: string; voice?: string };
+  const { text, voice, prio } = (await req.json().catch(() => ({}))) as { text?: string; voice?: string; prio?: "now" | "ahead" };
   if (!text?.trim()) return NextResponse.json({ error: "nothing to say" }, { status: 400 });
   if (!(await ensure(true))) return NextResponse.json({ error: "the local voice isn't available" }, { status: 503 });
   try {
-    const r = await fetch(`${URL_}/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice }), signal: AbortSignal.timeout(120_000) });
+    const r = await fetch(`${URL_}/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice, prio }), signal: AbortSignal.any([req.signal, AbortSignal.timeout(180_000)]) }); // the page stopped asking: so does the voice
     if (!r.ok) return NextResponse.json({ error: (await r.json().catch(() => ({}))).error ?? `voice said ${r.status}` }, { status: 502 });
     return new Response(await r.arrayBuffer(), { headers: { "Content-Type": "audio/wav", "Cache-Control": "private, max-age=86400" } });
   } catch (e) {
