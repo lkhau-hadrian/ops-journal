@@ -1491,6 +1491,19 @@ div.sk-text.ph { color: color-mix(in srgb, var(--sk-i) 45%, transparent); font-s
 .dx-sec-a button { border-color: transparent; background: none; color: var(--ink-3); height: 26px; padding: 0 8px; font-weight: 500; }
 .dx-sec-a button:hover:not(:disabled) { border-color: transparent; background: var(--sheet-2); color: var(--ink); }
 .dx-sec-a .dx-ver { border-style: solid; border-color: transparent; }
+/* Read aloud (3 Dec): the section's button, and one player bar at the foot of the reader while a section is read. */
+.dx-sec-a .dx-read { color: var(--ink-2); }
+.dx-sec-a .dx-read.on { color: var(--dk-gold); font-weight: 600; }
+.dx-readbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 30; width: min(640px, calc(100% - 32px)); display: grid; gap: 8px; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--rule); border-top: 3px solid var(--dk-gold); box-shadow: 0 8px 24px rgba(15, 20, 29, .14); }
+.dx-readbar-t { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 13px; }
+.dx-readbar-t b { flex: none; font-weight: 600; color: var(--ink); }
+.dx-readbar-t span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.dx-readbar-t em { flex: none; font: 500 12px var(--dk-mono); font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.dx-readbar-n { margin: 0; font-size: 12px; color: var(--ink-2); }
+.dx-readbar-c { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dx-readbar-c button { height: 30px; padding: 0 12px; font-size: 13px; }
+.dx-readbar-c label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); margin-left: 6px; }
+.dx-readbar-c select { height: 30px; font-size: 13px; background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); border-radius: 0; }
 .dx-sec-a .dx-primary { background: var(--ink); color: var(--sheet); }
 .dx-sec:not(:hover):not(:focus-within):not(.editing) .dx-sec-a { opacity: .55; }
 .dx-cmd { display: none; }
