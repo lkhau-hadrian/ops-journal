@@ -20,6 +20,7 @@ import { LOOKS, LOOK_NAME, lookOf } from "@/lib/doc-skin";
 import { DOC_W, type Ink, type Layout } from "@/lib/doc-ink";
 import { InkLayer, InkToolbar, useInk, type Tool } from "./doc-ink-layer";
 import { Fold, keyOf, post, useKept, type Rail } from "./docs-tab";
+import { ReadAloudBar, ReadButton, player } from "./read-aloud";
 
 const GAP = 28; // between sections, in doc units
 const BORDER = 1; // a section's rule, inside which its band and page sit
@@ -334,6 +335,7 @@ export function DocReader({ at, rail, reloadRail, panel, onClose, onPick, added 
         {panel && outline_}
         {pdfMsg && <p className="dx-pdfmsg" role="status">{pdfMsg}</p>}
         <InkToolbar tool={tool} setTool={setTool} inkOn={inkOn} setInkOn={setInkOn} ink={ink} />
+        <ReadAloudBar />
         <div className={`dx-pane${tool !== "read" ? " drawing" : ""}`} ref={pane}>
          <div className="dx-read">
           <div className="dx-outer" style={{ width: DOC_W * scale, height: total * scale }}>
@@ -374,7 +376,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
   const src = `${base}/s/${s.id}?v=${viewing ?? newest}&r=${nonce}${redo && `.${encodeURIComponent(redo)}`}&look=${look}`; // look: reload when the doc's look changes
   const send = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ mc: 1, ...m }, "*");
 
-  const startEdit = () => { setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
+  const startEdit = () => { if (player.state.sid === s.id) player.stop(); setViewing(null); setEditing(true); setTimeout(() => send({ t: "edit", on: true }), 50); };
   const cancel = () => { setEditing(false); setNonce((n) => n + 1); };
   const save = () => new Promise<void>((done) => {
     const on = (e: MessageEvent) => {
@@ -418,6 +420,7 @@ function SectionBlock({ s, top, band, bandPx, scale, h, base, look, cover, first
             <button type="button" onClick={() => onAct({ action: "undelete", section: s.id })}>Bring back</button>
           ) : (
             <>
+              <ReadButton sid={s.id} title={cover ? "Where things stand" : s.title} frame={frame} />
               {newest > 0 && <button type="button" onClick={startEdit}>Edit</button>}
               {!cover && <button type="button" onClick={() => onMove(-1)} disabled={first} aria-label="Move up">↑</button>}
               {!cover && <button type="button" onClick={() => onMove(1)} disabled={last} aria-label="Move down">↓</button>}
