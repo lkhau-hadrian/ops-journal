@@ -31,7 +31,7 @@ document.addEventListener("click",function(e){var a=e.target.closest&&e.target.c
 if(u&&u.indexOf("#doc=")===0){e.preventDefault();post({t:"open",doc:u.slice(5)});return}
 if(u&&u.charAt(0)==="#"){e.preventDefault();var t=document.getElementById(u.slice(1));if(t)post({t:"jump",y:t.getBoundingClientRect().top+scrollY});}},true);
 var said=[],lit=null,was="";
-function own(x){var c=x.cloneNode(true);c.querySelectorAll("svg,pre,img,figure,script,style,noscript,ul,ol,table,[aria-hidden=true],[data-mc-doc]").forEach(function(y){y.remove()});return (c.textContent||"").replace(/\s+/g," ").trim()}
+function own(x){var c=x.cloneNode(true);c.querySelectorAll("svg,pre,img,figure,script,style,noscript,ul,ol,table,[aria-hidden=true],[data-mc-doc]").forEach(function(y){y.remove()});return (c.textContent||"").replace(/\\s+/g," ").trim()}
 function readable(){said=[];var out=[],q=document.body.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,blockquote,dt,dd,tr,div");
 for(var i=0;i<q.length;i++){var x=q[i],t="",g=x.tagName;
 if(x.closest("svg,pre,figure,script,style,noscript,nav,[aria-hidden=true],[data-mc-doc],.mast .eyebrow"))continue;
