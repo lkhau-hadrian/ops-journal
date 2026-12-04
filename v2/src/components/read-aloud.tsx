@@ -10,7 +10,7 @@ import { pieces } from "@/lib/speak";
 
 type Status = "idle" | "starting" | "playing" | "paused" | "error";
 type State = { sid: string | null; title: string; status: Status; at: number; of: number; engine: "kokoro" | "browser"; note: string };
-type Item = { text: string; block: number }; // block: the page's block to light up, -1 for the title
+type Item = { text: string; block: number; sid: string; title: string; frame: HTMLIFrameElement; n: number; of: number }; // block: its page's block to light up, -1 for the title; n of `of`: its place in its section
 
 export const VOICES: { id: string; label: string }[] = [
   { id: "af_heart", label: "Heart (US)" }, { id: "af_bella", label: "Bella (US)" }, { id: "af_nicole", label: "Nicole (US, soft)" },
@@ -26,10 +26,15 @@ const keep = (k: string, v: string) => { try { localStorage.setItem(k, v); } cat
 class Player {
   state: State = { sid: null, title: "", status: "idle", at: 0, of: 0, engine: "kokoro", note: "" };
   private subs = new Set<() => void>();
-  private frame: HTMLIFrameElement | null = null;
-  private items: Item[] = [];
+  private frame: HTMLIFrameElement | null = null; // the section being read
+  private items: Item[] = []; // every piece queued: this section's, then the next section's once it's near
   private audio: HTMLAudioElement | null = null;
   private urls = new Map<number, Promise<string | null>>();
+  private ctl = new AbortController(); // the requests in flight: aborted on Stop and a new voice, so nothing stale is made
+  private next = 0; // the first piece not asked for yet
+  private flying = 0;
+  private playing = 0;
+  private extended: HTMLElement | null = null; // the last section whose pieces were added
   private run = 0; // bumped by every start and stop: work from an earlier run stops where it is
   voice = "af_heart";
   speed = 1;
@@ -38,58 +43,106 @@ class Player {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snap = () => this.state;
   private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach((f) => f()); }
-  private say(m: Record<string, unknown>) { this.frame?.contentWindow?.postMessage({ mc: 1, ...m }, "*"); }
+  private say(m: Record<string, unknown>, frame = this.frame) { frame?.contentWindow?.postMessage({ mc: 1, ...m }, "*"); }
 
-  async start(sid: string, title: string, frame: HTMLIFrameElement | null) {
+  /** A section's readable blocks, as its page lists them; null if its page doesn't answer (not loaded yet). */
+  private blocks(frame: HTMLIFrameElement | null, wait = 3000): Promise<string[] | null> {
+    return new Promise((done) => {
+      if (!frame?.contentWindow) return done(null);
+      const on = (e: MessageEvent) => { const m = e.data as { mc?: number; t?: string; blocks?: string[] }; if (e.source === frame.contentWindow && m?.mc && m.t === "read") { removeEventListener("message", on); done(m.blocks ?? []); } };
+      addEventListener("message", on);
+      this.say({ t: "read?" }, frame);
+      setTimeout(() => { removeEventListener("message", on); done(null); }, wait);
+    });
+  }
+  private add(sec: HTMLElement, frame: HTMLIFrameElement, blocks: string[]) {
+    const sid = sec.id, title = sec.dataset.title ?? "";
+    const its = [...pieces(title).map((text) => ({ text, block: -1 })), ...blocks.flatMap((b, i) => pieces(b).map((text) => ({ text, block: i })))];
+    its.forEach((x, n) => this.items.push({ ...x, sid, title, frame, n: n + 1, of: its.length }));
+    this.extended = sec;
+  }
+  /** The section after the last one added, on the page (deleted ones aren't drawn unless shown). */
+  private after(): HTMLElement | null {
+    for (let x = this.extended?.nextElementSibling; x; x = x.nextElementSibling) if (x instanceof HTMLElement && x.matches("section.dx-sec:not(.del)")) return x;
+    return null;
+  }
+
+  async start(sid: string, _title: string, frame: HTMLIFrameElement | null) {
     this.stop();
     const run = ++this.run;
-    this.frame = frame;
     // Unlocked inside the click, so the browser lets the audio that comes back later play.
     this.audio ??= new Audio();
     this.audio.src = SILENT; void this.audio.play().catch(() => {});
-    this.set({ sid, title, status: "starting", at: 0, of: 0, engine: "kokoro", note: "" });
-    const blocks = await new Promise<string[] | null>((done) => {
-      const on = (e: MessageEvent) => { const m = e.data as { mc?: number; t?: string; blocks?: string[] }; if (e.source === frame?.contentWindow && m?.mc && m.t === "read") { removeEventListener("message", on); done(m.blocks ?? []); } };
-      addEventListener("message", on);
-      this.say({ t: "read?" });
-      setTimeout(() => { removeEventListener("message", on); done(null); }, 3000);
-    });
+    const sec = frame?.closest("section.dx-sec") as HTMLElement | null;
+    this.set({ sid, title: sec?.dataset.title ?? _title, status: "starting", at: 0, of: 0, engine: "kokoro", note: "" });
+    const blocks = await this.blocks(frame);
     if (run !== this.run) return;
-    if (!blocks) return this.set({ status: "error", note: "This section's page hasn't loaded yet: scroll to it, then press Read aloud again." });
-    this.items = [...pieces(title).map((text) => ({ text, block: -1 })), ...blocks.flatMap((b, i) => pieces(b).map((text) => ({ text, block: i })))];
+    if (!blocks || !sec || !frame) return this.set({ status: "error", note: "This section's page hasn't loaded yet: scroll to it, then press Read aloud again." });
+    this.items = []; this.next = 0; this.playing = 0;
+    this.add(sec, frame, blocks);
     if (!this.items.length) return this.set({ status: "error", note: "Nothing to read in this section." });
-    this.set({ of: this.items.length, note: "Starting the voice (the first time it downloads, about a minute)…" });
+    this.frame = frame;
+    this.set({ of: this.items[0].of, note: "Starting the voice…" });
+    this.pump(run);
     void this.play(0, run);
   }
 
-  /** Item k's audio as a blob URL; null when the local voice isn't there (the browser speaks instead). */
-  private fetch(k: number): Promise<string | null> {
-    if (!this.urls.has(k)) {
-      const voice = this.voice;
-      this.urls.set(k, fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: this.items[k].text, voice }) })
-        .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : r.status === 503 ? null : Promise.reject(new Error((await r.json().catch(() => ({}))).error ?? `the voice said ${r.status}`)))));
-    }
-    return this.urls.get(k)!;
+  /** Keeps two pieces in the making, in order, up to a dozen ahead of the one playing; near the end of what's queued, the next section's pieces join. */
+  private pump(run: number) {
+    if (run !== this.run || this.state.engine !== "kokoro") return;
+    while (this.flying < 2 && this.next < this.items.length && this.next <= this.playing + 12) this.ask(this.next++, run);
+    if (this.next >= this.items.length - 2) void this.extend(run);
+  }
+  private async extend(run: number) {
+    const sec = this.after(), frame = sec?.querySelector("iframe") ?? null;
+    if (!sec || !frame || sec === this.extended) return;
+    const blocks = await this.blocks(frame, 1500); // a page further down may not have loaded: then it's added when reading gets there
+    if (run !== this.run || !blocks || this.after() !== sec) return;
+    this.add(sec, frame, blocks);
+    this.pump(run);
+  }
+  private ask(k: number, run: number) {
+    if (this.urls.has(k)) return;
+    this.flying++;
+    const p = fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, signal: this.ctl.signal, body: JSON.stringify({ text: this.items[k].text, voice: this.voice, prio: k === this.playing ? "now" : "ahead" }) })
+      .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : r.status === 503 ? null : Promise.reject(new Error((await r.json().catch(() => ({}))).error ?? `the voice said ${r.status}`))))
+      .finally(() => { if (run === this.run) { this.flying--; this.pump(run); } }); // a dropped run's requests count for nothing
+    p.catch(() => {});
+    this.urls.set(k, p);
   }
 
   private async play(k: number, run: number): Promise<void> {
     if (run !== this.run) return;
-    if (k >= this.items.length) { this.say({ t: "say", i: -1 }); return this.set({ status: "idle", at: this.items.length, note: "Finished." }); }
+    this.playing = k;
+    if (k >= this.items.length) {
+      // The next section wasn't loaded in time: bring it into view, let its page load, then carry on.
+      const sec = this.after(), frame = sec?.querySelector("iframe") ?? null;
+      if (sec && frame) {
+        sec.scrollIntoView({ block: "start", behavior: "smooth" });
+        this.set({ note: "Opening the next section…" });
+        for (let i = 0; i < 20 && run === this.run; i++) { const b = await this.blocks(frame, 500); if (b) { this.add(sec, frame, b); break; } }
+        if (run === this.run && k < this.items.length) { this.pump(run); return this.play(k, run); }
+      }
+      this.say({ t: "say", i: -1 });
+      return this.set({ status: "idle", note: "Finished." });
+    }
     const it = this.items[k];
+    if (it.frame !== this.frame) { this.say({ t: "say", i: -1 }); this.frame = it.frame; } // into the next section
     if (this.state.engine === "kokoro") {
+      if (!this.urls.has(k)) this.ask(k, run);
+      this.pump(run);
       let url: string | null;
-      try { url = await this.fetch(k); } catch (e) { if (run === this.run) this.set({ status: "error", note: `The voice failed: ${(e as Error).message}` }); return; }
+      try { url = await this.urls.get(k)!; } catch (e) { if (run === this.run && (e as Error).name !== "AbortError") this.set({ status: "error", note: `The voice failed: ${(e as Error).message}` }); return; }
       if (run !== this.run) return;
       if (url === null) { this.set({ engine: "browser", note: "The local voice isn't available, so your browser's voice is reading." }); return this.play(k, run); }
-      for (const n of [k + 1, k + 2]) if (n < this.items.length) void this.fetch(n).catch(() => {}); // the next two are made while this one plays
-      this.light(it, k);
+      this.light(it);
       const a = this.audio!;
       a.src = url; a.playbackRate = this.speed; a.onended = () => void this.play(k + 1, run);
-      a.onerror = () => { if (run === this.run) this.set({ status: "error", note: "That paragraph's audio wouldn't play." }); };
+      a.onerror = () => { if (run === this.run) this.set({ status: "error", note: "That piece's audio wouldn't play." }); };
       try { await a.play(); } catch { if (run === this.run) this.set({ status: "paused", note: "Press Resume to start: the browser held the sound back." }); }
       return;
     }
-    this.light(it, k);
+    this.light(it);
     const u = new SpeechSynthesisUtterance(it.text);
     u.rate = this.speed;
     const v = speechSynthesis.getVoices().filter((x) => x.lang.startsWith("en") && !/samantha/i.test(x.name)); // not the voice he hates, if there's another
@@ -98,31 +151,36 @@ class Player {
     speechSynthesis.speak(u);
   }
 
-  private light(it: Item, k: number) {
+  private light(it: Item) {
     this.say({ t: "say", i: it.block });
-    this.set({ status: "playing", at: k + 1, note: this.state.engine === "browser" ? this.state.note : "" });
+    this.set({ status: "playing", sid: it.sid, title: it.title, at: it.n, of: it.of, note: this.state.engine === "browser" ? this.state.note : "" });
   }
 
   pause() { if (this.state.status !== "playing") return; if (this.state.engine === "kokoro") this.audio?.pause(); else speechSynthesis.pause(); this.set({ status: "paused" }); }
   resume() { if (this.state.status !== "paused") return; if (this.state.engine === "kokoro") void this.audio?.play(); else speechSynthesis.resume(); this.set({ status: "playing", note: "" }); }
+  private drop() {
+    this.ctl.abort(); this.ctl = new AbortController();
+    this.urls.forEach((p) => void p.then((u) => u && URL.revokeObjectURL(u)).catch(() => {}));
+    this.urls.clear(); this.flying = 0;
+  }
   stop() {
     this.run++;
     this.audio?.pause();
     if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
     this.say({ t: "say", i: -1 });
-    this.urls.forEach((p) => void p.then((u) => u && URL.revokeObjectURL(u)).catch(() => {}));
-    this.urls.clear();
-    this.frame = null;
+    this.drop();
+    this.frame = null; this.extended = null; this.items = [];
     if (this.state.sid) this.set({ sid: null, status: "idle", at: 0, of: 0, note: "" });
   }
   setSpeed(s: number) { this.speed = s; keep("mc-read-speed", String(s)); if (this.audio) this.audio.playbackRate = s; this.set({}); }
   setVoice(v: string) {
     this.voice = v; keep("mc-read-voice", v);
-    // Made in the old voice: the rest is made again, from the paragraph being read.
-    this.urls.clear();
+    // Made in the old voice: the rest is made again, from the piece being read.
     if (this.state.sid && this.state.engine === "kokoro" && (this.state.status === "playing" || this.state.status === "paused")) {
-      const run = ++this.run; this.audio?.pause(); void this.play(Math.max(0, this.state.at - 1), run);
-    } else this.set({});
+      const run = ++this.run, k = this.playing;
+      this.audio?.pause(); this.drop(); this.next = k;
+      this.pump(run); void this.play(k, run);
+    } else { this.drop(); this.set({}); }
   }
   /** The page lit a block: keep it in view in the reader's pane. */
   follow(frame: HTMLIFrameElement | null, m: { top: number; h: number; of: number }) {
@@ -154,7 +212,7 @@ export function ReadButton({ sid, title, frame }: { sid: string; title: string; 
 /** The one player bar, at the foot of the reader while a section is being read. */
 export function ReadAloudBar() {
   const st = usePlayer();
-  useEffect(() => () => player.stop(), []); // leaving the doc stops the voice
+  useEffect(() => { void fetch("/api/tts").catch(() => {}); return () => player.stop(); }, []); // opening a doc wakes the voice; leaving it stops it
   if (!st.sid) return null;
   return (
     <div className="dx-readbar" role="region" aria-label="Read aloud">

@@ -3,7 +3,7 @@
 // "to"; links, emoji and the doc's separators go; a long paragraph is cut at sentence ends so each
 // piece is spoken (and cached) on its own.
 
-const MAX = 600; // characters a piece is cut at, on a sentence end where there is one
+const MAX = 240; // characters a piece is cut at, on a sentence end: short pieces are made quickly, so the next is ready in time (4 Dec)
 
 /** One block's text as it should be spoken, or "" when nothing in it is worth saying. */
 export function speakable(text: string): string {
